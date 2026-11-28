@@ -20,6 +20,7 @@
  * Prototypes of actor functions
  */
 
+#include "common/array.h"
 #include "common/textconsole.h"
 #include "tinsel/noir/lzss.h"
 
@@ -35,20 +36,31 @@ static byte LOW_BITS(byte byteValue, int numBits) {
 	return byteValue & mask;
 }
 
-int decompressLZSS(Common::SeekableReadStream &input, byte *output) {
+int decompressLZSS(Common::SeekableReadStream &input, byte *output, uint32 outputSize) {
 	static const int kDictionarySize = 4096;
 	byte dictionary[kDictionarySize] = {};
 	int dictionaryOffset = 1;
 	int outputOffset = 0;
 
-	byte *data = new byte[input.size()];
-	input.read(data, input.size());
+	if (input.size() < 0 || input.size() > 0xFFFFFFFD)
+		return -1;
+	const uint32 inputSize = (uint32)input.size();
+	Common::Array<byte> data;
+	data.resize(inputSize + 2);
+	const uint32 read = input.read(data.data(), inputSize);
+	data[inputSize] = data[inputSize + 1] = 0;
+	if (outputSize) {
+		if (read != inputSize || input.err())
+			return -1;
+	}
 	unsigned int offset = 0;
 
 	int bitShift = 0;
 	int bytesWritten = 0;
 
 	while (true) {
+		if (outputSize && offset >= inputSize)
+			return -1;
 		byte value = data[offset];
 		byte bitMask = 0x80 >> bitShift++;
 		// First bit:
@@ -59,6 +71,10 @@ int decompressLZSS(Common::SeekableReadStream &input, byte *output) {
 			bitShift = 0;
 			offset++;
 		}
+		// Both modes pad unused look-ahead; save preflight also rejects
+		// consumed bits beyond the actual input, excluding that padding.
+		if (outputSize && (uint64)offset * 8 + bitShift + (useRawByte ? 8 : 12) > (uint64)inputSize * 8)
+			return -1;
 		if (!useRawByte) {
 			unsigned int bitsFromFirst = 8 - bitShift;
 			unsigned int bitsFromLast = 16 - 8 - bitsFromFirst;
@@ -70,11 +86,9 @@ int decompressLZSS(Common::SeekableReadStream &input, byte *output) {
 			// Combined with the first bit this makes for 17 bits,
 			// So we will be reading from three bytes, except when
 			// the first bit was read from the end of a byte, then
-			// bitShift will be 0, and bitsFromLast will be 8.
+			// bitShift will be 0, and bitsFromLast will be 0.
 
-			// We make the assumption that we can dereference the third byte
-			// even if we aren't using it. We will check "offset" after decompression
-			// to verify this assumption.
+			// Padding permits the third-byte look-ahead when its bits are unused.
 			unsigned int byte1 = LOW_BITS(data[offset], bitsFromFirst);
 			unsigned int byte2 = data[offset + 1];
 			unsigned int byte3 = HIGH_BITS(data[offset + 2], bitsFromLast);
@@ -85,7 +99,12 @@ int decompressLZSS(Common::SeekableReadStream &input, byte *output) {
 			if (lookupOffset == 0) {
 				break;
 			}
+			// A zero offset ends the stream without consuming run-length bits.
+			if (outputSize && (uint64)offset * 8 + bitShift + 16 > (uint64)inputSize * 8)
+				return -1;
 			int lookupRunLength = (lookup & 0xF) + 2;
+			if (outputSize && (uint32)outputOffset + (uint32)lookupRunLength > outputSize)
+				return -1;
 			for (int j = 0; j < lookupRunLength; j++) {
 				output[outputOffset++] = dictionary[(lookupOffset + j) % kDictionarySize];
 				dictionary[dictionaryOffset++] = dictionary[(lookupOffset + j) % kDictionarySize];
@@ -95,6 +114,8 @@ int decompressLZSS(Common::SeekableReadStream &input, byte *output) {
 			offset += 2;
 			bytesWritten += lookupRunLength;
 		} else {
+			if (outputSize && (uint32)outputOffset >= outputSize)
+				return -1;
 			// Raw byte, but since we spent a bit first,
 			// we must reassemble it from potentially two bytes.
 			unsigned int bitsFromFirst = 8 - bitShift;
@@ -113,8 +134,6 @@ int decompressLZSS(Common::SeekableReadStream &input, byte *output) {
 		}
 
 	}
-	delete[] data;
-
 	if ((int32)offset > input.size()) {
 		error("Read too far during decompression");
 	}

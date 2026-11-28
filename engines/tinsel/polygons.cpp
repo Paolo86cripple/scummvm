@@ -26,6 +26,7 @@
 #include "tinsel/polygons.h"
 #include "tinsel/movers.h"
 #include "tinsel/noir/notebook.h"
+#include "tinsel/noir/spriter.h"
 #include "tinsel/sched.h"
 #include "common/serializer.h"
 #include "tinsel/tinsel.h"
@@ -1112,6 +1113,345 @@ int GetBrightness(HPOLYGON hPath, int y) {
 	return FROM_32(ptp.bright2);
 }
 
+// NOIR_GROUND_SOLVER_BEGIN: exercised by the project's check-noir-ground.py.
+struct NoirGroundPoint {
+	int x, y, z;
+};
+
+struct NoirGroundScreen {
+	int x, y;
+};
+
+struct NoirGroundPair {
+	NoirGroundPoint model;
+	NoirGroundScreen screen;
+};
+
+struct NoirGroundState {
+	HPOLYGON polygon = NOPOLY;
+	int view = -1;
+	int scale = 1;
+	NoirGroundPoint reference = {};
+	int64 map[3][3] = {};
+	NoirGroundPair pairs[200] = {};
+	int pairCount = 0;
+	int savedDistance = 100;
+	bool lastValid = false;
+	NoirGroundScreen lastRequest = {};
+	NoirGroundPoint lastResult = {};
+};
+
+static NoirGroundState g_noirGround;
+static void noirProjectGroundPoint(const NoirGroundPoint &p, NoirGroundScreen &screen);
+
+static int noirGroundInt(int64 value) {
+	return (int)CLIP<int64>(value, -2147483647 - 1LL, 2147483647);
+}
+
+static int64 noirGroundError(const NoirGroundScreen &request, const NoirGroundScreen &screen) {
+	return ABS((int64)request.x - screen.x) + ABS((int64)request.y - screen.y);
+}
+
+// PS1 SDK sqrt table is floor(sqrt(64..255)*512), not a rounded sqrt.
+static int noirGroundSqrt(uint64 value) {
+	if (!value)
+		return 0;
+	uint64 normalized = value;
+	int shift = 0;
+	while (normalized > 255) {
+		normalized >>= 2;
+		shift++;
+	}
+	while (normalized < 64) {
+		normalized <<= 2;
+		shift--;
+	}
+	uint64 root = (uint64)(sqrt((double)normalized) * 512.0);
+	if (shift + 3 >= 0)
+		root <<= shift + 3;
+	else
+		root >>= -(shift + 3);
+	return noirGroundInt(root >> 12);
+}
+
+static void noirStoreGroundPair(const NoirGroundPoint &p, const NoirGroundScreen &screen) {
+	for (int i = 0; i < g_noirGround.pairCount; i++) {
+		if (g_noirGround.pairs[i].screen.x == screen.x && g_noirGround.pairs[i].screen.y == screen.y)
+			return;
+	}
+	if (g_noirGround.pairCount < 200)
+		g_noirGround.pairs[g_noirGround.pairCount++] = {p, screen};
+}
+
+static void noirNearestGroundPair(const NoirGroundScreen &request, NoirGroundPoint &p, NoirGroundScreen &screen) {
+	int64 error = noirGroundError(request, screen);
+	for (int i = 0; i < g_noirGround.pairCount; i++) {
+		const NoirGroundPair &entry = g_noirGround.pairs[i];
+		const int64 nextError = noirGroundError(request, entry.screen);
+		if (nextError < error) {
+			p = entry.model;
+			screen = entry.screen;
+			error = nextError;
+		}
+	}
+}
+
+// FUN_800443dc, lines 19368-19395: integer elimination BEFORE <<10.
+static bool noirBuildGroundMap(const NoirGroundPoint p[3], const NoirGroundScreen s[3]) {
+	const int64 t = (int64)s[1].x - s[0].x;
+	const int64 u = (int64)s[1].x * s[0].y - (int64)s[0].x * s[1].y;
+	const int64 v = (int64)s[2].x - s[1].x;
+	const int64 d = v * u - t * ((int64)s[1].y * s[2].x - (int64)s[2].y * s[1].x);
+	if (!d || !t || !s[0].x)
+		return false;
+	for (int axis = 0; axis < 3; axis++) {
+		const int q0 = axis == 0 ? p[0].x : axis == 1 ? p[0].y : p[0].z;
+		const int q1 = axis == 0 ? p[1].x : axis == 1 ? p[1].y : p[1].z;
+		const int q2 = axis == 0 ? p[2].x : axis == 1 ? p[2].y : p[2].z;
+		const int64 r = (int64)q0 * s[1].x - (int64)q1 * s[0].x;
+		const int64 b = (v * r - t * ((int64)q1 * s[2].x - (int64)q2 * s[1].x)) / d;
+		const int64 c = (r - b * u) / t;
+		const int64 a = ((int64)q0 - b * s[0].y - c) / s[0].x;
+		g_noirGround.map[axis][0] = a * 1024;
+		g_noirGround.map[axis][1] = b * 1024;
+		g_noirGround.map[axis][2] = c * 1024;
+	}
+	return true;
+}
+
+static int noirGroundLineStep(const NoirGroundScreen &request, const NoirGroundScreen &origin,
+		const NoirGroundScreen &probe, int step) {
+	const int64 a = (int64)origin.y - probe.y;
+	const int64 b = (int64)probe.x - origin.x;
+	const int64 c = (int64)origin.x * probe.y - (int64)probe.x * origin.y;
+	const int64 divisor = a * a + b * b;
+	if (!divisor)
+		return 0;
+	const int64 x = (b * b * request.x - a * b * request.y - a * c) / divisor;
+	const int64 y = (a * a * request.y - a * b * request.x - b * c) / divisor;
+	if (ABS(x) >= ABS(y) && x != origin.x && probe.x != origin.x)
+		return noirGroundInt((int64)step * (x - origin.x) / ((int64)probe.x - origin.x));
+	if (y != origin.y && probe.y != origin.y)
+		return noirGroundInt((int64)step * (y - origin.y) / ((int64)probe.y - origin.y));
+	if (x != origin.x && probe.x != origin.x)
+		return noirGroundInt((int64)step * (x - origin.x) / ((int64)probe.x - origin.x));
+	return 0;
+}
+
+static int noirGroundAddClamped(int value, int delta) {
+	const int64 next = (int64)value + delta;
+	if ((value < 0 && next > 0) || (value > 0 && next < 0))
+		return 0;
+	return noirGroundInt(next);
+}
+
+// FUN_80024508: project +Z and +X, take half the line corrections.
+static int64 noirGroundMethodA(const NoirGroundScreen &request, NoirGroundPoint &p,
+		const NoirGroundScreen &origin, int step) {
+	NoirGroundScreen screen;
+	NoirGroundPoint probe = p;
+	probe.z = noirGroundInt((int64)probe.z + step);
+	noirProjectGroundPoint(probe, screen);
+	const int dz = noirGroundLineStep(request, origin, screen, step);
+	probe = p;
+	probe.x = noirGroundInt((int64)probe.x + step);
+	noirProjectGroundPoint(probe, screen);
+	const int dx = noirGroundLineStep(request, origin, screen, step);
+	p.x = noirGroundAddClamped(p.x, dx / 2);
+	p.z = noirGroundAddClamped(p.z, dz / 2);
+	noirProjectGroundPoint(p, screen);
+	return noirGroundError(request, screen);
+}
+
+// FUN_800249f4: project +X and -Z; average available Q12 ratios.
+static int64 noirGroundMethodB(const NoirGroundScreen &request, NoirGroundPoint &p,
+		const NoirGroundScreen &origin, int step) {
+	NoirGroundScreen sx, sz;
+	NoirGroundPoint probe = p;
+	probe.x = noirGroundInt((int64)probe.x + step);
+	noirProjectGroundPoint(probe, sx);
+	probe = p;
+	probe.z = noirGroundInt((int64)probe.z - step);
+	noirProjectGroundPoint(probe, sz);
+	const int64 dx = (int64)request.x - origin.x;
+	const int64 dy = (int64)request.y - origin.y;
+	const int64 xx = (int64)request.x - sx.x, xy = (int64)request.y - sx.y;
+	const int64 zx = (int64)request.x - sz.x, zy = (int64)request.y - sz.y;
+	const int64 detX = xy * zx - zy * xx;
+	int countX = 3, countZ = 3;
+	int64 x0 = 0, x1 = 0, x2 = 0, z0 = 0, z1 = 0, z2 = 0;
+	if (!detX) {
+		countX = 2;
+		countZ = 1;
+	} else {
+		x0 = (zx * dy - zy * dx) * 4096 / detX;
+		if (zx)
+			z1 = (dx * 4096 - x0 * xx) / zx;
+		else
+			countZ = 2;
+		if (zy)
+			z2 = (dy * 4096 - x0 * xy) / zy;
+		else
+			countZ--;
+	}
+	const int64 detZ = xx * zy - xy * zx;
+	if (!detZ) {
+		countZ--;
+		countX -= 2;
+	} else {
+		z0 = (xx * dy - xy * dx) * 4096 / detZ;
+		if (xx)
+			x1 = (dx * 4096 - z0 * zx) / xx;
+		else
+			countX--;
+		if (xy)
+			x2 = (dy * 4096 - z0 * zy) / xy;
+		else
+			countX--;
+	}
+	if (!countX || !countZ)
+		return noirGroundError(request, origin);
+	p.x = noirGroundInt((int64)p.x + ((x0 + x1 + x2) / countX) * step / 4096);
+	p.z = noirGroundInt((int64)p.z - ((z0 + z1 + z2) / countZ) * step / 4096);
+	NoirGroundScreen screen;
+	noirProjectGroundPoint(p, screen);
+	return noirGroundError(request, screen);
+}
+
+// FUN_80024f98: map, nearest pair, four steps, store, mirror, nearest pair.
+static NoirGroundPoint noirSolveGroundPoint(NoirGroundScreen request, bool mirrored, int &passes, int limit = 3) {
+	request.x &= ~1;
+	request.y &= ~1;
+	if (g_noirGround.lastValid && request.x == g_noirGround.lastRequest.x && request.y == g_noirGround.lastRequest.y)
+		return g_noirGround.lastResult;
+	NoirGroundPoint p;
+	int *axes[3] = {&p.x, &p.y, &p.z};
+	for (int axis = 0; axis < 3; axis++) {
+		const int64 *row = g_noirGround.map[axis];
+		*axes[axis] = noirGroundInt((row[0] * request.x + row[1] * request.y + row[2]) * g_noirGround.scale / 1024);
+	}
+	NoirGroundScreen screen;
+	noirProjectGroundPoint(p, screen);
+	noirNearestGroundPair(request, p, screen);
+	const int64 dx = (int64)g_noirGround.reference.x - p.x / g_noirGround.scale;
+	const int64 dy = (int64)g_noirGround.reference.y - p.y / g_noirGround.scale;
+	const int64 dz = (int64)g_noirGround.reference.z - p.z / g_noirGround.scale;
+	const uint64 distance = dx * dx + dy * dy + dz * dz;
+	if (distance)
+		g_noirGround.savedDistance = noirGroundSqrt(distance + noirGroundSqrt(distance));
+	const int step = noirGroundInt((int64)g_noirGround.savedDistance * 5);
+	for (int i = 0; i <= limit; i++) {
+		NoirGroundPoint a = p, b = p;
+		const int64 errorA = noirGroundMethodA(request, a, screen, step);
+		const int64 errorB = noirGroundMethodB(request, b, screen, step);
+		const NoirGroundPoint previous = p;
+		p = errorB < errorA ? b : a;
+		passes++;
+		noirProjectGroundPoint(p, screen);
+		if (!noirGroundError(request, screen) || (p.x == previous.x && p.z == previous.z))
+			break;
+	}
+	noirStoreGroundPair(p, screen);
+	if (!mirrored) {
+		if (noirGroundError(request, screen)) {
+			const NoirGroundScreen reflection = {
+				noirGroundInt((int64)request.x * 2 - screen.x),
+				noirGroundInt((int64)request.y * 2 - screen.y)};
+			const NoirGroundPoint other = noirSolveGroundPoint(reflection, true, passes, limit);
+			NoirGroundScreen otherScreen;
+			noirProjectGroundPoint(other, otherScreen);
+			if (noirGroundError(request, otherScreen) < noirGroundError(request, screen))
+				p = other;
+		}
+		// Preserve the PS1's pre-mirror error baseline for this lookup.
+		noirNearestGroundPair(request, p, screen);
+	}
+	// Departure: the outer result must be cached under the outer request.
+	g_noirGround.lastRequest = request;
+	g_noirGround.lastResult = p;
+	g_noirGround.lastValid = true;
+	return p;
+}
+// NOIR_GROUND_SOLVER_END
+
+static void noirProjectGroundPoint(const NoirGroundPoint &p, NoirGroundScreen &screen) {
+	_vm->_spriter->TransformSceneXYZ(p.x, noirGroundInt(-(int64)p.y), noirGroundInt(-(int64)p.z), screen.x, screen.y);
+}
+
+void ClearNoirGroundPlane() {
+	if (TinselVersion != 3)
+		return;
+	const int savedDistance = g_noirGround.savedDistance;
+	g_noirGround = NoirGroundState();
+	g_noirGround.savedDistance = savedDistance;
+}
+
+bool NoirGroundPlaneTo3D(int x, int y, int &xOut, int &yOut, int &zOut) {
+	if (TinselVersion != 3 || g_noirGround.polygon == NOPOLY)
+		return false;
+	int passes = 0;
+	const NoirGroundPoint p = noirSolveGroundPoint({x, y}, false, passes);
+	yOut = noirGroundInt(-(int64)p.y);
+	// The PS1 corrections approximate integer GTE projection. The PC uses
+	// a different float perspective matrix: invert that same renderer matrix
+	// on the solver's fixed-Y plane instead of returning its residual error.
+	// PC 430F1C / 430D5C use exact requested pixels; the PS1 even-pixel
+	// seed above must not move a PC destination outside its authored PATH.
+	if (!_vm->_spriter->ScreenToSceneGround(x, y, yOut, xOut, zOut))
+		return false;
+	g_noirGround.lastResult = {xOut, p.y, noirGroundInt(-(int64)zOut)};
+	NoirGroundScreen screen;
+	_vm->_spriter->TransformSceneXYZ(xOut, yOut, zOut, screen.x, screen.y);
+	noirStoreGroundPair(g_noirGround.lastResult, screen);
+	debug(2, "ScreenToModel: (%d,%d) -> (%d,%d,%d) err (%d,%d) passes %d view %d",
+		x, y, xOut, yOut, zOut, screen.x - x, screen.y - y, passes, g_noirGround.view);
+	return true;
+}
+
+void NoirGroundTest(int &points, int &maxErrorX, int &maxErrorY) {
+	points = maxErrorX = maxErrorY = 0;
+	if (TinselVersion != 3 || g_noirGround.polygon == NOPOLY)
+		return;
+	const NoirGroundState saved = g_noirGround;
+	// PATH and solver coordinates are world pixels. The captain camera keeps
+	// its authored floor below the visible image; test active PATH extents.
+	int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
+	for (int i = 0; i < noofPolys; i++) {
+		if (!Polys[i] || Polys[i]->polyType != PATH)
+			continue;
+		for (int c = 0; c < 4; c++) {
+			left = MIN<int>(left, Polys[i]->cx[c]);
+			top = MIN<int>(top, Polys[i]->cy[c]);
+			right = MAX<int>(right, Polys[i]->cx[c]);
+			bottom = MAX<int>(bottom, Polys[i]->cy[c]);
+		}
+	}
+	if (left == INT_MAX)
+		return;
+	debug(1, "Noir ground PATH bounds: (%d,%d)-(%d,%d)", left, top, right, bottom);
+	for (int y = (top + 15) & ~15; y <= bottom; y += 16) {
+		for (int x = (left + 15) & ~15; x <= right; x += 16) {
+			if (InPolygon(x, y, PATH) == NOPOLY)
+				continue;
+			int mx, my, mz, sx, sy;
+			if (!NoirGroundPlaneTo3D(x, y, mx, my, mz)) {
+				maxErrorX = SCREEN_WIDTH;
+				maxErrorY = SCREEN_HEIGHT;
+				points++;
+				continue;
+			}
+			_vm->_spriter->TransformSceneXYZ(mx, my, mz, sx, sy);
+			if (ABS(sx - x) > maxErrorX || ABS(sy - y) > maxErrorY)
+				debug(1, "Noir ground worst: view %d pixel (%d,%d) model (%d,%d,%d) projected (%d,%d)",
+					g_noirGround.view, x, y, mx, my, mz, sx, sy);
+			maxErrorX = MAX(maxErrorX, ABS(sx - x));
+			maxErrorY = MAX(maxErrorY, ABS(sy - y));
+			points++;
+		}
+	}
+	g_noirGround = saved;
+}
+
 
 /**
  * Give the co-ordinates of a node in a node path.
@@ -1377,6 +1717,11 @@ static bool MatchingLevels(POLYGON *p1, POLYGON *p2) {
 	byte *pps = _vm->_handle->LockMem(pHandle); // All polygons
 	Poly pp1(pps, p1->pIndex);	// This polygon 1
 	Poly pp2(pps, p2->pIndex);	// This polygon 2
+
+	// Noir paths in different cameras do not share screen-space adjacency.
+	if (TinselVersion == 3 && (int32)FROM_32(pp1.sceneId) != -1 &&
+		(int32)FROM_32(pp2.sceneId) != -1 && pp1.sceneId != pp2.sceneId)
+		return false;
 
 	assert((int32)FROM_32(pp1.level1) <= (int32)FROM_32(pp1.level2));
 	assert((int32)FROM_32(pp2.level1) <= (int32)FROM_32(pp2.level2));
@@ -1852,6 +2197,8 @@ static void KillDeadPolygons() {
  * Called at the start of a scene to initialize the polys in that scene.
  */
 void InitPolygons(SCNHANDLE ph, int numPoly, bool bRestart) {
+	if (TinselVersion == 3)
+		ClearNoirGroundPlane();
 	pHandle = ph;
 	noofPolys = numPoly;
 
@@ -1969,6 +2316,8 @@ void InitPolygons(SCNHANDLE ph, int numPoly, bool bRestart) {
  * Called at the end of a scene to ditch all polygons.
  */
 void DropPolygons() {
+	if (TinselVersion == 3)
+		ClearNoirGroundPlane();
 	pathsOnRoute = 0;
 	memset(RoutePaths, 0, sizeof(RoutePaths));
 	RouteEnd= nullptr;
@@ -2267,6 +2616,17 @@ void EnableRefer(int refer) {
 	}
 }
 
+void SetNoirScaleEnabled(int id, bool enabled) {
+	// PC42E084/42E0CC change authored type6/12 and its saved dead flag.
+	assert(TinselVersion == 3);
+	for (int i = 0; i < noofPolys; ++i) {
+		if (Polys[i] && Polys[i]->polyType == (enabled ? EX_SCALE : SCALE) && Polys[i]->polyID == id) {
+			Polys[i]->polyType = enabled ? SCALE : EX_SCALE;
+			volatileStuff[i].bDead = !enabled;
+		}
+	}
+}
+
 /**
  * Convert an EX_TAG to a TAG poly.
  */
@@ -2469,28 +2829,165 @@ void drawpolys() {
 }
 #endif
 
-void UpdateGroundPlane() {
-	int i;
-	for (i = 0; i < noofPolys; ++i) {
-		if (Polys[i]->polyType == SCALE && Polys[i]->polyID == SysVar(SV_SPRITER_SCENE_ID)) {
+// Original PC 00461B6C / 0045A72C: post to all tags belonging to the current
+// camera, including disabled tags and scene-independent tags, without waiting.
+void PostNoirPolygonEvent(int event) {
+	if (TinselVersion != 3)
+		return;
+	const int view = SysVar(SV_SPRITER_SCENE_ID);
+	for (int i = 0; i < noofPolys; ++i) {
+		const POLYGON *p = Polys[i];
+		if (!p || (p->polyType != TAG && p->polyType != EX_TAG))
+			continue;
+		Poly data(_vm->_handle->LockMem(pHandle), p->pIndex);
+		const int scene = (int)FROM_32(data.sceneId);
+		if (scene == -1 || scene == view)
+			PolygonEvent(Common::nullContext, i, (TINSEL_EVENT)event, 0, false, 0);
+	}
+}
+
+// FUN_80046da8: select this camera's polygons and start its background/tag
+// scripts. Scene-independent polygons (sceneId -1) retain their script state.
+void SetNoirViewPolygons(int view) {
+	if (TinselVersion != 3)
+		return;
+	bool pathsChanged = false;
+	for (int i = 0; i < noofPolys; i++) {
+		POLYGON *p = Polys[i];
+		if (!p)
+			continue;
+		Poly data(_vm->_handle->LockMem(pHandle), p->pIndex);
+		if ((int)FROM_32(data.sceneId) == -1)
+			continue;
+		const bool enabled = (int)FROM_32(data.sceneId) == view;
+		const PTYPE active[] = {BLOCK, EFFECT, PATH, REFER, TAG, SCALE};
+		const PTYPE inactive[] = {EX_BLOCK, EX_EFFECT, EX_PATH, EX_REFER, EX_TAG, EX_SCALE};
+		for (int type = 0; type < ARRAYSIZE(active); type++) {
+			if (p->polyType != active[type] && p->polyType != inactive[type])
+				continue;
+			if (type == 2 && p->polyType != (enabled ? PATH : EX_PATH))
+				pathsChanged = true;
+			if (!enabled && p->polyType == TAG) {
+				p->tagFlags = 0;
+				p->tagState = TAG_OFF;
+				p->pointState = PS_NOT_POINTING;
+				PolygonEvent(Common::nullContext, i, HIDEEVENT, 0, false, 0);
+			}
+			p->polyType = enabled ? active[type] : inactive[type];
+			volatileStuff[i].bDead = !enabled;
+			if (enabled && p->polyType == TAG) {
+				PolygonEvent(Common::nullContext, i, STARTUP, 0, false, 0);
+				PolygonEvent(Common::nullContext, i, SHOWEVENT, 0, false, 0);
+			} else if (enabled && p->polyType == PATH && g_noirGround.polygon != NOPOLY) {
+				// The original seeds the ground table at each corner, edge midpoint
+				// and quarter-diagonal, with a 20 iteration limit (21 bodies).
+				for (int c = 0; c < 4; c++) {
+					const int previous = (c + 3) % 4, opposite = (c + 2) % 4;
+					const NoirGroundScreen seeds[] = {
+						{p->cx[c], p->cy[c]},
+						{(p->cx[c] + p->cx[previous]) / 2, (p->cy[c] + p->cy[previous]) / 2},
+						{(3 * p->cx[c] + p->cx[opposite]) / 4, (3 * p->cy[c] + p->cy[opposite]) / 4}};
+					for (const NoirGroundScreen &seed : seeds) {
+						int passes = 0;
+						noirSolveGroundPoint(seed, false, passes, 20);
+					}
+				}
+			}
 			break;
 		}
 	}
-	if (i >= noofPolys)
+	if (pathsChanged)
+		SetPathAdjacencies();
+	debug(1, "Noir view polygons: view %d selected, ground pairs %d", view, g_noirGround.pairCount);
+}
+
+void UpdateGroundPlane(int cameraX, int cameraY, int cameraZ) {
+	if (TinselVersion != 3)
 		return;
-	// assert(i < noofPolys);// No scale polygon
-
-	POLYGON *pp = Polys[i];
-	Poly ptp(_vm->_handle->LockMem(pHandle), pp->pIndex);
-
-	// Vertex2c v[4];
-
-	// float scale = SysVar(SV_SPRITER_SCALE);
-	// TransformXYZ(ptp.vx[0] * scale, -ptp.vy[0] * scale, -ptp.vz[0] * scale, v[0]);
-	// TransformXYZ(ptp.vx[1] * scale, -ptp.vy[1] * scale, -ptp.vz[1] * scale, v[1]);
-	// TransformXYZ(ptp.vx[2] * scale, -ptp.vy[2] * scale, -ptp.vz[2] * scale, v[2]);
-	// TransformXYZ(ptp.vx[3] * scale, -ptp.vy[3] * scale, -ptp.vz[3] * scale, v[3]);
-	//...
+	ClearNoirGroundPlane();
+	g_noirGround.view = SysVar(SV_SPRITER_SCENE_ID);
+	g_noirGround.scale = SysVar(SV_SPRITER_SCALE);
+	g_noirGround.reference = {cameraX, cameraY, cameraZ};
+	if (g_noirGround.scale <= 0) {
+		warning("UpdateGroundPlane: invalid scale %d, using 1", g_noirGround.scale);
+		g_noirGround.scale = 1;
+	}
+	for (int i = 0; i < noofPolys; i++) {
+		if (Polys[i] && (Polys[i]->polyType == SCALE || Polys[i]->polyType == EX_SCALE) && Polys[i]->polyID == g_noirGround.view) {
+			g_noirGround.polygon = i;
+			break;
+		}
+	}
+	if (g_noirGround.polygon == NOPOLY) {
+		debug(1, "UpdateGroundPlane: no scale polygon for view %d", g_noirGround.view);
+		return;
+	}
+	Poly polygon(_vm->_handle->LockMem(pHandle), Polys[g_noirGround.polygon]->pIndex);
+	NoirGroundPoint corners[4];
+	NoirGroundScreen screen[4];
+	bool valid[4];
+	int count = 0;
+	for (int i = 0; i < 4; i++) {
+		corners[i] = {(int)FROM_32(polygon.vx[i]), (int)FROM_32(polygon.vy[i]), (int)FROM_32(polygon.vz[i])};
+		const NoirGroundPoint scaled = {noirGroundInt((int64)corners[i].x * g_noirGround.scale),
+			noirGroundInt((int64)corners[i].y * g_noirGround.scale), noirGroundInt((int64)corners[i].z * g_noirGround.scale)};
+		valid[i] = _vm->_spriter->TransformSceneXYZChecked(scaled.x, noirGroundInt(-(int64)scaled.y), noirGroundInt(-(int64)scaled.z), screen[i].x, screen[i].y);
+		if (valid[i]) {
+			count++;
+			noirStoreGroundPair(scaled, screen[i]);
+		}
+	}
+	// FUN_800443dc: pull invalid corners toward the first valid anchor.
+	for (int bad = 0; count > 0 && count < 3 && bad < 4; bad++) {
+		if (valid[bad])
+			continue;
+		int good = 0;
+		while (!valid[good])
+			good++;
+		for (;;) {
+			const NoirGroundPoint previous = corners[bad];
+			corners[bad].x -= noirGroundInt(((int64)corners[bad].x - corners[good].x) / 2);
+			corners[bad].y -= noirGroundInt(((int64)corners[bad].y - corners[good].y) / 2);
+			corners[bad].z -= noirGroundInt(((int64)corners[bad].z - corners[good].z) / 2);
+			const NoirGroundPoint scaled = {noirGroundInt((int64)corners[bad].x * g_noirGround.scale),
+				noirGroundInt((int64)corners[bad].y * g_noirGround.scale), noirGroundInt((int64)corners[bad].z * g_noirGround.scale)};
+			const bool projects = _vm->_spriter->TransformSceneXYZChecked(scaled.x, noirGroundInt(-(int64)scaled.y), noirGroundInt(-(int64)scaled.z), screen[bad].x, screen[bad].y);
+			if (projects && screen[bad].x >= 1 && screen[bad].x < SCREEN_WIDTH && screen[bad].y >= 1 && screen[bad].y < 432) {
+				valid[bad] = true;
+				count++;
+				break;
+			}
+			if (corners[bad].x == previous.x && corners[bad].y == previous.y && corners[bad].z == previous.z)
+				break; // Departure: the original can loop forever on bad data.
+		}
+	}
+	bool mapped = false;
+	// Use the first three valid corners in order; try another order only
+	// when the original elimination would divide by zero.
+	for (int a = 0; !mapped && a < 4; a++) {
+		for (int b = 0; !mapped && b < 4; b++) {
+			for (int c = 0; !mapped && c < 4; c++) {
+				if (a == b || a == c || b == c || !valid[a] || !valid[b] || !valid[c])
+					continue;
+				const NoirGroundPoint points[3] = {corners[a], corners[b], corners[c]};
+				const NoirGroundScreen pixels[3] = {screen[a], screen[b], screen[c]};
+				mapped = noirBuildGroundMap(points, pixels);
+			}
+		}
+	}
+	if (!mapped) {
+		// No solver failure for an existing scale polygon: retain a corner
+		// as the initial guess and the known pairs for the bounded solve.
+		g_noirGround.map[0][2] = (int64)corners[0].x * 1024;
+		g_noirGround.map[1][2] = (int64)corners[0].y * 1024;
+		g_noirGround.map[2][2] = (int64)corners[0].z * 1024;
+		warning("UpdateGroundPlane: view %d poly %d degenerate map; using corner seed", g_noirGround.view, g_noirGround.polygon);
+	}
+	debug(1, "UpdateGroundPlane: view %d poly %d valid %d map [%lld,%lld,%lld; %lld,%lld,%lld; %lld,%lld,%lld]",
+		g_noirGround.view, g_noirGround.polygon, count,
+		(long long)g_noirGround.map[0][0], (long long)g_noirGround.map[0][1], (long long)g_noirGround.map[0][2],
+		(long long)g_noirGround.map[1][0], (long long)g_noirGround.map[1][1], (long long)g_noirGround.map[1][2],
+		(long long)g_noirGround.map[2][0], (long long)g_noirGround.map[2][1], (long long)g_noirGround.map[2][2]);
 }
 
 class NoteBookPolygonsImpl : public NoteBookPolygons {
@@ -2528,7 +3025,10 @@ public:
 	}
 
 	void pushPolygon(const Common::Point &c0, const Common::Point &c1, const Common::Point &c2, const Common::Point &c3) override {
-		assert(_polyIndex < MAX_CLUE_POLYS);
+		assert(_polyIndex >= 0 && _polyIndex <= MAX_CLUE_POLYS);
+		// PC42CAC4 keeps the eight static regions across game restarts.
+		if (_polyIndex == MAX_CLUE_POLYS)
+			return;
 		setPolygon(static_cast<NoteBookPoly>(_polyIndex), c0, c1, c2, c3);
 		_polyIndex++;
 	}

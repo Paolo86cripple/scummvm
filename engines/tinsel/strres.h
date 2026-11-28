@@ -63,7 +63,7 @@ int LoadStringRes(int id, char *pBuffer, int bufferMax);
  */
 int LoadSubString(int id, int sub, char *pBuffer, int bufferMax);
 
-int SubStringCount(int id);	// identifier of string to be tested
+int SubStringCount(int id, bool withText = false);	// identifier of string to be tested
 
 /**
  * Frees the text buffer allocated from ChangeLanguage()

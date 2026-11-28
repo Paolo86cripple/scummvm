@@ -21,6 +21,7 @@
  */
 
 #include "tinsel/graphics.h"
+#include "tinsel/cliprect.h"
 #include "tinsel/handle.h"	// LockMem()
 #include "tinsel/object.h"
 #include "tinsel/palette.h"
@@ -37,17 +38,6 @@ namespace Tinsel {
 extern uint8 g_transPalette[MAX_COLORS];
 
 //----------------- SUPPORT FUNCTIONS ---------------------
-
-// using ScummVM pixel format functions is too slow on some ports because of runtime overhead, let the compiler do the optimizations instead
-static inline void t3getRGB(uint16 color, uint8 &r, uint8 &g, uint8 &b) {
-	r = (color >> 11) & 0x1F;
-	g = (color >>  5) & 0x3F;
-	b = (color      ) & 0x1F;
-}
-
-static inline uint16 t3getColor(uint8 r, uint8 g, uint8 b) {
-	return ((r & 0x1F) << 11) | ((g & 0x3F) << 5) | (b & 0x1F);
-}
 
 /**
  * PSX/Saturn Block list unwinder.
@@ -758,6 +748,10 @@ static void WrtConst(DRAWOBJECT *pObj, uint8 *destP, bool applyClipping) {
  * Tinsel 3 Rendering with transparency support, run-length is not supported
  */
 static void t3TransWNZ(DRAWOBJECT *pObj, uint8 *srcP, uint8 *destP) {
+	assert(pObj->isRLE == 0); // The original GHOST path requires raw pixels.
+#ifdef ENABLE_EVENTRECORDER
+	_vm->captureNoirBlend(*pObj, false);
+#endif
 	bool applyClipping = (pObj->flags & DMA_CLIP) != 0;
 
 	if (applyClipping) {
@@ -774,40 +768,20 @@ static void t3TransWNZ(DRAWOBJECT *pObj, uint8 *srcP, uint8 *destP) {
 		for (int x = 0; x < pObj->width; ++x) {
 			uint32 color = READ_LE_UINT16(srcP); //uint32 for checking overflow in blending
 			if (color != 0xF81F) { // "zero" for Tinsel 3 - magenta in 565
-				uint8 srcR, srcG, srcB;
-				t3getRGB(color, srcR, srcG, srcB);
-
-				uint16 dstColor = READ_LE_UINT16(tempP);
-				uint8 dstR, dstG, dstB;
-				t3getRGB(dstColor, dstR, dstG, dstB);
-
-				if ((pObj->colorFlags & 4) != 0) { // additive blending
-					// original algo:
-					// color &= 0b1111011111011111;
-					// color += dstColor & 0b1111011111011111;
-					// if (color > 0xFFFF) {
-					// 	color |= 0b1111000000000000;
-					// }
-					// if (color &  0b0000100000000000) {
-					// 	color |= 0b0000011111000000;
-					// }
-					// if (color &  0b0000000000100000) {
-					// 	color |= 0b0000000000011111;
-					// }
-					// color     &= 0b1111011111011111;
-					color = t3getColor(
-						MIN(srcR + dstR, 0x1F),
-						MIN(srcG + dstG, 0x3F),
-						MIN(srcB + dstB, 0x1F)
-					);
+				const uint16 dstColor = READ_LE_UINT16(tempP);
+				if (pObj->colorFlags & 4) {
+					// Original RGB565 packed saturating addition (PC 0x4116A0).
+					color = (color & 0xF7DF) + (dstColor & 0xF7DF);
+					if (color > 0xFFFF)
+						color |= 0xF000;
+					if (color & 0x0800)
+						color |= 0x07C0;
+					if (color & 0x0020)
+						color |= 0x001F;
+					color &= 0xF7DF;
 				} else {
-					// original algo looks simple but does not check for overflow
-					// color += (dstColor & 0b1111011111011111) >> 1;
-					color = t3getColor(
-						MIN(srcR + (dstR / 2), 0x1F),
-						MIN(srcG + (dstG / 2), 0x3F),
-						MIN(srcB + (dstB / 2), 0x1F)
-					);
+					// Original keeps the source and halves the masked destination.
+					color = uint16(color + ((dstColor & 0xF7DF) >> 1));
 				}
 				WRITE_UINT16(tempP, color);
 			}
@@ -817,6 +791,9 @@ static void t3TransWNZ(DRAWOBJECT *pObj, uint8 *srcP, uint8 *destP) {
 		srcP += pObj->rightClip * 2;
 		destP += SCREEN_WIDTH * 2;
 	}
+#ifdef ENABLE_EVENTRECORDER
+	_vm->captureNoirBlend(*pObj, true);
+#endif
 }
 
 /**
@@ -1088,7 +1065,17 @@ static void t3WrtText(DRAWOBJECT *pObj, uint8 *srcP, uint8 *destP) {
 void ClearScreen() {
 	byte blackColorIndex = (!TinselV1Mac) ? 0 : 255;
 	void *pDest = _vm->screen().getPixels();
-	memset(pDest, blackColorIndex, SCREEN_WIDTH * SCREEN_HEIGHT);
+	if (TinselVersion == 3) {
+		const Common::Rect bounds(0, 0, _vm->screen().w, _vm->screen().h);
+		_vm->screen().fillRect(bounds, blackColorIndex);
+		// A movie also clears unchanged 2D reels; repaint them at the next
+		// authored frame, even when this camera has no 3D mover.
+		AddClipRect(bounds);
+		debug(1, "Noir ClearScreen: %dx%d pitch %d; next background invalidated",
+			_vm->screen().w, _vm->screen().h, _vm->screen().pitch);
+	} else {
+		memset(pDest, blackColorIndex, SCREEN_WIDTH * SCREEN_HEIGHT);
+	}
 	g_system->fillScreen(blackColorIndex);
 	g_system->updateScreen();
 }

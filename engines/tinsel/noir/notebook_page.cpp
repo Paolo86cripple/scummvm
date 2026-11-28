@@ -20,6 +20,7 @@
 */
 
 #include "tinsel/noir/notebook_page.h"
+#include "common/serializer.h"
 #include "tinsel/dialogs.h"
 #include "tinsel/dw.h"
 #include "tinsel/film.h"
@@ -32,8 +33,45 @@
 
 namespace Tinsel {
 
+bool NotebookLine::sync(Common::Serializer &s, bool apply) {
+	int id = _id;
+	bool crossed = _crossedOut;
+	s.syncAsSint32LE(id);
+	s.syncAsByte(crossed);
+	if (s.isLoading() && id && !_vm->_dialogs->getIsInvObject(id))
+		return false;
+	if (s.isLoading() && apply) {
+		_id = id;
+		_crossedOut = crossed;
+	}
+	return true;
+}
+
+
+bool NotebookPage::sync(Common::Serializer &s, bool apply) {
+	uint32 count = _numLines;
+	s.syncAsUint32LE(count);
+	if (count > MAX_ENTRIES_PER_PAGE)
+		return false;
+	for (uint32 i = 0; i < MAX_ENTRIES_PER_PAGE; ++i)
+		if (!_lines[i].sync(s, apply))
+			return false;
+	if (s.isLoading() && apply) {
+		_numLines = count;
+		_pointedClue = -1;
+	}
+	return true;
+}
+
 void NotebookLine::clear() {
 	MultiDeleteObjectIfExists(FIELD_STATUS, &_obj);
+	MultiDeleteObjectIfExists(FIELD_STATUS, &_scribbles);
+}
+
+void NotebookLine::labelPosition(int *x, int *y) const {
+	assert(_obj);
+	*x = (MultiLeftmost(_obj) + MultiRightmost(_obj)) / 2;
+	*y = MultiHighest(_obj);
 }
 
 bool HasReelFrame(SCNHANDLE pReel) {
@@ -136,6 +174,8 @@ void NotebookPage::setTitle(int id) {
 	}
 }
 int32 NotebookPage::getTitle() const {
+	if (_numLines == 0 || _lines[0]._id == 0 || !_vm->_dialogs->getInvObjectT3(_lines[0]._id)->isNotebookTitle())
+		return 0;
 	return _lines[0]._id;
 }
 
@@ -153,10 +193,15 @@ void NotebookPage::clear() {
 }
 
 int NotebookPage::getClueForLine(int line) const {
-	if (line >= (int)_numLines) {
+	if (line < 0 || line >= (int)_numLines) {
 		return 0;
 	}
 	return _lines[line]._id;
+}
+
+void NotebookPage::labelPosition(int line, int *x, int *y) const {
+	assert(getClueForLine(line));
+	_lines[line].labelPosition(x, y);
 }
 
 } // End of namespace Tinsel

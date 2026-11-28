@@ -31,6 +31,7 @@
 #include "tinsel/handle.h"
 #include "tinsel/dialogs.h"
 #include "tinsel/music.h"
+#include "tinsel/noir/spriter.h"
 #include "tinsel/pid.h"
 #include "tinsel/play.h"
 #include "tinsel/polygons.h"
@@ -65,7 +66,7 @@ extern SCNHANDLE GetSceneHandle();
 enum {
 	RS_COUNT = 5,	// Restore scene count
 
-	MAX_NEST = 4
+	MAX_NEST = MAX_SAVED_SCENE_NEST
 };
 
 //----------------- EXTERNAL GLOBAL DATA --------------------
@@ -228,6 +229,15 @@ static void SortMAProcess(CORO_PARAM, const void *) {
 				g_rsd->SavedMoverInfo[_ctx->i].objX, g_rsd->SavedMoverInfo[_ctx->i].objY,
 				g_rsd->SavedMoverInfo[_ctx->i].hLastfilm));
 
+			if (TinselVersion == 3 && g_rsd->SavedMoverInfo[_ctx->i].type == MOVER_3D) {
+				MOVER *mover = GetMover(g_rsd->SavedMoverInfo[_ctx->i].actorID);
+				mover->posX = g_rsd->SavedMoverInfo[_ctx->i].posX;
+				mover->posY = g_rsd->SavedMoverInfo[_ctx->i].posY;
+				mover->posZ = g_rsd->SavedMoverInfo[_ctx->i].posZ;
+				mover->bPos3D = g_rsd->SavedMoverInfo[_ctx->i].bPos3D;
+				mover->dir3D = g_rsd->SavedMoverInfo[_ctx->i].dir3D;
+			}
+
 			if (g_rsd->SavedMoverInfo[_ctx->i].bHidden)
 				HideMover(GetMover(g_rsd->SavedMoverInfo[_ctx->i].actorID));
 		}
@@ -370,6 +380,12 @@ static int DoRestoreSceneFrame(SAVED_DATA *sd, int n) {
 			_vm->_actor->RestoreActorZ(sd->savedActorZ);
 			_vm->_actor->RestoreZpositions(sd->zPositions);
 			RestoreSysVars(sd->SavedSystemVars);
+			// Original Noir restore selects the saved camera after system vars,
+			// before actor/mover reconstruction (PS1 80049740 -> 800509AC).
+			if (TinselVersion == 3) {
+				_vm->_spriter->LoadOverlay(SysVar(SV_SPRITER_OVERLAY));
+				SetView(SysVar(SV_SPRITER_SCENE_ID), SysVar(SV_SPRITER_SCALE));
+			}
 			_vm->_actor->RestoreActors(sd->NumSavedActors, sd->SavedActorInfo);
 			RestoreSoundReels(sd->SavedSoundReels);
 			return 1;

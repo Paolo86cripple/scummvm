@@ -59,23 +59,28 @@ class InventoryObjectT3;
 
 class Notebook {
 public:
+	bool sync(Common::Serializer &s, bool apply = true);
 	Notebook();
 	~Notebook();
+	void reset();
 
 	// Adds a connection between a clue/title
 	void addHyperlink(int32 id1, int32 id2);
 	void addClue(int id);
+	bool containsClue(int id);
 	void crossClue(int id);
 	// Called within InventoryProcess loop
 	void redraw();
 
 	// Called from OPENNOTEBOOK
-	void show(bool isOpen);
+	void show(bool isOpen, bool keepPage = false);
 	bool isOpen() const;
 	void close();
 	
 	bool handlePointer(const Common::Point &point);
 	bool handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds);
+	int32 GetPointedClue(const Common::Point &point, bool includeTitles = false) const;
+	int pointedEntry(int *x, int *y, bool update) const;
 	void stepAnimScripts();
 	void refresh();
 
@@ -84,10 +89,11 @@ private:
 	int addTitle(const InventoryObjectT3 &invObject);
 	void addClue(const InventoryObjectT3 &invObject);
 	int getPageWithTitle(int id);
+	int getUntitledPage() const;
+	int pointedLine(const Common::Point &point) const;
+	void followClue(int id);
 
 	void pageFlip(bool up);
-
-	int32 GetPointedClue(const Common::Point &point) const;
 
 	void clearNotebookPage();
 

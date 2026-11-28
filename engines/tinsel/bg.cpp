@@ -108,6 +108,11 @@ void BGmainProcess(CORO_PARAM, const void *param) {
 		}
 	} else {
 		// New background during scene
+		if (TinselVersion == 3) {
+			const FILM *pf = (const FILM *)_vm->_handle->LockMem(_vm->_bg->GetBgroundHandle());
+			debug(1, "BGmainProcess: new background during scene, hFilm=%08X numreels=%d (had %d)",
+				_vm->_bg->GetBgroundHandle(), FROM_32(pf->numreels), _vm->_bg->_bgReels);
+		}
 		if (TinselVersion <= 1) {
 			pReel = (const FREEL *)param;
 			InitStepAnimScript(&_vm->_bg->_thisAnim[0], _vm->_bg->_pBG[0], FROM_32(pReel->script), _vm->_bg->getBgSpeed());

@@ -122,6 +122,9 @@ void InitSysVars() {
 
 	g_systemVars[SV_SCROLL_XDISTANCE] = SCREEN_WIDTH / 2;
 	g_systemVars[SV_SCROLL_YDISTANCE] = SCREEN_BOX_HEIGHT1 / 2;
+
+	if (TinselVersion == 3)
+		g_systemVars[SV_ACQUIRED_ITEM_TIME] = 48;
 }
 
 /**

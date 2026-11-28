@@ -26,12 +26,24 @@
 #include "tinsel/drives.h"
 #include "tinsel/dw.h"
 #include "tinsel/movers.h"
+#include "tinsel/handle.h"
+#include "tinsel/film.h"
+#include "tinsel/noir/notebook.h"
 #include "tinsel/savescn.h"
 #include "tinsel/timers.h"
 #include "tinsel/tinlib.h"
 #include "tinsel/tinsel.h"
 
 #include "common/serializer.h"
+#include "common/memstream.h"
+#include "common/ptr.h"
+#include "common/crc.h"
+#include "common/config-manager.h"
+#if defined(WIN32)
+#include "backends/saves/default/default-saves.h"
+// Existing Windows backend rename; no Windows types needed in this engine.
+namespace Win32 { bool moveFile(const Common::String &src, const Common::String &dst); }
+#endif
 #include "common/savefile.h"
 #include "common/textconsole.h"
 #include "common/translation.h"
@@ -55,14 +67,15 @@ namespace Tinsel {
  * which is being loaded/saved currently.
  */
 #define CURRENT_VER 4
+#define NOIR_SAVE_VER 6
 
 //----------------- EXTERN FUNCTIONS --------------------
 
 // in DOS_DW.C
-extern void syncSCdata(Common::Serializer &s);
+extern bool syncSCdata(Common::Serializer &s, bool apply);
 
 // in PCODE.C
-extern void syncGlobInfo(Common::Serializer &s);
+extern void syncGlobInfo(Common::Serializer &s, bool apply);
 
 // in POLYGONS.C
 extern void syncPolyInfo(Common::Serializer &s);
@@ -85,11 +98,12 @@ struct SaveGameHeader {
 
 enum {
 	DW1_SAVEGAME_ID = 0x44575399,	// = 'DWSc' = "DiscWorld 1 ScummVM"
-	DW2_SAVEGAME_ID = 0x44573253,	// = 'DW2S' = "DiscWorld 2 ScummVM"
+	DW2_SAVEGAME_ID = 0x44573253,	// = 'DW2S' = "Discworld 2 ScummVM"
+	NOIR_SAVEGAME_ID = 0x44573353,	// = 'DW3S' = "Discworld Noir ScummVM"
 	SAVEGAME_HEADER_SIZE = 4 + 4 + 4 + SG_DESC_LEN + 7 + 4 + 1 + 1 + 2
 };
 
-#define SAVEGAME_ID ((TinselVersion >= 2) ? (uint32)DW2_SAVEGAME_ID : (uint32)DW1_SAVEGAME_ID)
+#define SAVEGAME_ID ((TinselVersion == 3) ? (uint32)NOIR_SAVEGAME_ID : ((TinselVersion == 2) ? (uint32)DW2_SAVEGAME_ID : (uint32)DW1_SAVEGAME_ID))
 
 enum {
 	// FIXME: Save file names in ScummVM can be longer than 8.3, overflowing the
@@ -179,10 +193,10 @@ static bool syncSaveGameHeader(Common::Serializer &s, SaveGameHeader &hdr) {
 	// as there is no TinselEngine initialized then. This means that we can't check if this is a DW1
 	// or DW2 savegame in this case, but it doesn't really matter, as the saved game is about to be
 	// deleted anyway. Refer to bug #5819.
-	bool correctID = _vm ? (hdr.id == SAVEGAME_ID) : (hdr.id == DW1_SAVEGAME_ID || hdr.id == DW2_SAVEGAME_ID);
+	bool correctID = _vm ? (hdr.id == SAVEGAME_ID) : (hdr.id == DW1_SAVEGAME_ID || hdr.id == DW2_SAVEGAME_ID || hdr.id == NOIR_SAVEGAME_ID);
 
 	// Perform sanity check
-	if (tmp < 0 || !correctID || hdr.ver > CURRENT_VER || hdr.size > 1024)
+	if (tmp < 0 || !correctID || hdr.ver > (uint32)(hdr.id == NOIR_SAVEGAME_ID ? NOIR_SAVE_VER : CURRENT_VER) || hdr.size > 1024)
 		return false;
 
 	if (tmp > 0) {
@@ -210,6 +224,10 @@ static bool syncSaveGameHeader(Common::Serializer &s, SaveGameHeader &hdr) {
 		else
 			hdr.numInterpreters = 50; // This value doesn't matter since the saved game is being deleted.
 	}
+
+	if (hdr.id == NOIR_SAVEGAME_ID && (hdr.ver != NOIR_SAVE_VER ||
+		(_vm && hdr.numInterpreters != NUM_INTERPRET)))
+		return false;
 
 	// Skip over any extra bytes
 	s.skip(tmp);
@@ -248,6 +266,16 @@ static void syncSavedMover(Common::Serializer &s, SAVED_MOVER &sm) {
 		s.syncAsSint32LE(sm.startColor);
 		s.syncAsSint32LE(sm.paletteLength);
 	}
+	if (TinselVersion == 3) {
+		s.syncAsUint32LE(sm.type);
+		s.syncAsUint32LE(sm.hModelName);
+		s.syncAsUint32LE(sm.hTextureName);
+		s.syncAsSint32LE(sm.posX);
+		s.syncAsSint32LE(sm.posY);
+		s.syncAsSint32LE(sm.posZ);
+		s.syncAsSint32LE(sm.dir3D);
+		s.syncAsByte(sm.bPos3D);
+	}
 }
 
 static void syncSavedActor(Common::Serializer &s, SAVED_ACTOR &sa) {
@@ -259,6 +287,8 @@ static void syncSavedActor(Common::Serializer &s, SAVED_ACTOR &sa) {
 	s.syncAsUint16LE(sa.presRnum);
 	s.syncAsUint16LE(sa.presPlayX);
 	s.syncAsUint16LE(sa.presPlayY);
+	if (TinselVersion == 3)
+		s.syncAsSint16LE(sa.presPlayfield);
 }
 
 static void syncNoScrollB(Common::Serializer &s, NOSCROLLB &ns) {
@@ -285,7 +315,7 @@ static void syncSoundReel(Common::Serializer &s, SOUNDREELS &sr) {
 	s.syncAsSint32LE(sr.actorCol);
 }
 
-static void syncSavedData(Common::Serializer &s, SAVED_DATA &sd, int numInterp, int numSystemVars) {
+static bool syncSavedData(Common::Serializer &s, SAVED_DATA &sd, int numInterp, int numSystemVars) {
 	s.syncAsUint32LE(sd.SavedSceneHandle);
 	s.syncAsUint32LE(sd.SavedBgroundHandle);
 	for (int i = 0; i < MAX_MOVERS; ++i)
@@ -345,6 +375,55 @@ static void syncSavedData(Common::Serializer &s, SAVED_DATA &sd, int numInterp, 
 			memset(&sd.SavedSoundReels[numReels], 0, reelSize * (MAX_SOUNDREELS - numReels));
 		}
 	}
+
+	if (TinselVersion == 3 && s.isLoading()) {
+		if (sd.NumSavedActors < 0 || sd.NumSavedActors > MAX_SAVED_ACTORS ||
+			sd.SavedNoScrollData.NumNoV > MAX_VNOSCROLL || sd.SavedNoScrollData.NumNoH > MAX_HNOSCROLL ||
+			!_vm->_handle->IsValidSaveHandle(sd.SavedSceneHandle) ||
+			!_vm->_handle->IsValidSaveHandle(sd.SavedBgroundHandle))
+			return false;
+		if (sd.SavedSystemVars[SV_SPRITER_OVERLAY] &&
+			!_vm->_handle->IsValidSaveHandle(sd.SavedSystemVars[SV_SPRITER_OVERLAY]))
+			return false;
+		for (int i = 0; i < MAX_MOVERS; ++i) {
+			const SAVED_MOVER &m = sd.SavedMoverInfo[i];
+			if (!m.bActive)
+				continue;
+			if (m.actorID <= 0 || m.actorID > _vm->_actor->GetCount() ||
+				(m.type != MOVER_2D && m.type != MOVER_3D))
+				return false;
+			if (m.type == MOVER_3D && (!_vm->_handle->IsValidSaveHandle(m.hModelName) ||
+				!_vm->_handle->IsValidSaveHandle(m.hTextureName) || m.dir3D < 0 || m.dir3D > 4095))
+				return false;
+			if (m.hLastfilm && !_vm->_handle->IsValidSaveHandle(m.hLastfilm))
+				return false;
+		}
+		for (int i = 0; i < sd.NumSavedActors; ++i) {
+			const SAVED_ACTOR &a = sd.SavedActorInfo[i];
+			if (a.actorID <= 0 || a.actorID > _vm->_actor->GetCount())
+				return false;
+			if (a.presPlayfield < 0 || a.presPlayfield > FIELD_STATUS)
+				return false;
+			if (a.presFilm) {
+				if (!_vm->_handle->IsValidSaveFilm(a.presFilm, a.presRnum))
+					return false;
+			}
+		}
+		for (int i = 0; i < numInterp; ++i) {
+			const INT_CONTEXT &ic = sd.SavedICInfo[i];
+			if (ic.GSort == GS_NONE)
+				continue;
+			if (ic.GSort < GS_ACTOR || ic.GSort > GS_GPROCESS ||
+				ic.sp < 0 || ic.sp >= PCODE_STACK_SIZE || ic.bp < 0 || ic.bp >= PCODE_STACK_SIZE ||
+				ic.ip < 0 || !_vm->_handle->IsValidSaveHandle(ic.hCode, (uint32)ic.ip + 1) ||
+				ic.event < NOEVENT || ic.event > PROV_WALKTO)
+				return false;
+		}
+		for (int i = 0; i < MAX_SOUNDREELS; ++i)
+			if (sd.SavedSoundReels[i].hFilm && !_vm->_handle->IsValidSaveHandle(sd.SavedSoundReels[i].hFilm))
+				return false;
+	}
+	return true;
 }
 
 /**
@@ -452,59 +531,233 @@ char *ListEntry(int i, letype which) {
 		return NULL;
 }
 
-static bool DoSync(Common::Serializer &s, int numInterp, int numSystemVars) {
-	int	sg = 0;
-
+static bool DoSync(Common::Serializer &s, int numInterp, int numSystemVars, bool apply = true) {
+	int sg = 0;
+	int restoreCD = g_restoreCD;
 	if (TinselVersion >= 2) {
 		if (s.isSaving())
-			g_restoreCD = GetCurrentCD();
-		s.syncAsSint16LE(g_restoreCD);
-
-		if (s.isLoading())
+			restoreCD = GetCurrentCD();
+		if (s.isSaving() && apply)
+			g_restoreCD = restoreCD;
+		s.syncAsSint16LE(restoreCD);
+		if (s.isLoading() && apply) {
+			g_restoreCD = restoreCD;
 			_vm->_dialogs->holdItem(INV_NOICON);
+		}
 	}
-
-	syncSavedData(s, *g_srsd, numInterp, numSystemVars);
-	syncGlobInfo(s);		// Glitter globals
-	_vm->_dialogs->syncInvInfo(s); // Inventory data
-
-	// Held object
+	Common::ScopedPtr<SAVED_DATA> staged(apply ? nullptr : new SAVED_DATA());
+	if (!syncSavedData(s, apply ? *g_srsd : *staged, numInterp, numSystemVars))
+		return false;
+	syncGlobInfo(s, apply);
+	if (!_vm->_dialogs->syncInvInfo(s, apply))
+		return false;
 	if (s.isSaving())
 		sg = _vm->_dialogs->whichItemHeld();
 	s.syncAsSint32LE(sg);
 	if (s.isLoading()) {
-		if (sg != -1 && !_vm->_dialogs->getIsInvObject(sg))
-			// Not a valid inventory object, so return false
+		if (TinselVersion == 3 && sg != INV_NOICON && !_vm->_dialogs->getIsInvObject(sg))
 			return false;
-
-		if (TinselVersion >= 2)
-			g_thingHeld = sg;
-		else
-			_vm->_dialogs->holdItem(sg);
+		if (apply) {
+			if (TinselVersion >= 2)
+				g_thingHeld = sg;
+			else
+				_vm->_dialogs->holdItem(sg);
+		}
 	}
-
-	syncTimerInfo(s);		// Timer data
+	syncTimerInfo(s, apply);
 	if (TinselVersion <= 1)
-		syncPolyInfo(s);		// Dead polygon data
-	syncSCdata(s);			// Hook Scene and delayed scene
-
-	s.syncAsSint32LE(*g_SaveSceneSsCount);
-
-	if (*g_SaveSceneSsCount != 0) {
-		SAVED_DATA *sdPtr = g_SaveSceneSsData;
-		for (int i = 0; i < *g_SaveSceneSsCount; ++i, ++sdPtr)
-			syncSavedData(s, *sdPtr, numInterp, numSystemVars);
-
-		// Flag that there is a saved scene to return to. Note that in this context 'saved scene'
-		// is a stored scene to return to from another scene, such as from the Summoning Book close-up
-		// in Discworld 1 to whatever scene Rincewind was in prior to that
-		g_ASceneIsSaved = true;
-	}
-
+		syncPolyInfo(s);
+	if (!syncSCdata(s, apply))
+		return false;
+	int count = *g_SaveSceneSsCount;
+	s.syncAsSint32LE(count);
+	if (TinselVersion == 3 && (count < 0 || count > MAX_SAVED_SCENE_NEST))
+		return false;
+	if (s.isLoading() && apply)
+		*g_SaveSceneSsCount = count;
+	for (int i = 0; i < count; ++i)
+		if (!syncSavedData(s, apply ? g_SaveSceneSsData[i] : *staged, numInterp, numSystemVars))
+			return false;
+	if (apply && (count || TinselVersion == 3))
+		g_ASceneIsSaved = count != 0;
 	if (TinselVersion <= 1)
 		_vm->_actor->syncAllActorsAlive(s);
-
+	if (TinselVersion == 3 && !_vm->_notebook->sync(s, apply))
+		return false;
 	return true;
+}
+
+#ifdef ENABLE_EVENTRECORDER
+void DebugNoirSaveState() {
+	Common::MemoryWriteStreamDynamic globals(DisposeAfterUse::YES), book(DisposeAfterUse::YES);
+	Common::Serializer gs(nullptr, &globals), bs(nullptr, &book);
+	syncGlobInfo(gs, false);
+	_vm->_notebook->sync(bs, false);
+	debug(1, "noirinputstate: held %d topic %d topic_event %d inventory %d",
+		_vm->_dialogs->whichItemHeld(), _vm->_dialogs->getIcon(),
+		_vm->_dialogs->isNoirTopicEvent(), _vm->_dialogs->whichInventoryOpen());
+	debug(1, "noirglobals: [0]=%d [21]=%d [22]=%d [23]=%d [24]=%d",
+		GetGlobal(0), GetGlobal(21), GetGlobal(22), GetGlobal(23), GetGlobal(24));
+	debug(1, "noirsavestate: globals %d crc %08X notebook bytes %u crc %08X sailorsthere %d",
+		GetGlobalCount(), Common::CRC32().crcFast(globals.getData(), (int)globals.size()),
+		(uint)book.size(), Common::CRC32().crcFast(book.getData(), (int)book.size()), GetGlobal(754));
+	SAVED_MOVER movers[MAX_MOVERS] = {};
+	SaveMovers(movers);
+	for (int i = 0; i < MAX_MOVERS; ++i)
+		if (movers[i].bActive)
+			debug(1, "noirsavemover: actor %d type %d model %08X texture %08X pos3D (%d,%d,%d) dir %d valid %d hidden %d",
+				movers[i].actorID, movers[i].type, movers[i].hModelName, movers[i].hTextureName,
+				movers[i].posX, movers[i].posY, movers[i].posZ, movers[i].dir3D, movers[i].bPos3D, movers[i].bHidden);
+	SAVED_ACTOR actors[MAX_SAVED_ACTORS] = {};
+	const int count = _vm->_actor->SaveActors(actors);
+	for (int i = 0; i < count; ++i)
+		debug(1, "noirsaveactor: actor %d film %08X field %d hidden %d at (%d,%d)",
+			actors[i].actorID, actors[i].presFilm, actors[i].presPlayfield, actors[i].bHidden,
+			actors[i].presPlayX, actors[i].presPlayY);
+}
+#endif
+
+// Noir files have their own bounded envelope. Preflight reads into locals using
+// the same serializers; globals, inventory and scene data are applied only after
+// CRC, EOF, handle and count validation succeeds.
+static bool readNoirPayload(Common::InSaveFile &file, Common::Array<byte> &payload) {
+	const uint32 size = file.readUint32LE();
+	const uint32 crc = file.readUint32LE();
+	const uint32 limit = (uint32)sizeof(SAVED_DATA) * (MAX_SAVED_SCENE_NEST + 1) +
+		(uint32)GetGlobalCount() * 4 + 65536;
+	if (file.err() || size > limit || file.size() - file.pos() != (int64)size + 4)
+		return false;
+	payload.resize(size);
+	if (file.read(payload.data(), size) != size || file.readUint32LE() != 0xFEEDFACE || file.err())
+		return false;
+	return Common::CRC32().crcFast(payload.data(), (int)size) == crc;
+}
+
+static bool validateNoirPayload(const Common::Array<byte> &payload, const SaveGameHeader &hdr) {
+	Common::MemoryReadStream input(payload.data(), payload.size());
+	Common::Serializer validation(&input, nullptr);
+	validation.setVersion(hdr.ver);
+	return DoSync(validation, hdr.numInterpreters, SV_TOPVALID, false) &&
+		!input.err() && !input.eos() && input.pos() == input.size();
+}
+
+static void noirSaveError(const Common::U32String &message) {
+	// Existing timed GUI notification also returns to play after an I/O error.
+	GUI::TimedMessageDialog dialog(message, 2000);
+	dialog.runModal();
+}
+
+#ifdef ENABLE_EVENTRECORDER
+class NoirFailingSaveStream : public Common::WriteStream {
+	Common::OutSaveFile *_file;
+	Common::String _mode;
+	bool _failed = false;
+public:
+	NoirFailingSaveStream(Common::OutSaveFile *file, const Common::String &mode) : _file(file), _mode(mode) {}
+	~NoirFailingSaveStream() override { delete _file; }
+	bool err() const override { return _failed || _file->err(); }
+	void clearErr() override { _failed = false; _file->clearErr(); }
+	int64 pos() const override { return _file->pos(); }
+	uint32 write(const void *data, uint32 size) override {
+		if (_mode == "write" && _file->pos() >= SAVEGAME_HEADER_SIZE) {
+			_failed = true;
+			return 0;
+		}
+		return _file->write(data, size);
+	}
+	void finalize() override {
+		_file->finalize();
+		if (_mode == "finalize")
+			_failed = true;
+	}
+};
+#endif
+
+static Common::String unusedSaveName(const Common::String &base) {
+	Common::String name = base;
+	for (uint i = 1; _vm->getSaveFileMan()->exists(name); ++i)
+		name = Common::String::format("%s-%u", base.c_str(), i);
+	return name;
+}
+
+static bool doSaveNoir(const SaveGameHeader &header) {
+	auto *manager = _vm->getSaveFileMan();
+	const Common::String destination = g_SaveSceneName;
+	// Keep the exact previous file bytes recoverable before even writing staging.
+	if (manager->exists(destination)) {
+		const Common::String backup = unusedSaveName(destination + ".previous");
+		Common::ScopedPtr<Common::InSaveFile> old(manager->openRawFile(destination));
+		Common::ScopedPtr<Common::OutSaveFile> copy(manager->openForSaving(backup, false));
+		if (!old || !copy)
+			return false;
+		byte block[4096];
+		while (old->pos() < old->size()) {
+			const uint32 amount = old->read(block, sizeof(block));
+			if (!amount || copy->write(block, amount) != amount)
+				return false;
+		}
+		copy->finalize();
+		if (old->err() || copy->err())
+			return false;
+		debug(1, "Noir save: retained prior raw bytes %s", backup.c_str());
+	}
+	Common::MemoryWriteStreamDynamic payload(DisposeAfterUse::YES);
+	Common::Serializer body(nullptr, &payload);
+	body.setVersion(header.ver);
+	if (!DoSync(body, header.numInterpreters, SV_TOPVALID))
+		return false;
+	const Common::String staging = unusedSaveName(destination + ".staging");
+	Common::OutSaveFile *output = manager->openForSaving(staging, false);
+	if (!output)
+		return false;
+#ifdef ENABLE_EVENTRECORDER
+	const Common::String failure = ConfMan.hasKey("noir_test_save_failure") ? ConfMan.get("noir_test_save_failure") : "";
+	if (failure == "write" || failure == "finalize") {
+		debug(1, "Noir save test: injected %s stream error", failure.c_str());
+		output = new Common::OutSaveFile(new NoirFailingSaveStream(output, failure));
+	}
+#endif
+	SaveGameHeader hdr = header;
+	Common::Serializer outHeader(nullptr, output);
+	bool ok = syncSaveGameHeader(outHeader, hdr);
+	output->writeUint32LE(payload.size());
+	output->writeUint32LE(Common::CRC32().crcFast(payload.getData(), (int)payload.size()));
+	ok = output->write(payload.getData(), payload.size()) == payload.size() && ok;
+	output->writeUint32LE(0xFEEDFACE);
+	ok = !output->err() && ok;
+	output->finalize();
+	ok = !output->err() && ok;
+	delete output;
+	if (!ok)
+		return false;
+	// Reopen and preflight the completed staging file before replacing the slot.
+	Common::ScopedPtr<Common::InSaveFile> check(manager->openForLoading(staging));
+	if (!check)
+		return false;
+	Common::Serializer inHeader(check.get(), nullptr);
+	Common::Array<byte> verified;
+	if (!syncSaveGameHeader(inHeader, hdr) || !readNoirPayload(*check, verified) ||
+		!validateNoirPayload(verified, hdr))
+		return false;
+	check.reset();
+#if defined(WIN32)
+	// Existing Windows backend uses MoveFileEx(REPLACE_EXISTING), after finalize.
+	// The old slot is untouched on ordinary rename failure; backup is retained.
+	ok = Win32::moveFile(DefaultSaveFileManager::concatWithSavesPath(staging).toString(Common::Path::kNativeSeparator),
+		DefaultSaveFileManager::concatWithSavesPath(destination).toString(Common::Path::kNativeSeparator));
+#else
+	// Do not replace an existing slot using the generic copy/delete rename.
+	ok = !manager->exists(destination) && manager->renameSavefile(staging, destination, false);
+#endif
+	Common::StringArray locked;
+	manager->updateSavefilesList(locked);
+	if (manager != g_system->getSavefileManager())
+		g_system->getSavefileManager()->updateSavefilesList(locked);
+	if (ok)
+		debug(1, "Noir save: committed %s scene %08X view %d mover (%d,%d) payload %u",
+			destination.c_str(), g_srsd->SavedSceneHandle, g_srsd->SavedSystemVars[SV_SPRITER_SCENE_ID],
+			g_srsd->SavedMoverInfo[0].objX, g_srsd->SavedMoverInfo[0].objY, (uint)payload.size());
+	return ok;
 }
 
 /**
@@ -514,6 +767,10 @@ static bool DoRestore() {
 	Common::InSaveFile *f =  _vm->getSaveFileMan()->openForLoading(g_savedFiles[g_RestoreGameNumber].name);
 
 	if (f == NULL) {
+		if (TinselVersion == 3) {
+			warning("Noir load rejected before state mutation: missing file");
+			noirSaveError(_("Failed to load saved game from file."));
+		}
 		return false;
 	}
 
@@ -521,7 +778,32 @@ static bool DoRestore() {
 	SaveGameHeader hdr;
 	if (!syncSaveGameHeader(s, hdr)) {
 		delete f;	// Invalid header, or savegame too new -> skip it
+		if (TinselVersion == 3) {
+			warning("Noir load rejected before state mutation: invalid header");
+			noirSaveError(_("Failed to load saved game from file."));
+		}
 		return false;
+	}
+
+	if (TinselVersion == 3) {
+		Common::Array<byte> payload;
+		const bool valid = readNoirPayload(*f, payload) && validateNoirPayload(payload, hdr);
+		delete f;
+		if (!valid) {
+			warning("Noir load rejected before state mutation: invalid payload");
+			noirSaveError(_("Failed to load saved game from file."));
+			return false;
+		}
+		Common::MemoryReadStream input(payload.data(), payload.size());
+		Common::Serializer restore(&input, nullptr);
+		restore.setVersion(hdr.ver);
+		if (!DoSync(restore, hdr.numInterpreters, SV_TOPVALID))
+			return false;
+		_vm->setTotalPlayTime(hdr.playTime);
+		debug(1, "Noir load: validated/restored %s scene %08X view %d mover (%d,%d)",
+			g_savedFiles[g_RestoreGameNumber].name, g_srsd->SavedSceneHandle,
+			g_srsd->SavedSystemVars[SV_SPRITER_SCENE_ID], g_srsd->SavedMoverInfo[0].objX, g_srsd->SavedMoverInfo[0].objY);
+		return true;
 	}
 
 	s.setVersion(hdr.ver);
@@ -625,7 +907,7 @@ static void DoSave() {
 				if (!strcmp(g_savedFiles[i].name, tmpName))
 					break;
 
-			if (i == g_numSfiles)
+			if (i == g_numSfiles && (TinselVersion != 3 || !_vm->getSaveFileMan()->exists(fname)))
 				break;
 			ano++;
 		}
@@ -637,6 +919,27 @@ static void DoSave() {
 	if (g_SaveSceneDesc[0] == 0)
 		g_SaveSceneDesc = "unnamed";
 
+	// Write out a savegame header
+	SaveGameHeader hdr;
+	hdr.id = SAVEGAME_ID;
+	hdr.size = SAVEGAME_HEADER_SIZE;
+	hdr.ver = TinselVersion == 3 ? NOIR_SAVE_VER : CURRENT_VER;
+	memset(hdr.desc, 0, SG_DESC_LEN);
+	Common::strlcpy(hdr.desc, g_SaveSceneDesc, SG_DESC_LEN);
+	g_system->getTimeAndDate(hdr.dateTime);
+	hdr.playTime = _vm->getTotalPlayTime();
+	hdr.scnFlag = _vm->getFeatures() & GF_SCNFILES;
+	hdr.language = _vm->_config->_language;
+	hdr.numInterpreters = NUM_INTERPRET;
+	if (TinselVersion == 3) {
+		if (!doSaveNoir(hdr)) {
+			warning("Noir save failed; destination and retained prior bytes were not deleted");
+			noirSaveError(_("Failed to save game to file."));
+		}
+		g_SaveSceneName = nullptr;
+		return;
+	}
+
 	f = _vm->getSaveFileMan()->openForSaving(g_SaveSceneName);
 	Common::Serializer s(0, f);
 
@@ -645,17 +948,6 @@ static void DoSave() {
 		return;
 	}
 
-	// Write out a savegame header
-	SaveGameHeader hdr;
-	hdr.id = SAVEGAME_ID;
-	hdr.size = SAVEGAME_HEADER_SIZE;
-	hdr.ver = CURRENT_VER;
-	memset(hdr.desc, 0, SG_DESC_LEN);
-	Common::strlcpy(hdr.desc, g_SaveSceneDesc, SG_DESC_LEN);
-	g_system->getTimeAndDate(hdr.dateTime);
-	hdr.playTime = _vm->getTotalPlayTime();
-	hdr.scnFlag = _vm->getFeatures() & GF_SCNFILES;
-	hdr.language = _vm->_config->_language;
 
 	if (!syncSaveGameHeader(s, hdr) || f->err()) {
 		SaveFailure(f);

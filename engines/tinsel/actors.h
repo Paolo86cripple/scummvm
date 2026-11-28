@@ -70,6 +70,7 @@ struct SAVED_ACTOR {
 	SCNHANDLE presFilm; ///< the film that reel belongs to
 	short presRnum;     ///< the present reel number
 	short presPlayX, presPlayY;
+	short presPlayfield; // Noir: index of the reel's actual playfield, not a pointer.
 };
 
 struct Z_POSITIONS {
@@ -177,7 +178,7 @@ public:
 	void GetActorTagPos(int actor, int *pTagX, int *pTagY, bool bAbsolute);
 	bool IsTaggedActor(int actor);
 
-	void StoreActorPresFilm(int ano, SCNHANDLE hFilm, int x, int y);
+	void StoreActorPresFilm(int ano, SCNHANDLE hFilm, int x, int y, OBJECT **playfield = nullptr);
 	SCNHANDLE GetActorPresFilm(int ano);
 	int GetActorFilmNumber(int ano);
 

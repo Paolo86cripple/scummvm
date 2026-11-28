@@ -59,6 +59,7 @@ enum RenderProgramOp : uint16 {
 
 struct AnimationInfo {
 	Common::String name;
+	bool overlay;
 
 	uint meshNum;
 
@@ -210,8 +211,15 @@ private:
 
 	View _view;
 
-	Common::Array<uint8> _palette;
+	Common::Array<uint16> _palette;
 	Common::Array<uint8> _textureData;
+	int _lightType;
+	Math::Vector3d _lightPosition;
+	enum RenderPass { DRAW_ALL, LIGHT_FACES, DRAW_TEXTURES, DRAW_COLORS };
+	RenderPass _renderPass;
+	Common::Array<float> _faceShade[2];
+	Common::Array<uint> _faceCount;
+	uint _lightFrames;
 
 	bool _textureGenerated;
 #if defined(USE_TINYGL)
@@ -225,9 +233,14 @@ private:
 	uint _animDelay;
 	uint _animDelayMax;
 
-	uint _sequencesCount;
+	uint _sequenceGeneration;
+	uint _completedSequences;
 
 	uint _direction;
+	uint _turnStartDirection;
+	int _turnStep;
+	uint _turnRemaining;
+	uint _baseAnimationCount;
 
 public:
 	Model _modelMain;
@@ -239,12 +252,20 @@ public:
 
 	void Init(int width, int height);
 	void SetCamera(int rotX, int rotY, int rotZ, int posX, int posY, int posZ, int cameraAp);
+	void SetLight(int type, int posX, int posY, int posZ);
 	void TransformSceneXYZ(int x, int y, int z, int& xOut, int& yOut);
+	bool TransformSceneXYZChecked(int x, int y, int z, int &xOut, int &yOut);
+	bool ScreenToSceneGround(int x, int y, int groundY, int &xOut, int &zOut);
 	void Load(const Common::String& modelName, const Common::String& textureName);
+	void LoadOverlay(SCNHANDLE hModelName);
 
 	void SetPalette(SCNHANDLE hPalette);
 
 	void SetSequence(uint animId, uint delay);
+	int CurrentFrame() const { return _modelMain.startFrame; }
+	uint SequenceGeneration() const { return _sequenceGeneration; }
+	uint CompletedSequences() const { return _completedSequences; }
+	bool HasOverlay() const { return !_modelMain.hunksOverlay.empty(); }
 	Common::Rect Draw(int direction, int x, int y, int z, int tDelta);
 
 private:
@@ -271,6 +292,8 @@ private:
 	void UpdateTextures();
 
 	Meshes LoadMeshes(const Hunks &hunks, uint hunk, uint offset, int frame);
+	uint GetAnimationFrameCount(const Hunks &hunks, uint hunk, uint offset);
+	void InitAnimationFrames(AnimationInfo &anim, const Hunks &hunks, uint flags);
 	template<bool convert>
 	AnimationData LoadAnimationData(const Hunks &hunks, uint hunk, uint offset);
 	void InitModel(Model& model, MeshInfo& meshInfo, Common::Array<AnimationInfo>& animInfo, uint flags);
@@ -283,11 +306,14 @@ private:
 
 	void TransformMesh(Mesh& mesh, Vectors& vertices);
 	void CalculateNormals(Mesh& mesh, Vectors& vertices, Vectors &normals);
+	void SetModelMatrix(const Model &model, bool light);
+	void AccumulateLight(Mesh &mesh, const Vectors &vertices);
+	void ResolvePalette(const Common::Array<uint> &previousDepth);
 
 	// Rendering
 	void RenderModel(Model& model);
 	void RenderMesh(Mesh& mesh, Vectors& vertices, Vectors &normals);
-	void RenderMeshPartColor(MeshPart& part, Vectors& vertices, Vectors &normals);
+	void RenderMeshPartColor(MeshPart& part, Vectors& vertices);
 	void RenderMeshPartTexture(MeshPart& part, Vectors& vertices, Vectors &normals);
 
 	// Animation

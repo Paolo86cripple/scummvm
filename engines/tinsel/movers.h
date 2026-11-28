@@ -124,7 +124,11 @@ struct MOVER {
 	SCNHANDLE	hModelName;
 	SCNHANDLE	hTextureName;
 
-	int			posX, posY, posZ;
+	int			posX, posY, posZ;	// Scene-space 3D model position (primary
+									// position state for MOVER_3D, like the
+									// PS1 mover's +0x38/+0x3C/+0x40)
+	bool		bPos3D;				// posX/Y/Z hold a valid position
+	int			dir3D;				// Facing angle, 0x1000 = full circle
 	int			animSpeed;
 	uint		nextIdleAnim;
 };
@@ -148,6 +152,7 @@ void StoreMoverPalette(MOVER *pMover, int startColor, int length);
 void MoverBrightness(MOVER *pMover, int brightness);
 
 MOVER *GetMover(int ano);
+MOVER *GetMoverByObject(const OBJECT *pObj);
 MOVER *RegisterMover(int ano);
 void KillMover(MOVER *pMover);
 MOVER *GetLiveMover(int index);
@@ -179,7 +184,10 @@ void AlterMover(MOVER *pMover, SCNHANDLE film, AR_FUNCTION fn);
 DIRECTION GetMoverDirection(MOVER *pMover);
 int GetMoverScale(MOVER *pMover);
 void SetMoverDirection(MOVER *pMover, DIRECTION dirn);
+void T3SetMoverDirection(MOVER *pMover, int compass);
 void SetMoverStanding(MOVER *pMover);
+void T3SetMoverStanding(CORO_PARAM, MOVER *pMover, bool bImmediate);
+void SetNoirMoverTalking(MOVER *pMover);
 void SetMoverWalkReel(MOVER *pMover, DIRECTION reel, int scale, bool force);
 
 MOVER *InMoverBlock(MOVER *pMover, int x, int y);
@@ -209,6 +217,12 @@ struct SAVED_MOVER {
 	int		brightness;
 	int		startColor;
 	int		paletteLength;
+
+	// Noir snapshot state; serialized only by its own save format.
+	MOVER_TYPE type;
+	SCNHANDLE hModelName, hTextureName;
+	int posX, posY, posZ, dir3D;
+	bool bPos3D;
 };
 
 void SaveMovers(SAVED_MOVER *sMoverInfo);

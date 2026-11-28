@@ -62,6 +62,7 @@ struct ACTORINFO {
 	SCNHANDLE	presFilm;	// the film that reel belongs to
 	OBJECT		*presObj;	// reference for position information
 	int			presPlayX, presPlayY;
+	OBJECT		**presPlayfield; // Noir film ownership, retained for save/restore.
 
 	bool		tagged;		// actor tagged?
 	SCNHANDLE	hTag;		// handle to tag text
@@ -1099,6 +1100,8 @@ int Actor::SaveActors(SAVED_ACTOR *sActorInfo) {
 				sActorInfo[j].presFilm	= _actorInfo[i].presFilm;
 				sActorInfo[j].presPlayX	= (short)_actorInfo[i].presPlayX;
 				sActorInfo[j].presPlayY	= (short)_actorInfo[i].presPlayY;
+				if (TinselVersion == 3)
+					sActorInfo[j].presPlayfield = (short)_vm->_bg->PlayfieldToPlane(_actorInfo[i].presPlayfield);
 				j++;
 
 				break;
@@ -1123,7 +1126,8 @@ void Actor::RestoreActors(int numActors, SAVED_ACTOR *sActorInfo) {
 		// Play the same reel.
 		if (sActorInfo[i].presFilm != 0) {
 			RestoreActorReels(sActorInfo[i].presFilm, sActorInfo[i].actorID,
-				sActorInfo[i].presPlayX, sActorInfo[i].presPlayY);
+				sActorInfo[i].presPlayX, sActorInfo[i].presPlayY,
+				TinselVersion == 3 ? _vm->_bg->GetPlayfieldList(sActorInfo[i].presPlayfield) : nullptr);
 		}
 	}
 }
@@ -1375,7 +1379,7 @@ bool Actor::IsTaggedActor(int actor) {
 /**
  * StoreActorPresFilm
  */
-void Actor::StoreActorPresFilm(int ano, SCNHANDLE hFilm, int x, int y) {
+void Actor::StoreActorPresFilm(int ano, SCNHANDLE hFilm, int x, int y, OBJECT **playfield) {
 	int i;
 
 	RANGE_CHECK(ano);
@@ -1383,6 +1387,8 @@ void Actor::StoreActorPresFilm(int ano, SCNHANDLE hFilm, int x, int y) {
 	_actorInfo[ano-1].presFilm = hFilm;
 	_actorInfo[ano-1].presPlayX = x;
 	_actorInfo[ano-1].presPlayY = y;
+	if (TinselVersion == 3)
+		_actorInfo[ano-1].presPlayfield = playfield;
 	_actorInfo[ano-1].filmNum++;
 
 	for (i = 0; i < MAX_REELS; i++) {
@@ -1493,6 +1499,9 @@ static void ActorTinselProcess(CORO_PARAM, const void *param) {
 		if (atp->event == CONVERSE) {
 			_ctx->bTookControl = GetControl();
 			_vm->_dialogs->hideConversation(true);
+			// Original Noir uses the same CONVERSE process for actors and tags.
+			if (TinselVersion == 3 && _vm->_dialogs->isNoirTopicEvent())
+				atp->pic->event = ACTION;
 		} else
 			_ctx->bTookControl = false;
 

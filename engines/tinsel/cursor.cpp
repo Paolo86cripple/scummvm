@@ -402,7 +402,11 @@ void Cursor::DoCursorMove() {
 	if (_auxCursor != NULL)
 		MultiSetAniXY(_auxCursor, ptMouse.x - _auxCursorOffsetX, ptMouse.y - _auxCursorOffsetY);
 
-	if (_vm->_dialogs->inventoryActive() && _mainCursor) {
+	if (TinselVersion == 3 && _mainCursor && _vm->_dialogs->whichInventoryOpen() == INV_NOTEBOOK) {
+		// PC435E78 updates the notebook pointer on movement without a bag frame.
+		if (ptMouse.x != startX || ptMouse.y != startY)
+			_vm->_dialogs->invCursor(IC_AREA, ptMouse.x, ptMouse.y);
+	} else if (_vm->_dialogs->inventoryActive() && _mainCursor) {
 		// Notify the inventory
 		_vm->_dialogs->xMovement(ptMouse.x - startX);
 		_vm->_dialogs->yMovement(ptMouse.y - startY);

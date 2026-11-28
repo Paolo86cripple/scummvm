@@ -24,10 +24,12 @@
 #include "tinsel/cliprect.h"	// object clip rect defs
 #include "tinsel/font.h"
 #include "tinsel/graphics.h"
+#include "tinsel/movers.h"
 #include "tinsel/multiobj.h"
 #include "tinsel/sched.h"	// process sheduler defs
 #include "tinsel/object.h"
 #include "tinsel/pid.h"	// process identifiers
+#include "tinsel/polygons.h"
 #include "tinsel/tinsel.h"
 #include "tinsel/noir/spriter.h"
 
@@ -174,6 +176,14 @@ OBJECT **Background::GetPlayfieldList(unsigned int which) {
 	return &pPlayfield->pDispList;
 }
 
+int Background::PlayfieldToPlane(OBJECT **playfield) const {
+	assert(_pCurBgnd != nullptr);
+	for (uint i = 0; i < _pCurBgnd->fieldArray.size(); ++i)
+		if (&_pCurBgnd->fieldArray[i].pDispList == playfield)
+			return i;
+	error("PlayfieldToPlane: unregistered playfield");
+}
+
 /**
  * Draws all the playfield object lists for the current background.
  * The playfield velocity is added to the playfield position in order
@@ -223,35 +233,79 @@ void Background::DrawBackgnd() {
 	// merge the clipping rectangles
 	MergeClipRect();
 
+	// Tinsel 3 pre-pass: add a dirty rect covering each playfield that
+	// contains a 3D model, BEFORE the rendering loop. This way the 2D
+	// background objects (which iterate clipRects to decide what to repaint)
+	// see Lewton's area in the dirty list and repaint the BG underneath
+	// him each frame. Without this, the BG doesn't get refreshed in his
+	// area between frames, so his previous frame's pixels remain and the
+	// new frame's draw lays on top — producing a ghost-trail effect.
+	if (TinselVersion == 3) {
+		for (unsigned int i = 0; i < _pCurBgnd->fieldArray.size(); i++) {
+			PLAYFIELD *pPlay3 = &_pCurBgnd->fieldArray[i];
+			for (OBJECT *pObj3 = pPlay3->pDispList; pObj3 != NULL; pObj3 = pObj3->pNext) {
+				if (pObj3->flags & DMA_3D) {
+					AddClipRect(pPlay3->rcClip);
+					break;
+				}
+			}
+		}
+		MergeClipRect();
+	}
+
 	// redraw all playfields within the clipping rectangles
 	const RectList &clipRects = GetClipRects();
 
 	// Noir 3D model's cliprect is updated for rendering.
 	if (TinselVersion == 3) {
+		// Preserve playfield and Z/Y order for both 2D and 3D objects.
+		// Noir's original object draw dispatch handles DMA_3D in-place
+		// (PS1 FUN_80053c00), before later foreground/status objects.
+		// The full playfield dirty rectangle above still erases old model pixels.
 		for (unsigned int i = 0; i < _pCurBgnd->fieldArray.size(); i++) {
-			// get pointer to correct playfield
 			pPlay = &_pCurBgnd->fieldArray[i];
-
-			// convert fixed point window pos to a int
 			ptWin.x = fracToInt(pPlay->fieldX);
 			ptWin.y = fracToInt(pPlay->fieldY);
 
-			for (OBJECT* pObj = pPlay->pDispList; pObj != NULL; pObj = pObj->pNext) {
-				if (pObj->flags & DMA_3D) {
-					_vm->_spriter->Draw(0, 0, 0, 0, 0);
-					// TODO: fix clip rect after the Spriter updates them
-					//AddClipRect(SpriterGetModelRect());
-					//AddClipRect(SpriterGetShadowRect());
-					//MergeClipRect();
-				} else {
-					for (RectList::const_iterator r = clipRects.begin(); r != clipRects.end(); ++r)	{
-						Common::Rect rcPlayClip;	// clip rect for this playfield
-						if (IntersectRectangle(rcPlayClip, pPlay->rcClip, *r)) {
-							// redraw all objects within this clipping rect
+			for (OBJECT *pObj = pPlay->pDispList; pObj != NULL; pObj = pObj->pNext) {
+				if ((pObj->flags & DMA_3D) == 0) {
+					for (RectList::const_iterator r = clipRects.begin(); r != clipRects.end(); ++r) {
+						Common::Rect rcPlayClip;
+						if (IntersectRectangle(rcPlayClip, pPlay->rcClip, *r))
 							UpdateClipRectSingle(pObj, &ptWin, &rcPlayClip);
-						}
 					}
+					continue;
 				}
+
+				// Render the 3D actor at its current scene position.
+				int sprX, sprY, sprZ;
+				int sprDir = 0;
+				MOVER *pMover3D = GetMoverByObject(pObj);
+				if (MoverHidden(pMover3D))
+					continue;
+				if (pMover3D != nullptr && pMover3D->bPos3D) {
+					sprX = pMover3D->posX;
+					sprY = pMover3D->posY;
+					sprZ = pMover3D->posZ;
+					sprDir = pMover3D->dir3D;
+				} else {
+					int objX = fracToInt(pObj->xPos);
+					int objY = fracToInt(pObj->yPos);
+					sprX = objX;
+					sprY = objY;
+					sprZ = fracToInt(pObj->zPos);
+					NoirGroundPlaneTo3D(objX, objY, sprX, sprY, sprZ);
+					if (pMover3D != nullptr)
+						sprDir = pMover3D->dir3D;
+				}
+				// PC449860 passes the owning mover's +0x1c animation delta.
+				const int animDelta = pMover3D ? pMover3D->animSpeed : 0x10000;
+				Common::Rect modelRect = _vm->_spriter->Draw(sprDir, sprX, sprY, sprZ, animDelta);
+
+				// Fall back to playfield rect when Draw returns empty bbox
+				if (modelRect.isEmpty())
+					modelRect = pPlay->rcClip;
+				AddClipRect(modelRect);
 			}
 		}
 	} else {

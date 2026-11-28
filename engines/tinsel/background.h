@@ -114,6 +114,7 @@ public:
 
 	OBJECT** GetPlayfieldList(	// Returns the display list for the specified playfield
 		unsigned int which);		// which playfield
+	int PlayfieldToPlane(OBJECT **playfield) const;
 
 	OBJECT* GetBgObject() { return _pBG[0]; }
 

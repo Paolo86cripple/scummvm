@@ -43,6 +43,8 @@ namespace Tinsel {
 
 #define SCROLLPIXELS 8 // Number of pixels to scroll per iteration
 
+#define SCROLL_SCREEN_HEIGHT ((TinselVersion == 3) ? 432 : SCREEN_HEIGHT)
+
 // Distance from edge that triggers a scroll
 #define RLDISTANCE ((TinselVersion >= 2) ? _scrollData.xTrigger : 50)
 #define UDISTANCE ((TinselVersion >= 2) ? _scrollData.yTriggerTop : 20)
@@ -81,6 +83,29 @@ Scroll::Scroll() {
 
 	_scrollPixelsX = SCROLLPIXELS;
 	_scrollPixelsY = SCROLLPIXELS;
+	memset(_noirParallax, 0, sizeof(_noirParallax));
+	_noirParallax[FIELD_WORLD][0] = _noirParallax[FIELD_WORLD][1] = 1;
+}
+
+void Scroll::SetNoirParallax(const int32 ratios[8][2]) {
+	assert(TinselVersion == 3);
+	memcpy(_noirParallax, ratios, sizeof(_noirParallax));
+	_noirParallax[FIELD_WORLD][0] = _noirParallax[FIELD_WORLD][1] = 1;
+}
+
+void Scroll::SetNoirOffset(int bank, int x, int y) {
+	assert(TinselVersion == 3 && bank >= 0 && bank < 8);
+	for (uint i = 0; i < 8; ++i) {
+		if (!_noirParallax[i][1])
+			continue;
+		// The PC uses the low signed 32 bits of each product, then IDIV.
+		const int32 denominator = static_cast<int32>(static_cast<uint32>(_noirParallax[i][1]) * _noirParallax[bank][0]);
+		const uint32 numerator = static_cast<uint32>(_noirParallax[i][0]) * _noirParallax[bank][1];
+		const int32 px = static_cast<int32>(static_cast<uint32>(x) * numerator);
+		const int32 py = static_cast<int32>(static_cast<uint32>(y) * numerator);
+		assert(denominator && (denominator != -1 || (px != (-0x7fffffff - 1) && py != (-0x7fffffff - 1))));
+		_vm->_bg->PlayfieldSetPos(i, px / denominator, py / denominator);
+	}
 }
 
 /**
@@ -137,7 +162,7 @@ void Scroll::NeedScroll(int direction) {
 	switch (direction) {
 	case LEFT:	  /* Picture will go left, 'camera' right */
 
-		BottomLine = Toffset + (SCREEN_HEIGHT - 1);
+		BottomLine = Toffset + (SCROLL_SCREEN_HEIGHT - 1);
 		RightCol = Loffset + (SCREEN_WIDTH - 1);
 
 		for (i = 0; i < _scrollData.NumNoH; i++) {
@@ -161,7 +186,7 @@ void Scroll::NeedScroll(int direction) {
 
 	case RIGHT:	 /* Picture will go right, 'camera' left */
 
-		BottomLine = Toffset + (SCREEN_HEIGHT - 1);
+		BottomLine = Toffset + (SCROLL_SCREEN_HEIGHT - 1);
 
 		for (i = 0; i < _scrollData.NumNoH; i++) {
 			if (Loffset >= _scrollData.NoHScroll[i].ln - 1 && Loffset <= _scrollData.NoHScroll[i].ln + 1 &&
@@ -184,7 +209,7 @@ void Scroll::NeedScroll(int direction) {
 
 	case UP:		/* Picture will go upwards, 'camera' downwards  */
 
-		BottomLine = Toffset + (SCREEN_HEIGHT - 1);
+		BottomLine = Toffset + (SCROLL_SCREEN_HEIGHT - 1);
 		RightCol = Loffset + (SCREEN_WIDTH - 1);
 
 		for (i = 0; i < _scrollData.NumNoV; i++) {
@@ -303,8 +328,8 @@ void Scroll::ScrollImage() {
 		}
 		Toffset += _scrollPixelsY;		// Move down
 
-		if (Toffset > _imageH - SCREEN_HEIGHT)
-			Toffset = _imageH - SCREEN_HEIGHT;// Now at extreme bottom
+		if (Toffset > _imageH - SCROLL_SCREEN_HEIGHT)
+			Toffset = _imageH - SCROLL_SCREEN_HEIGHT;// Now at extreme bottom
 
 		/*** New feature to prop up rickety scroll boundaries ***/
 		if ((TinselVersion >= 2) && SysVar(SV_MaximumYoffset) &&  Toffset > SysVar(SV_MaximumYoffset))
@@ -332,7 +357,10 @@ void Scroll::ScrollImage() {
 	if (_scrollCursor)
 		_vm->_cursor->AdjustCursorXY(OldLoffset - Loffset, OldToffset - Toffset);
 
-	_vm->_bg->PlayfieldSetPos(FIELD_WORLD, Loffset, Toffset);
+	if (TinselVersion == 3)
+		SetNoirOffset(FIELD_WORLD, Loffset, Toffset);
+	else
+		_vm->_bg->PlayfieldSetPos(FIELD_WORLD, Loffset, Toffset);
 }
 
 
@@ -371,7 +399,7 @@ void Scroll::MonitorScroll() {
 	/*
 	 * Approaching bottom or top of the screen?
 	 */
-	if (newy > Toffset+SCREEN_HEIGHT-DDISTANCE && Toffset < _imageH-SCREEN_HEIGHT) {
+	if (newy > Toffset+SCROLL_SCREEN_HEIGHT-DDISTANCE && Toffset < _imageH-SCROLL_SCREEN_HEIGHT) {
 		if (newy > _oldy)
 				NeedScroll(UP);
 	} else if (Toffset && newy < Toffset + UDISTANCE + _vm->_actor->GetActorBottom(_scrollActor) - _vm->_actor->GetActorTop(_scrollActor)) {
@@ -524,7 +552,7 @@ void ScrollProcess(CORO_PARAM, const void *) {
 	height = _vm->_bg->BgHeight(); // of this scene.
 
 	// Give up if there'll be no purpose in this process
-	if (width == SCREEN_WIDTH && height == SCREEN_HEIGHT)
+	if (width == SCREEN_WIDTH && height == SCROLL_SCREEN_HEIGHT)
 		CORO_KILL_SELF();
 
 	_vm->_scroll->InitScroll(width, height);

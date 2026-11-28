@@ -386,7 +386,7 @@ OBJECT *InitObject(const OBJ_INIT *pInitTbl) {
 			// assign palette to object
 			pObj->pPal = pPalQ;
 		} else {
-			if ((pImg->colorFlags & 0x0C) == 0) { // bits 0b1100 are used to select blending mode
+			if ((pImg->colorFlags & 6) == 0) { // Noir: bit 1 half destination, bit 2 additive.
 				pObj->flags = pObj->flags & ~DMA_GHOST;
 			} else {
 				assert((pObj->flags & DMA_WNZ) != 0);
@@ -463,6 +463,16 @@ void AnimateObjectFlags(OBJECT *pAniObj, int newflags, SCNHANDLE hNewImg) {
 
 			// set objects bitmap definition
 			pAniObj->hBits  = pNewImg->hImgBits;
+			if (TinselVersion == 3) {
+				// The original refreshes compression and blend mode per frame.
+				pAniObj->isRLE = pNewImg->isRLE;
+				pAniObj->colorFlags = pNewImg->colorFlags;
+				newflags &= ~DMA_GHOST;
+				if (pNewImg->colorFlags & 6) {
+					assert(newflags & DMA_WNZ);
+					newflags |= DMA_GHOST;
+				}
+			}
 
 			delete pNewImg;
 		} else {	// null image

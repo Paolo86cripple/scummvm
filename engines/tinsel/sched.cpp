@@ -271,15 +271,24 @@ bool GlobalProcessEvent(CORO_PARAM, uint32 procID, TINSEL_EVENT event, bool bWai
 				_ctx->pProc = CoroScheduler.createProcess(PID_GPROCESS + i, ProcessTinselProcess,
 					&_ctx->pic, sizeof(_ctx->pic));
 				AttachInterpret(_ctx->pic, _ctx->pProc);
+				if (TinselVersion == 3)
+					debug(1, "GlobalProcessEvent: procID=%d created OK hCode=%08X pProc=%p pic=%p resumeCode=%d waitNum1=%u",
+						procID, _ctx->pic->hCode, (void *)_ctx->pProc, (void *)_ctx->pic,
+						_ctx->pic->resumeCode, _ctx->pic->waitNumber1);
 			}
 			break;
 		}
 	}
 
-	if ((i == g_numGlobalProcess) || (_ctx->pic == NULL))
+	if ((i == g_numGlobalProcess) || (_ctx->pic == NULL)) {
+		if (TinselVersion == 3)
+			debug(1, "GlobalProcessEvent: procID=%d NOT FOUND (numGlobal=%d) or pic=NULL", procID, g_numGlobalProcess);
 		result = false;
-	else if (bWait)
+	} else if (bWait) {
+		if (TinselVersion == 3)
+			debug(1, "GlobalProcessEvent: procID=%d entering WaitInterpret pProc=%p", procID, (void *)_ctx->pProc);
 		CORO_INVOKE_ARGS_V(WaitInterpret, false, (CORO_SUBCTX, _ctx->pProc, &result));
+	}
 
 	CORO_END_CODE;
 	return result;

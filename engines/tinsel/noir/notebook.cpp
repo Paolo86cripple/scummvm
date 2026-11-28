@@ -20,6 +20,7 @@
  */
 
 #include "tinsel/noir/notebook.h"
+#include "common/serializer.h"
 
 #include "tinsel/background.h"
 #include "tinsel/dialogs.h"
@@ -33,12 +34,57 @@
 
 namespace Tinsel {
 
+bool Notebook::sync(Common::Serializer &s, bool apply) {
+	uint32 count = _numPages, page = _currentPage;
+	s.syncAsUint32LE(count);
+	s.syncAsUint32LE(page);
+	if (count < 1 || count > MAX_PAGES || page >= MAX_PAGES)
+		return false;
+	for (uint32 i = 0; i < MAX_HYPERS; ++i) {
+		HYPERLINK link = _hyperlinks[i];
+		s.syncAsSint32LE(link.id1);
+		s.syncAsSint32LE(link.id2);
+		if ((link.id1 && !_vm->_dialogs->getIsInvObject(link.id1)) ||
+			(link.id2 && !_vm->_dialogs->getIsInvObject(link.id2)))
+			return false;
+		if (s.isLoading() && apply)
+			_hyperlinks[i] = link;
+	}
+	for (uint32 i = 0; i < MAX_PAGES; ++i)
+		if (!_pages[i].sync(s, apply))
+			return false;
+	if (s.isLoading() && apply) {
+		_numPages = count;
+		_currentPage = page;
+		_prevPage = -1;
+	}
+	return true;
+}
+
 Notebook::Notebook() {
 	_polygons = instantiateNoteBookPolygons();
+	reset();
 }
 
 Notebook::~Notebook() {
 	delete _polygons;
+}
+
+void Notebook::reset() {
+	// PC432E90 clears logical notebook state, preserving static polygons.
+	// Existing render objects/processes must already have been destroyed.
+	for (auto &page : _pages)
+		page = NotebookPage();
+	for (auto &link : _hyperlinks)
+		link = {};
+	_numPages = 1;
+	_currentPage = 1;
+	_prevPage = -1;
+	_anim = {};
+	_pageAnim = {};
+	_object = nullptr;
+	_pageObject = nullptr;
+	_state = BOOKSTATE::CLOSED;
 }
 
 void Notebook::addHyperlink(int32 id1, int32 id2) {
@@ -118,8 +164,13 @@ int Notebook::addTitle(const InventoryObjectT3 &invObject) {
 
 void Notebook::addClue(const InventoryObjectT3 &invObject) {
 	if (invObject.getUnknown() == 0) {
-		// This affects two clues, that should get special treatment.
-		warning("TODO: Handle clues with no parent page");
+		// PC432CC9 shares one unnamed page for the two sketches.
+		int page = getUntitledPage();
+		if (page == -1) {
+			assert(_numPages < MAX_PAGES);
+			page = _numPages++;
+		}
+		_pages[page].addLine(invObject.getId());
 		return;
 	}
 	// Add title if missing, otherwise just get the page it's on.
@@ -142,6 +193,13 @@ void Notebook::addClue(int id) {
 	}
 }
 
+bool Notebook::containsClue(int id) {
+	for (uint32 i = 1; i < _numPages; ++i)
+		if (_pages[i].containsClue(id))
+			return true;
+	return false;
+}
+
 int Notebook::getPageWithTitle(int id) {
 	for (uint32 i = 0; i < _numPages; i++) {
 		if (_pages[i].getTitle() == id) {
@@ -151,9 +209,60 @@ int Notebook::getPageWithTitle(int id) {
 	return -1;
 }
 
+int Notebook::getUntitledPage() const {
+	for (uint32 i = 1; i < _numPages; ++i)
+		if (_pages[i].getTitle() == 0)
+			return i;
+	return -1;
+}
+
+int Notebook::pointedLine(const Common::Point &point) const {
+	int line = _polygons->lineHit(point);
+	// PC43258C gives each entry on the unnamed sketch page four rows.
+	if (line >= 0 && _currentPage < _numPages && _pages[_currentPage].getTitle() == 0)
+		line /= 4;
+	return line;
+}
+
+void Notebook::followClue(int id) {
+	// PC432788 switches between an entry's two pages, or follows its hyperlink.
+	int first = -1, second = -1;
+	for (uint32 i = 1; i < _numPages; ++i) {
+		if (!_pages[i].containsClue(id))
+			continue;
+		if (first == -1)
+			first = i;
+		else
+			second = i;
+	}
+	if (second != -1) {
+		setNextPage(_currentPage == (uint32)first ? second : first);
+		refresh();
+		return;
+	}
+	for (const HYPERLINK &link : _hyperlinks) {
+		int other = link.id1 == id ? link.id2 : (link.id2 == id ? link.id1 : 0);
+		if (!other)
+			continue;
+		for (uint32 i = 1; i < _numPages; ++i) {
+			if (_pages[i].containsClue(other)) {
+				setNextPage(i);
+				refresh();
+				return;
+			}
+		}
+	}
+}
+
 void Notebook::crossClue(int id) {
 	auto invObject = _vm->_dialogs->getInvObjectT3(id);
 	if (invObject->isNotebookTitle()) {
+		return;
+	}
+	if (invObject->getUnknown() == 0) {
+		int page = getUntitledPage();
+		if (page != -1 && _pages[page].containsClue(id))
+			_pages[page].crossClue(id);
 		return;
 	}
 	int titles[2] = {
@@ -165,7 +274,8 @@ void Notebook::crossClue(int id) {
 			continue;
 		}
 		int page = getPageWithTitle(titles[i]);
-		if (page != -1) {
+		// PC 432E4C skips crossing when lookup 431C74 finds no acquired clue.
+		if (page != -1 && _pages[page].containsClue(id)) {
 			_pages[page].crossClue(id);
 		}
 	}
@@ -186,30 +296,32 @@ void Notebook::setNextPage(int pageIndex) {
 }
 
 void Notebook::pageFlip(bool up) {
-	int nextPage = _currentPage + (up ? -1 : 1);
-	if (nextPage <= 0) {
-		setNextPage(0);
-		refresh();
+	// Ignore a turn while the page of the last turn is still waiting to be cleared.
+	if (_prevPage != -1 && _prevPage != (int32)_currentPage)
 		return;
-	} else if (nextPage == 1) {
-		// TODO: Should possibly just call whatever function we use to open.
-		InitNotebookAnim(&_object, _anim, SysReel::NOTEPAD_OPENING, Z_INV_RFRAME);
-		_state = BOOKSTATE::OPEN_ANIMATING;
-		setNextPage(nextPage);
+	if (up && _currentPage == 0) {
+		// Turning back from the cover closes the book.
+		close();
 		return;
 	}
-	setNextPage(nextPage);
+	if (up ? _currentPage == 1 : _currentPage == 0) {
+		// The cover and the first page change places without a turning page.
+		setNextPage(up ? 0 : 1);
+		refresh();
+		return;
+	}
+	setNextPage(_currentPage + (up ? -1 : 1));
 	SysReel reel = (up ? SysReel::NOTEPAD_FLIPUP : SysReel::NOTEPAD_FLIPDOWN);
 	InitNotebookAnim(&_pageObject, _pageAnim, reel, 19);
 	_state = BOOKSTATE::PAGEFLIP;
 }
 
-void Notebook::show(bool isOpen) {
+void Notebook::show(bool isOpen, bool keepPage) {
 	auto reel = (isOpen ? SysReel::NOTEPAD_OPEN : SysReel::NOTEPAD_OPENING);
 	InitNotebookAnim(&_object, _anim, reel, Z_INV_MFRAME);
 
 	_state = (isOpen ? BOOKSTATE::OPENED : BOOKSTATE::OPEN_ANIMATING);
-	setNextPage(1);
+	setNextPage(keepPage && _currentPage ? _currentPage : 1);
 	refresh();
 	DisableTags(); // Tags disabled in Notebook
 	DisablePointing(); // Pointing disabled in Notebook
@@ -224,10 +336,11 @@ void Notebook::close() {
 	MultiDeleteObjectIfExists(FIELD_STATUS, &_object);
 	MultiDeleteObjectIfExists(FIELD_STATUS, &_pageObject);
 	_state = BOOKSTATE::CLOSED;
-	if (_vm->_dialogs->inventoryOrNotebookActive()) {
+	if (!_vm->_dialogs->inventoryOrNotebookActive()) {
 		EnablePointing();
 		EnableTags();
 	}
+	_vm->_dialogs->hideConversation(false);
 }
 
 void Notebook::stepAnimScripts() {
@@ -248,11 +361,23 @@ void Notebook::stepAnimScripts() {
 	}
 }
 
-int32 Notebook::GetPointedClue(const Common::Point &point) const {
-	if (_currentPage == 0 || _currentPage > _numPages) {
+int32 Notebook::GetPointedClue(const Common::Point &point, bool includeTitles) const {
+	if (_state != BOOKSTATE::OPENED || _currentPage == 0 || _currentPage >= _numPages) {
 		return 0;
 	}
-	return _pages[_currentPage].getClueForLine(_polygons->lineHit(point));
+	int clue = _pages[_currentPage].getClueForLine(pointedLine(point));
+	if (clue && !includeTitles && _vm->_dialogs->getInvObjectT3(clue)->isNotebookTitle())
+		return 0;
+	return clue;
+}
+
+int Notebook::pointedEntry(int *x, int *y, bool update) const {
+	const int clue = GetPointedClue(Common::Point(*x, *y), true);
+	if (!clue)
+		return 0;
+	if (update)
+		_pages[_currentPage].labelPosition(pointedLine(Common::Point(*x, *y)), x, y);
+	return clue;
 }
 
 bool Notebook::handlePointer(const Common::Point &point) {
@@ -261,7 +386,7 @@ bool Notebook::handlePointer(const Common::Point &point) {
 	}
 	auto inside  = _polygons->isInsideNotebook(point);
 	if (inside) {
-		auto hit = _polygons->lineHit(point);
+		auto hit = pointedLine(point);
 		_pages[_currentPage].handlePointAtLine(hit);
 		return true; // We handled the pointer
 	}
@@ -272,18 +397,30 @@ bool Notebook::handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 	if (!isOpen()) { // TODO: Clicking outside should close the notebook
 		return false;
 	}
-	auto inside  = _polygons->isInsideNotebook(coOrds);
 	switch(pEvent) {
 	case PLR_ACTION:
-		if (inside) {
-			return true;
+	case PLR_LOOK: {
+		const int clue = GetPointedClue(coOrds, pEvent == PLR_ACTION);
+		if (!clue) {
+			// PC432A29/432AB4: right/action in notebook dead space
+			// cancels the held clue; page corners retain their normal action.
+			const auto poly = _polygons->mostSpecificHit(coOrds);
+			if (poly == NoteBookPoly::NEXT)
+				return handleEvent(PLR_PGUP, coOrds);
+			if (poly == NoteBookPoly::PREV)
+				return handleEvent(PLR_PGDN, coOrds);
+			_vm->_dialogs->holdItem(INV_NOICON);
+		} else if (pEvent == PLR_LOOK) {
+			_vm->_dialogs->invClueEvent(clue, LOOK);
+		} else {
+			const int held = _vm->_dialogs->whichItemHeld();
+			if (!held || _vm->_dialogs->getInvObjectT3(clue)->isNotebookTitle())
+				followClue(clue);
+			else if (held != clue)
+				_vm->_dialogs->invClueEvent(clue, ACTION);
 		}
-		return false;
-	case PLR_LOOK:
-		if (inside) {
-			return true;
-		}
-		return false;
+		return true;
+	}
 	case PLR_WALKTO: {
 		// Handle clue-clicks
 		auto poly = _polygons->mostSpecificHit(coOrds);
@@ -298,6 +435,13 @@ bool Notebook::handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 			handleEvent(PLR_ESCAPE, coOrds);
 			return true;
 		default:
+			int clue = GetPointedClue(coOrds);
+			if (clue) {
+				if (_vm->_dialogs->isConvWindow())
+					_vm->_dialogs->convAction(NOOBJECT, clue);
+				else
+					_vm->_dialogs->invClueEvent(clue, PICKUP);
+			}
 			return true;
 		}
 	}

@@ -51,6 +51,8 @@ class BMVPlayer {
 
 	/// Set when a movie is on
 	bool bMovieOn;
+	bool bNoirPreloadRequested;
+	bool bNoirPreloaded;
 
 	/// Set to kill one off
 	bool bAbort;
@@ -104,6 +106,15 @@ class BMVPlayer {
 
 	COLORREF talkColor;
 
+	/// TinselV3: the spoken lines of a movie's talk commands
+	enum { kNoirTalkQueueSize = 20, kNoirTalkCommandSize = 10 };
+	byte noirTalkQueue[kNoirTalkQueueSize][kNoirTalkCommandSize];
+	int noirTalkRead;
+	int noirTalkWrite;
+	bool bNoirTalkSample;
+	bool bNoirFinishPending;
+	Audio::SoundHandle noirTalkHandle;
+
 	/// TinselV3 header fields
 	int slotSize;
 	int frames;
@@ -140,9 +151,11 @@ class BMVPlayer {
 	int nextMaintain;
 public:
 	BMVPlayer();
+	~BMVPlayer();
 
+	void PreloadBMV(SCNHANDLE hFileStem);
 	void PlayBMV(CORO_PARAM, SCNHANDLE hFileStem, int myEscape);
-	void FinishBMV();
+	void FinishBMV(bool clearScreen = true);
 	void CopyMovieToScreen();
 	void FettleBMV();
 
@@ -159,6 +172,7 @@ private:
 
 	void InitBMV(byte *memoryBuffer);
 	void PrepAudio(const byte *sourceData, int blobCount, byte *destPtr);
+	void PrepNoirAudio(const byte *sourceData, int blobCount, bool oddOffset, byte *destPtr);
 	void PrepBMV(const byte *sourceData, int length, short deltaFetchDisp);
 	void t3DoOperation(BMV_OP op, uint32 len, const byte **src, byte **dst, int32 deltaOffset);
 	void t3PrepBMV(const byte *src, uint32 len, int32 deltaOffset);
@@ -167,10 +181,14 @@ private:
 	void StartMovieSound();
 	void FinishMovieSound();
 	void MovieAudio(int audioOffset, int blobs);
+	void MovieNoirAudio(int audioOffset, int audioBytes);
 	void FettleMovieText();
 	void BmvDrawText(bool bDraw);
 	void MovieText(CORO_PARAM, int stringId, int x, int y, int fontId, COLORREF *pTalkColor, int duration);
 	int MovieCommand(char cmd, int commandOffset);
+	void ResetNoirTalk();
+	bool NoirTalkSampleActive();
+	void StartNoirTalk(const byte *command);
 	int FollowingPacket(int thisPacket, bool bReallyImportant);
 	void LoadSlots(int number);
 	void InitializeBMV();

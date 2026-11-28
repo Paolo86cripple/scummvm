@@ -39,7 +39,11 @@ enum class InvObjAttr {
 	CONVENDITEM = 0x40,
 
 	// Noir only
+	NOIR_DROPCODE = 0x01,
+	NOIR_ONLYINV1 = 0x02,
+	NOIR_ONLYINV2 = 0x04,
 	V3ATTR_X80 = 0x80,
+	NOIR_SEPARATOR = 0x100,
 	NOTEBOOK_CLUE = 0x200,
 	V3ATTR_X400 = 0x400,
 	NOTEBOOK_TITLE = 0x800, // is a notebook title

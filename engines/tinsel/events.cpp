@@ -151,11 +151,13 @@ void ControlOn() {
 	if (g_controlState == CONTROL_OFF) {
 		// Control is on
 		g_controlState = CONTROL_ON;
+		if (TinselVersion == 3)
+			debug(1, "Noir control: ControlOn state 1");
 
-		// Restore cursor to where it was
+		// DW2 restores the cursor position; Noir only unhides it.
 		if (g_bStartOff == true)
 			g_bStartOff = false;
-		else
+		else if (TinselVersion != 3)
 			_vm->_cursor->SetCursorXY(g_controlX, g_controlY);
 
 		// Re-instate cursor
@@ -181,9 +183,12 @@ void ControlOff() {
 	if (g_controlState == CONTROL_ON) {
 		// Control is off
 		g_controlState = CONTROL_OFF;
+		if (TinselVersion == 3)
+			debug(1, "Noir control: ControlOff state 0");
 
-		// Store cursor position
-		_vm->_cursor->GetCursorXY(&g_controlX, &g_controlY, true);
+		// Noir's control transition does not query the cursor object.
+		if (TinselVersion != 3)
+			_vm->_cursor->GetCursorXY(&g_controlX, &g_controlY, true);
 
 		// Blank out cursor
 		_vm->_cursor->DwHideCursor();
@@ -206,6 +211,8 @@ void ControlStartOff() {
 
 	// Control is off
 	g_controlState = CONTROL_OFF;
+	if (TinselVersion == 3)
+		debug(1, "Noir control: ControlStartOff state 0");
 
 	// Blank out cursor
 	_vm->_cursor->DwHideCursor();
@@ -603,10 +610,16 @@ void PolyTinselProcess(CORO_PARAM, const void *param) {
 		if (to->event == CONVERSE) {
 			_ctx->bTookControl = GetControl();
 			_vm->_dialogs->hideConversation(true);
+			// Noir's shared actor/polygon process dispatches selected notebook
+			// clues as ACTION while retaining CONVERSE cleanup (PC/PS1 80049010).
+			if (TinselVersion == 3 && _vm->_dialogs->isNoirTopicEvent())
+				to->pic->event = ACTION;
 		} else
 			_ctx->bTookControl = false;
 
 		CORO_INVOKE_1(Interpret, to->pic);
+		if (TinselVersion == 3)
+			debug(1, "Noir polygon end: event %d control %d", to->event, ControlIsOn());
 
 		// Restore conv window if applicable
 		if (to->event == CONVERSE) {
@@ -667,6 +680,10 @@ void PolygonEvent(CORO_PARAM, HPOLYGON hPoly, TINSEL_EVENT tEvent, int actor, bo
 
 	if (result)
 		*result = false;
+	if (TinselVersion == 3) {
+		debug(1, "PolygonEvent: hPoly=%d event=%d actor=%d bWait=%d script=%08X",
+			hPoly, tEvent, actor, bWait, GetPolyScript(hPoly));
+	}
 	to.hPoly = -1;
 	to.event = tEvent;
 	to.pic = InitInterpretContext(GS_POLYGON,

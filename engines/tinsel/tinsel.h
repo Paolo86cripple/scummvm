@@ -28,6 +28,7 @@
 #include "common/events.h"
 #include "common/keyboard.h"
 #include "common/random.h"
+#include "common/str-array.h"
 #include "common/util.h"
 
 #include "engines/engine.h"
@@ -226,7 +227,21 @@ public:
 	/** List of all clip rectangles. */
 	RectList _clipRects;
 
+#ifdef ENABLE_EVENTRECORDER
+	void captureNoirBlend(const struct DRAWOBJECT &object, bool after);
+#endif
+
 private:
+#ifdef ENABLE_EVENTRECORDER
+	Common::StringArray _noirTestRoute;
+	uint _noirTestIndex = 0;
+	uint32 _noirTestTick = 0;
+	uint32 _noirTestDelay = 0;
+	uint _noirTestWaits = 0;
+	uint _noirTestTargetWaits = 0;
+	void initNoirTestRoute();
+	void stepNoirTestRoute();
+#endif
 	void NextGameCycle();
 	void CreateConstProcesses();
 	void RestartGame();

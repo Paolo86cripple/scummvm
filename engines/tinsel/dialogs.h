@@ -302,6 +302,13 @@ public:
 	bool inventoryOrNotebookActive();
 
 	void permaConvIcon(int icon, bool bEnd = false);
+	void addNoirPermanentTopic(int icon);
+	void removeNoirPermanentTopic(int icon);
+#ifdef ENABLE_EVENTRECORDER
+	bool getNoirTopicPoint(int id, Common::Point &point) const;
+	bool getNoirMenuPoint(int index, Common::Point &point) const;
+	void debugNoirSettings() const;
+#endif
 
 	void convPos(int bpos);
 	void convPoly(HPOLYGON hPoly);
@@ -310,7 +317,7 @@ public:
 	void hideConversation(bool hide);
 	bool convIsHidden();
 
-	void convAction(int index);
+	void convAction(int index, int selectedItem = 0);
 	void setConvDetails(CONV_PARAM fn, HPOLYGON hPoly, int ano);
 	void inventoryIconCursor(bool bNewItem);
 
@@ -328,7 +335,7 @@ public:
 
 	void killInventory();
 
-	void syncInvInfo(Common::Serializer &s);
+	bool syncInvInfo(Common::Serializer &s, bool apply = true);
 
 	int invGetLimit(int invno);
 	void invSetLimit(int invno, int MaxContents);
@@ -357,8 +364,10 @@ public:
 	const InventoryObject *getInvObject(int id);
 	const InventoryObjectT3 *getInvObjectT3(int id);
 	void invPointEvent(const InventoryObject *invObj, int index);
+	void invClueEvent(int clue, TINSEL_EVENT event);
 	bool updateString(const Common::KeyState &kbd);
 	bool inventoryIsActive() { return _inventoryState == ACTIVE_INV; }
+	bool inventoryIsOpen(int invno) const { return _inventoryState == ACTIVE_INV && _activeInv == invno; }
 	bool isMixingDeskControl() { return _invDragging == ID_MDCONT; }
 	int currentInventoryX() { return _invD[_activeInv].inventoryX; }
 	int currentInventoryY() { return _invD[_activeInv].inventoryY; }
@@ -369,7 +378,8 @@ public:
 	void redraw();
 
 	// Noir
-	bool isConvAndNotMove();
+	bool isNoirTopicEvent();
+	void showNoirAcquiredItem(int object);
 
 	bool _noLanguage;
 	int _glitterIndex;
@@ -381,6 +391,10 @@ public:
 	BUTTONEFFECT _buttonEffect;
 
 private:
+	void clearNoirAcquiredItem();
+	OBJECT *_noirAcquiredFrame = nullptr;
+	OBJECT *_noirAcquiredItem = nullptr;
+	int _noirAcquiredTicks = 0;
 	int whichMenuBox(int curX, int curY, bool bSlides);
 	void confActionSpecial(int i);
 	bool rePosition();
@@ -413,7 +427,11 @@ private:
 	int addExtraWindow(int x, int y, OBJECT **retObj);
 	void constructInventoryCommon(SysReel reel, bool hasTitle);
 	void constructConversationInventory();
+	void fillNoirConversation();
+	int noirConversationItem(int *x, int *y, bool update);
 	void constructInventory(InventoryType filling);
+	int _noirConvIndices[MAX_ICONS];
+	Common::Rect _noirConvAreas[MAX_ICONS];
 	void constructOtherInventory(int menuId);
 	void constructMainInventory();
 	void alterCursor(int num);
@@ -472,8 +490,10 @@ private:
 	//----- Data pertinant to current active inventory -----
 
 	bool _InventoryHidden;
+	bool _noirConvSuspended;
 	bool _InventoryMaximised;
 	bool _ItemsChanged; // When set, causes items to be re-drawn
+	void resumeNoirConversation();
 
 	int _SuppH; // 'Linear' element of
 	int _SuppV; // dimensions during re-sizing
@@ -520,6 +540,8 @@ private:
 	// - Passed to conversation polygon or actor code via Topic()
 	// - (sometimes) Passed to inventory icon code via OtherObject()
 	int _thisIcon;
+	bool _noirTopicEvent = false; // Original selected-topic discriminator, separate from layout.
+	int _noirTopicInventory = 0; // Bag selected in conversation; zero returns to the notebook.
 
 	CONV_PARAM _thisConvFn;             // Top, 'Middle' or Bottom
 	HPOLYGON _thisConvPoly;         // Conversation code is in a polygon code block

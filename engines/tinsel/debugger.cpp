@@ -31,6 +31,13 @@
 #include "tinsel/font.h"
 #include "tinsel/strres.h"
 #include "tinsel/noir/notebook.h"
+#include "tinsel/polygons.h"
+#include "tinsel/sysvar.h"
+#include "tinsel/actors.h"
+#include "tinsel/background.h"
+#include "tinsel/cursor.h"
+#include "tinsel/events.h"
+#include "tinsel/movers.h"
 
 namespace Tinsel {
 
@@ -65,6 +72,8 @@ int strToInt(const char *s) {
 
 Console::Console() : GUI::Debugger() {
 	if (TinselVersion == 3) {
+		registerCmd("groundtest", WRAP_METHOD(Console, cmd_groundtest));
+		registerCmd("noirstate", WRAP_METHOD(Console, cmd_noirstate));
 		registerCmd("add_clue",		WRAP_METHOD(Console, cmd_add_clue));
 		registerCmd("add_all_clues",	WRAP_METHOD(Console, cmd_add_all_clues));
 		registerCmd("cross_clue",		WRAP_METHOD(Console, cmd_cross_clue));
@@ -83,6 +92,37 @@ Console::Console() : GUI::Debugger() {
 }
 
 Console::~Console() {
+}
+
+bool Console::cmd_groundtest(int argc, const char **argv) {
+	int points, maxX, maxY;
+	NoirGroundTest(points, maxX, maxY);
+	const char *result = points >= 20 && maxX <= 2 && maxY <= 2 ? "PASS" : "FAIL";
+	debugPrintf("groundtest: view %d points %d max error (%d,%d) %s\n",
+		SysVar(SV_SPRITER_SCENE_ID), points, maxX, maxY, result);
+	debug(1, "groundtest: view %d points %d max error (%d,%d) %s",
+		SysVar(SV_SPRITER_SCENE_ID), points, maxX, maxY, result);
+	cmd_noirstate(argc, argv);
+	return true;
+}
+
+bool Console::cmd_noirstate(int argc, const char **argv) {
+	const int actor = _vm->_actor->GetLeadId();
+	const MOVER *mover = GetMover(actor);
+	int left = 0, top = 0, width = 0, height = 0;
+	if (_vm->_bg->GetBgObject()) {
+		_vm->_bg->PlayfieldGetPos(FIELD_WORLD, &left, &top);
+		width = _vm->_bg->BgWidth();
+		height = _vm->_bg->BgHeight();
+	}
+	const Common::String state = Common::String::format(
+		"noirstate: scene %08X view %d control %d cursor_hidden %d actor %d mover %d moving %d pos (%d,%d) path %d scroll (%d,%d) bg (%d,%d)",
+		GetSceneHandle(), SysVar(SV_SPRITER_SCENE_ID), ControlIsOn(), _vm->_cursor->IsHidden(),
+		actor, mover != nullptr, mover ? mover->bMoving : false,
+		mover ? mover->objX : 0, mover ? mover->objY : 0, mover ? mover->hCpath : NOPOLY, left, top, width, height);
+	debugPrintf("%s\n", state.c_str());
+	debug(1, "%s", state.c_str());
+	return true;
 }
 
 bool Console::cmd_item(int argc, const char **argv) {

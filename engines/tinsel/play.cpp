@@ -739,7 +739,7 @@ static void t2PlayReel(CORO_PARAM, int x, int y, bool bRestore, int speed, SCNHA
 	// Register the film for this actor
 	if (hFilm != _vm->_actor->GetActorPresFilm(_ctx->reelActor)) {
 		_ctx->bPrinciple = true;
-		_vm->_actor->StoreActorPresFilm(_ctx->reelActor, hFilm, x, y);
+		_vm->_actor->StoreActorPresFilm(_ctx->reelActor, hFilm, x, y, playfield);
 	} else {
 		_ctx->bPrinciple = false;
 
@@ -1140,7 +1140,7 @@ void RestoreActorReels(SCNHANDLE hFilm, short reelnum, short z, int x, int y) {
  *
  * NOTE: This is specifically for actors during a Tinsel 2 restore scene.
  */
-void RestoreActorReels(SCNHANDLE hFilm, int actor, int x, int y) {
+void RestoreActorReels(SCNHANDLE hFilm, int actor, int x, int y, OBJECT **playfield) {
 	assert(TinselVersion >= 2);
 	FILM *pFilm = (FILM *)_vm->_handle->LockMem(hFilm);
 	PPINIT ppi;
@@ -1156,6 +1156,8 @@ void RestoreActorReels(SCNHANDLE hFilm, int actor, int x, int y) {
 	ppi.speed = (short)(ONE_SECOND/FROM_32(pFilm->frate));
 	ppi.bTop = false;
 	ppi.myescEvent = 0;
+	if (TinselVersion == 3)
+		ppi.playfield = playfield;
 
 	// Search backwards for now as later column will be the one
 	for (i = (int)FROM_32(pFilm->numreels) - 1; i >= 0; i--) {

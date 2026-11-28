@@ -90,6 +90,7 @@ struct SCENE_STRUC {
 	SCNHANDLE hCamera;
 	int32 numLights;
 	SCNHANDLE hLight;
+	int32 noirParallax[8][2];
 } PACKED_STRUCT;
 
 /** entrance structure - one per entrance */
@@ -203,7 +204,11 @@ SCENE_STRUC* parseSceneV3(const byte *p) {
 	g_tempStruc.hProcess       = READ_UINT32(p); p += sizeof(uint32);
 	g_tempStruc.hMusicScript   = READ_UINT32(p); p += sizeof(uint32);
 	g_tempStruc.hMusicSegment  = READ_UINT32(p); p += sizeof(uint32);
-	// scollfields scaling/speed - 4 ints
+	// Noir copies eight numerator/denominator pairs from scene offset 0x44.
+	for (uint i = 0; i < 8; ++i) {
+		g_tempStruc.noirParallax[i][0] = READ_UINT32(p); p += sizeof(uint32);
+		g_tempStruc.noirParallax[i][1] = READ_UINT32(p); p += sizeof(uint32);
+	}
 	warning("TODO: Complete scene loading logic for Noir");
 
 	return &g_tempStruc;
@@ -317,6 +322,14 @@ static void LoadScene(SCNHANDLE scene, int entry) {
 		assert(cptr);
 		i = READ_32(cptr);
 		assert(i < 512);
+		if (TinselVersion == 3 && entry == NO_ENTRY_NUM) {
+			// RESTORE skips STARTUP's SET3DPALETTE. Noir stores that palette
+			// immediately after the CD number in this scene chunk.
+			const byte *sceneData = _vm->_handle->LockMem(scene);
+			SCNHANDLE hPalette = (scene & HANDLEMASK) |
+				static_cast<SCNHANDLE>(cptr + sizeof(uint32) - sceneData);
+			_vm->_spriter->SetPalette(hPalette);
+		}
 		cptr = FindChunk(scene, CHUNK_CDPLAY_FILENAME);
 		assert(cptr);
 		_vm->_handle->SetCdPlaySceneDetails((const char *)cptr);
@@ -325,6 +338,8 @@ static void LoadScene(SCNHANDLE scene, int entry) {
 	// Find scene structure
 	ss = GetSceneStruc(FindChunk(scene, CHUNK_SCENE));
 	assert(ss != NULL);
+	if (TinselVersion == 3)
+		_vm->_scroll->SetNoirParallax(ss->noirParallax);
 
 	if (TinselVersion >= 2) {
 		// Music stuff
@@ -391,6 +406,8 @@ static void LoadScene(SCNHANDLE scene, int entry) {
 	SetDefaultRefer(FROM_32(ss->defRefer));
 
 	// Scene's processes
+	if (TinselVersion == 3)
+		debug(1, "LoadScene: numProcess=%d hProcess=0x%08X", FROM_32(ss->numProcess), FROM_32(ss->hProcess));
 	SceneProcesses(FROM_32(ss->numProcess), FROM_32(ss->hProcess));
 }
 
@@ -536,19 +553,20 @@ void WrapScene() {
  * Set parameters for 3D rendering for Noir.
  */
 void SetView(int sceneId, int scale) {
-	if (sceneId == SysVar(SV_SPRITER_SCENE_ID)) {
-		if (scale == SysVar(SV_SPRITER_SCALE)) {
-			debug("Ignoring SetView()");
-			return;
-		}
-	}
 	debug("SetView(%d, %d)", sceneId, scale);
+	if (TinselVersion == 3 && g_isViewSet && sceneId == SysVar(SV_SPRITER_SCENE_ID) && scale == SysVar(SV_SPRITER_SCALE))
+		return;
 
 	SetSysVar(SV_SPRITER_SCALE, scale);
 	SetSysVar(SV_USER3 ,0x28);
 
 	if (g_isViewSet) {
-		//EndActors();
+		if (TinselVersion == 3) {
+			// Noir's SetView ends the old camera's actor reels before
+			// the new view's STARTUP events play its authored films.
+			for (int actor = 1; actor <= _vm->_actor->GetCount(); ++actor)
+				_vm->_actor->dwEndActor(actor);
+		}
 	} else {
 		g_isViewSet = true;
 	}
@@ -572,23 +590,45 @@ void SetView(int sceneId, int scale) {
 	}
 
 	if (i == g_tempStruc.numCameras) {
-		// no suitable camera found
+		// no suitable camera found — the wharf-left cinematic script
+		// requests view 3 (sceneId=3); if the wharf scene has no
+		// camera entry for id 3 the spriter camera won't update and
+		// the view stays frozen (the user sees this as a "hang").
+		// Log the available cameras so we can tell whether it's a
+		// missing-entry problem or a never-loaded-cameras problem.
+		debug(1, "SetView: camera sceneId %d not found among %d cameras",
+			sceneId, g_tempStruc.numCameras);
+		if (g_tempStruc.numCameras > 0) {
+			CAMERA_STRUC *pDbg = (CAMERA_STRUC *)_vm->_handle->LockMem(g_tempStruc.hCamera);
+			debug(1, "SetView: available camera ids:");
+			for (int d = 0; d < g_tempStruc.numCameras; ++d, ++pDbg)
+				debug(1, "  [%d] sceneId=%d", d, (int)FROM_32(pDbg->sceneId));
+		} else {
+			debug(1, "SetView: scene has no camera table");
+		}
 		return;
 	}
 
 	LIGHT_STRUC *pLight = (LIGHT_STRUC *)_vm->_handle->LockMem(g_tempStruc.hLight);
 	for (i = 0; i < g_tempStruc.numLights; ++i, ++pLight) {
 		if (sceneId == (int)FROM_32(pLight->sceneId)) {
-			// TODO: Load lights
+			_vm->_spriter->SetLight(2,
+				(int32)FROM_32(pLight->posX) * SysVar(SV_SPRITER_SCALE),
+				-(int32)FROM_32(pLight->posY) * SysVar(SV_SPRITER_SCALE),
+				-(int32)FROM_32(pLight->posZ) * SysVar(SV_SPRITER_SCALE));
 			break;
 		}
 	}
 
 	if (i == g_tempStruc.numLights) {
-		// if no lights are present use the default light
+		_vm->_spriter->SetLight(1, 0, 0, 0);
 	}
 
-	// TODO: Update the ground plane
+	// PS1 SetView clears and rebuilds after camera and light selection.
+	if (TinselVersion == 3) {
+		UpdateGroundPlane(FROM_32(pCamera->posX), FROM_32(pCamera->posY), FROM_32(pCamera->posZ));
+		SetNoirViewPolygons(sceneId);
+	}
 }
 
 // DW1 Introduction Skipping

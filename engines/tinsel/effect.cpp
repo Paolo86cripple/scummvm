@@ -118,18 +118,31 @@ static void FettleEffectPolys(int x, int y, int index, MOVER *pActor) {
 void EffectPolyProcess(CORO_PARAM, const void *param) {
 	// COROUTINE
 	CORO_BEGIN_CONTEXT;
+		int diagTick;
 	CORO_END_CONTEXT(_ctx);
 
 	CORO_BEGIN_CODE(_ctx);
+	_ctx->diagTick = 0;
 	while (1) {
 		for (int i = 0; i < MAX_MOVERS; i++) {
 			MOVER *pActor = GetLiveMover(i);
 			if (pActor != NULL) {
 				int	x, y;
 				GetMoverPosition(pActor, &x, &y);
+				if (TinselVersion == 3 && (_ctx->diagTick % 60) == 0) {
+					HPOLYGON hpEffect = InPolygon(x, y, EFFECT);
+					HPOLYGON hpPath = InPolygon(x, y, PATH);
+					HPOLYGON hpTag = InPolygon(x, y, TAG);
+					HPOLYGON hpBlock = InPolygon(x, y, BLOCK);
+					HPOLYGON hpExit = InPolygon(x, y, EXIT);
+					HPOLYGON hpExEffect = InPolygon(x, y, EX_EFFECT);
+					debug(1, "EffectPolyProcess: mover[%d] actor=%d pos=(%d,%d) effect=%d path=%d tag=%d block=%d exit=%d ex_effect=%d",
+						i, pActor->actorID, x, y, (int)hpEffect, (int)hpPath, (int)hpTag, (int)hpBlock, (int)hpExit, (int)hpExEffect);
+				}
 				FettleEffectPolys(x, y, i, pActor);
 			}
 		}
+		_ctx->diagTick++;
 
 		CORO_SLEEP(1);		// allow re-scheduling
 	}

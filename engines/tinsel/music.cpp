@@ -259,6 +259,21 @@ int Music::GetMidiVolume() {
  */
 void Music::SetMidiVolume(int vol) {
 	assert(vol >= 0 && vol <= Audio::Mixer::kMaxChannelVolume);
+	if (TinselVersion == 3) {
+		// PC444F38 sets the selected cached gain in the same 0..100
+		// domain as its fade/dimmer target; do not attenuate it twice.
+		Common::StackLock mixerLock(_vm->_mixer->mutex());
+		_vm->_pcmMusic->setVolume((vol * 100) / Audio::Mixer::kMaxChannelVolume);
+		_vm->_mixer->setVolumeForSoundType(Audio::Mixer::kMusicSoundType,
+			vol ? Audio::Mixer::kMaxChannelVolume : 0);
+#ifdef ENABLE_EVENTRECORDER
+		if (ConfMan.hasKey("noir_test_route"))
+			debug(1, "Noir music volume: configured %d percent %d musicType %d", vol,
+				(vol * 100) / Audio::Mixer::kMaxChannelVolume,
+				_vm->_mixer->getVolumeForSoundType(Audio::Mixer::kMusicSoundType));
+#endif
+		return;
+	}
 	_vm->_midiMusic->setVolume(vol);
 }
 
@@ -667,7 +682,12 @@ void MidiMusicPlayer::resume() {
 	_isPlaying = true;
 }
 
-PCMMusicPlayer::PCMMusicPlayer() {
+PCMMusicPlayer::PCMMusicPlayer(bool secondaryNoirBank) {
+	_noirAlternate = nullptr;
+	_noirSelectAlternate = false;
+	_noirSceneScript = _noirSceneSegment = 0;
+	_noirChannelVolume = TinselVersion == 3 ? 0 : 100;
+	_noirFadeStep = 0;
 	_silenceSamples = 0;
 
 	_curChunk = 0;
@@ -677,7 +697,8 @@ PCMMusicPlayer::PCMMusicPlayer() {
 	_scriptIndex = 0;
 	_forcePlay = false;
 
-	_volume = 255;
+	// Noir keeps original integer percentage gains; legacy PCM uses 0..255.
+	_volume = TinselVersion == 3 ? 100 : 255;
 	_dimmed = false;
 	_dimmedTinsel = false;
 	_dimIteration = 0;
@@ -695,16 +716,46 @@ PCMMusicPlayer::PCMMusicPlayer() {
 			&_handle, this, -1, _volume, 0, DisposeAfterUse::NO, true);
 
 	if (TinselVersion == 3) {
-		warning("Todo: remove workaround when deadlock in readBuffer is fixed");
+		if (!secondaryNoirBank)
+			_noirAlternate = new PCMMusicPlayer(true);
+		if (!secondaryNoirBank)
+			warning("Todo: remove workaround when deadlock in readBuffer is fixed");
 	}
 }
 
 PCMMusicPlayer::~PCMMusicPlayer() {
 	_vm->_mixer->stopHandle(_handle);
+	delete _noirAlternate;
 	delete _curChunk;
 }
 
+PCMMusicPlayer *PCMMusicPlayer::currentNoirBank() {
+	return _noirSelectAlternate ? _noirAlternate : this;
+}
+
+const PCMMusicPlayer *PCMMusicPlayer::currentNoirBank() const {
+	return _noirSelectAlternate ? _noirAlternate : this;
+}
+
 void PCMMusicPlayer::startPlay(int id) {
+	if (_noirAlternate) {
+		PCMMusicPlayer *bank = currentNoirBank();
+		if (bank->_hScript != _noirSceneScript || bank->_hSegment != _noirSceneSegment || bank->_filename != _noirSceneFile)
+			bank->setBankSceneDetails(_noirSceneScript, _noirSceneSegment, _noirSceneFile.toString().c_str());
+		if (bank != this) {
+			bank->startPlay(id);
+			return;
+		}
+	}
+	if (TinselVersion == 3) {
+		Common::StackLock mixerLock(_vm->_mixer->mutex());
+		startBankPlay(id);
+	} else {
+		startBankPlay(id);
+	}
+}
+
+void PCMMusicPlayer::startBankPlay(int id, int fadeIn) {
 	if (_filename.empty())
 		return;
 
@@ -713,6 +764,19 @@ void PCMMusicPlayer::startPlay(int id) {
 	Common::StackLock slock(_mutex);
 
 	stop();
+	if (TinselVersion == 3) {
+		const int target = _dimmed ? _dimmedVolume : _volume;
+		if (fadeIn) {
+			int ticks = fadeIn / 41;
+			if (!ticks)
+				ticks = 1;
+			_noirFadeStep = target / ticks;
+		}
+		// PC443CD6 keeps cached gain only when the incoming step is nonzero.
+		if (!_noirFadeStep)
+			_noirChannelVolume = target;
+		_vm->_mixer->setChannelVolume(_handle, (_noirChannelVolume * 255) / 100);
+	}
 
 	_scriptNum = id;
 	_scriptIndex = 1;
@@ -722,6 +786,10 @@ void PCMMusicPlayer::startPlay(int id) {
 }
 
 void PCMMusicPlayer::stopPlay() {
+	if (currentNoirBank() != this) {
+		currentNoirBank()->stopPlay();
+		return;
+	}
 	Common::StackLock slock(_mutex);
 
 	stop();
@@ -729,6 +797,8 @@ void PCMMusicPlayer::stopPlay() {
 
 int PCMMusicPlayer::readBuffer(int16 *buffer, const int numSamples) {
 	Common::StackLock slock(_mutex);
+	if (TinselVersion == 3)
+		assert((numSamples & 1) == 0);
 
 	// Workaround for v3 to prevent deadlock due to missing chunk
 	if ((TinselVersion == 3) && !_curChunk && _state == S_MID)
@@ -743,7 +813,7 @@ int PCMMusicPlayer::readBuffer(int16 *buffer, const int numSamples) {
 		if (_silenceSamples > 0) {
 			int n = MIN(_silenceSamples, samplesLeft);
 
-			memset(buffer, 0, n);
+			memset(buffer, 0, TinselVersion == 3 ? n * sizeof(*buffer) : n);
 
 			buffer += n;
 			_silenceSamples -= n;
@@ -751,7 +821,11 @@ int PCMMusicPlayer::readBuffer(int16 *buffer, const int numSamples) {
 
 		} else if (_curChunk &&
 		          ((_state == S_MID) || (_state == S_NEXT) || (_state == S_NEW))) {
+			if (TinselVersion == 3)
+				assert((samplesLeft & 1) == 0);
 			int n = _curChunk->readBuffer(buffer, samplesLeft);
+			if (TinselVersion == 3)
+				assert(n >= 0 && n <= samplesLeft && (n & 1) == 0);
 
 			buffer += n;
 			samplesLeft -= n;
@@ -782,25 +856,31 @@ bool PCMMusicPlayer::isStereo() const {
 
 int PCMMusicPlayer::getRate() const {
 	if (TinselVersion == 3) {
-		if (_curChunk) {
-			return _curChunk->getRate();
-		} else {
-			return 0;
-		}
+		// Noir's shipped music is 44.1 kHz stereo. The permanent mixer
+		// channel queries this before the first decoded chunk exists.
+		return 44100;
 	} else {
 		return 22050;
 	}
 }
 
 bool PCMMusicPlayer::isPlaying() const {
+	if (currentNoirBank() != this)
+		return currentNoirBank()->isPlaying();
 	return ((_state != S_IDLE) && (_state != S_STOP));
 }
 
 bool PCMMusicPlayer::isDimmed() const {
+	if (currentNoirBank() != this)
+		return currentNoirBank()->isDimmed();
 	return _dimmed;
 }
 
 void PCMMusicPlayer::getTunePlaying(void *voidPtr, int length) {
+	if (currentNoirBank() != this) {
+		currentNoirBank()->getTunePlaying(voidPtr, length);
+		return;
+	}
 	Common::StackLock lock(_mutex);
 
 	debugC(DEBUG_DETAILED, kTinselDebugMusic, "getTunePlaying");
@@ -817,7 +897,28 @@ void PCMMusicPlayer::getTunePlaying(void *voidPtr, int length) {
 }
 
 void PCMMusicPlayer::restoreThatTune(void *voidPtr) {
+	if (currentNoirBank() != this) {
+		currentNoirBank()->restoreThatTune(voidPtr);
+		return;
+	}
+	if (TinselVersion == 3) {
+		Common::StackLock mixerLock(_vm->_mixer->mutex());
+		restoreBankTune(voidPtr);
+	} else {
+		restoreBankTune(voidPtr);
+	}
+}
+
+void PCMMusicPlayer::restoreBankTune(void *voidPtr) {
 	Common::StackLock lock(_mutex);
+	if (TinselVersion == 3) {
+		const int32 *saved = (const int32 *)voidPtr;
+		// PC444A94 restarts a non-idle tune with zero fades, at index1.
+		if (saved[0] != S_IDLE)
+			startBankPlay(saved[1]);
+		_mState = (State)saved[0];
+		return;
+	}
 
 	debugC(DEBUG_DETAILED, kTinselDebugMusic, "restoreThatTune");
 
@@ -838,6 +939,22 @@ void PCMMusicPlayer::restoreThatTune(void *voidPtr) {
 
 void PCMMusicPlayer::setMusicSceneDetails(SCNHANDLE hScript,
 		SCNHANDLE hSegment, const char *fileName) {
+	if (_noirAlternate) {
+		Common::StackLock mixerLock(_vm->_mixer->mutex());
+		_noirSceneScript = hScript;
+		_noirSceneSegment = hSegment;
+		_noirSceneFile = fileName;
+		// PC444FE0 changes shared resources without stopping either bank.
+		// Decoded chunks own their sample bytes; future chunks use new details.
+		setBankSceneDetails(hScript, hSegment, fileName);
+		_noirAlternate->setBankSceneDetails(hScript, hSegment, fileName);
+	} else {
+		setBankSceneDetails(hScript, hSegment, fileName);
+	}
+}
+
+void PCMMusicPlayer::setBankSceneDetails(SCNHANDLE hScript,
+		SCNHANDLE hSegment, const char *fileName) {
 
 	// A call to setVol(uint8) later in this method will lock the mixer.
 	// To match the locking order of the audio thread and prevent a deadlock,
@@ -846,7 +963,8 @@ void PCMMusicPlayer::setMusicSceneDetails(SCNHANDLE hScript,
 	Common::StackLock mixerLock(_vm->_mixer->mutex());
 	Common::StackLock lock(_mutex);
 
-	stop();
+	if (TinselVersion != 3)
+		stop();
 
 	debugC(DEBUG_INTERMEDIATE, kTinselDebugMusic, "Setting music scene details: %s", fileName);
 
@@ -860,29 +978,48 @@ void PCMMusicPlayer::setMusicSceneDetails(SCNHANDLE hScript,
 	_dimmed = false;
 	_dimmedTinsel = false;
 	_dimIteration = 0;
-	setVol(255);
+	if (TinselVersion != 3)
+		setVol(255);
 }
 
 void PCMMusicPlayer::setVolume(int volume) {
+	if (currentNoirBank() != this) {
+		currentNoirBank()->setVolume(volume);
+		return;
+	}
 	assert((volume >= 0) && (volume <= 100));
 
 	_dimmed = false;
-	setVol((volume * 255) / 100);
+	if (TinselVersion == 3) {
+		_volume = _noirChannelVolume = volume;
+		_vm->_mixer->setChannelVolume(_handle, (volume * 255) / 100);
+	} else {
+		setVol((volume * 255) / 100);
+	}
 }
 
 void PCMMusicPlayer::setVol(uint8 volume) {
 	_volume = volume;
+	if (TinselVersion == 3)
+		_noirChannelVolume = (volume * 100) / 255;
 
 	_vm->_mixer->setChannelVolume(_handle, _volume);
 }
 
 bool PCMMusicPlayer::getMusicTinselDimmed() const {
+	if (currentNoirBank() != this)
+		return currentNoirBank()->getMusicTinselDimmed();
 	return _dimmedTinsel;
 }
 
 void PCMMusicPlayer::dim(bool bTinselDim) {
+	if (currentNoirBank() != this) {
+		currentNoirBank()->dim(bTinselDim);
+		return;
+	}
 	if (_dimmed || (_volume == 0) ||
-			(_state == S_IDLE) || !_curChunk || (SysVar(SV_MUSICDIMFACTOR) == 0))
+			(_state == S_IDLE) ||
+			(TinselVersion != 3 && !_curChunk) || (SysVar(SV_MUSICDIMFACTOR) == 0))
 		return;
 
 	_dimmed = true;
@@ -895,6 +1032,11 @@ void PCMMusicPlayer::dim(bool bTinselDim) {
 	if (!_dimIteration)
 		_dimPosition = _volume;
 	_dimIteration = (_dimmedVolume - _volume)/DIM_SPEED;
+#ifdef ENABLE_EVENTRECORDER
+	if (TinselVersion == 3 && ConfMan.hasKey("noir_test_route"))
+		debug(1, "Noir music dim: owner %d state %d snapshot %d chunk %d normal %d target %d position %d step %d",
+			bTinselDim, _state, _mState, _curChunk != nullptr, _volume, _dimmedVolume, _dimPosition, _dimIteration);
+#endif
 
 	debugC(DEBUG_DETAILED, kTinselDebugMusic, "Dimming music from %d to %d, steps %d", _dimPosition, _dimmedVolume, _dimIteration);
 
@@ -904,18 +1046,28 @@ void PCMMusicPlayer::dim(bool bTinselDim) {
 }
 
 void PCMMusicPlayer::unDim(bool bTinselUnDim) {
+	if (currentNoirBank() != this) {
+		currentNoirBank()->unDim(bTinselUnDim);
+		return;
+	}
 	if (!_dimmed || (_dimmedTinsel && !bTinselUnDim))
 		return; // not dimmed
 
 	_dimmed = _dimmedTinsel = false;
 
-	if ((_volume == 0) || (_state == S_IDLE) || !_curChunk)
+	if ((_volume == 0) || (_state == S_IDLE) ||
+			(TinselVersion != 3 && !_curChunk))
 		return;
 
 	// Iterate up, positive iteration
 	if (!_dimIteration)
 		_dimPosition = _dimmedVolume;
 	_dimIteration = (_volume - _dimmedVolume)/DIM_SPEED;
+#ifdef ENABLE_EVENTRECORDER
+	if (TinselVersion == 3 && ConfMan.hasKey("noir_test_route"))
+		debug(1, "Noir music undim: owner %d state %d snapshot %d chunk %d normal %d target %d position %d step %d",
+			bTinselUnDim, _state, _mState, _curChunk != nullptr, _volume, _volume, _dimPosition, _dimIteration);
+#endif
 
 	debugC(DEBUG_DETAILED, kTinselDebugMusic, "UnDimming music from %d to %d, steps %d", _dimPosition, _volume, _dimIteration);
 
@@ -924,6 +1076,24 @@ void PCMMusicPlayer::unDim(bool bTinselUnDim) {
 }
 
 void PCMMusicPlayer::dimIteration() {
+	if (TinselVersion == 3 && _noirAlternate) {
+		Common::StackLock mixerLock(_vm->_mixer->mutex());
+		PCMMusicPlayer *bank = currentNoirBank();
+		const int target = bank->_dimmed ? bank->_dimmedVolume : bank->_volume;
+		stepNoirFade(target);
+		_noirAlternate->stepNoirFade(target);
+#ifdef ENABLE_EVENTRECORDER
+		if (ConfMan.hasKey("noir_test_route") && (_noirFadeStep || _noirAlternate->_noirFadeStep))
+			debug(1, "Noir music tick: selected %d bank0 (%d,%d,%d) bank1 (%d,%d,%d) target %d",
+				_noirSelectAlternate, _state, _noirChannelVolume, _noirFadeStep,
+				_noirAlternate->_state, _noirAlternate->_noirChannelVolume, _noirAlternate->_noirFadeStep, target);
+#endif
+		// PC4447D0 advances both fades, then only the shared selected dimmer.
+		if (bank != this) {
+			bank->dimIteration();
+			return;
+		}
+	}
 	if (_dimIteration != 0)
 	{
 		_dimPosition += _dimIteration;
@@ -938,11 +1108,26 @@ void PCMMusicPlayer::dimIteration() {
 			_dimIteration = 0;
 		}
 
-		_vm->_mixer->setChannelVolume(_handle, _dimPosition);
+		if (TinselVersion == 3) {
+			_noirChannelVolume = _dimPosition;
+			_vm->_mixer->setChannelVolume(_handle, (_dimPosition * 255) / 100);
+#ifdef ENABLE_EVENTRECORDER
+			if (ConfMan.hasKey("noir_test_route"))
+				debug(1, "Noir music dimtick: normal %d dimmed %d target %d position %d step %d cached %d channel %d",
+					_volume, _dimmed, _dimmed ? _dimmedVolume : _volume, _dimPosition, _dimIteration,
+					_noirChannelVolume, (_dimPosition * 255) / 100);
+#endif
+		} else {
+			_vm->_mixer->setChannelVolume(_handle, _dimPosition);
+		}
 	}
 }
 
 void PCMMusicPlayer::startFadeOut(int ticks) {
+	if (TinselVersion == 3) {
+		currentNoirBank()->startNoirFade(ticks);
+		return;
+	}
 	if ((_volume == 0) || (_state == S_IDLE) || !_curChunk)
 		return;
 
@@ -962,12 +1147,87 @@ void PCMMusicPlayer::startFadeOut(int ticks) {
 }
 
 void PCMMusicPlayer::fadeOutIteration() {
+	if (TinselVersion == 3)
+		return; // Noir's normal foreground tick advances both banks.
 	if ((_volume == 0) || (_state == S_IDLE) || !_curChunk)
 		return;
 
 	_fadeOutVolume = CLIP<int>(_fadeOutVolume -= _fadeOutIteration, 0, 255);
 
 	_vm->_mixer->setChannelVolume(_handle, _fadeOutVolume);
+}
+
+void PCMMusicPlayer::startNoirFade(int ticks) {
+	Common::StackLock lock(_mutex);
+	if (_state == S_IDLE || _state == S_STOP)
+		return;
+	if (!ticks)
+		ticks = 1;
+	_noirFadeStep = -_noirChannelVolume / ticks;
+	if (!_noirFadeStep)
+		_noirFadeStep = -1;
+	_dimIteration = 0;
+}
+
+void PCMMusicPlayer::fadeOutNoir(int duration) {
+	assert(TinselVersion == 3 && _noirAlternate);
+	PCMMusicPlayer *bank = currentNoirBank();
+	if (!bank->isPlaying())
+		return;
+	bank->startNoirFade(duration / 41);
+	selectOtherNoirBank();
+}
+
+void PCMMusicPlayer::selectOtherNoirBank() {
+	PCMMusicPlayer *old = currentNoirBank();
+	_noirSelectAlternate = !_noirSelectAlternate;
+	PCMMusicPlayer *next = currentNoirBank();
+	// Normal/dim state is shared in PC; cached gain and fade are per bank.
+	next->_volume = old->_volume;
+	next->_dimmed = old->_dimmed;
+	next->_dimmedTinsel = old->_dimmedTinsel;
+	next->_dimmedVolume = old->_dimmedVolume;
+	next->_dimIteration = old->_dimIteration;
+	next->_dimPosition = old->_dimPosition;
+}
+
+void PCMMusicPlayer::fadeMusicNoir(int tune, int fadeParams) {
+	assert(TinselVersion == 3 && _noirAlternate);
+	if (tune == -1)
+		return;
+	Common::StackLock mixerLock(_vm->_mixer->mutex());
+	const int fadeOut = (int16)(fadeParams >> 16);
+	const int fadeIn = fadeParams & 0xffff;
+	PCMMusicPlayer *bank = currentNoirBank();
+	if (bank->isPlaying() && fadeOut) {
+		bank->startNoirFade(fadeOut / 41);
+		selectOtherNoirBank();
+		bank = currentNoirBank();
+	}
+	bank->startBankPlay(tune, fadeIn);
+#ifdef ENABLE_EVENTRECORDER
+	if (ConfMan.hasKey("noir_test_route"))
+		debug(1, "Noir music start: tune %d out %d in %d selected %d bank0 (%d,%d,%d) bank1 (%d,%d,%d)",
+			tune, fadeOut, fadeIn, _noirSelectAlternate, _state, _noirChannelVolume, _noirFadeStep,
+			_noirAlternate->_state, _noirAlternate->_noirChannelVolume, _noirAlternate->_noirFadeStep);
+#endif
+}
+
+void PCMMusicPlayer::stepNoirFade(int targetVolume) {
+	// Match the mixer -> stream lock order used for scene details.
+	Common::StackLock mixerLock(_vm->_mixer->mutex());
+	Common::StackLock lock(_mutex);
+	if (!_noirFadeStep)
+		return;
+	_noirChannelVolume += _noirFadeStep;
+	if (_noirFadeStep < 0 && _noirChannelVolume <= 0) {
+		_noirChannelVolume = 0;
+		stop();
+	} else if (_noirFadeStep > 0 && _noirChannelVolume >= targetVolume) {
+		_noirChannelVolume = targetVolume;
+		_noirFadeStep = 0;
+	}
+	_vm->_mixer->setChannelVolume(_handle, (_noirChannelVolume * 255) / 100);
 }
 
 Common::MemoryReadStream *readSampleData(const Common::Path &filename, Common::File &file, uint32 sampleOffset, uint32 sampleLength) {
@@ -1030,6 +1290,11 @@ void PCMMusicPlayer::loadMP3MusicFromSegment(int segmentNum) {
 
 	delete _curChunk;
 	_curChunk = Audio::makeMP3Stream(sampleStream, DisposeAfterUse::YES);
+	assert(_curChunk->getRate() == getRate() && _curChunk->isStereo());
+#ifdef ENABLE_EVENTRECORDER
+	if (ConfMan.hasKey("noir_test_route"))
+		debug(1, "Noir PCM: chunk %d rate %d stereo %d silence %d", segmentNum, getRate(), _curChunk->isStereo(), _silenceSamples);
+#endif
 #else
 	delete _curChunk;
 	_curChunk = 0;
@@ -1102,7 +1367,15 @@ bool PCMMusicPlayer::getNextChunk() {
 		debugC(DEBUG_DETAILED, kTinselDebugMusic, "Music reached state S_END2 (script %d.%d)",
 				_scriptNum, _scriptIndex);
 
-		_silenceSamples = 11025; // Half a second of silence
+		// Counts are interleaved int16 samples, not bytes or stereo frames.
+		_silenceSamples = TinselVersion == 3 ? getRate() : 11025; // Half a second
+		if (TinselVersion == 3) {
+			_state = S_END3;
+#ifdef ENABLE_EVENTRECORDER
+			if (ConfMan.hasKey("noir_test_route"))
+				debug(1, "Noir PCM: end silence %d samples at %d Hz; next S_END3", _silenceSamples, getRate());
+#endif
+		}
 		return true;
 
 	case S_END3:
@@ -1137,6 +1410,10 @@ void PCMMusicPlayer::play() {
 void PCMMusicPlayer::stop() {
 	delete _curChunk;
 	_curChunk = 0;
+	if (TinselVersion == 3) {
+		_silenceSamples = 0;
+		_noirFadeStep = 0;
+	}
 	_scriptNum = -1;
 	_state = S_IDLE;
 	_mState = S_IDLE;

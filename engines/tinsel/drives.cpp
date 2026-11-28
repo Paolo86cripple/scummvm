@@ -116,12 +116,13 @@ void DoCdChange() {
 				// No CD present
 				return;
 
-			char sampleCdNumber = (f.size() >= (200 * 1024 * 1024)) ? '1' : '2';
+			if (TinselVersion == 2) {
+				char sampleCdNumber = (f.size() >= (200 * 1024 * 1024)) ? '1' : '2';
+				if (g_currentCD != sampleCdNumber)
+					return;
+			}
 
 			f.close();
-
-			if (g_currentCD != sampleCdNumber)
-				return;
 		}
 
 		_vm->_sound->openSampleFiles();

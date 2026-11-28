@@ -29,6 +29,8 @@
 
 namespace Tinsel {
 
+void Dec3D(int ano, SCNHANDLE hModelName, SCNHANDLE hTextureName);
+
 enum EXTREME {
 	EX_USEXY, EX_BOTTOM, EX_BOTTOMLEFT,
 	EX_BOTTOMRIGHT, EX_LEFT, EX_RIGHT,

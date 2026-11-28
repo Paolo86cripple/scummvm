@@ -78,13 +78,16 @@ void RebootTimers() {
 /**
  * (Un)serialize the timer data for save/restore game.
  */
-void syncTimerInfo(Common::Serializer &s) {
+void syncTimerInfo(Common::Serializer &s, bool apply) {
+	TIMER staged[MAX_TIMERS];
+	memcpy(staged, g_timers, sizeof(staged));
+	TIMER *timers = apply ? g_timers : staged;
 	for (int i = 0; i < MAX_TIMERS; i++) {
-		s.syncAsSint32LE(g_timers[i].tno);
-		s.syncAsSint32LE(g_timers[i].ticks);
-		s.syncAsSint32LE(g_timers[i].secs);
-		s.syncAsSint32LE(g_timers[i].delta);
-		s.syncAsSint32LE(g_timers[i].frame);
+		s.syncAsSint32LE(timers[i].tno);
+		s.syncAsSint32LE(timers[i].ticks);
+		s.syncAsSint32LE(timers[i].secs);
+		s.syncAsSint32LE(timers[i].delta);
+		s.syncAsSint32LE(timers[i].frame);
 	}
 }
 

@@ -33,6 +33,9 @@ public:
 	Console();
 	~Console() override;
 
+	// Also used by the opt-in Tinsel 3 headless test route.
+	bool cmd_groundtest(int argc, const char **argv);
+	bool cmd_noirstate(int argc, const char **argv);
 private:
 	bool cmd_add_clue(int argc, const char **argv);
 	bool cmd_add_all_clues(int argc, const char **argv);

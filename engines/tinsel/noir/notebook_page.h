@@ -27,14 +27,20 @@
 #include "tinsel/tinsel.h"
 #include "tinsel/object.h"
 
+namespace Common {
+class Serializer;
+}
+
 namespace Tinsel {
 
 class NotebookLine {
 public:
 	int _id = 0;
+	bool sync(Common::Serializer &s, bool apply);
 	void crossOut();
 	void clear();
 	void fillIn(int pageLine);
+	void labelPosition(int *x, int *y) const;
 private:
 	bool _crossedOut = false;
 	ANIM _anim = {};
@@ -45,6 +51,7 @@ private:
 
 class NotebookPage {
 public:
+	bool sync(Common::Serializer &s, bool apply);
 	bool containsClue(int id);
 	void crossClue(int id);
 	void addLine(int id);
@@ -54,6 +61,7 @@ public:
 	void clear();
 	int getPointedClue(const Common::Point &point) const;
 	int getClueForLine(int line) const;
+	void labelPosition(int line, int *x, int *y) const;
 	void handlePointAtLine(int line);
 private:
 	int indexOfClue(int id) const;

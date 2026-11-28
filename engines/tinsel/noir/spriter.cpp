@@ -21,11 +21,17 @@
  * Spriter - 3D Renderer
  */
 
+#include <cmath>
 #include "tinsel/noir/spriter.h"
 
 #include "tinsel/handle.h"
+#include "tinsel/sysvar.h"
 #include "tinsel/tinsel.h"
 
+#include "common/debug.h"
+#ifdef ENABLE_EVENTRECORDER
+#include "common/config-manager.h"
+#endif
 #include "common/memstream.h"
 #include "common/textconsole.h"
 #include "common/rect.h"
@@ -36,6 +42,7 @@
 
 #if defined(USE_TINYGL)
 #include "graphics/tinygl/tinygl.h"
+#include "graphics/tinygl/zgl.h"
 #endif
 
 namespace Tinsel {
@@ -45,14 +52,28 @@ namespace Tinsel {
 #define MERGE_VERTICES_OFFSET 0.1f // TODO: find the proper ratio, this one is perhaps too big?
 
 static float ConvertAngle(uint32 angle) {
-	return ((float(angle & 0xfff) / 4095.0f) * 360.0f);
+	return ((float(angle & 0xfff) / 4096.0f) * 360.0f);
 }
 
 Spriter::Spriter() {
 	_textureGenerated = false;
-	_sequencesCount = 0;
+	_sequenceGeneration = 0;
+	_completedSequences = 0;
+	_modelMain.startFrame = 0;
 	_animId = 0;
 	_animSpeed = 0;
+	_animDelay = 0;
+	_animDelayMax = 1;
+	_modelIdle = true;
+	_direction = 0;
+	_turnStartDirection = 0;
+	_turnStep = 0;
+	_turnRemaining = 0;
+	_baseAnimationCount = 0;
+	_animShadow.overlay = false;
+	_lightType = 1;
+	_renderPass = DRAW_ALL;
+	_lightFrames = 0;
 }
 
 Spriter::~Spriter() {
@@ -151,7 +172,17 @@ void Spriter::SetCamera(int rotX, int rotY, int rotZ, int posX, int posY, int po
 	_modelIdle = true;
 }
 
+void Spriter::SetLight(int type, int posX, int posY, int posZ) {
+	_lightType = type;
+	_lightPosition.set(posX * 0.01f, posY * 0.01f, posZ * 0.01f);
+	debug(1, "Spriter::SetLight: type %d pos (%d,%d,%d)", type, posX, posY, posZ);
+}
+
 void Spriter::TransformSceneXYZ(int x, int y, int z, int& xOut, int& yOut) {
+	TransformSceneXYZChecked(x, y, z, xOut, yOut);
+}
+
+bool Spriter::TransformSceneXYZChecked(int x, int y, int z, int &xOut, int &yOut) {
 	MatrixReset();
 	MatrixRotateX(_view.rotation.x());
 	MatrixRotateY(_view.rotation.y());
@@ -163,9 +194,54 @@ void Spriter::TransformSceneXYZ(int x, int y, int z, int& xOut, int& yOut) {
 
 	MatrixCurrent().transform(&v, true);
 
-	// Apply the viewport
-	xOut = _view.centerX + v.x();
-	yOut = _view.centerY + v.y();
+	// Perspective divide matching RenderModel's TinyGL frustum
+	// (-1..1 horizontal, +/-screenHeight/screenWidth vertical — a
+	// uniform focal factor of screenWidth/2 on both axes; camera-space
+	// +y is screen-down, so no extra sign flip).
+	float depth = v.z();
+	const bool validDepth = depth >= 0.1f;
+	if (depth < 0.1f)
+		depth = 0.1f;
+
+	float focal = (float)(_view.screenRect.right - _view.screenRect.left) * 0.5f;
+
+	const float sx = v.x() / depth * focal;
+	const float sy = v.y() / depth * focal;
+	if (!std::isfinite(sx) || !std::isfinite(sy)) {
+		xOut = yOut = 0;
+		return false;
+	}
+	// PC 40A948 rounds signed screen offsets before adding the centre.
+	xOut = _view.centerX + (int)std::round(CLIP<float>(sx, -1000000000.0f, 1000000000.0f));
+	yOut = _view.centerY + (int)std::round(CLIP<float>(sy, -1000000000.0f, 1000000000.0f));
+	// PC approximation of the PS1's masked RTPS flags: reject clipped depth
+	// and saturated projected coordinates. Playfield bounds are separate.
+	return validDepth && xOut >= -2048 && xOut <= 2046 && yOut >= -2048 && yOut <= 2046;
+}
+
+bool Spriter::ScreenToSceneGround(int x, int y, int groundY, int &xOut, int &zOut) {
+	MatrixReset();
+	MatrixRotateX(_view.rotation.x());
+	MatrixRotateY(_view.rotation.y());
+	MatrixRotateZ(_view.rotation.z());
+	MatrixTranslate(-_view.position.x(), -_view.position.y(), -_view.position.z());
+	Math::Matrix4 inverse = MatrixCurrent();
+	inverse.invertAffineOrthonormal();
+	const float focal = (_view.screenRect.right - _view.screenRect.left) * 0.5f;
+	Math::Vector3d origin(0, 0, 0), ray((x - _view.centerX) / focal, (y - _view.centerY) / focal, 1);
+	inverse.transform(&origin, true);
+	inverse.transform(&ray, false);
+	if (fabs(ray.y()) < 1e-9)
+		return false; // Ray parallel to the fixed-Y plane.
+	const double depth = (groundY / 100.0 - origin.y()) / ray.y();
+	const double mx = (origin.x() + depth * ray.x()) * 100.0;
+	const double mz = (origin.z() + depth * ray.z()) * 100.0;
+	if (depth < 0.1 || !std::isfinite(mx) || !std::isfinite(mz) ||
+		mx < -2147483647.0 || mx > 2147483647.0 || mz < -2147483647.0 || mz > 2147483647.0)
+		return false;
+	xOut = (int)round(mx);
+	zOut = (int)round(mz);
+	return true;
 }
 
 void Spriter::LoadH(const Common::String& modelName) {
@@ -373,11 +449,11 @@ void Spriter::LoadVMC(const Common::String& textureName) {
 		}
 		uint aAdj = a & 0xff;
 		if (a < 0) {
-			aAdj = -(-a & 0xffU);
+			aAdj = uint(-int(-a & 0xffU));
 		}
 		uint bAdj = b & 0x7f;
 		if (b < 0) {
-			bAdj = -(-b & 0x7fU);
+			bAdj = uint(-int(-b & 0x7fU));
 		}
 
 		uint pos = ((((aAdj & 0x1ff) * 128 + (bAdj & 0xffff)) & 0xffff) * 2) + (texId * 65536);
@@ -403,9 +479,13 @@ void Spriter::UpdateTextures() {
 		for (uint j = 0; j < 256 * 256; ++j) {
 			uint32 index = _textureData[(i * 65536) + j];
 			if (hasPalette) {
-				tex[(j * 3) + 0] = _palette[(index * 3) + 0];
-				tex[(j * 3) + 1] = _palette[(index * 3) + 1];
-				tex[(j * 3) + 2] = _palette[(index * 3) + 2];
+				// Carry the eight-bit authored index through the RGB565 raster:
+				// five bits in red and three in blue, centred within each bin.
+				// Green carries the interpolated palette row; ResolvePalette
+				// replaces these temporary values before the next scene object.
+				tex[(j * 3) + 0] = (index & 0xf8) + 4;
+				tex[(j * 3) + 1] = 255;
+				tex[(j * 3) + 2] = ((index & 7) << 5) + 16;
 			} else {
 				tex[(j * 3) + 0] = index;
 				tex[(j * 3) + 1] = index;
@@ -429,30 +509,15 @@ void Spriter::SetPalette(SCNHANDLE hPalette) {
 	uint32 paletteHeaderSize = 2 + 2;
 	uint32 paletteBodySize = PALETTE_COUNT * 256 * sizeof(uint16);
 
-	/* Select only one palette, as they are sorted by light intensity */
-	uint32 paletteId = PALETTE_COUNT - 1;
-
-	Graphics::PixelFormat paletteFormat(2, 5, 6, 5, 0, 11, 5, 0, 0);
-
 	Common::MemoryReadStream s(_vm->_handle->LockMem(hPalette), paletteHeaderSize + paletteBodySize);
 
 	uint zero = s.readUint16LE();
 	uint size = s.readUint16LE();
 
 	if (zero == 0 && size == paletteBodySize) {
-		_palette.resize(256 * 3);
-
-		s.skip(paletteId * sizeof(uint16) * 256);
-
-		for (uint i = 0; i < 256; ++i) {
-			uint16 color = s.readUint16LE();
-			uint8 r, g, b;
-			paletteFormat.colorToRGB(color, r, g, b);
-
-			_palette[(i * 3) + 0] = r;
-			_palette[(i * 3) + 1] = g;
-			_palette[(i * 3) + 2] = b;
-		}
+		_palette.resize(PALETTE_COUNT * 256);
+		for (uint i = 0; i < _palette.size(); ++i)
+			_palette[i] = s.readUint16LE();
 
 		UpdateTextures();
 	} else {
@@ -463,7 +528,7 @@ void Spriter::SetPalette(SCNHANDLE hPalette) {
 void Spriter::SetSequence(uint animId, uint delay) {
 	assert(animId < _animMain.size());
 
-	_sequencesCount = _sequencesCount + 1;
+	++_sequenceGeneration;
 	_animId = animId;
 
 	if ((!_modelIdle) && (delay != 0)) {
@@ -475,6 +540,16 @@ void Spriter::SetSequence(uint animId, uint delay) {
 			error("Spr_SetSeq: Could not set end frame");
 		}
 	} else {
+		// Immediate start: discard any transition delay left over from a
+		// previous delayed SetSequence, or the new sequence advances at
+		// tDelta / _animDelayMax until the stale counter runs out.
+		_animDelay = 0;
+		_turnRemaining = 0;
+#ifdef ENABLE_EVENTRECORDER
+		if (ConfMan.hasKey("noir_test_route"))
+			debug(1, "Noir turn reset: sequence %u immediate 1 remaining %u", animId, _turnRemaining);
+#endif
+		_modelMain.time = 0;
 		if (!SetStartFrame(_modelMain, _animMain[animId], 0)) {
 			error("Spr_SetSeq: Could not set start frame");
 		}
@@ -482,6 +557,9 @@ void Spriter::SetSequence(uint animId, uint delay) {
 			error("Spr_SetSeq: Could not set end frame");
 		}
 	}
+
+	debug(1, "Spriter::SetSequence: anim %u (%s) maxFrame %u delay %u",
+		animId, _animMain[animId].name.c_str(), _animMain[animId].maxFrame, delay);
 }
 
 Common::Rect Spriter::Draw(int direction, int x, int y, int z, int tDelta) {
@@ -514,63 +592,57 @@ Common::Rect Spriter::Draw(int direction, int x, int y, int z, int tDelta) {
 
 			_modelMain.endFrame++;
 			if ((int)_animMain[_animId].maxFrame < _modelMain.endFrame) {
-				_sequencesCount++;
+				++_completedSequences;
 				_modelMain.endFrame = 0;
 			}
 		}
 	}
 
-	// TODO: Do a gradual direction change when the model is idle - Noir is using 5 steps.
-	_modelMain.rotation.set(0, ConvertAngle(direction), 0);
+	// PC406678/406E4C turns over five Draw calls, also while walking.
+	// Replacing an active target restarts from its stored original heading.
+	if (direction != (int)_direction) {
+		const uint start = _turnRemaining ? _turnStartDirection : _direction;
+		int delta = (int)start - direction;
+		while (delta > 2048)
+			delta -= 4096;
+		while (delta < -2048)
+			delta += 4096;
+		_turnStartDirection = start;
+		_turnStep = delta / 5;
+		_turnRemaining = 5;
+	}
+	int renderedDirection = direction;
+	if (_turnRemaining)
+		renderedDirection += (int)--_turnRemaining * _turnStep;
+	_direction = direction;
+	_modelMain.rotation.set(0, ConvertAngle(renderedDirection), 0);
+#ifdef ENABLE_EVENTRECORDER
+	if (ConfMan.hasKey("noir_test_route"))
+		debug(1, "Noir turn draw: sequence %u requested %d start %u step %d remaining %u rendered %d",
+			_animId, direction, _turnStartDirection, _turnStep, _turnRemaining, renderedDirection);
+#endif
 
+	// The original renders SHADOW3, or the corresponding walk frame,
+	// before the actor using the same model depth buffer (PC407045..719A).
+	const uint shadowId = _animId == 2 ? ((_modelMain.endFrame + 17) % 18) + 1 : 3;
+	const MeshInfo &shadow = _meshShadow[shadowId];
+	_modelShadow.program = _modelShadow.hunks[shadow.programHunk].data.data() + shadow.program;
+	_modelShadow.tables.meshes = LoadMeshes(_modelShadow.hunks, shadow.meshTablesHunk, shadow.meshTables, 0);
+	const Math::Vector3d lightDelta = _modelMain.position - _lightPosition;
+	const float horizontal = lightDelta.x() * lightDelta.x() + lightDelta.z() * lightDelta.z();
+	float factor = 0;
+	if (lightDelta.y() * lightDelta.y() < horizontal)
+		factor = 1.0f / sqrtf(horizontal);
+	else if (lightDelta.y() != 0)
+		factor = 1.0f / lightDelta.y();
+	const float shadowX = lightDelta.x() * factor;
+	const float shadowZ = lightDelta.z() * factor;
+	_modelShadow.scale.set(1.0f + fabsf(shadowX), _modelMain.scale.y(), 1.0f + fabsf(shadowZ));
+	_modelShadow.position.set(_modelMain.position.x() + shadowX * 10.0f,
+	                         _modelMain.position.y(), _modelMain.position.z() + shadowZ * 10.0f);
+	_modelShadow.rotation.set(_modelMain.rotation.x(), ConvertAngle(renderedDirection + 1024), _modelMain.rotation.z());
+	RenderModel(_modelShadow);
 	RenderModel(_modelMain);
-
-	// TODO: Add the shadow rendering after the lights are implemented
-	// int shadowId = 3;
-	// if (_animId == 2) {
-	// 	shadowId = ((_modelMain.endFrame + 17) % 18) + 1;
-	// }
-	// _modelShadow.program = _modelShadow.hunks[_meshShadow[shadowId].programHunk].data.data() + _meshShadow[shadowId].program;
-	// _modelShadow.tables.meshes = LoadMeshes(_modelShadow.hunks, _meshShadow[shadowId].meshTablesHunk, _meshShadow[shadowId].meshTables, 1);
-	// float dx = _modelMain.position.x() - _modelMain.lightPosition[0].x;
-	// float dz = _modelMain.position.z() - _modelMain.lightPosition[0].z;
-	// float dy = _modelMain.position.y() - _modelMain.lightPosition[0].y;
-
-	// float sheerx = dz * dz + dx * dx;
-	// float sheerz = 0.0;
-
-	// if (dy * dy < sheerx) {
-	// 	dy = 1.0f / sqrt(sheerx);
-	// 	sheerx = dx * dy;
-	// 	sheerz = dy * dz;
-	// } else {
-	// 	sheerx = 0.0f;
-	// 	sheerz = 0.0f;
-	// 	if (0.0f != dy) {
-	// 		sheerx = dx * (1.0f / dy);
-	// 		sheerz = (1.0f / dy) * dz;
-	// 	}
-	// }
-
-	// _modelShadow.scale.set(
-	// 	abs(sheerx) + 1.0f,
-	// 	_modelMain.scale.y(),
-	// 	abs(sheerz) + 1.0f
-	// );
-
-	// _modelShadow.position.set(
-	// 	_modelMain.position.x() + sheerx * 10.0f,
-	// 	0,
-	// 	_modelMain.position.z() + sheerz * 10.0f
-	// );
-
-	// _modelShadow.rotation.set(
-	// 	_modelMain.rotation.x(),
-	// 	_modelMain.rotation.y() + 180.0f,
-	// 	_modelMain.rotation.z()
-	// );
-
-	// RenderModel(_modelShadow);
 
 	return Common::Rect {0, 0};
 }
@@ -687,6 +759,30 @@ Meshes Spriter::LoadMeshes(const Hunks &hunks, uint hunk, uint offset, int frame
 	return result;
 }
 
+uint Spriter::GetAnimationFrameCount(const Hunks &hunks, uint hunk, uint offset) {
+	assert(hunk < hunks.size());
+
+	Common::MemoryReadStream framesStream(hunks[hunk].data.data(), hunks[hunk].data.size());
+	framesStream.skip(offset);
+
+	return framesStream.readUint16LE();
+}
+
+void Spriter::InitAnimationFrames(AnimationInfo &anim, const Hunks &hunks, uint flags) {
+	uint numFrames = 0;
+	if (flags & MODEL_HAS_TRANSLATION_TABLE)
+		numFrames = GetAnimationFrameCount(hunks, anim.translateTablesHunk, anim.translateTables);
+	if (flags & MODEL_HAS_ROTATION_TABLE) {
+		uint n = GetAnimationFrameCount(hunks, anim.rotateTablesHunk, anim.rotateTables);
+		numFrames = (numFrames == 0) ? n : MIN(numFrames, n);
+	}
+	if (flags & MODEL_HAS_SCALE_TABLE) {
+		uint n = GetAnimationFrameCount(hunks, anim.scaleTablesHunk, anim.scaleTables);
+		numFrames = (numFrames == 0) ? n : MIN(numFrames, n);
+	}
+	anim.maxFrame = (numFrames > 0) ? numFrames - 1 : 0;
+}
+
 template<bool convert>
 AnimationData Spriter::LoadAnimationData(const Hunks& hunks, uint hunk, uint offset) {
 	assert(hunk < hunks.size());
@@ -763,9 +859,14 @@ void Spriter::InitModel(Model &model, MeshInfo &meshInfo, Common::Array<Animatio
 
 	assert(valid); // Warn if animation tables are incorrect
 
-	for (uint i = 0; i < model.animationCount; ++i) {
-		// TODO: check if animation data has same number of frames for all transformation types
-		// SetStartFrame(model, animInfos[i], 0);
+	model.animationCount = animInfos.size();
+
+	// Each animation table starts with its frame count; maxFrame is the last
+	// valid frame index. Use the smallest count across the model's table
+	// types so a mismatched table can't push SetStartFrame/SetEndFrame out
+	// of bounds during playback.
+	for (auto &anim : animInfos) {
+		InitAnimationFrames(anim, model.hunks, model.flags);
 	}
 }
 
@@ -813,8 +914,12 @@ void Spriter::RunRenderProgram(Model &model, bool preprocess) {
 					MergeVertices(mesh, sameVertices);
 				} else {
 					TransformMesh(mesh, vertices);
-					CalculateNormals(mesh, vertices, normals);
-					RenderMesh(mesh, vertices, normals);
+					if (_renderPass == LIGHT_FACES) {
+						AccumulateLight(mesh, vertices);
+					} else {
+						CalculateNormals(mesh, vertices, normals);
+						RenderMesh(mesh, vertices, normals);
+					}
 				}
 
 				break;
@@ -951,6 +1056,9 @@ void Spriter::TransformMesh(Mesh& mesh, Vectors& vertices) {
 
 void Spriter::CalculateNormals(Mesh& mesh, Vectors& vertices, Vectors &normals) {
 	for (auto& part : mesh.parts) {
+		// Original COLOR primitives do not address mesh normals.
+		if (part.type == MESH_PART_TYPE_COLOR)
+			continue;
 		for (auto& prim : part.primitives) {
 			Math::Vector3d v0 = vertices[prim.indices[0]];
 			Math::Vector3d v1 = vertices[prim.indices[1]];
@@ -965,37 +1073,155 @@ void Spriter::CalculateNormals(Mesh& mesh, Vectors& vertices, Vectors &normals) 
 	}
 }
 
+void Spriter::SetModelMatrix(const Model &model, bool light) {
+	MatrixReset();
+	if (light && _lightType == 2) {
+		// Original PC RenderModel aims its point-light view at the model.
+		const Math::Vector3d d = model.position - _lightPosition;
+		const float horizontal = sqrtf(d.x() * d.x() + d.z() * d.z());
+		MatrixRotateX(atan2f(d.y(), horizontal) * 180.0f / float(M_PI));
+		MatrixRotateY(-atan2f(d.x(), d.z()) * 180.0f / float(M_PI));
+		MatrixTranslate(-_lightPosition.x(), -_lightPosition.y(), -_lightPosition.z());
+	} else {
+		// Type 1 uses the camera/model direction plus the default zero
+		// light rotation; SetView's authored lights are type 2.
+		MatrixRotateX(_view.rotation.x());
+		MatrixRotateY(_view.rotation.y());
+		MatrixRotateZ(_view.rotation.z());
+		MatrixTranslate(-_view.position.x(), -_view.position.y(), -_view.position.z());
+	}
+	MatrixTranslate(model.position.x(), model.position.y(), model.position.z());
+	MatrixRotateX(model.rotation.x());
+	MatrixRotateY(model.rotation.y());
+	MatrixRotateZ(model.rotation.z());
+	MatrixScale(model.scale.x(), model.scale.y(), model.scale.z());
+}
+
+// PC 0x410D98 uses tan^2(5-degree steps), selecting rows 0..17.
+static int LightVertexShade(const Math::Vector3d &v, const Math::Vector3d &a, const Math::Vector3d &b) {
+	const Math::Vector3d edge = b - a;
+	const float length = edge.x() * edge.x() + edge.y() * edge.y();
+	if (length == 0)
+		return 0;
+	const float t = ((v.x() - a.x()) * edge.x() + (v.y() - a.y()) * edge.y()) / length;
+	const Math::Vector3d delta = v - (a + edge * t);
+	const float distance = delta.x() * delta.x() + delta.y() * delta.y();
+	// The original uses 255 for zero height and compares from row 17.
+	// PC 0x410E2A FDIVRP divides projected distance by squared height,
+	// rather than its reciprocal. A nonzero height at zero XY distance
+	// is dark; a zero height takes the original special value 255.
+	const float slope = delta.z() == 0 ? 255.0f :
+		distance / (4 * delta.z() * delta.z());
+	static const float thresholds[18] = {0, .0076542664f, .0310912039f, .0717967674f,
+		.132474333f, .217442825f, .33333334f, .49029058f, .70408821f, 1,
+		1.42027664f, 2.03960681f, 3, 4.59890985f, 7.54863214f, 13.92820358f,
+		32.1634369f, 130.646103f};
+	for (int i = 17; i > 0; --i)
+		if (thresholds[i] < slope)
+			return i;
+	return 0;
+}
+
+void Spriter::AccumulateLight(Mesh &mesh, const Vectors &vertices) {
+	for (const MeshPart &part : mesh.parts) {
+		if (part.type != MESH_PART_TYPE_TEXTURE)
+			continue;
+		for (const Primitive &prim : part.primitives) {
+			Math::Vector3d p[4];
+			for (uint i = 0; i < part.numVertices; ++i) {
+				p[i] = vertices[prim.indices[i]];
+				// PC 0x40EFA0 projects using the original viewport ratios,
+				// retaining light-space z for the angular shade calculation.
+				const float invDepth = p[i].z() > 1 ? 1.0f / p[i].z() : 1.0f;
+				p[i].set(p[i].x() * invDepth * _view.viewport.width,
+					p[i].y() * invDepth * _view.viewport.height, p[i].z());
+			}
+			// PC 0x40E4BC FSUBP leaves CD-AB, not AB-CD. Side 1 is
+			// the front face; side 0 contributes only on two-sided parts.
+			const int side = (p[2].x() - p[1].x()) * (p[0].y() - p[1].y()) -
+				(p[2].y() - p[1].y()) * (p[0].x() - p[1].x()) > 0;
+			int shade = 0;
+			if (side || part.cull) {
+				if (part.numVertices == 3) {
+					// PC 0x410550 takes the greatest of the three altitudes.
+					for (int i = 0; i < 3; ++i)
+						shade = MAX(shade, LightVertexShade(p[i], p[(i + 1) % 3], p[(i + 2) % 3]));
+				} else {
+					// PC 0x410950 uses the two crossed quad diagonals.
+					shade = MAX(LightVertexShade(p[0], p[1], p[3]), LightVertexShade(p[1], p[0], p[2]));
+				}
+			}
+			for (uint i = 0; i < part.numVertices; ++i) {
+				const uint index = prim.indices[i];
+				_faceShade[side][index] += shade;
+				++_faceCount[index];
+			}
+		}
+	}
+}
+
+void Spriter::ResolvePalette(const Common::Array<uint> &previousDepth) {
+#if defined(USE_TINYGL)
+	Graphics::Surface &surface = _vm->screen();
+	assert(surface.format == Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0));
+	const uint *depth = TinyGL::gl_get_context()->fb->getZBuffer();
+	uint count = 0, minShade = PALETTE_COUNT, maxShade = 0;
+	for (int y = 0; y < surface.h; ++y) {
+		uint16 *pixels = (uint16 *)surface.getBasePtr(0, y);
+		for (int x = 0; x < surface.w; ++x) {
+			// Shadow pixels already contain RGB. Only a depth change from
+			// this textured pass owns a temporary palette index.
+			if (depth[y * surface.w + x] == previousDepth[y * surface.w + x])
+				continue;
+			const uint16 value = pixels[x];
+			const uint index = ((value >> 11) << 3) | ((value & 31) >> 2);
+			const uint shade = MIN<uint>(((value >> 5) & 63) / 3, PALETTE_COUNT - 1);
+			pixels[x] = _palette[shade * 256 + index];
+			++count;
+			minShade = MIN(minShade, shade);
+			maxShade = MAX(maxShade, shade);
+		}
+	}
+	if (++_lightFrames % 120 == 1)
+		debug(2, "Noir lighting: type %d palettes %u pixels %u shade %u..%u",
+			_lightType, uint(_palette.size() / 256), count, minShade, maxShade);
+#endif
+}
+
 void Spriter::RenderMesh(Mesh& mesh, Vectors& vertices, Vectors &normals) {
 	for(auto& part : mesh.parts) {
 		switch(part.type) {
 		case MESH_PART_TYPE_COLOR:
-			RenderMeshPartColor(part, vertices, normals);
+			if (_renderPass != DRAW_TEXTURES)
+				RenderMeshPartColor(part, vertices);
 			break;
 		case MESH_PART_TYPE_SOLID:
 			// TODO: Check where is this used. In some model overlay?
 			// This just uses white color
-			// RenderMeshPartColor(part, vertices, normals);
+			// RenderMeshPartColor(part, vertices);
 			break;
 		case MESH_PART_TYPE_TEXTURE:
-			RenderMeshPartTexture(part, vertices, normals);
+			if (_renderPass != DRAW_COLORS)
+				RenderMeshPartTexture(part, vertices, normals);
 			break;
 		}
 	}
 	return;
 }
 
-void Spriter::RenderMeshPartColor(MeshPart& part, Vectors& vertices, Vectors &normals) {
+void Spriter::RenderMeshPartColor(MeshPart& part, Vectors& vertices) {
 #if defined(USE_TINYGL)
 	if(!part.cull) {
 		tglEnable(TGL_CULL_FACE);
 	}
 
+	// PC40CBB0 halves the existing RGB565 destination, including for
+	// clipped COLOR triangles/quads; packed primitive RGB is unused.
+	tglEnable(TGL_BLEND);
+	tglBlendFunc(TGL_ZERO, TGL_SRC_ALPHA);
+	tglDepthFunc(TGL_LEQUAL);
+	tglColor4ub(0, 0, 0, 128);
 	for (auto& prim : part.primitives) {
-		TGLubyte r = (prim.color >> 0) & 0xff;
-		TGLubyte g = (prim.color >> 8) & 0xff;
-		TGLubyte b = (prim.color >> 16) & 0xff;
-
-		tglColor4ub(r, g, b, 255);
 
 		if (part.numVertices == 4) {
 			tglBegin(TGL_QUADS);
@@ -1005,14 +1231,13 @@ void Spriter::RenderMeshPartColor(MeshPart& part, Vectors& vertices, Vectors &no
 		for (uint32 i = 0; i < part.numVertices; ++i) {
 			uint32 index = prim.indices[i];
 
-			Math::Vector3d n = normals[index].getNormalized();
-			tglNormal3f(n.x(), n.y(), n.z());
-
 			Math::Vector3d& v = vertices[index];
 			tglVertex3f(v.x(), v.y(), v.z());
 		}
 		tglEnd();
 	}
+	tglDisable(TGL_BLEND);
+	tglDepthFunc(TGL_LESS);
 	tglDisable(TGL_CULL_FACE);
 #endif
 }
@@ -1034,8 +1259,21 @@ void Spriter::RenderMeshPartTexture(MeshPart& part, Vectors& vertices, Vectors &
 		} else {
 			tglBegin(TGL_TRIANGLES);
 		}
+		const Math::Vector3d &a = vertices[prim.indices[0]];
+		const Math::Vector3d &b = vertices[prim.indices[1]];
+		const Math::Vector3d &c = vertices[prim.indices[2]];
+		const float ax = a.x() / MAX(a.z(), 0.1f), ay = a.y() / MAX(a.z(), 0.1f);
+		const float bx = b.x() / MAX(b.z(), 0.1f), by = b.y() / MAX(b.z(), 0.1f);
+		const float cx = c.x() / MAX(c.z(), 0.1f), cy = c.y() / MAX(c.z(), 0.1f);
+		const int side = (cx - bx) * (ay - by) - (cy - by) * (ax - bx) > 0;
 		for (uint32 i = 0; i < part.numVertices; ++i) {
 			uint index = prim.indices[i];
+			if (!_palette.empty()) {
+				const int shade = CLIP<int>((int)_faceShade[side][index], 0, 17);
+				// Three green levels per palette step, with a half
+				// bin offset to retain a constant row after raster rounding.
+				tglColor4f(1.0f, (shade * 3 + 0.5f) / 63.0f, 1.0f, 1.0f);
+			}
 			tglTexCoord2f(prim.uv[i].getX() / 256.0f, prim.uv[i].getY() / 256.0f);
 
 			Math::Vector3d n = normals[index].getNormalized();
@@ -1052,6 +1290,8 @@ void Spriter::RenderMeshPartTexture(MeshPart& part, Vectors& vertices, Vectors &
 }
 
 void Spriter::Load(const Common::String &modelName, const Common::String &textureName) {
+	_animMain.clear();
+	_modelMain.hunksOverlay.clear();
 	LoadH(modelName);
 	LoadGBL(modelName);
 	LoadRBH(modelName, _modelMain.hunks);
@@ -1059,21 +1299,94 @@ void Spriter::Load(const Common::String &modelName, const Common::String &textur
 
 	InitModel(_modelMain, _meshMain, _animMain, MODEL_HAS_TRANSLATION_TABLE | MODEL_HAS_ROTATION_TABLE);
 
-	// TODO: Check where is this used. In some model overlay?
-	// for (uint i = 0; i < _animMain.size(); ++i) { }
+	// PC406932 shares the base bank and initializes SHADOW1 with flags0.
+	// The port owns its parsed bank bytes; keep a separate owned copy.
+	_modelShadow.hunks = _modelMain.hunks;
+	Common::Array<AnimationInfo> shadowAnimations;
+	shadowAnimations.push_back(_animShadow);
+	InitModel(_modelShadow, _meshShadow[1], shadowAnimations, 0);
+#ifdef ENABLE_EVENTRECORDER
+	if (ConfMan.hasKey("noir_test_route"))
+		debug(1, "Noir shadow load: models %u shadows %u idle %d remaining %u",
+			_modelMain.hunks.size(), _meshShadow.size(), _modelIdle, _turnRemaining);
+#endif
+
+	_baseAnimationCount = _animMain.size();
 
 	_modelIdle = true;
 	_modelMain.time = 0;
 }
 
+void Spriter::LoadOverlay(SCNHANDLE hModelName) {
+	// PC 44AAAC/407300 replaces the previous supplemental animation bank,
+	// preserving the base model, mesh, textures and sequence numbers.
+	assert(_baseAnimationCount != 0);
+	_animMain.resize(_baseAnimationCount);
+	_modelMain.hunksOverlay.clear();
+	if (hModelName != 0) {
+		Common::String modelName = (const char *)_vm->_handle->LockMem(hModelName);
+		LoadH(modelName);
+		LoadGBL(modelName);
+		LoadRBH(modelName, _modelMain.hunksOverlay);
+		for (uint i = _baseAnimationCount; i < _animMain.size(); ++i) {
+			AnimationInfo &anim = _animMain[i];
+			anim.overlay = true;
+			// Supplemental frames may carry extra joints absent from the base
+			// mesh. Keep the base render tables and require their full prefix.
+			assert(anim.translateNum >= _modelMain.tables.translations.size());
+			assert(anim.rotateNum >= _modelMain.tables.rotations.size());
+			InitAnimationFrames(anim, _modelMain.hunksOverlay, _modelMain.flags);
+		}
+		debug(1, "Noir model overlay: %s base %u total %u", modelName.c_str(), _baseAnimationCount, _animMain.size());
+	}
+	_modelMain.animationCount = _animMain.size();
+	SetSysVar(SV_SPRITER_OVERLAY, hModelName);
+}
+
 void lerp3(Vectors &dst, const Vectors &src1, const Vectors &src2, uint t) {
-	assert(dst.size() == src1.size() && src1.size() == src2.size());
+	// PC40A304 blends the frame table into the base model buffer.
+	// Only the base joints are render-addressable; do not copy unused
+	// supplemental joints past that buffer as the raw-pointer PC loop did.
+	assert(dst.size() <= src1.size() && dst.size() <= src2.size());
+	// t runs 0 -> 0x10000 as the animation progresses from src1 (the
+	// start/current pose) to src2 (the end pose). The weights were
+	// swapped before, so every frame interval eased BACKWARD from the
+	// next frame to the current one and then snapped forward — a
+	// sawtooth stutter on all animation playback and transitions.
 	float interpolator = static_cast<float>(t) / 65536.0f;
 	float interpolatorInv = 1.0f - interpolator;
 	for (uint i = 0; i < dst.size(); ++i) {
-		dst[i] = src1[i] * interpolator + src2[i] * interpolatorInv;
+		dst[i] = src1[i] * interpolatorInv + src2[i] * interpolator;
 	}
+}
 
+static inline float shortestAngleDelta(float from, float to) {
+	float d = fmodf(to - from, 360.0f);
+	if (d > 180.0f)
+		d -= 360.0f;
+	else if (d < -180.0f)
+		d += 360.0f;
+	return d;
+}
+
+// Angular variant of lerp3 for the rotation tables: blend along the
+// shortest arc per component. A plain linear blend in degrees takes the
+// long way around whenever a joint angle crosses the +-180 boundary
+// between frames (walk-cycle wrap, walk->stand transitions), windmilling
+// the limbs through garbage poses — the "ragdoll" glitch. The PS1 got
+// this for free from 12-bit fixed-point angle wraparound.
+void lerpAngles3(Vectors &dst, const Vectors &src1, const Vectors &src2, uint t) {
+	// PC40A304 blends the frame table into the base model buffer.
+	// Only the base joints are render-addressable; do not copy unused
+	// supplemental joints past that buffer as the raw-pointer PC loop did.
+	assert(dst.size() <= src1.size() && dst.size() <= src2.size());
+	float interpolator = static_cast<float>(t) / 65536.0f;
+	for (uint i = 0; i < dst.size(); ++i) {
+		dst[i].set(
+			src1[i].x() + shortestAngleDelta(src1[i].x(), src2[i].x()) * interpolator,
+			src1[i].y() + shortestAngleDelta(src1[i].y(), src2[i].y()) * interpolator,
+			src1[i].z() + shortestAngleDelta(src1[i].z(), src2[i].z()) * interpolator);
+	}
 }
 
 void Spriter::RenderModel(Model &model) {
@@ -1087,9 +1400,9 @@ void Spriter::RenderModel(Model &model) {
 
 	if (model.flags & MODEL_HAS_ROTATION_TABLE) {
 		if (model.startFrame == -1) {
-			lerp3(model.tables.rotations, model.tables.rotations, model.endRotateTables[model.endFrame], model.time);
+			lerpAngles3(model.tables.rotations, model.tables.rotations, model.endRotateTables[model.endFrame], model.time);
 		} else {
-			lerp3(model.tables.rotations,  model.startRotateTables[model.startFrame], model.endRotateTables[model.endFrame], model.time);
+			lerpAngles3(model.tables.rotations,  model.startRotateTables[model.startFrame], model.endRotateTables[model.endFrame], model.time);
 		}
 	}
 
@@ -1101,24 +1414,47 @@ void Spriter::RenderModel(Model &model) {
 		}
 	}
 
-	MatrixReset();
-	MatrixTranslate(model.position.x(), model.position.y(), model.position.z());
-	MatrixScale(model.scale.x(), model.scale.y(), model.scale.z());
-	MatrixRotateX(model.rotation.x());
-	MatrixRotateY(model.rotation.y());
-	MatrixRotateZ(model.rotation.z());
-
-	MatrixRotateX(_view.rotation.x());
-	MatrixRotateY(_view.rotation.y());
-	MatrixRotateZ(_view.rotation.z());
-	MatrixTranslate(-_view.position.x(), -_view.position.y(), -_view.position.z());
+	// Column-vector convention: rightmost transform applies to the mesh
+	// first. Mesh verts are scaled and rotated in model space, translated
+	// to the scene position, then run through the camera transform
+	// R(view) * T(-viewpos) — the same composite TransformSceneXYZ uses, so
+	// the rendered model origin lands exactly where TransformSceneXYZ
+	// projects model.position. (The previous order applied the view
+	// rotation to model-local verts and added position in clip space,
+	// which shifted the model whenever it rotated.)
+	const bool texturedModel = &model == &_modelMain && !_palette.empty();
+	if (texturedModel) {
+		for (int side = 0; side < 2; ++side) {
+			_faceShade[side].clear();
+			_faceShade[side].resize(model.tables.meshes.vertexCount);
+		}
+		_faceCount.clear();
+		_faceCount.resize(model.tables.meshes.vertexCount);
+		SetModelMatrix(model, true);
+		_renderPass = LIGHT_FACES;
+		RunRenderProgram(model, false);
+		for (uint i = 0; i < _faceCount.size(); ++i) {
+			if (_faceCount[i]) {
+				for (int side = 0; side < 2; ++side)
+					_faceShade[side][i] = (_faceShade[side][i] + _faceCount[i] * 0.5f) / _faceCount[i];
+			}
+		}
+	}
+	SetModelMatrix(model, false);
 
 #if defined(USE_TINYGL)
 	tglViewport(0, 0, _vm->screen().w, _vm->screen().h);
 
 	tglMatrixMode(TGL_PROJECTION);
-	tglLoadIdentity();
-	tglFrustum(-1.0f, 1.0f, -3.0f / 4.0f, 3.0f / 4.0f, 1.0f, 1000.0f);
+	// Keep rastered feet on the same ground projection as the mover.
+	// Noir's 432-line playfield is cropped from a 480-line output.
+	const float vertical = (float)_vm->screen().h / _vm->screen().w;
+	// The original PC projection clips at Z=1 and has no far plane.
+	const TGLfloat projection[16] = {
+		1, 0, 0, 0, 0, 1 / vertical, 0, 0,
+		0, 0, -1, -1, 0, 0, -2, 0
+	};
+	tglLoadMatrixf(projection);
 	// GL uses bottom left system
 	tglScalef(1.0f, -1.0f, 1.0f);
 	// Z is inverted in GL, we need to invert the face orientation too.
@@ -1137,10 +1473,18 @@ void Spriter::RenderModel(Model &model) {
 	tglEnable(TGL_DEPTH_TEST);
 	tglDepthFunc(TGL_LESS);
 	tglDepthMask(TGL_TRUE);
-	tglClearDepth(1.0f);
+	// TinyGL stores reverse depth: zero marks untouched pixels.
+	tglClearDepth(0.0f);
 	tglShadeModel(TGL_SMOOTH);
 
-	tglClear(TGL_DEPTH_BUFFER_BIT);
+	if (&model == &_modelShadow)
+		tglClear(TGL_DEPTH_BUFFER_BIT);
+	Common::Array<uint> previousDepth;
+	if (texturedModel) {
+		const uint *depth = TinyGL::gl_get_context()->fb->getZBuffer();
+		previousDepth.resize(_vm->screen().w * _vm->screen().h);
+		memcpy(previousDepth.data(), depth, previousDepth.size() * sizeof(uint));
+	}
 
 #if 0
 	// TODO: Remove. Used only for debugging of the normals calculation and rendering.
@@ -1152,15 +1496,24 @@ void Spriter::RenderModel(Model &model) {
 #endif
 #endif
 
+	_renderPass = texturedModel ? DRAW_TEXTURES : DRAW_ALL;
 	RunRenderProgram(model, false);
 
 #if defined(USE_TINYGL)
 	TinyGL::presentBuffer();
+	if (texturedModel) {
+		ResolvePalette(previousDepth);
+		// Colour primitives retain their existing RGB renderer/depth test.
+		SetModelMatrix(model, false);
+		_renderPass = DRAW_COLORS;
+		RunRenderProgram(model, false);
+		TinyGL::presentBuffer();
+	}
 #endif
 }
 
 bool Spriter::SetStartFrame(Model &model, const AnimationInfo &anim, int frame) {
-	const Hunks &hunks = model.hunks;
+	const Hunks &hunks = anim.overlay ? model.hunksOverlay : model.hunks;
 	uint numFrames = 0;
 	if ((model.flags & MODEL_HAS_TRANSLATION_TABLE) != 0) {
 		model.startTranslateTables = LoadAnimationData<false>(hunks, anim.translateTablesHunk, anim.translateTables);
@@ -1182,7 +1535,7 @@ bool Spriter::SetStartFrame(Model &model, const AnimationInfo &anim, int frame) 
 }
 
 bool Spriter::SetEndFrame(Model &model, const AnimationInfo &anim, int frame) {
-	const Hunks &hunks = model.hunks;
+	const Hunks &hunks = anim.overlay ? model.hunksOverlay : model.hunks;
 	uint numFrames = 0;
 	if ((model.flags & MODEL_HAS_TRANSLATION_TABLE) != 0) {
 		model.endTranslateTables = LoadAnimationData<false>(hunks, anim.translateTablesHunk, anim.translateTables);

@@ -41,6 +41,7 @@
 #include "tinsel/sysvar.h"
 #include "tinsel/timers.h"
 #include "tinsel/tinsel.h"
+#include "tinsel/tinlib.h"
 #include "tinsel/token.h"
 #include "tinsel/noir/spriter.h"
 
@@ -50,6 +51,14 @@
 namespace Tinsel {
 
 //----------------- LOCAL GLOBAL DATA --------------------
+
+enum {
+	T3_SEQ_STAND = 1,
+	T3_SEQ_WALK = 2,
+	T3_MOVER_HALF_WIDTH = 32,
+	T3_MOVER_TOP_OFFSET = 128,
+	T3_MOVER_BOTTOM_OFFSET = 6
+};
 
 // These vars are reset upon engine destruction
 static MOVER g_Movers[MAX_MOVERS];
@@ -135,6 +144,20 @@ MOVER *GetMover(int ano) {
 			return &g_Movers[i];
 
 	return NULL;
+}
+
+/**
+ * Find the mover that owns the given display object, if any.
+ */
+MOVER *GetMoverByObject(const OBJECT *pObj) {
+	if (pObj == nullptr)
+		return nullptr;
+
+	for (int i = 0; i < MAX_MOVERS; i++)
+		if (g_Movers[i].actorObj == pObj)
+			return &g_Movers[i];
+
+	return nullptr;
 }
 
 /**
@@ -388,6 +411,9 @@ static void InitMover(MOVER *pMover) {
 	pMover->bInEffect = false;
 
 	pMover->walkedFromX = pMover->walkedFromY = 0;
+
+	pMover->bPos3D = false;
+	pMover->dir3D = 0;
 }
 
 /**
@@ -414,6 +440,9 @@ void PositionMover(MOVER *pMover, int x, int y) {
 	pMover->objX = x;
 	pMover->objY = y;
 	MultiSetAniXY(pMover->actorObj, x, y);
+
+	// The 2D position changed under us — re-derive the 3D position from it.
+	pMover->bPos3D = false;
 
 	hPath = InPolygon(x, y, PATH);
 	if (hPath != NOPOLY) {
@@ -477,8 +506,7 @@ void GetMoverMidTop(MOVER *pMover, int *aniX, int *aniY) {
 int GetMoverLeft(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's leftmost position
 	if (pMover->type == MOVER_3D) {
-		warning("TODO: Finish implementation of GetMoverLeft() for Noir");
-		return 0;
+		return pMover->objX - T3_MOVER_HALF_WIDTH;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's leftmost position
 		return MultiLeftmost(pMover->actorObj);
@@ -491,8 +519,7 @@ int GetMoverLeft(MOVER *pMover) {
 int GetMoverRight(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's rightmost position
 	if (pMover->type == MOVER_3D) {
-		warning("TODO: Finish implementation of GetMoverRight() for Noir");
-		return 0;
+		return pMover->objX + T3_MOVER_HALF_WIDTH;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's rightmost position
 		return MultiRightmost(pMover->actorObj);
@@ -506,8 +533,7 @@ int GetMoverTop(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's topmost position
 
 	if (pMover->type == MOVER_3D) {
-		warning("TODO: Finish implementation of GetMoverTop() for Noir");
-		return 0;
+		return pMover->objY - T3_MOVER_TOP_OFFSET;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's topmost position
 		return MultiHighest(pMover->actorObj);
@@ -520,8 +546,7 @@ int GetMoverTop(MOVER *pMover) {
 int GetMoverBottom(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's bottommost position
 	if (pMover->type == MOVER_3D) {
-		warning("TODO: Finish implementation of GetMoverBottom() for Noir");
-		return 0;
+		return pMover->objY + T3_MOVER_BOTTOM_OFFSET;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's bottommost position
 		return MultiLowest(pMover->actorObj);
@@ -548,6 +573,16 @@ void AlterMover(MOVER *pMover, SCNHANDLE film, AR_FUNCTION fn) {
 	const FILM *pfilm;
 
 	assert(pMover->actorObj); // Altering null moving actor's animation script
+	if (TinselVersion == 3 && pMover->type == MOVER_3D &&
+			(fn == AR_WALKREEL || (fn == AR_NORMAL && film == 0))) {
+		// PC 44A640 starts WALK on every accepted destination, including
+		// a retarget after StopMover has switched the model to STAND.
+		AnimateObjectFlags(pMover->actorObj, pMover->actorObj->flags | DMA_CHANGED, pMover->actorObj->hImg);
+		_vm->_spriter->SetSequence(T3_SEQ_WALK, 4);
+		pMover->animSpeed = 0x10000;
+		pMover->nextIdleAnim = 0;
+		return;
+	}
 
 	if (fn == AR_POPREEL) {
 		// Use the saved film
@@ -620,6 +655,10 @@ int GetMoverScale(MOVER *pMover) {
  */
 void SetMoverDirection(MOVER *pMover, DIRECTION dirn) {
 	pMover->direction = dirn;
+	// Original Noir STAND uses the same screen-compass solver as WALKTAG.
+	// The DW1/2 reel direction alone does not change the model's yaw.
+	if (TinselVersion == 3 && pMover->type == MOVER_3D)
+		T3SetMoverDirection(pMover, (int)dirn);
 }
 
 /**
@@ -627,11 +666,35 @@ void SetMoverDirection(MOVER *pMover, DIRECTION dirn) {
  */
 void SetMoverStanding(MOVER *pMover) {
 	if (TinselVersion == 3) {
-		warning("TODO: Finish implementation of GetMoverStanding() for Noir");
+		// Tinsel 3 (Noir): 3D models don't have standing reels — they have
+		// idle animation sequences driven by the spriter. Mirror the 3D
+		// idle setup from T3SetMoverStanding for non-coroutine callers
+		// (e.g. when GotThere() / our T3MoverProcess walk loop signals arrival).
+		if (pMover->type == MOVER_3D && pMover->actorObj != nullptr) {
+			AnimateObjectFlags(pMover->actorObj, pMover->actorObj->flags | DMA_CHANGED, pMover->actorObj->hImg);
+			_vm->_spriter->SetSequence(T3_SEQ_STAND, 8);
+			pMover->animSpeed = 0x10000;
+			pMover->nextIdleAnim = DwGetCurrentTime() + 24 + _vm->getRandomNumber(216);
+		}
 		return;
 	}
 	assert(pMover->actorObj);
 	AlterMover(pMover, pMover->standReels[pMover->scale - 1][pMover->direction], AR_NORMAL);
+}
+
+/**
+ * Start Noir's model talking animation (PS1 FUN_8003d184).
+ */
+void SetNoirMoverTalking(MOVER *pMover) {
+	assert(TinselVersion == 3);
+	// PS1 FUN_8003d184: the model's talking sequence replaces 2D talk reels.
+	if (pMover->type == MOVER_3D) {
+		if (pMover->actorObj)
+			AnimateObjectFlags(pMover->actorObj, pMover->actorObj->flags | DMA_CHANGED, pMover->actorObj->hImg);
+		_vm->_spriter->SetSequence(3, 4);
+		pMover->animSpeed = 0x1000;
+		pMover->nextIdleAnim = 0;
+	}
 }
 
 /**
@@ -640,6 +703,17 @@ void SetMoverStanding(MOVER *pMover) {
 void SetMoverWalkReel(MOVER *pMover, DIRECTION reel, int scale, bool force) {
 	SCNHANDLE	whichReel;
 	const FILM *pfilm;
+
+	if (TinselVersion == 3 && pMover->type == MOVER_3D) {
+		// Noir 3D movers are animated by Spriter sequences, not 2D walk reels.
+		// Shared 2D facing code can still ask for a reel after right-click
+		// interactions that don't actually move the actor.
+		if (reel >= 0 && reel <= 3)
+			pMover->direction = reel;
+		if (scale > 0 && scale <= TOTAL_SCALES)
+			pMover->scale = scale;
+		return;
+	}
 
 	// Kill off any play that may be going on for this actor
 	// and restore the real actor
@@ -713,7 +787,10 @@ static void InitialPathChecks(MOVER *pMover, int xpos, int ypos) {
 		z = GetScale(FirstPathPoly(), pMover->objY);
 	}
 	if (TinselVersion == 3) {
-		warning("TODO: Finish implementation of InitialPathChecks() for Noir");
+		// Tinsel 3 (Noir): 3D actors don't have walk reels — animation is
+		// driven by the spriter sequence system. Just record the path scale
+		// so SetMoverZ etc. can use it.
+		pMover->scale = z;
 	} else {
 		SetMoverWalkReel(pMover, FORWARD, z, false);
 	}
@@ -893,7 +970,7 @@ void T3SetMoverStanding(CORO_PARAM, MOVER *pMover, bool bImmediate) {
 
 	if (pMover->type == MOVER_3D) {
 		AnimateObjectFlags(pMover->actorObj, pMover->actorObj->flags | DMA_CHANGED, pMover->actorObj->hImg);
-		_vm->_spriter->SetSequence(0, bImmediate ? 0 : 8);
+		_vm->_spriter->SetSequence(T3_SEQ_STAND, bImmediate ? 0 : 8);
 		pMover->animSpeed = 0x10000;
 		pMover->nextIdleAnim = DwGetCurrentTime() + 24 + _vm->getRandomNumber(216);
 	}
@@ -902,11 +979,74 @@ void T3SetMoverStanding(CORO_PARAM, MOVER *pMover, bool bImmediate) {
 }
 
 /**
+ * Solve the mover's scene-space 3D position from its 2D playfield coords
+ * via the ground-plane un-projection (PS1 SetPos / FUN_8003c86c behavior).
+ */
+static bool T3Solve3DPosition(MOVER *pMover) {
+	int x3, y3, z3;
+	if (!NoirGroundPlaneTo3D(pMover->objX, pMover->objY, x3, y3, z3))
+		return false;
+
+	pMover->posX = x3;
+	pMover->posY = y3;
+	pMover->posZ = z3;
+	pMover->bPos3D = true;
+	return true;
+}
+
+/**
+ * PC 449EC0 faces along solved model X/Z, normalized by the render scale.
+ * Our scene Z is the negative of the solver's original Z. The original
+ * wraps the angle and rounds to the nearest unit (0x1000 = full circle).
+ */
+static int T3DirectionFromModelDelta(int dx, int dz) {
+	const int scale = SysVar(SV_SPRITER_SCALE);
+	assert(scale > 0);
+	dx /= scale;
+	dz = -dz / scale;
+	if (dx == 0 && dz == 0)
+		return -1;
+
+	double angle = atan2((double)dz, (double)dx) * 0x1000 / (2.0 * M_PI);
+	if (angle < 0)
+		angle += 0x1000;
+	return (int)(angle + 0.5) & 0xFFF;
+}
+
+// PC 44A200 / PS1 FUN_8003c97c solve a 200-pixel screen compass offset.
+void T3SetMoverDirection(MOVER *pMover, int compass) {
+	assert(TinselVersion == 3 && pMover->type == MOVER_3D);
+	assert(compass >= 0 && compass < 8);
+	static const int dx[] = {-200, 200, 0, 0, -200, 200, -200, 200};
+	static const int dy[] = {0, 0, 200, -200, -200, -200, 200, 200};
+	int x, y, z, facingX, facingY, facingZ;
+	if (!NoirGroundPlaneTo3D(pMover->objX, pMover->objY, x, y, z) ||
+		!NoirGroundPlaneTo3D(pMover->objX + dx[compass], pMover->objY + dy[compass],
+			facingX, facingY, facingZ))
+		return;
+	const int direction = T3DirectionFromModelDelta(facingX - x, facingZ - z);
+	if (direction >= 0)
+		pMover->dir3D = direction;
+	debug(1, "Noir tag facing: compass %d angle %d", compass, pMover->dir3D);
+}
+
+/**
  * Tinsel 3 Moving actor process
  * - 1 per moving actor in current scene.
  */
 void T3MoverProcess(CORO_PARAM, const void *param) {
 	CORO_BEGIN_CONTEXT;
+		bool wasMoving;
+		int lastTargetX;
+		int lastTargetY;
+		bool bTarget3D;
+		int tgtX;
+		int tgtY;
+		int tgtZ;
+		int solveCooldown;
+		uint stuckTicks;
+		int  prevScreenX;
+		int  prevScreenY;
 	CORO_END_CONTEXT(_ctx);
 
 	// Get the co-ordinates - copied to process when it was created
@@ -915,6 +1055,13 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 	MULTI_INIT mi;
 
 	CORO_BEGIN_CODE(_ctx);
+
+	_ctx->wasMoving = false;
+	_ctx->lastTargetX = -1;
+	_ctx->lastTargetY = -1;
+	_ctx->bTarget3D = false;
+	_ctx->tgtX = _ctx->tgtY = _ctx->tgtZ = 0;
+	_ctx->solveCooldown = 0;
 
 	InitMover(pMover);
 	InitialPathChecks(pMover, rpos->X, rpos->Y);
@@ -937,10 +1084,8 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 		MultiInsertObject(_vm->_bg->GetPlayfieldList(FIELD_WORLD), pMover->actorObj);
 		MultiSetAniXY(pMover->actorObj,pMover->objX,pMover->objY);
 
-		warning("TODO: Finish implementation of T3MoverProcess() for Noir");
-
 		AnimateObjectFlags(pMover->actorObj, pMover->actorObj->flags | DMA_CHANGED, pMover->actorObj->hImg);
-		_vm->_spriter->SetSequence(0, 4);
+		_vm->_spriter->SetSequence(T3_SEQ_STAND, 4);
 
 		pMover->animSpeed = 0x10000;
 		pMover->nextIdleAnim = 0;
@@ -957,10 +1102,191 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 	HideMover(pMover);		// Allows a play to come in before this appears
 	pMover->bHidden = false;	// ...but don't stay hidden
 
-	for (;;) {
-		DoMoveActor(pMover);
+	// Tinsel 3 (Noir) walk loop, ported from the PS1 mover (see
+	// PS1/MOVER_PIPELINE.md). Model-space XYZ (pMover->posX/Y/Z) is the
+	// primary position state; each tick advances it a constant model-space
+	// step along the leg (PS1 FUN_8003e568) and re-projects to get the 2D
+	// playfield coords — on-screen speed then scales with perspective
+	// automatically. On arrival the equivalent of GotThere() runs inline:
+	// clear all target fields and call SetMoverStanding so MoverMoving()
+	// returns false and script poll loops unblock.
+	//
+	// A missing view scale polygon leaves the model stationary.
+	// Retain the August 60-tick safety stop until the P2 walker port.
+	_ctx->stuckTicks = 0;
+	_ctx->prevScreenX = -999;
+	_ctx->prevScreenY = -999;
 
-		CheckBrightness(pMover);
+	for (;;) {
+		// Keep the 3D position in sync with the 2D coords whenever it is
+		// invalid (scene entry, PositionMover, failed earlier solve). Rate
+		// limited so a scene without a usable ground patch doesn't spam.
+		if (!pMover->bPos3D) {
+			if (_ctx->solveCooldown > 0) {
+				_ctx->solveCooldown--;
+			} else if (!T3Solve3DPosition(pMover)) {
+				_ctx->solveCooldown = 24;
+			} else {
+				debug(1, "T3MoverProcess: actor %d 3D position solved: (%d,%d) -> (%d,%d,%d)",
+					pMover->actorID, pMover->objX, pMover->objY,
+					pMover->posX, pMover->posY, pMover->posZ);
+			}
+		}
+
+		if ((pMover->UtargetX != -1 || pMover->UtargetY != -1) &&
+				!_ctx->wasMoving &&
+				ABS(pMover->UtargetX - pMover->objX) < 6 &&
+				ABS(pMover->UtargetY - pMover->objY) < 3) {
+			// PS1 SetMoverDest early-out: a destination already within the
+			// arrival tolerance never starts a walk — prevents the walk
+			// anim playing in place when clicking on the actor himself.
+			pMover->targetX = pMover->targetY = -1;
+			pMover->ItargetX = pMover->ItargetY = -1;
+			pMover->UtargetX = pMover->UtargetY = -1;
+			pMover->bMoving = false;
+			SetMoverStanding(pMover);
+			debug(1, "T3MoverProcess: already at destination (%d,%d)", pMover->objX, pMover->objY);
+		} else if (pMover->UtargetX != -1 || pMover->UtargetY != -1) {
+			bool newLeg = false;
+
+			if (!_ctx->wasMoving) {
+				debug(1, "T3MoverProcess: walk requested for actor %d, from (%d,%d) to (%d,%d)",
+					pMover->actorID, pMover->objX, pMover->objY,
+					pMover->UtargetX, pMover->UtargetY);
+				_ctx->wasMoving = true;
+				newLeg = true;
+			} else if (_ctx->lastTargetX != pMover->UtargetX || _ctx->lastTargetY != pMover->UtargetY) {
+				debug(1, "T3MoverProcess: actor %d retargeted from (%d,%d) to (%d,%d) at (%d,%d)",
+					pMover->actorID, _ctx->lastTargetX, _ctx->lastTargetY,
+					pMover->UtargetX, pMover->UtargetY, pMover->objX, pMover->objY);
+				newLeg = true;
+			}
+
+			if (newLeg) {
+				_ctx->lastTargetX = pMover->UtargetX;
+				_ctx->lastTargetY = pMover->UtargetY;
+
+				if (!pMover->bPos3D)
+					T3Solve3DPosition(pMover);
+
+				_ctx->bTarget3D = NoirGroundPlaneTo3D(pMover->UtargetX, pMover->UtargetY,
+					_ctx->tgtX, _ctx->tgtY, _ctx->tgtZ);
+
+				int dir = pMover->bPos3D && _ctx->bTarget3D ?
+					T3DirectionFromModelDelta(_ctx->tgtX - pMover->posX, _ctx->tgtZ - pMover->posZ) : -1;
+				if (dir >= 0)
+					pMover->dir3D = dir;
+
+				debug(1, "T3MoverProcess: leg pos3D(%d,%d,%d)%s -> tgt3D(%d,%d,%d)%s dir %d",
+					pMover->posX, pMover->posY, pMover->posZ, pMover->bPos3D ? "" : " INVALID",
+					_ctx->tgtX, _ctx->tgtY, _ctx->tgtZ, _ctx->bTarget3D ? "" : " INVALID",
+					pMover->dir3D);
+			}
+
+			bool arrived = false;
+
+			// Retry a target if the view had no scale polygon at leg start.
+			if (!_ctx->bTarget3D)
+				_ctx->bTarget3D = NoirGroundPlaneTo3D(pMover->UtargetX, pMover->UtargetY,
+					_ctx->tgtX, _ctx->tgtY, _ctx->tgtZ);
+
+			if (pMover->bPos3D && _ctx->bTarget3D) {
+				// Constant model-space displacement per tick (PS1: walk
+				// step SysVar(0x1b) * 4; 0x1b == 27 == SV_USER3, which
+				// SetView and the scene scripts set per view). The PS1
+				// normalizes its leg deltas by the scale sysvar before
+				// building the unit direction — its stored coordinates,
+				// like our scene ints, already carry the scale factor —
+				// so the step magnitude must NOT be multiplied by
+				// SV_SPRITER_SCALE (doing so made the whole leg complete
+				// in one tick: the "teleport" bug).
+				int step = SysVar(SV_USER3) * 4;
+				if (step <= 0)
+					step = 160;
+
+				int rx = _ctx->tgtX - pMover->posX;
+				int ry = _ctx->tgtY - pMover->posY;
+				int rz = _ctx->tgtZ - pMover->posZ;
+				double len = sqrt((double)rx * rx + (double)rz * rz);
+
+				if (newLeg)
+					debug(1, "T3MoverProcess: step %d ints/tick, leg %.0f ints (~%d ticks)",
+						step, len, (int)(len / step) + 1);
+
+				if (len <= (double)step) {
+					pMover->posX = _ctx->tgtX;
+					pMover->posY = _ctx->tgtY;
+					pMover->posZ = _ctx->tgtZ;
+					arrived = true;
+				} else {
+					pMover->posX += (int)(rx * step / len);
+					pMover->posY += (int)(ry * step / len);
+					pMover->posZ += (int)(rz * step / len);
+				}
+
+				// Re-project the model position to the playfield (PS1
+				// CommitPos/SetPos: objX/objY snap to the projected pixel).
+				int sx, sy;
+				_vm->_spriter->TransformSceneXYZ(pMover->posX, pMover->posY, pMover->posZ, sx, sy);
+				pMover->objX = sx;
+				pMover->objY = sy;
+				MultiSetAniXY(pMover->actorObj, sx, sy);
+
+				// PC 4525D0 refreshes the current PATH after each committed
+				// step, keeping the previous PATH while inside an overlap.
+				const HPOLYGON path = InPolygon(sx, sy, PATH);
+				if (path != NOPOLY) {
+					if (pMover->bNoPath || pMover->hCpath == NOPOLY ||
+						!IsInPolygon(sx, sy, pMover->hCpath))
+						pMover->hCpath = path;
+					pMover->bNoPath = false;
+				}
+			}
+
+			// Keep Z up to date with whichever path we're on.
+			if (pMover->hCpath != NOPOLY)
+				SetMoverZ(pMover, pMover->objY, GetPolyZfactor(pMover->hCpath));
+			else
+				SetMoverZ(pMover, pMover->objY, GetPolyZfactor(FirstPathPoly()));
+
+			if (arrived) {
+				// Inline of GotThere() (which is static in move.cpp).
+				pMover->targetX = pMover->targetY = -1;
+				pMover->ItargetX = pMover->ItargetY = -1;
+				pMover->UtargetX = pMover->UtargetY = -1;
+				pMover->bMoving = false;
+				SetMoverStanding(pMover);
+				debug(1, "T3MoverProcess: arrived at (%d,%d) pos3D(%d,%d,%d)",
+					pMover->objX, pMover->objY, pMover->posX, pMover->posY, pMover->posZ);
+				_ctx->wasMoving = false;
+			}
+		}
+
+		// August safety stop (not the PS1 arrival rule): 60 stalled
+		// ticks (~5 seconds at 12 fps).  Base the check on model-space
+		// movement, not screen pixels - a distant model may step
+		// <2 pixels on screen even while moving correctly in 3D.
+		// Only active when the 3D path is in use.
+		if (pMover->bMoving && pMover->bPos3D) {
+			if (ABS(pMover->posX - _ctx->prevScreenX) < 1 &&
+					ABS(pMover->posZ - _ctx->prevScreenY) < 1) {
+				_ctx->stuckTicks++;
+				if (_ctx->stuckTicks >= 60) {
+					debug(1, "T3MoverProcess: stuck at (%d,%d) after %u ticks, giving up",
+						pMover->objX, pMover->objY, _ctx->stuckTicks);
+					pMover->targetX = pMover->targetY = -1;
+					pMover->ItargetX = pMover->ItargetY = -1;
+					pMover->UtargetX = pMover->UtargetY = -1;
+					pMover->bMoving = false;
+					SetMoverStanding(pMover);
+					_ctx->wasMoving = false;
+				}
+			} else {
+				_ctx->stuckTicks = 0;
+			}
+			_ctx->prevScreenX = pMover->posX;
+			_ctx->prevScreenY = pMover->posZ;
+		}
 
 		CORO_SLEEP(1);
 	}
@@ -1049,6 +1375,17 @@ void SaveMovers(SAVED_MOVER *sMoverInfo) {
 			sMoverInfo[i].paletteLength = g_Movers[i].paletteLength;
 		}
 
+		if (TinselVersion == 3) {
+			sMoverInfo[i].type = g_Movers[i].type;
+			sMoverInfo[i].hModelName = g_Movers[i].hModelName;
+			sMoverInfo[i].hTextureName = g_Movers[i].hTextureName;
+			sMoverInfo[i].posX = g_Movers[i].posX;
+			sMoverInfo[i].posY = g_Movers[i].posY;
+			sMoverInfo[i].posZ = g_Movers[i].posZ;
+			sMoverInfo[i].dir3D = g_Movers[i].dir3D;
+			sMoverInfo[i].bPos3D = g_Movers[i].bPos3D;
+		}
+
 		memcpy(sMoverInfo[i].walkReels, g_Movers[i].walkReels, TOTAL_SCALES * 4 * sizeof(SCNHANDLE));
 		memcpy(sMoverInfo[i].standReels, g_Movers[i].standReels, TOTAL_SCALES * 4 * sizeof(SCNHANDLE));
 		memcpy(sMoverInfo[i].talkReels, g_Movers[i].talkReels, TOTAL_SCALES * 4 * sizeof(SCNHANDLE));
@@ -1059,6 +1396,12 @@ void RestoreAuxScales(SAVED_MOVER *sMoverInfo) {
 	for (int i = 0; i < MAX_MOVERS; i++) {
 		if (TinselVersion >= 2)
 			g_Movers[i].actorID = sMoverInfo[i].actorID;
+
+		if (TinselVersion == 3) {
+			g_Movers[i].type = sMoverInfo[i].type;
+			if (sMoverInfo[i].bActive && sMoverInfo[i].type == MOVER_3D)
+				Dec3D(sMoverInfo[i].actorID, sMoverInfo[i].hModelName, sMoverInfo[i].hTextureName);
+		}
 
 		memcpy(g_Movers[i].walkReels, sMoverInfo[i].walkReels, TOTAL_SCALES * 4 * sizeof(SCNHANDLE));
 		memcpy(g_Movers[i].standReels, sMoverInfo[i].standReels, TOTAL_SCALES * 4 * sizeof(SCNHANDLE));

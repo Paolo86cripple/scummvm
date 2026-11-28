@@ -86,6 +86,7 @@ typedef enum {	SV_DEFAULT_INV,
 		SV_TOPVALID_T2 = 0x2D,
 
 		SV_SPRITER_SCENE_ID = 0x2F, // Noir, loaded scene
+		SV_ACQUIRED_ITEM_TIME = 0x30, // Noir, acquired-item display ticks
 		ISV_DIVERT_ACTOR_T3 = 0x32,
 		ISV_NO_BLOCKING_T3 = 0x33,
 		ISV_GHOST_ACTOR_T3 = 0x34,

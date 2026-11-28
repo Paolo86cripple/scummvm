@@ -32,6 +32,7 @@
 #include "tinsel/handle.h"
 #include "tinsel/multiobj.h"
 #include "tinsel/sched.h"
+#include "tinsel/sound.h"
 #include "tinsel/strres.h"
 #include "tinsel/text.h"
 #include "tinsel/timers.h"
@@ -42,6 +43,10 @@
 #include "audio/decoders/raw.h"
 
 #include "common/textconsole.h"
+#ifdef ENABLE_EVENTRECORDER
+#include "common/config-manager.h"
+#include "common/crc.h"
+#endif
 
 namespace Tinsel {
 
@@ -539,8 +544,9 @@ void BMVPlayer::InitBMV(byte *memoryBuffer) {
 	if (TinselVersion == 3) {
 		// Clear the whole buffer
 		memset(memoryBuffer, 0, SCREEN_WIDE * (SCREEN_HIGH + 2) * bpp);
-		// Reset the palette as it might be partially updated
-		memset(moviePal, 0, sizeof(moviePal));
+		// PC InitBMV seeds skipped entries with their RGB565 identity values.
+		for (uint i = 8; i < ARRAYSIZE(moviePal); ++i)
+			moviePal[i] = i - 8;
 	} else {
 		// Clear the two extra 'off-screen' rows
 		memset(memoryBuffer, 0, SCREEN_WIDE * bpp);
@@ -595,11 +601,50 @@ void BMVPlayer::PrepAudio(const byte *sourceData, int blobCount, byte *destPtr) 
 	Au_Prev2 = dx2;
 }
 
+// PC417063: 41 encoded bytes contain 32 interleaved stereo frames.
+void BMVPlayer::PrepNoirAudio(const byte *sourceData, int blobCount, bool oddOffset, byte *destPtr) {
+	static const int scales[16] = {16384, 8192, 4096, 2048, 1152, 768, 512, 352,
+		256, 176, 128, 96, 64, 44, 28, 16};
+	while (blobCount-- > 0) {
+		const byte header = sourceData[oddOffset ? 0 : 40];
+		const byte *payload = sourceData + (oddOffset ? 1 : 0);
+		for (int channel = 0; channel < 2; ++channel) {
+			uint16 previous = channel ? Au_Prev2 : Au_Prev1;
+			const int scale = scales[channel ? (header & 15) : (header >> 4)];
+			int highBits = 0;
+			int sample = 0;
+			for (int wordIndex = 0; wordIndex < 10; ++wordIndex) {
+				const uint16 word = READ_LE_UINT16(payload + channel * 20 + wordIndex * 2);
+				highBits = (highBits << 1) | (word >> 15);
+				for (int shift = 10; shift >= 0; shift -= 5) {
+					const int value = (word >> shift) & 31;
+					previous += ((value < 16 ? value : value - 32) * scale) >> 4;
+					WRITE_LE_UINT16(destPtr + sample++ * 4 + channel * 2, previous);
+				}
+			}
+			for (int shift = 5; shift >= 0; shift -= 5) {
+				const int value = (highBits >> shift) & 31;
+				previous += ((value < 16 ? value : value - 32) * scale) >> 4;
+				WRITE_LE_UINT16(destPtr + sample++ * 4 + channel * 2, previous);
+			}
+			if (channel)
+				Au_Prev2 = previous;
+			else
+				Au_Prev1 = previous;
+		}
+		sourceData += 41;
+		destPtr += 128;
+		oddOffset = !oddOffset;
+	}
+}
+
 //----------------- BMV FUNCTIONS ----------------------------
 
 BMVPlayer::BMVPlayer() {
 	bOldAudio = 0;
 	bMovieOn = 0;
+	bNoirPreloadRequested = false;
+	bNoirPreloaded = false;
 	bAbort = 0;
 	bmvEscape = 0;
 
@@ -623,6 +668,7 @@ BMVPlayer::BMVPlayer() {
 	memset(texts, 0, sizeof(texts));
 
 	talkColor = 0;
+	ResetNoirTalk();
 	bigProblemCount = 0;
 	bIsText = 0;
 	movieTick = 0;
@@ -635,6 +681,11 @@ BMVPlayer::BMVPlayer() {
 	audioStarted = 0;
 	_audioStream = 0;
 	nextMaintain = 0;
+}
+
+BMVPlayer::~BMVPlayer() {
+	if (TinselVersion == 3 && bNoirPreloaded)
+		FinishBMV(false);
 }
 
 /**
@@ -664,10 +715,28 @@ void BMVPlayer::InitializeMovieSound() {
 }
 
 void BMVPlayer::StartMovieSound() {
+	if (TinselVersion == 3 && !audioStarted && _audioStream && _audioStream->numQueuedStreams()) {
+		// PC445918 uses the greater of the music and voice volumes.
+		const int volume = MAX(_vm->_config->_musicVolume, _vm->_config->_voiceVolume);
+		_vm->_mixer->playStream(Audio::Mixer::kPlainSoundType, &_audioHandle, _audioStream,
+			-1, volume, 0, DisposeAfterUse::NO);
+		audioStarted = true;
+#ifdef ENABLE_EVENTRECORDER
+		if (ConfMan.hasKey("noir_test_route"))
+			debug(1, "noirmovieaudio: start movie %s frame %d volume %d active %d", szMovieFile,
+				currentFrame, volume, _vm->_mixer->isSoundHandleActive(_audioHandle));
+#endif
+	}
 }
 
 void BMVPlayer::FinishMovieSound() {
 	if (_audioStream) {
+#ifdef ENABLE_EVENTRECORDER
+		if (TinselVersion == 3 && ConfMan.hasKey("noir_test_route"))
+			debug(1, "noirmovieaudio: stop movie %s frame %d started %d elapsed %u queued %u active %d",
+				szMovieFile, currentFrame, audioStarted, _vm->_mixer->getSoundElapsedTime(_audioHandle),
+				_audioStream->numQueuedStreams(), _vm->_mixer->isSoundHandleActive(_audioHandle));
+#endif
 		_vm->_mixer->stopHandle(_audioHandle);
 
 		delete _audioStream;
@@ -678,6 +747,26 @@ void BMVPlayer::FinishMovieSound() {
 /**
  * Called when a packet contains an audio field.
  */
+void BMVPlayer::MovieNoirAudio(int audioOffset, int audioBytes) {
+	assert(audioBlobSize == 41 || audioBlobSize == SZ_C_BLOB);
+	assert(audioBytes > 0 && audioBytes % audioBlobSize == 0);
+	const int blobs = audioBytes / audioBlobSize;
+	byte *data = (byte *)malloc(blobs * 128);
+	byte flags = Audio::FLAG_16BITS | Audio::FLAG_STEREO;
+	if (audioBlobSize == 41) {
+		PrepNoirAudio(bigBuffer + audioOffset, blobs, audioOffset & 1, data);
+		flags |= Audio::FLAG_LITTLE_ENDIAN;
+	} else {
+		PrepAudio(bigBuffer + audioOffset, blobs, data);
+	}
+#ifdef ENABLE_EVENTRECORDER
+	if (ConfMan.hasKey("noir_test_route"))
+		debug(1, "noirmovieaudio: queue movie %s frame %d encoded %d decoded %d crc %08X left %u right %u",
+			szMovieFile, currentFrame, audioBytes, blobs * 128, Common::CRC32().crcFast(data, blobs * 128), Au_Prev1, Au_Prev2);
+#endif
+	_audioStream->queueBuffer(data, blobs * 128, DisposeAfterUse::YES, flags);
+}
+
 void BMVPlayer::MovieAudio(int audioOffset, int blobs) {
 	if (audioOffset == 0 && blobs == 0)
 		blobs = 57;
@@ -711,13 +800,63 @@ void BMVPlayer::FettleMovieText() {
 
 	for (i = 0; i < 2; i++) {
 		if (texts[i].pText) {
-			if (currentFrame > texts[i].dieFrame) {
+			// Noir keeps a spoken line's text for as long as its voice plays.
+			const bool spoken = TinselVersion == 3 && i == 1 && bNoirTalkSample;
+			if (spoken ? !NoirTalkSampleActive() : currentFrame > texts[i].dieFrame) {
 				MultiDeleteObjectIfExists(FIELD_STATUS, &texts[i].pText);
 			} else {
 				MultiForceRedraw(texts[i].pText);
 				bIsText = true;
 			}
 		}
+	}
+
+	if (TinselVersion == 3) {
+		if (bNoirTalkSample && !NoirTalkSampleActive())
+			bNoirTalkSample = false;
+
+		// Start the next waiting line once the voice is free.
+		byte *next = noirTalkQueue[noirTalkRead];
+		if (READ_16(next + 4) != 0 && !bNoirTalkSample) {
+			StartNoirTalk(next);
+			memset(next, 0, kNoirTalkCommandSize);
+			if (++noirTalkRead == kNoirTalkQueueSize)
+				noirTalkRead = 0;
+		}
+	}
+}
+
+void BMVPlayer::ResetNoirTalk() {
+	memset(noirTalkQueue, 0, sizeof(noirTalkQueue));
+	noirTalkRead = 0;
+	noirTalkWrite = 0;
+	bNoirTalkSample = false;
+	bNoirFinishPending = false;
+}
+
+bool BMVPlayer::NoirTalkSampleActive() {
+	return bNoirTalkSample && _vm->_mixer->isSoundHandleActive(noirTalkHandle);
+}
+
+/**
+ * Shows a movie's spoken line and plays its voice. The voice is an ordinary
+ * speech sample with the number of the text; the movie's own sound has none.
+ */
+void BMVPlayer::StartNoirTalk(const byte *command) {
+	const TALK_CMD *pCmd = (const TALK_CMD *)command;
+	const int stringId = (int16)READ_16(&pCmd->stringId);
+	const int x = (int16)READ_16(&pCmd->x);
+
+	if (_vm->_config->_useSubtitles) {
+		talkColor = _vm->screen().format.RGBToColor(pCmd->r, pCmd->g, pCmd->b);
+		MovieText(Common::nullContext, stringId, x, (int16)READ_16(&pCmd->y), 0, &talkColor, pCmd->duration);
+	}
+
+	bNoirTalkSample = false;
+	if (_vm->_config->_voiceVolume != 0 && _vm->_sound->sampleExists(stringId)) {
+		_vm->_sound->playSample(stringId, 0, false, x, 0, PRIORITY_TALK,
+				Audio::Mixer::kSpeechSoundType, &noirTalkHandle);
+		bNoirTalkSample = _vm->_mixer->isSoundHandleActive(noirTalkHandle);
 	}
 }
 
@@ -736,11 +875,14 @@ void BMVPlayer::BmvDrawText(bool bDraw) {
 			w = MIN(bounds.right + 1, (int)SCREEN_WIDTH) - x;
 			h = MIN(bounds.bottom + 1, SCREEN_HIGH) - y;
 
-			const byte *src = ScreenBeg + (y * SCREEN_WIDTH) + x;
+			const int pixelBytes = TinselVersion == 3 ? bpp : 1;
+			const int sourcePitch = SCREEN_WIDTH * pixelBytes;
+			const int destPitch = TinselVersion == 3 ? _vm->screen().pitch : SCREEN_WIDTH;
+			const byte *src = ScreenBeg + y * sourcePitch + x * pixelBytes;
 			byte *dest = (byte *)_vm->screen().getBasePtr(x, y);
 
-			for (int j = 0; j < h; j++, dest += SCREEN_WIDTH, src += SCREEN_WIDTH) {
-				memcpy(dest, src, w);
+			for (int j = 0; j < h; j++, dest += destPitch, src += sourcePitch) {
+				memcpy(dest, src, w * pixelBytes);
 			}
 
 			if (bDraw) {
@@ -774,7 +916,7 @@ void BMVPlayer::MovieText(CORO_PARAM, int stringId, int x, int y, int fontId, CO
 	} else {
 		// It's a 'talk'
 
-		if (pTalkColor != NULL)
+		if (pTalkColor != NULL && TinselVersion != 3)
 			SetTextPal(*pTalkColor);
 		hFont = _vm->_font->GetTalkFontHandle();
 		index = 1;
@@ -787,7 +929,7 @@ void BMVPlayer::MovieText(CORO_PARAM, int stringId, int x, int y, int fontId, CO
 	texts[index].dieFrame = currentFrame + duration;
 	texts[index].pText = ObjectTextOut(_vm->_bg->GetPlayfieldList(FIELD_STATUS),
 						_vm->_font->TextBufferAddr(),
-						0,
+						TinselVersion == 3 && pTalkColor ? *pTalkColor : 0,
 						x, y,
 						hFont,
 						TXT_CENTER, 0);
@@ -809,6 +951,16 @@ int BMVPlayer::MovieCommand(char cmd, int commandOffset) {
 				pCmd->duration);
 
 		return sz_CMD_PRINT_pkt;
+	} else if (TinselVersion == 3) {
+		// A line waits while another one is being spoken.
+		if (NoirTalkSampleActive()) {
+			memcpy(noirTalkQueue[noirTalkWrite], bigBuffer + commandOffset, kNoirTalkCommandSize);
+			if (++noirTalkWrite == kNoirTalkQueueSize)
+				noirTalkWrite = 0;
+		} else {
+			StartNoirTalk(bigBuffer + commandOffset);
+		}
+		return sz_CMD_TALK_pkt;
 	} else {
 		if (_vm->_config->_useSubtitles) {
 			TALK_CMD *pCmd = (TALK_CMD *)(bigBuffer + commandOffset);
@@ -830,6 +982,18 @@ int BMVPlayer::MovieCommand(char cmd, int commandOffset) {
  * Kicks off the playback of a movie, and waits around
  * until it's finished.
  */
+void BMVPlayer::PreloadBMV(SCNHANDLE hFileStem) {
+	assert(TinselVersion == 3 && !bMovieOn);
+	// PC42FBC8 requests foreground initialization without starting playback.
+	if (bNoirPreloaded)
+		FinishBMV(false);
+	Common::strlcpy(szMovieFile, (char *)_vm->_handle->LockMem(hFileStem), sizeof(szMovieFile));
+	Common::strlcat(szMovieFile, BMOVIE_EXTENSION, sizeof(szMovieFile));
+	assert(strlen(szMovieFile) <= 12);
+	bNoirPreloadRequested = true;
+	bNoirPreloaded = true;
+}
+
 void BMVPlayer::PlayBMV(CORO_PARAM, SCNHANDLE hFileStem, int myEscape) {
 	CORO_BEGIN_CONTEXT;
 	CORO_END_CONTEXT(_ctx);
@@ -838,10 +1002,17 @@ void BMVPlayer::PlayBMV(CORO_PARAM, SCNHANDLE hFileStem, int myEscape) {
 
 	assert(!bMovieOn);
 
-	Common::strlcpy(szMovieFile, (char *)_vm->_handle->LockMem(hFileStem), 14);
-	Common::strlcat(szMovieFile, BMOVIE_EXTENSION, 14);
-
-	assert(strlen(szMovieFile) <= 12);
+	if (TinselVersion == 3 && bNoirPreloaded) {
+		// PC42FC70 verifies the requested name and waits for the preload owner.
+		assert(Common::String(szMovieFile) == Common::String((const char *)_vm->_handle->LockMem(hFileStem)) + BMOVIE_EXTENSION);
+		while (bNoirPreloadRequested)
+			CORO_SLEEP(1);
+		bNoirPreloaded = false;
+	} else {
+		Common::strlcpy(szMovieFile, (char *)_vm->_handle->LockMem(hFileStem), 14);
+		Common::strlcat(szMovieFile, BMOVIE_EXTENSION, 14);
+		assert(strlen(szMovieFile) <= 12);
+	}
 
 	bMovieOn = true;
 	bAbort = false;
@@ -977,6 +1148,7 @@ void BMVPlayer::InitializeBMV() {
 	blobsInBuffer = 0;
 	memset(texts, 0, sizeof(texts));
 	talkColor = 0;
+	ResetNoirTalk();
 	bigProblemCount = 0;
 
 	movieTick = 0;
@@ -999,11 +1171,18 @@ void BMVPlayer::InitializeBMV() {
 /**
  * Called from the foreground when ending playback of a movie.
  */
-void BMVPlayer::FinishBMV() {
+void BMVPlayer::FinishBMV(bool clearScreen) {
 	int	i;
 
 	// Notify the sound channel
 	FinishMovieSound();
+
+	// A movie that is cut short takes its spoken line with it.
+	if (TinselVersion == 3) {
+		if (NoirTalkSampleActive())
+			_vm->_mixer->stopHandle(noirTalkHandle);
+		ResetNoirTalk();
+	}
 
 	// Close the file stream
 	if (stream.isOpen())
@@ -1022,11 +1201,14 @@ void BMVPlayer::FinishBMV() {
 		MultiDeleteObjectIfExists(FIELD_STATUS, &texts[i].pText);
 	}
 	bMovieOn = false;
+	bNoirPreloadRequested = false;
+	bNoirPreloaded = false;
 
 	nextMovieTime = 0;
 
 	// Test for 'twixt-movie glitch
-	ClearScreen();
+	if (clearScreen)
+		ClearScreen();
 }
 
 /**
@@ -1165,7 +1347,13 @@ bool BMVPlayer::DoBMVFrame() {
 		return false;
 
 	case CD_LE_FIN:
-		FinishBMV();
+		// Noir holds the last picture until the line being spoken has ended.
+		if (TinselVersion == 3 && NoirTalkSampleActive()) {
+			FinishMovieSound();
+			bNoirFinishPending = true;
+		} else {
+			FinishBMV();
+		}
 		numAdvancePackets--;
 		return true;
 
@@ -1182,7 +1370,8 @@ bool BMVPlayer::DoBMVFrame() {
 					audioSize -= audioBlobSize;
 				}
 
-				//MovieAudio(graphOffset, audioSize);
+				assert(audioSize > 0 && audioSize <= length);
+				MovieNoirAudio(graphOffset, audioSize);
 				graphOffset += audioSize;
 				length -= audioSize;
 			} else if (bOldAudio) {
@@ -1230,6 +1419,8 @@ bool BMVPlayer::DoBMVFrame() {
 				t3PrepBMV(bigBuffer + graphOffset, length, xscr);
 				currentFrame++;
 			}
+			if (currentFrame == 1)
+				StartMovieSound();
 		} else {
 			PrepBMV(bigBuffer + graphOffset, length, xscr);
 			currentFrame++;
@@ -1356,6 +1547,12 @@ void BMVPlayer::CopyMovieToScreen() {
 void BMVPlayer::FettleBMV() {
 
 	int refFrame;
+	if (TinselVersion == 3 && bNoirPreloadRequested) {
+		InitializeBMV();
+		startTick = -1;
+		bNoirPreloadRequested = false;
+		return;
+	}
 	// Tick counter needs to be incrementing at a 24Hz rate
 	int tick = movieTick++;
 
@@ -1402,6 +1599,13 @@ void BMVPlayer::FettleBMV() {
 
 	FettleMovieText();
 
+	if (bNoirFinishPending) {
+		// The movie ends when the voice is free and no line is waiting.
+		if (!NoirTalkSampleActive() && READ_16(noirTalkQueue[noirTalkRead] + 4) == 0)
+			FinishBMV();
+		return;
+	}
+
 	if ((TinselVersion != 3) && (bigProblemCount < PT_A)) {
 		refFrame = currentSoundFrame;
 
@@ -1434,7 +1638,7 @@ void BMVPlayer::FettleBMV() {
 			bigProblemCount = 0;
 		}
 	} else {
-		while (currentFrame < (tick-startTick)/frameTime && bMovieOn) {
+		while (currentFrame < (tick-startTick)/frameTime && bMovieOn && !bNoirFinishPending) {
 			DoBMVFrame();
 		}
 	}

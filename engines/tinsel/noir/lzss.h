@@ -27,7 +27,7 @@
 
 namespace Tinsel {
 
-int decompressLZSS(Common::SeekableReadStream &input, byte *output);
+int decompressLZSS(Common::SeekableReadStream &input, byte *output, uint32 outputSize = 0);
 
 }
 

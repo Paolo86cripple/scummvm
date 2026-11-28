@@ -82,6 +82,8 @@ public:
 	SCNHANDLE GetDw1TitleSceneHandle() { return _dw1TitleSceneHandle; }
 
 	// Noir
+	bool IsValidSaveHandle(SCNHANDLE offset, uint32 bytes = 1) const;
+	bool IsValidSaveFilm(SCNHANDLE offset, int reel) const;
 	SCNHANDLE FindLanguageSceneHandle(const char *fileName);
 
 #ifdef BODGE

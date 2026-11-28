@@ -37,6 +37,8 @@ namespace Tinsel {
 #define SG_DESC_LEN 40 // Max. saved game description length
 #define MAX_SAVED_FILES 100
 
+const int MAX_SAVED_SCENE_NEST = 4;
+
 struct SAVED_DATA {
 	SCNHANDLE	SavedSceneHandle;		// Scene handle
 	SCNHANDLE	SavedBgroundHandle;		// Background handle
@@ -89,6 +91,9 @@ void RestoreGame(int num);
 void SaveGame(char *name, char *desc);
 
 void ProcessSRQueue();
+#ifdef ENABLE_EVENTRECORDER
+void DebugNoirSaveState();
+#endif
 
 void RequestSaveGame(char *name, char *desc, SAVED_DATA *sd, int *ssCount, SAVED_DATA *ssData);
 void RequestRestoreGame(int num, SAVED_DATA *sd, int *ssCount, SAVED_DATA *ssData);

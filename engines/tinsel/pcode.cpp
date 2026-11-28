@@ -31,7 +31,9 @@
 #include "tinsel/timers.h"
 #include "tinsel/tinlib.h"	// Library routines
 #include "tinsel/tinsel.h"
+#include "tinsel/noir/retain_symbols.h"	// Noir script global names (diagnostics)
 
+#include "common/file.h"	// Common::DumpFile (Noir script dumper)
 #include "common/textconsole.h"
 #include "common/util.h"
 
@@ -91,7 +93,8 @@ enum OPCODE {
 	OP_ESCON = 40,	///< start of escapable sequence
 	OP_ESCOFF = 41,	///< end of escapable sequence
 	OP_CIMM,	///< loads signed immediate onto stack (special to case statements)
-	OP_CDFILM	///< loads film offset onto stack but not in current scene
+	OP_CDFILM,	///< loads film offset onto stack but not in current scene
+	OP_HALT_CLEAR	///< Noir terminates the script and discards its stack
 };
 
 // modifiers for the above opcodes
@@ -602,9 +605,12 @@ void SetGlobal(int g, int32 value) {
 /**
  * (Un)serialize the global data for save/restore game.
  */
-void syncGlobInfo(Common::Serializer &s) {
+void syncGlobInfo(Common::Serializer &s, bool apply) {
 	for (int i = 0; i < g_numGlobals; i++) {
-		s.syncAsSint32LE(g_pGlobals[i]);
+		int32 value = g_pGlobals[i];
+		s.syncAsSint32LE(value);
+		if (s.isLoading() && apply)
+			g_pGlobals[i] = value;
 	}
 }
 
@@ -706,10 +712,51 @@ static int32 Fetch(byte opcode, const byte *code, const WorkaroundEntry* &wkEntr
 }
 
 /**
+ * Noir wharf-left diagnosis: scripts to full-trace, opcode by opcode.
+ * 001B3003 = alkhalifollow global process, 14EBD3DC = wharf entrance,
+ * 14EBD455 = wharf init (calls CALLGLOBALPROCESS), 14EBE813 = wharf left-exit cinematic.
+ */
+static bool NoirTracedScript(uint32 hCode) {
+	return hCode == 0x001B3003 || hCode == 0x14EBD3DC || hCode == 0x14EBD455 || hCode == 0x14EBE813;
+}
+
+/**
+ * One-shot dump of a traced script's bytecode to a file in the CWD, for
+ * offline static disassembly (we only ever see the executed path at runtime).
+ */
+static void NoirDumpScriptOnce(const INT_CONTEXT *ic) {
+	static uint32 dumped[8];
+	if (!ic->code)
+		return;
+	for (int i = 0; i < 8; i++) {
+		if (dumped[i] == ic->hCode)
+			return;
+		if (dumped[i] == 0) {
+			dumped[i] = ic->hCode;
+			Common::DumpFile df;
+			Common::String name = Common::String::format("noir-script-%08X.bin", ic->hCode);
+			if (df.open(Common::Path(name))) {
+				df.write(ic->code, 1024);
+				df.close();
+				debug(1, "NoirDumpScript: wrote %s (1024 bytes)", name.c_str());
+			}
+			return;
+		}
+	}
+}
+
+/**
  * Interprets the PCODE instructions in the code array.
  */
 void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
+	if (TinselVersion == 3 && debugLevelSet(1) && NoirTracedScript(ic->hCode))
+		NoirDumpScriptOnce(ic);
+	int loopCount = 0;
 	do {
+		if (TinselVersion == 3 && ++loopCount > 10000) {
+			debug(1, "Interpret: tight loop hCode=%08X ip=%d after 10000 ops without yield", ic->hCode, ic->ip);
+			loopCount = 0;
+		}
 		int tmp, tmp2;
 		int ip = ic->ip;
 		const WorkaroundEntry *wkEntry = ic->fragmentPtr;
@@ -743,9 +790,24 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 		}
 
 		debug(7, "ip=%d  Opcode %d (-> %d)", ic->ip, opcode, opcode & OPMASK);
+		if (TinselVersion == 3 && NoirTracedScript(ic->hCode)) {
+			debug(1, "Interpret: TRACE hCode=%08X ip=%d op=%d sp=%d top=%d",
+				ic->hCode, ic->ip, opcode & OPMASK, ic->sp, (ic->sp >= 0) ? ic->stack[ic->sp] : 0);
+		}
 		switch (opcode & OPMASK) {
 		case OP_HALT:			// end of program
+			if (TinselVersion == 3) {
+				debug(1, "Interpret: OP_HALT hCode=%08X ip=%d", ic->hCode, ic->ip);
+			}
+			ic->bHalt = true;
+			break;
 
+		case OP_HALT_CLEAR:
+			if (TinselVersion != 3)
+				error("Interpret() - Unknown opcode");
+			// Original Noir opcode 0x2D exits branches with live local values.
+			debug(1, "Interpret: OP_HALT_CLEAR hCode=%08X ip=%d sp=%d", ic->hCode, ic->ip, ic->sp);
+			ic->sp = 0;
 			ic->bHalt = true;
 			break;
 
@@ -781,6 +843,10 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
 			assert(0 <= tmp && tmp < g_numGlobals);
 			ic->stack[++ic->sp] = g_pGlobals[tmp];
+			if (TinselVersion == 3 && (loopCount > 9990 || NoirTracedScript(ic->hCode))) {
+				debug(1, "Interpret: GLOAD global[%d]=%d (%s) hCode=%08X ip=%d",
+					tmp, g_pGlobals[tmp], NoirGlobalName(tmp), ic->hCode, ic->ip);
+			}
 			break;
 
 		case OP_STORE:				// pops stack and stores in local variable
@@ -792,6 +858,10 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
 			assert(0 <= tmp && tmp < g_numGlobals);
+			if (TinselVersion == 3 && (tmp == 1 || tmp == 2 || NoirTracedScript(ic->hCode))) {
+				debug(1, "Interpret: GSTORE global[%d] = %d (was %d) (%s) hCode=%08X ip=%d",
+					tmp, ic->stack[ic->sp], g_pGlobals[tmp], NoirGlobalName(tmp), ic->hCode, ic->ip);
+			}
 			g_pGlobals[tmp] = ic->stack[ic->sp--];
 			break;
 
@@ -859,6 +929,9 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 		case OP_JMPFALSE:	// conditional jump
 
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
+			if (TinselVersion == 3 && NoirTracedScript(ic->hCode)) {
+				debug(1, "Interpret: JMPFALSE target=%d val=%d hCode=%08X ip=%d", tmp, ic->stack[ic->sp], ic->hCode, ic->ip);
+			}
 			if (ic->stack[ic->sp--] == 0) {
 				// condition satisfied - do the jump
 				ip = tmp;
@@ -1048,10 +1121,17 @@ void WaitInterpret(CORO_PARAM, Common::PPROCESS pWaitProc, bool *result) {
 
 	CORO_BEGIN_CODE(_ctx);
 
+	if (TinselVersion == 3) {
+		debug(1, "WaitInterpret: ENTER currentProcess=%p pWaitProc=%p", (void *)currentProcess, (void *)pWaitProc);
+	}
+
 	for (i = 0, _ctx->picWaiter = g_icList; i < NUM_INTERPRET; i++, _ctx->picWaiter++) {
 		if (_ctx->picWaiter->GSort != GS_NONE && _ctx->picWaiter->pProc == currentProcess) {
 			break;
 		}
+	}
+	if (TinselVersion == 3 && i == NUM_INTERPRET) {
+		debug(1, "WaitInterpret: WAITER NOT FOUND in g_icList!");
 	}
 
 	/*
@@ -1062,6 +1142,9 @@ void WaitInterpret(CORO_PARAM, Common::PPROCESS pWaitProc, bool *result) {
 			break;
 		}
 	}
+	if (TinselVersion == 3 && i == NUM_INTERPRET) {
+		debug(1, "WaitInterpret: WAITEE NOT FOUND in g_icList! pWaitProc=%p", (void *)pWaitProc);
+	}
 
 	/*
 	 * Set the first as waiting for the second
@@ -1069,6 +1152,12 @@ void WaitInterpret(CORO_PARAM, Common::PPROCESS pWaitProc, bool *result) {
 	assert(_ctx->picWaitee->waitNumber2 == 0);
 	_ctx->picWaiter->waitNumber1 = _ctx->picWaitee->waitNumber2 = UniqueWaitNumber();
 	_ctx->picWaiter->resumeCode = RES_WAITING;
+	if (TinselVersion == 3) {
+		debug(1, "WaitInterpret: waiter code %08X gs %d ev %d ip %d waits for code %08X gs %d ev %d ip %d wait %u",
+			_ctx->picWaiter->hCode, _ctx->picWaiter->GSort, _ctx->picWaiter->event, _ctx->picWaiter->ip,
+			_ctx->picWaitee->hCode, _ctx->picWaitee->GSort, _ctx->picWaitee->event, _ctx->picWaitee->ip,
+			_ctx->picWaiter->waitNumber1);
+	}
 
 	/*
 	 * Wait for it
@@ -1076,6 +1165,10 @@ void WaitInterpret(CORO_PARAM, Common::PPROCESS pWaitProc, bool *result) {
 	CORO_GIVE_WAY;
 	while (_ctx->picWaiter->resumeCode == RES_WAITING) {
 		CORO_SLEEP(1);
+	}
+	if (TinselVersion == 3) {
+		debug(1, "WaitInterpret: waiter code %08X resumed with %d from wait %u",
+			_ctx->picWaiter->hCode, _ctx->picWaiter->resumeCode, _ctx->picWaiter->waitNumber1);
 	}
 
 	if (result)

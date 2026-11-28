@@ -70,6 +70,9 @@
 #include "tinsel/noir/spriter.h"
 
 #include "common/textconsole.h"
+#ifdef ENABLE_EVENTRECORDER
+#include "common/config-manager.h"
+#endif
 
 namespace Tinsel {
 
@@ -154,9 +157,12 @@ enum MASTER_LIB_CODES {
 	TRYPLAYSAMPLE, UNDIMMUSIC, UNHOOKSCENE, UNTAGACTOR, VIBRATE, WAITFRAME, WAITKEY,
 	WAITSCROLL, WAITTIME, WALK, WALKED, WALKEDPOLY, WALKEDTAG, WALKINGACTOR, WALKPOLY,
 	WALKTAG, WALKXPOS, WALKYPOS, WHICHCD, WHICHINVENTORY, ZZZZZZ, DEC3D, DECINVMAIN,
-	ADDNOTEBOOK, ADDINV3, ADDCONV, SET3DPALETTE, FADEMUSIC, VOICEOVER, SETVIEW,
+	ADDNOTEBOOK, ADDINV3, ADDINV4, ADDCONV, SET3DPALETTE, FADEMUSIC, VOICEOVER, SETVIEW,
 	HELDOBJECTORTOPIC, BOOKADDHYPERLINK, OPENNOTEBOOK, NTBPOLYENTRY, NTBPOLYPREVPAGE,
-	NTBPOLYNEXTPAGE, CROSSCLUE, HIGHEST_LIBCODE
+	NTBPOLYNEXTPAGE, CROSSCLUE, MOVIESCENE, SHOWACQUIREDITEM, POSTPOLY, LOAD3DOVERLAY,
+	DELINV3, HELDTYPE, INVENTORY3, INVENTORY4, DELCONV, CLOSENOTEBOOK, CLOSEMAININVENTORY, CLOSEINVENTORY3,
+	HIDESCALE, SHOWSCALE, WAITNOIRFRAME, PLAYNOIRSEQUENCE, PRELOADNOIRMOVIE,
+	NOIROFFSET, NOIRSCROLL, FADEOUTNOIRMUSIC, HIGHEST_LIBCODE
 };
 
 static const MASTER_LIB_CODES DW1DEMO_CODES[] = {
@@ -302,6 +308,14 @@ static int g_scrollNumber = 0;	// used by scroll()
 
 static bool g_bNotPointedRunning = false;	// Used in Printobj and PrintObjPointed
 
+// Noir only: scene change queued (by lib code 20 / MOVIESCENE) to occur when
+// the next PLAYMOVIE finishes. Mirrors PS1 disasm: FUN_8004e750 latches the
+// triple, FUN_8004f5f0 (PlayMovie) fires NewScene with it after the movie,
+// and FUN_8004f238 (NewScene) clears it.
+static SCNHANDLE g_movieSceneScene = 0;
+static int g_movieSceneEntry = 0;
+static int g_movieSceneTrans = 0;
+
 //----------------- FORWARD REFERENCES --------------------
 
 static int HeldObject();
@@ -331,6 +345,10 @@ void ResetVarsTinlib() {
 	g_scrollNumber = 0;
 
 	g_bNotPointedRunning = false;
+
+	g_movieSceneScene = 0;
+	g_movieSceneEntry = 0;
+	g_movieSceneTrans = 0;
 }
 
 /**
@@ -339,21 +357,22 @@ void ResetVarsTinlib() {
  */
 static void DecodeExtreme(EXTREME extreme, int *px, int *py) {
 	int	Loffset, Toffset;
+	const int height = TinselVersion == 3 ? 432 : SCREEN_HEIGHT;
 
 	_vm->_bg->PlayfieldGetPos(FIELD_WORLD, &Loffset, &Toffset);
 
 	switch (extreme) {
 	case EX_BOTTOM:
 		*px = Loffset;
-		*py = _vm->_bg->BgHeight() - SCREEN_HEIGHT;
+		*py = _vm->_bg->BgHeight() - height;
 		break;
 	case EX_BOTTOMLEFT:
 		*px = 0;
-		*py = _vm->_bg->BgHeight() - SCREEN_HEIGHT;
+		*py = _vm->_bg->BgHeight() - height;
 		break;
 	case EX_BOTTOMRIGHT:
 		*px = _vm->_bg->BgWidth() - SCREEN_WIDTH;
-		*py = _vm->_bg->BgHeight() - SCREEN_HEIGHT;
+		*py = _vm->_bg->BgHeight() - height;
 		break;
 	case EX_LEFT:
 		*px = 0;
@@ -624,7 +643,7 @@ static void AddTopic(int icon) {
  */
 static void AddInv(int invno, int object) {
 	// illegal inventory number
-	assert(invno == INV_1 || invno == INV_2 || invno == INV_3 || invno == INV_OPEN || invno == INV_DEFAULT);
+	assert(invno == INV_1 || invno == INV_2 || invno == INV_3 || invno == INV_4 || invno == INV_OPEN || invno == INV_DEFAULT);
 
 	_vm->_dialogs->addToInventory(invno, object, false);
 }
@@ -1281,6 +1300,13 @@ static void HideRefer(int refer) {
  */
 static void HideTag(CORO_PARAM, int tag, HPOLYGON hp) {
 	// Tag could be zero, meaning calling tag
+	if (TinselVersion == 3 && !tag) {
+		// Noir's actor scripts have no polygon. The PC self-tag call returns.
+		if (hp == NOPOLY || !(tag = GetTagPolyId(hp))) {
+			debug(1, "Noir HideTag: no calling tag polygon (%d)", hp);
+			return;
+		}
+	}
 	DisableTag(coroParam, tag ? tag : GetTagPolyId(hp));
 }
 
@@ -1342,10 +1368,11 @@ int InInventory(int object) {
  */
 static void Inventory(int invno, bool escOn, int myEscape) {
 	// Don't do it if it's not wanted
-	if (escOn && myEscape != GetEscEvents())
+	if (escOn && (TinselVersion != 3 || myEscape != 0) && myEscape != GetEscEvents())
 		return;
 
-	assert((invno == INV_1 || invno == INV_2)); // Trying to open illegal inventory
+	assert(invno == INV_1 || invno == INV_2 ||
+	       (TinselVersion == 3 && (invno == INV_3 || invno == INV_4))); // PC460E84
 
 	_vm->_dialogs->popUpInventory(invno);
 }
@@ -1470,6 +1497,11 @@ void NewScene(CORO_PARAM, SCNHANDLE scene, int entrance, int transition) {
 
 	SetNewScene(scene, entrance, transition);
 
+	// Noir: a scene change supersedes any scene queued to follow a movie
+	// (PS1 disasm FUN_8004f238 clears the MOVIESCENE latch here).
+	if (TinselVersion == 3)
+		g_movieSceneScene = 0;
+
 	// Prevent tags and cursor re-appearing
 	if (TinselVersion >= 2)
 		ControlStartOff();
@@ -1512,7 +1544,17 @@ void Offset(EXTREME extreme, int x, int y) {
 	if (TinselVersion >= 2)
 		DecodeExtreme(extreme, &x, &y);
 
-	_vm->_bg->PlayfieldSetPos(FIELD_WORLD, x, y);
+	if (TinselVersion == 3)
+		_vm->_scroll->SetNoirOffset(FIELD_WORLD, x, y);
+	else
+		_vm->_bg->PlayfieldSetPos(FIELD_WORLD, x, y);
+}
+
+static void NoirOffset(int flags, int x, int y) {
+	_vm->_scroll->KillScroll();
+	if (flags & 0x10)
+		DecodeExtreme(static_cast<EXTREME>((flags & 7) + 1), &x, &y);
+	_vm->_scroll->SetNoirOffset((flags >> 8) & 15, x, y);
 }
 
 /**
@@ -1718,8 +1760,17 @@ static void t3PlayMovie(CORO_PARAM, SCNHANDLE hFileStem, int myEscape) {
 
 	CORO_BEGIN_CODE(_ctx);
 
-	if (myEscape && myEscape != GetEscEvents())
+	if (myEscape && myEscape != GetEscEvents()) {
+		// Movie skipped before it started. If a scene change is queued to
+		// follow it (MOVIESCENE / lib code 20), it must still happen (PS1
+		// disasm FUN_8004f5f0 falls through to NewScene even when escaped).
+		if (g_movieSceneScene != 0) {
+			debug(1, "t3PlayMovie: escaped, starting queued scene %08X entry %d trans %d",
+				g_movieSceneScene, g_movieSceneEntry, g_movieSceneTrans);
+			CORO_INVOKE_ARGS(NewScene, (CORO_SUBCTX, g_movieSceneScene, g_movieSceneEntry, g_movieSceneTrans));
+		}
 		return;
+	}
 
 	_ctx->hadControl = GetControl();
 
@@ -1730,11 +1781,18 @@ static void t3PlayMovie(CORO_PARAM, SCNHANDLE hFileStem, int myEscape) {
 	// Play the movie
 	CORO_INVOKE_2(_vm->_bmv->PlayBMV, hFileStem, myEscape);
 
-	if (_ctx->hadControl) {
+	// Change scene: if MOVIESCENE (lib code 20) queued a scene to follow this
+	// movie, start it now. Control is deliberately not restored in that case -
+	// the new scene starts with control off (matches PS1 FUN_8004f5f0, which
+	// skips the ControlOn path whenever the latch is armed). NewScene kills
+	// this process unless it is the master script, again as on PS1.
+	if (g_movieSceneScene != 0) {
+		debug(1, "t3PlayMovie: movie finished, starting queued scene %08X entry %d trans %d",
+			g_movieSceneScene, g_movieSceneEntry, g_movieSceneTrans);
+		CORO_INVOKE_ARGS(NewScene, (CORO_SUBCTX, g_movieSceneScene, g_movieSceneEntry, g_movieSceneTrans));
+	} else if (_ctx->hadControl) {
 		ControlOn();
 	}
-
-	// Change scene
 
 	CORO_END_CODE;
 }
@@ -1748,8 +1806,10 @@ static void PlayMusic(int tune) {
 }
 
 static void FadeMusic(int tune, int fadeParams) {
-	warning("TODO: Implement fading: %08x", fadeParams);
-	_vm->_pcmMusic->startPlay(tune);
+	if (TinselVersion == 3)
+		_vm->_pcmMusic->fadeMusicNoir(tune, fadeParams);
+	else
+		_vm->_pcmMusic->startPlay(tune);
 }
 
 /**
@@ -1950,7 +2010,24 @@ static void PrepareScene(SCNHANDLE scene) {
 /**
  * Print the given text at the given place for the given time.
  */
-static void Print(CORO_PARAM, int x, int y, SCNHANDLE text, int time, bool bSustain, bool escOn, int myEscape) {
+struct NOIR_PRINT_MONITOR {
+	OBJECT *text;
+	int ticks;
+};
+
+static void NoirPrintMonitor(CORO_PARAM, const void *param) {
+	const NOIR_PRINT_MONITOR *monitor = (const NOIR_PRINT_MONITOR *)param;
+	CORO_BEGIN_CONTEXT;
+		OBJECT *text;
+	CORO_END_CONTEXT(_ctx);
+	CORO_BEGIN_CODE(_ctx);
+	_ctx->text = monitor->text;
+	CORO_SLEEP(monitor->ticks);
+	MultiDeleteObjectIfExists(FIELD_STATUS, &_ctx->text);
+	CORO_END_CODE;
+}
+
+static void Print(CORO_PARAM, int x, int y, SCNHANDLE text, int time, bool bSustain, bool escOn, int myEscape, int noirFlags = 0) {
 	if (TinselVersion >= 2)
 		escOn = myEscape != 0;
 
@@ -2045,6 +2122,13 @@ static void Print(CORO_PARAM, int x, int y, SCNHANDLE text, int time, bool bSust
 	if (_ctx->pText == NULL && !_ctx->bSample)
 		return;
 
+	// PC461E90 gives flags bit 2 its own timed text process and returns.
+	if (TinselVersion == 3 && (noirFlags & 2)) {
+		NOIR_PRINT_MONITOR monitor = {_ctx->pText, _ctx->time};
+		CoroScheduler.createProcess(PID_TCODE, NoirPrintMonitor, &monitor, sizeof(monitor));
+		return;
+	}
+
 	// Leave it up until time runs out or whatever
 	if (TinselVersion >= 2) {
 		do {
@@ -2116,6 +2200,7 @@ static void PrintObj(CORO_PARAM, const SCNHANDLE hText, const InventoryObject *p
 		int ticks;
 		int timeout;
 		bool bTookControl;
+		bool bStartedHidden;
 		int myEscape;
 		int myLeftEvent;
 	CORO_END_CONTEXT(_ctx);
@@ -2124,6 +2209,7 @@ static void PrintObj(CORO_PARAM, const SCNHANDLE hText, const InventoryObject *p
 
 	assert(pinvo != 0); // PrintObj() may only be called from an object code block
 	_ctx->myEscape = myEscape;
+	_ctx->bStartedHidden = _vm->_dialogs->convIsHidden();
 
 	if (hText == (SCNHANDLE)-1) {	// 'OFF'
 		g_bNotPointedRunning = true;
@@ -2142,7 +2228,7 @@ static void PrintObj(CORO_PARAM, const SCNHANDLE hText, const InventoryObject *p
 	* Find out which icon the cursor is over, and where to put the text.
 	*/
 	_vm->_cursor->GetCursorXY(&_ctx->textx, &_ctx->texty, false); // Cursor position..
-	_ctx->item = _vm->_dialogs->invItem(&_ctx->textx, &_ctx->texty, true); // ..to text position
+	_ctx->item = _vm->_dialogs->invItem(&_ctx->textx, &_ctx->texty, TinselVersion != 3 || event != POINTED); // ..to text position
 	if (_ctx->item == INV_NOICON)
 		return;
 
@@ -2164,7 +2250,7 @@ static void PrintObj(CORO_PARAM, const SCNHANDLE hText, const InventoryObject *p
 		if (_ctx->myEscape && _ctx->myEscape != GetEscEvents())
 			break;
 
-		if (!_vm->_sound->sampleExists(hText))
+		if ((TinselVersion == 3 && event == POINTED) || !_vm->_sound->sampleExists(hText))
 			_ctx->bSample = false;
 		else {
 			// Kick off the voice sample
@@ -2268,7 +2354,8 @@ static void PrintObj(CORO_PARAM, const SCNHANDLE hText, const InventoryObject *p
 					// Abort if sample times out
 					// Abort if conversation hidden
 					if (LeftEventChange(_ctx->myLeftEvent)
-							|| --_ctx->timeout <= 0 || _vm->_dialogs->convIsHidden())
+							|| --_ctx->timeout <= 0 || (_vm->_dialogs->convIsHidden() &&
+								(TinselVersion != 3 || !_ctx->bStartedHidden)))
 						break;
 
 					if (_ctx->bSample) {
@@ -2661,6 +2748,62 @@ static void ScrollScreen(CORO_PARAM, EXTREME extreme, int xp, int yp, int xIter,
 /**
  * ScrollParameters
  */
+static void NoirScrollMonitor(CORO_PARAM, const void *param) {
+	const SCROLL_MONITOR *sm = static_cast<const SCROLL_MONITOR *>(param);
+	int x, y;
+	CORO_BEGIN_CONTEXT;
+	CORO_END_CONTEXT(_ctx);
+	CORO_BEGIN_CODE(_ctx);
+	do {
+		CORO_SLEEP(1);
+		if (sm->thisScroll != g_scrollNumber)
+			CORO_KILL_SELF();
+		if (sm->myEscape != GetEscEvents()) {
+			NoirOffset(0x20, sm->x, sm->y);
+			break;
+		}
+		_vm->_bg->PlayfieldGetPos(FIELD_WORLD, &x, &y);
+	} while (x != sm->x || y != sm->y);
+	CORO_END_CODE;
+}
+
+static void NoirScroll(CORO_PARAM, int flags, int x, int y, int xSpeed, int ySpeed, int myEscape) {
+	CORO_BEGIN_CONTEXT;
+		int generation;
+		int x, y;
+	CORO_END_CONTEXT(_ctx);
+	CORO_BEGIN_CODE(_ctx);
+	++g_scrollNumber;
+	_ctx->x = x;
+	_ctx->y = y;
+	if (g_bInstantScroll || (myEscape && myEscape != GetEscEvents())) {
+		NoirOffset(flags, x, y);
+	} else {
+		if (flags & 0x10)
+			DecodeExtreme(static_cast<EXTREME>((flags & 7) + 1), &_ctx->x, &_ctx->y);
+		_vm->_scroll->ScrollTo(_ctx->x, _ctx->y, xSpeed, ySpeed);
+		_ctx->generation = g_scrollNumber;
+		if (flags & 0x80) {
+			int currentX, currentY;
+			do {
+				CORO_SLEEP(1);
+				// PC tests escape before generation replacement in this branch.
+				if (myEscape && myEscape != GetEscEvents()) {
+					NoirOffset(0x20, _ctx->x, _ctx->y);
+					break;
+				}
+				if (_ctx->generation != g_scrollNumber)
+					CORO_KILL_SELF();
+				_vm->_bg->PlayfieldGetPos(FIELD_WORLD, &currentX, &currentY);
+			} while (currentX != _ctx->x || currentY != _ctx->y);
+		} else if (myEscape) {
+			SCROLL_MONITOR sm = {_ctx->x, _ctx->y, _ctx->generation, myEscape};
+			CoroScheduler.createProcess(PID_TCODE, NoirScrollMonitor, &sm, sizeof(sm));
+		}
+	}
+	CORO_END_CODE;
+}
+
 static void ScrollParameters(int xTrigger, int xDistance, int xSpeed, int yTriggerTop,
 		int yTriggerBottom, int yDistance, int ySpeed) {
 	_vm->_scroll->SetScrollParameters(xTrigger, xDistance, xSpeed,
@@ -2898,6 +3041,12 @@ void ShowRefer(int refer) {
  */
 static void ShowTag(CORO_PARAM, int tag, HPOLYGON hp) {
 	// Tag could be zero, meaning calling tag
+	if (TinselVersion == 3 && !tag) {
+		if (hp == NOPOLY || !(tag = GetTagPolyId(hp))) {
+			debug(1, "Noir ShowTag: no calling tag polygon (%d)", hp);
+			return;
+		}
+	}
 	EnableTag(coroParam, tag ? tag : GetTagPolyId(hp));
 }
 
@@ -2969,6 +3118,10 @@ void Stand(CORO_PARAM, int actor, int x, int y, SCNHANDLE hFilm) {
 					if (TinselVersion >= 2) CORO_GIVE_WAY;
 					SetMoverDirection(_ctx->pMover, RIGHTREEL);
 					SetMoverStanding(_ctx->pMover);
+				} else if (TinselVersion == 3 && _ctx->pMover->type == MOVER_3D && hFilm >= 6 && hFilm <= 9) {
+					CORO_GIVE_WAY;
+					T3SetMoverDirection(_ctx->pMover, hFilm - 2);
+					SetMoverStanding(_ctx->pMover);
 				} else if (hFilm != TF_NONE) {
 					if (TinselVersion >= 2) CORO_GIVE_WAY;
 					AlterMover(_ctx->pMover, hFilm, AR_NORMAL);
@@ -3007,9 +3160,16 @@ void Stand(CORO_PARAM, int actor, int x, int y, SCNHANDLE hFilm) {
 				break;
 
 			default:
-				if (x != -1 && y != -1)
-					PositionMover(_ctx->pMover, x, y);
-				AlterMover(_ctx->pMover, hFilm, AR_NORMAL);
+				if (TinselVersion == 3 && _ctx->pMover->type == MOVER_3D && hFilm >= 6 && hFilm <= 9) {
+					T3SetMoverDirection(_ctx->pMover, hFilm - 2);
+					if (x != -1 && y != -1)
+						PositionMover(_ctx->pMover, x, y);
+					SetMoverStanding(_ctx->pMover);
+				} else {
+					if (x != -1 && y != -1)
+						PositionMover(_ctx->pMover, x, y);
+					AlterMover(_ctx->pMover, hFilm, AR_NORMAL);
+				}
 				break;
 			}
 		}
@@ -3187,11 +3347,16 @@ static void Swalk(CORO_PARAM, int actor, int x1, int y1, int x2, int y2, SCNHAND
 		}
 	}
 
+	if (TinselVersion == 3)
+		debug(1, "Noir swalk start: actor %d took_control %d control %d target (%d,%d)",
+			actor, _ctx->bTookControl, ControlIsOn(), x2, y2);
 	CORO_INVOKE_ARGS(Walk, (CORO_SUBCTX, actor, x2, y2, film, 0, true, zOverride, escOn, myEscape));
 
 	// Free control if we took it
 	if (_ctx->bTookControl)
 		Control(CONTROL_ON);
+	if (TinselVersion == 3)
+		debug(1, "Noir swalk end: actor %d took_control %d control %d", actor, _ctx->bTookControl, ControlIsOn());
 
 	CORO_END_CODE;
 }
@@ -3245,7 +3410,8 @@ static void FinishTalkingReel(CORO_PARAM, MOVER *pMover, int actor) {
 
 	if (pMover) {
 		SetMoverStanding(pMover);
-		AlterMover(pMover, 0, AR_POPREEL);
+		if (TinselVersion != 3)
+			AlterMover(pMover, 0, AR_POPREEL);
 	} else {
 		_vm->_actor->SetActorTalking(actor, false);
 		CORO_INVOKE_ARGS(PlayFilm, (CORO_SUBCTX, _vm->_actor->GetActorPlayFilm(actor), -1, -1, 0, false, 0, false, 0, false, _vm->_bg->GetPlayfieldList(FIELD_WORLD)));
@@ -3255,7 +3421,7 @@ static void FinishTalkingReel(CORO_PARAM, MOVER *pMover, int actor) {
 }
 
 static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x, int y,
-					  SCNHANDLE hFilm, int actorId, bool bSustain, bool escOn, int myEscape) {
+					  SCNHANDLE hFilm, int actorId, bool bSustain, bool escOn, int myEscape, int noirSpeechCode = 0) {
 	CORO_BEGIN_CONTEXT;
 		int		Loffset, Toffset;	// Top left of display
 		int		actor;			// The speaking actor
@@ -3269,6 +3435,7 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 		bool	bSample;		// Set if a sample is playing
 		bool	bSamples;
 		bool	bTalkReel;		// Set while talk reel is playing
+		bool speechStart, speechEnd;
 		Audio::SoundHandle handle;
 		int	timeout;
 
@@ -3281,6 +3448,10 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 	CORO_BEGIN_CODE(_ctx);
 
 	_ctx->whatSort = speechType;
+	// Noir 218/221 start, 219/222 continue, and 220/223 end a speech chain.
+	// Keep the authored phase across coroutine yields and actor diversion.
+	_ctx->speechStart = noirSpeechCode != 219 && noirSpeechCode != 220 && noirSpeechCode != 222 && noirSpeechCode != 223;
+	_ctx->speechEnd = noirSpeechCode != 218 && noirSpeechCode != 219 && noirSpeechCode != 221 && noirSpeechCode != 222;
 	_ctx->escEvents = myEscape;
 	_ctx->x = x;
 	_ctx->y = y;
@@ -3297,6 +3468,26 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 	if (escOn && myEscape != GetEscEvents())
 		return;
 
+	// Adopt the PC NNT speech path for existing empty entries with no sample.
+	// Missing IDs still take the normal diagnostic path; MIDTALK retains its chain.
+	if (TinselVersion == 3 && SubStringCount(hText) > 0 && SubStringCount(hText, true) == 0 &&
+		!_vm->_sound->sampleExists(hText)) {
+#ifdef ENABLE_EVENTRECORDER
+		if (ConfMan.hasKey("noir_test_route"))
+			debug(1, "noirspeech: empty actor %d text %08X code %d", actorId, hText, noirSpeechCode);
+#endif
+		if (actorId && ((speechType == IS_SAY && _ctx->speechEnd) || speechType == IS_SAYAT)) {
+			_vm->_actor->SetActorTalking(actorId, false);
+			if (_vm->_actor->IsTaggedActor(actorId))
+				CORO_INVOKE_ARGS(ActorEvent, (CORO_SUBCTX, actorId, ENDTALK, false, 0));
+			else if (IsTagPolygon(actorId | ACTORTAG_KEY))
+				CORO_INVOKE_ARGS(PolygonEvent, (CORO_SUBCTX,
+					GetTagHandle(actorId | ACTORTAG_KEY), ENDTALK, 0, false, 0));
+			CORO_SLEEP(1);
+		}
+		return;
+	}
+
 	_ctx->myLeftEvent = GetLeftEvents();
 
 	// If this actor is dead, call a stop to the calling process
@@ -3308,7 +3499,10 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 		 * Find out which actor is talking
 		 * and with which direction if no film supplied
 		 */
-		switch (hFilm) {
+		if (TinselVersion == 3 && hFilm >= 6 && hFilm <= 9) {
+			_ctx->actor = _vm->_actor->GetLeadId();
+			_ctx->direction = TF_NONE;
+		} else switch (hFilm) {
 		case TF_NONE:
 		case TF_UP:
 		case TF_DOWN:
@@ -3332,11 +3526,17 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 	 * Lock out the user (for lead actor, if not already locked out)
 	 * May need to disable tags for other actors
 	 */
-	if (_ctx->actor == _vm->_actor->GetLeadId() || ((TinselVersion >= 2) && (_ctx->actor == LEAD_ACTOR)))
+	// PC428DB3 and PS1 TalkOrSay (8004D338) take control for every Noir actor.
+	if (TinselVersion == 3 || _ctx->actor == _vm->_actor->GetLeadId() || ((TinselVersion >= 2) && (_ctx->actor == LEAD_ACTOR)))
 		_ctx->bTookControl = GetControl(CONTROL_OFF);
 	else
 		_ctx->bTookControl = false;
 	_ctx->bTookTags = DisableTagsIfEnabled();
+#ifdef ENABLE_EVENTRECORDER
+	if (TinselVersion == 3 && ConfMan.hasKey("noir_test_route"))
+		debug(1, "noirspeech: begin actor %d text %08X code %d took_control %d control %d",
+			_ctx->actor, hText, noirSpeechCode, _ctx->bTookControl, ControlIsOn());
+#endif
 
 	if (TinselVersion >= 2) {
 		/*
@@ -3368,35 +3568,45 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 	 */
 	_ctx->pActor = GetMover(_ctx->actor);
 	if (_ctx->whatSort == IS_TALK) {
-		if (_ctx->pActor) {
-			if (_ctx->direction != TF_FILM)
-				hFilm = GetMoverTalkReel(_ctx->pActor, _ctx->direction);
-			AlterMover(_ctx->pActor, hFilm, AR_PUSHREEL);
+		if (_ctx->speechStart) {
+			if (_ctx->pActor) {
+				if (TinselVersion == 3)
+					SetNoirMoverTalking(_ctx->pActor);
+				else {
+					if (_ctx->direction != TF_FILM)
+						hFilm = GetMoverTalkReel(_ctx->pActor, _ctx->direction);
+					AlterMover(_ctx->pActor, hFilm, AR_PUSHREEL);
+				}
+			} else {
+				_vm->_actor->SetActorTalking(_ctx->actor, true);
+				_vm->_actor->SetActorTalkFilm(_ctx->actor, hFilm);
+				CORO_INVOKE_ARGS(PlayFilm, (CORO_SUBCTX, hFilm, -1, -1, 0, false, 0, escOn, myEscape, false, _vm->_bg->GetPlayfieldList(FIELD_WORLD)));
+			}
+			_ctx->bTalkReel = true;
+			CORO_SLEEP(1);		// Allow the play to come in
 		} else {
-			_vm->_actor->SetActorTalking(_ctx->actor, true);
-			_vm->_actor->SetActorTalkFilm(_ctx->actor, hFilm);
-			CORO_INVOKE_ARGS(PlayFilm, (CORO_SUBCTX, hFilm, -1, -1, 0, false, 0, escOn, myEscape, false, _vm->_bg->GetPlayfieldList(FIELD_WORLD)));
+			_ctx->bTalkReel = _ctx->speechEnd;
 		}
-		_ctx->bTalkReel = true;
-		CORO_SLEEP(1);		// Allow the play to come in
 
 	} else if (_ctx->whatSort == IS_TALKAT) {
 		_ctx->bTalkReel = false;
 
 	} else if ((_ctx->whatSort == IS_SAY) || (_ctx->whatSort == IS_SAYAT)) {
 		_ctx->bTalkReel = false;
-		if (_vm->_actor->IsTaggedActor(_ctx->actor)) {
-			CORO_INVOKE_ARGS(ActorEvent, (CORO_SUBCTX, _ctx->actor, TALKING, false, 0));
-		} else if (IsTagPolygon(_ctx->actor | ACTORTAG_KEY)) {
-			CORO_INVOKE_ARGS(PolygonEvent, (CORO_SUBCTX, GetTagHandle(_ctx->actor | ACTORTAG_KEY),
-				TALKING, 0, false, 0));
-		}
+		if (_ctx->speechStart) {
+			if (_vm->_actor->IsTaggedActor(_ctx->actor)) {
+				CORO_INVOKE_ARGS(ActorEvent, (CORO_SUBCTX, _ctx->actor, TALKING, false, 0));
+			} else if (IsTagPolygon(_ctx->actor | ACTORTAG_KEY)) {
+				CORO_INVOKE_ARGS(PolygonEvent, (CORO_SUBCTX, GetTagHandle(_ctx->actor | ACTORTAG_KEY),
+					TALKING, 0, false, 0));
+			}
 
-		if (TinselVersion >= 2)
-			// Let it all kick in and position this 'waiting' process
-			// down the process list from the playing process(es)
-			// This ensures immediate return when the reel finishes
-			CORO_GIVE_WAY;
+			if (TinselVersion >= 2)
+				// Let it all kick in and position this 'waiting' process
+				// down the process list from the playing process(es)
+				// This ensures immediate return when the reel finishes
+				CORO_GIVE_WAY;
+		}
 	}
 
 	// Make multi-ones escape
@@ -3543,7 +3753,7 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 						break;
 					} else {
 						// Talk reel stops at end of speech
-						if ((TinselVersion <= 1) || (_ctx->bTalkReel && (_ctx->sub == SubStringCount(hText) - 1))) {
+						if ((TinselVersion <= 1) || (_ctx->bTalkReel && _ctx->speechEnd && (_ctx->sub == SubStringCount(hText) - 1))) {
 							CORO_INVOKE_2(FinishTalkingReel, _ctx->pActor, _ctx->actor);
 							_ctx->bTalkReel = false;
 						}
@@ -3572,12 +3782,13 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 	 * Stop the sample
 	 * Restore the actor's film or standing reel
 	 */
-	if (_ctx->bTalkReel)
+	if (_ctx->bTalkReel && (_ctx->speechEnd || (myEscape && myEscape != GetEscEvents())))
 		CORO_INVOKE_2(FinishTalkingReel, _ctx->pActor, _ctx->actor);
 	MultiDeleteObjectIfExists(FIELD_STATUS, &_ctx->pText);
 
 	if (TinselVersion >= 2) {
-		if ((_ctx->whatSort == IS_SAY) || (_ctx->whatSort == IS_SAYAT)) {
+		if (((_ctx->whatSort == IS_SAY) || (_ctx->whatSort == IS_SAYAT)) &&
+			(_ctx->speechEnd || (myEscape && myEscape != GetEscEvents()))) {
 			_vm->_actor->SetActorTalking(_ctx->actor, false);
 			if (_vm->_actor->IsTaggedActor(_ctx->actor))
 				CORO_INVOKE_ARGS(ActorEvent, (CORO_SUBCTX, _ctx->actor, ENDTALK, false, 0));
@@ -3600,6 +3811,11 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 	}
 	if (_ctx->bTookTags)
 		EnableTags();
+#ifdef ENABLE_EVENTRECORDER
+	if (TinselVersion == 3 && ConfMan.hasKey("noir_test_route"))
+		debug(1, "noirspeech: end actor %d text %08X code %d took_control %d control %d",
+			_ctx->actor, hText, noirSpeechCode, _ctx->bTookControl, ControlIsOn());
+#endif
 
 	CORO_END_CODE;
 }
@@ -3805,6 +4021,79 @@ static void WaitFrame(CORO_PARAM, int actor, int frameNumber, bool escOn, int my
 	CORO_END_CODE;
 }
 
+static void WaitNoirSequence(CORO_PARAM, MOVER *mover, int myEscape) {
+	CORO_BEGIN_CONTEXT;
+		uint generation;
+		uint completed;
+	CORO_END_CONTEXT(_ctx);
+	CORO_BEGIN_CODE(_ctx);
+
+	_ctx->generation = _vm->_spriter->SequenceGeneration();
+	_ctx->completed = _vm->_spriter->CompletedSequences();
+	// PC461760 waits for natural completion or escape, then only restores
+	// standing if no later SetSequence replaced the sequence it started.
+	do {
+		CORO_SLEEP(1);
+	} while ((!myEscape || myEscape == GetEscEvents()) &&
+	         _ctx->completed == _vm->_spriter->CompletedSequences());
+	if (_ctx->generation == _vm->_spriter->SequenceGeneration())
+		CORO_INVOKE_2(T3SetMoverStanding, mover, true);
+
+	CORO_END_CODE;
+}
+
+struct NOIR_SEQUENCE_MONITOR {
+	MOVER *mover;
+	int myEscape;
+};
+
+static void NoirSequenceMonitor(CORO_PARAM, const void *param) {
+	const NOIR_SEQUENCE_MONITOR *monitor = (const NOIR_SEQUENCE_MONITOR *)param;
+	WaitNoirSequence(coroParam, monitor->mover, monitor->myEscape);
+}
+
+static void PlayNoirSequence(CORO_PARAM, int sequence, int direction, int speed, int flags, int myEscape) {
+	CORO_BEGIN_CONTEXT;
+		MOVER *mover;
+	CORO_END_CONTEXT(_ctx);
+	CORO_BEGIN_CODE(_ctx);
+
+	if (myEscape && myEscape != GetEscEvents())
+		return;
+	_ctx->mover = GetMover(LEAD_ACTOR);
+	assert(_ctx->mover && _ctx->mover->type == MOVER_3D);
+	// PC44A570 lazily loads the authored supplemental bank before sequence.
+	if (!_vm->_spriter->HasOverlay() && SysVar(SV_SPRITER_OVERLAY))
+		_vm->_spriter->LoadOverlay(SysVar(SV_SPRITER_OVERLAY));
+	_vm->_spriter->SetSequence(sequence, 4);
+	if (direction != -1)
+		_ctx->mover->dir3D = direction;
+	_ctx->mover->animSpeed = speed;
+	_ctx->mover->nextIdleAnim = 0;
+	if (flags & 0x20) {
+		CORO_INVOKE_2(WaitNoirSequence, _ctx->mover, myEscape);
+	} else if (!(flags & 0x40)) {
+		NOIR_SEQUENCE_MONITOR monitor = {_ctx->mover, myEscape};
+		CoroScheduler.createProcess(PID_TCODE, NoirSequenceMonitor, &monitor, sizeof(monitor));
+	}
+
+	CORO_END_CODE;
+}
+
+static void WaitNoirFrame(CORO_PARAM, int frameNumber, int myEscape) {
+	CORO_BEGIN_CONTEXT;
+	CORO_END_CONTEXT(_ctx);
+	CORO_BEGIN_CODE(_ctx);
+
+	// PC463AE4 polls exact current frame, even if the sequence is replaced.
+	while (_vm->_spriter->CurrentFrame() != frameNumber) {
+		if (myEscape && myEscape != GetEscEvents())
+			break;
+		CORO_SLEEP(1);
+	}
+	CORO_END_CODE;
+}
+
 /**
  * Return when a key pressed or button pushed.
  */
@@ -3930,8 +4219,11 @@ void Walk(CORO_PARAM, int actor, int x, int y, SCNHANDLE hFilm, int hold, bool i
 	}
 
 	if (TinselVersion >= 2) {
-		if (MoverHidden(pMover))
+		if (MoverHidden(pMover)) {
+			if (TinselVersion == 3)
+				debug(1, "Walk: actor %d MoverHidden=true, returning early without walking", actor);
 			return;
+		}
 
 		// Test 10/10/96
 		while (!MoverIs(pMover))
@@ -3943,8 +4235,11 @@ void Walk(CORO_PARAM, int actor, int x, int y, SCNHANDLE hFilm, int hold, bool i
 	// Croak if he is doing an SWalk()
 	if (TinselVersion >= 2) {
 		// Croak if he is doing an SWalk()
-		if (MoverIsSWalking(pMover))
+		if (MoverIsSWalking(pMover)) {
+			if (TinselVersion == 3)
+				debug(1, "Walk: actor %d is SWalking, killing calling script process", actor);
 			CORO_KILL_SELF();
+		}
 
 		_ctx->thisWalk = SetActorDest(pMover, x, y, igPath, hFilm);
 		SetMoverZoverride(pMover, zOverride);
@@ -3962,8 +4257,12 @@ void Walk(CORO_PARAM, int actor, int x, int y, SCNHANDLE hFilm, int hold, bool i
 				CORO_SLEEP(1);
 
 				// Die if superceded
-				if (_ctx->thisWalk != GetWalkNumber(pMover))
+				if (_ctx->thisWalk != GetWalkNumber(pMover)) {
+					if (TinselVersion == 3)
+						debug(1, "Walk: actor %d walk %d superseded by %d, killing calling script process",
+							actor, _ctx->thisWalk, GetWalkNumber(pMover));
 					CORO_KILL_SELF();
+				}
 			}
 		}
 	} else {
@@ -4209,6 +4508,15 @@ static void WalkTag(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool esc
 
 	// Adopt the tag-related reel
 	SCNHANDLE pFilm = GetPolyFilm(hp);
+	// Noir FUN_800517b8 also accepts diagonal compass codes 6..9.
+	// They are facing codes, not handles for the DW1/2 film animation path.
+	if (TinselVersion == 3 && pMover->type == MOVER_3D &&
+		((pFilm >= 1 && pFilm <= 4) || (pFilm >= 6 && pFilm <= 9))) {
+		static const int compass[] = {-1, 3, 2, 0, 1, -1, 4, 5, 6, 7};
+		T3SetMoverDirection(pMover, compass[pFilm]);
+		SetMoverStanding(pMover);
+		return;
+	}
 
 	switch (pFilm) {
 	case TF_NONE:
@@ -4340,7 +4648,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X, 0x%08X)", mapping.name, pp[0], pp[1]);
 		break;
 	case 11:
-		error("Unsupported libCode %d ADDINV 8", libCode);
+		mapping = NoirMapping{"ADDINV", ADDINV, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 12:
 		mapping = NoirMapping{"ADDINV1", ADDINV1, 1};
 		pp -= mapping.numArgs - 1;
@@ -4352,9 +4662,14 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X)", mapping.name, pp[0]);
 		break;
 	case 14:
-		error("Unsupported libCode %d ADDINV 7", libCode);
+		mapping = NoirMapping{"ADDOPENINV", ADDOPENINV, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 15:
-		error("Unsupported libCode %d ADDINV 4", libCode);
+		mapping = NoirMapping{"ADDINV4", ADDINV4, 1};
+		pp -= mapping.numArgs - 1;
+		debug(7, "%s(%08X)", mapping.name, pp[0]);
+		break;
 	case 16:
 		mapping = NoirMapping{"ADDINV3", ADDINV3, 1};
 		pp -= mapping.numArgs - 1;
@@ -4371,9 +4686,16 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X)", mapping.name, pp[0]);
 		break;
 	case 19: // 1 param, calls SetSysVar(ISV_NO_BLOCKING_T3, param == 0)
-		error("Unsupported libCode %d set_isv_blocking", libCode);
+		mapping = NoirMapping{"BLOCKING", BLOCKING, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 20: // 3 params, assigns values to three globals
-		error("Unsupported libCode %d", libCode);
+		// Queues a scene change (scene, entrance, transition) to be performed
+		// when the next PLAYMOVIE finishes (PS1 disasm FUN_8004e750).
+		mapping = NoirMapping{"MOVIESCENE", MOVIESCENE, 3};
+		pp -= mapping.numArgs - 1;
+		debug(7, "%s(0x%08X, %d, %d)", mapping.name, pp[0], pp[1], pp[2]);
+		break;
 	case 21:
 		mapping = NoirMapping{"CALLACTOR", CALLACTOR, 2};
 		pp -= mapping.numArgs - 1;
@@ -4441,9 +4763,13 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s()", mapping.name);
 		break;
 	case 35: // 0 params, closes open inventory if it is 1 or 2
-		error("Unsupported libCode %d to close inventory", libCode);
+		mapping = NoirMapping{"CLOSEMAININVENTORY", CLOSEMAININVENTORY, 0};
+		debug(7, "%s()", mapping.name);
+		break;
 	case 36: // 0 params, closes open inventory if it is 3
-		error("Unsupported libCode %d to close inventory", libCode);
+		mapping = NoirMapping{"CLOSEINVENTORY3", CLOSEINVENTORY3, 0};
+		debug(7, "%s()", mapping.name);
+		break;
 	case 37:
 		mapping = NoirMapping{"CONTROL", CONTROL, 1};
 		pp -= mapping.numArgs - 1;
@@ -4508,9 +4834,14 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X)", mapping.name, pp[0]);
 		break;
 	case 50: // 1 parameter, calls remFromInventory variant of TinselV1
-		error("Unsupported libCode %d del_inv3_item", libCode);
-	case 51: // 1 parameter
-		error("Unsupported libCode %d DELTOPIC variant", libCode);
+		mapping = NoirMapping{"DELINV3", DELINV3, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
+	case 51:
+		mapping = NoirMapping{"DELTOPIC", DELTOPIC, 1};
+		pp -= mapping.numArgs - 1;
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 52:
 		mapping = NoirMapping{"DIMMUSIC", DIMMUSIC, 0};
 		debug(7, "%s()", mapping.name);
@@ -4616,7 +4947,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s()", mapping.name);
 		break;
 	case 76: // 0 parameters, returns enum depending on a bitfield value on held object
-		error("Unsupported libCode %d", libCode);
+		mapping = NoirMapping{"HELDTYPE", HELDTYPE, 0};
+		debug(7, "%s()", mapping.name);
+		break;
 	case 77:
 		mapping = NoirMapping{"HIDEACTOR", HIDEACTOR, 1};
 		pp -= mapping.numArgs - 1;
@@ -4643,7 +4976,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(%d)", mapping.name, pp[0]);
 		break;
 	case 82: // hide poly type 6
-		error("Unsupported libCode %d hide_poly_type_6", libCode);
+		mapping = NoirMapping{"HIDESCALE", HIDESCALE, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 83:
 		mapping = NoirMapping{"HIDETAG", HIDETAG, 1};
 		pp -= mapping.numArgs - 1;
@@ -4712,9 +5047,15 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(%d, %d)", mapping.name, pp[0], pp[1]);
 		break;
 	case 97: // MoveTag with additional logic
-		error("Unsupported libCode %d MOVETAG variant", libCode);
+		mapping = NoirMapping{"MOVETAG", MOVETAG, 3};
+		pp -= 2;
+		debug(7, "%s(%d, %d, %d)", mapping.name, pp[0], pp[1], pp[2]);
+		break;
 	case 98: // MoveTagTo with additional logic
-		error("Unsupported libCode %d MOVETAGTO variant", libCode);
+		mapping = NoirMapping{"MOVETAGTO", MOVETAGTO, 3};
+		pp -= 2;
+		debug(7, "%s(%d, %d, %d)", mapping.name, pp[0], pp[1], pp[2]);
+		break;
 	case 99:
 		mapping = NoirMapping{"NEWSCENE", NEWSCENE, 3};
 		pp -= mapping.numArgs - 1;
@@ -4737,13 +5078,16 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		mapping = NoirMapping{"OPENNOTEBOOK", OPENNOTEBOOK, 0};
 		debug(7, "%s()", mapping.name);
 		break;
-	case 104: // 1 parameter
-		error("Unsupported libCode %d OFFSET variant", libCode);
+	case 104:
+		mapping = NoirMapping{"NOIROFFSET", NOIROFFSET, (pp[0] & 0x20) ? 3 : 1};
+		debug(7, "%s(flags=%08X)", mapping.name, pp[0]);
+		break;
 	case 105: // 0 parameters
-		error("Unsupported libCode %d INVENTORY4", libCode);
+		mapping = NoirMapping{"INVENTORY4", INVENTORY4, 0};
+		debug(7, "%s()", mapping.name);
+		break;
 	case 106: // 0 parameters
-		warning("TODO: Implement INVENTORY3");
-		mapping = NoirMapping{"INVENTORY3", ZZZZZZ, 0};
+		mapping = NoirMapping{"INVENTORY3", INVENTORY3, 0};
 		debug(7, "%s()", mapping.name);
 		break;
 	case 107:
@@ -4790,7 +5134,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X, 0x%08X)", mapping.name, pp[0], pp[1]);
 		break;
 	case 117:
-		error("Unsupported libCode %d POSTPOLY", libCode);
+		mapping = NoirMapping{"POSTPOLY", POSTPOLY, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 118:
 		mapping = NoirMapping{"POSTGLOBALPROCESS", POSTGLOBALPROCESS, 2};
 		pp -= mapping.numArgs - 1;
@@ -4812,7 +5158,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X, 0x%08X)", mapping.name, pp[0], pp[1]);
 		break;
 	case 122: // Something movie-related
-		error("Unsupported libCode %d, movie-related", libCode);
+		mapping = NoirMapping{"PRELOADMOVIE", PRELOADNOIRMOVIE, 1};
+		debug(7, "%s(%08X)", mapping.name, pp[0]);
+		break;
 	case 123:
 		mapping = NoirMapping{"PRINT", PRINT, 5};
 		pp -= mapping.numArgs - 1;
@@ -4889,7 +5237,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s()", mapping.name);
 		break;
 	case 139: // new scroll with 1, 3 or 5 parameters
-		error("Unsupported libCode %d SCROLL variant", libCode);
+		mapping = NoirMapping{"NOIRSCROLL", NOIRSCROLL, 1 + ((pp[0] & 0x20) ? 2 : 0) + ((pp[0] & 0x40) ? 2 : 0)};
+		debug(7, "%s(flags=%08X)", mapping.name, pp[0]);
+		break;
 	case 140:
 		mapping = NoirMapping{"SCROLLPARAMETERS", SCROLLPARAMETERS, 7};
 		pp -= mapping.numArgs - 1;
@@ -4999,7 +5349,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(%d)", mapping.name, pp[0]);
 		break;
 	case 162: // show poly type 6
-		error("Unsupported libCode %d show_poly_type_6", libCode);
+		mapping = NoirMapping{"SHOWSCALE", SHOWSCALE, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
 	case 163:
 		mapping = NoirMapping{"SHOWTAG", SHOWTAG, 1};
 		pp -= mapping.numArgs - 1;
@@ -5030,8 +5382,9 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		pp -= mapping.numArgs - 1;
 		debug(7, "%s(0x%08X, 0x%08X, 0x%08X, 0x%08X)", mapping.name, pp[0], pp[1], pp[2], pp[3]);
 		break;
-	case 169: // 0 parameters, passes
-		error("Unsupported libCode %d audio-related", libCode);
+	case 169:
+		mapping = NoirMapping{"STOPALLSAMPLES", STOPSAMPLE, 0};
+		break;
 	case 170:
 		mapping = NoirMapping{"STOPSAMPLE", STOPSAMPLE, 1};
 		pp -= mapping.numArgs - 1;
@@ -5079,11 +5432,14 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		mapping = NoirMapping{"TAGWALKYPOS", TAGWALKYPOS, 0};
 		debug(7, "%s(%d)", mapping.name, pp[0]);
 		break;
-	case 180: // 2 parameters, talkorsay has been modified vor v3
+	case 180:
 	case 218:
 	case 219:
 	case 220:
-		error("Unsupported libCode %d TALK with unsupported speech type", libCode);
+		mapping = NoirMapping{"TALK", TALK, 2};
+		pp -= mapping.numArgs - 1;
+		debug(7, "%s_%2Xh(%d, %d)", mapping.name, libCode, pp[0], pp[1]);
+		break;
 	case 181: // talkorsay has been modified vor v3
 		warning("TODO: Implement TalkOrSay v3");
 		mapping = NoirMapping{"TALKAT", TALKAT, 5};
@@ -5223,7 +5579,10 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		debug(7, "%s(0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X)", mapping.name, pp[0], pp[1], pp[2], pp[3], pp[4], pp[5], pp[6], pp[7]);
 		break;
 	case 211: // 4 parameters
-		error("Unsupported libCode %d PLAYSEQUENCE", libCode);
+		mapping = NoirMapping{"PLAYSEQUENCE", PLAYNOIRSEQUENCE, 4};
+		pp -= 3;
+		debug(7, "%s(%d, %d, %d, %d)", mapping.name, pp[0], pp[1], pp[2], pp[3]);
+		break;
 	case 212: // STUBBED
 		mapping = NoirMapping{"NTBPOLYPREVPAGE", NTBPOLYPREVPAGE, 8};
 		pp -= mapping.numArgs - 1;
@@ -5253,28 +5612,33 @@ NoirMapping translateNoirLibCode(int libCode, int32 *pp) {
 		pp -= mapping.numArgs - 1;
 		debug(7, "%s(0x%08X)", mapping.name, pp[0]);
 		break;
-	case 224: // 1 parameter, child function reads model data
-		error("Unsupported libCode %d", libCode);
+	case 224:
+		mapping = NoirMapping{"LOAD3DOVERLAY", LOAD3DOVERLAY, 1};
+		break;
 	case 111: // no hold frame
 	case 225: // hold frame
 		mapping = NoirMapping{"PLAYMOVIE", PLAYMOVIE, 1};
 		pp -= mapping.numArgs - 1;
 		debug(7, "%s(0x%08X)", mapping.name, pp[0]);
 		break;
-	case 226: // 1 parameter, waits until arg matches an spr related global
-		error("Unsupported libCode %d", libCode);
+	case 226:
+		mapping = NoirMapping{"WAITNOIRFRAME", WAITNOIRFRAME, 1};
+		break;
 	case 227: // 1 parameter, removes icon
-		error("Unsupported libCode %d remoce_conversation_icon", libCode);
-	case 228: // STUBBED, PCM related
-		warning("TODO: Implement OP228, PCM related");
-		mapping = NoirMapping{"OP228", ZZZZZZ, 1};
-		pp -= mapping.numArgs - 1;
-		debug(7, "%s(0x%08X)", mapping.name, pp[0]);
+		mapping = NoirMapping{"DELCONV", DELCONV, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
+		break;
+	case 228:
+		mapping = NoirMapping{"FADEOUTMUSIC", FADEOUTNOIRMUSIC, 1};
+		debug(7, "%s(%d)", mapping.name, pp[0]);
 		break;
 	case 229: // 0 parameters
-		error("Unsupported libCode %d close_notebook", libCode);
-	case 230: // 1 parameter, sets multiobject anim and z
-		error("Unsupported libCode %d", libCode);
+		mapping = NoirMapping{"CLOSENOTEBOOK", CLOSENOTEBOOK, 0};
+		debug(7, "%s()", mapping.name);
+		break;
+	case 230:
+		mapping = NoirMapping{"SHOWACQUIREDITEM", SHOWACQUIREDITEM, 1};
+		break;
 	default:
 		error("Unmapped libCode %d", libCode);
 	}
@@ -5304,6 +5668,7 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 	else if (TinselVersion == 3) {
 		NoirMapping mapping = translateNoirLibCode(operand, pp);
 		libCode = mapping.libCode;
+		debug(1, "Noir libcall: op %d -> %s (libCode %d) hCode=%08X", operand, mapping.name, libCode, pic->hCode);
 		if (libCode == ZZZZZZ) {
 			debug(7, "%08X CallLibraryRoutine op %d (escOn %d, myEscape %d)", pic->hCode, operand, pic->escOn, pic->myEscape);
 			return -mapping.numArgs;
@@ -5376,7 +5741,7 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 
 	case ADDCONV:
 		// Noir only
-		warning("TODO: Implement ADDCONV");
+		_vm->_dialogs->addNoirPermanentTopic(pp[0]);
 		return -1;
 
 	case ADDHIGHLIGHT:
@@ -5405,6 +5770,11 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		AddInv(INV_3, pp[0]);
 		return -1;
 
+	case ADDINV4:
+		// Noir only — secondary inventory page
+		AddInv(INV_4, pp[0]);
+		return -1;
+
 	case ADDNOTEBOOK:
 		// Noir Only
 		_vm->_notebook->addClue(pp[0]);
@@ -5412,7 +5782,31 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 
 	case ADDOPENINV:
 		// Common to both DW1 & DW2
-		AddInv((TinselVersion >= 2) ? DW2_INV_OPEN : INV_OPEN, pp[0]);
+		AddInv(TinselVersion == 3 ? INV_OPEN : ((TinselVersion >= 2) ? DW2_INV_OPEN : INV_OPEN), pp[0]);
+		return -1;
+
+	case DELINV3:
+		_vm->_dialogs->remFromInventory(INV_3, pp[0]);
+		return -1;
+
+	case DELCONV:
+		_vm->_dialogs->removeNoirPermanentTopic(pp[0]);
+		return -1;
+
+	case CLOSENOTEBOOK:
+		_vm->_notebook->close();
+		return 0;
+
+	case CLOSEMAININVENTORY:
+	case CLOSEINVENTORY3:
+		if ((libCode == CLOSEMAININVENTORY && (_vm->_dialogs->inventoryIsOpen(INV_1) || _vm->_dialogs->inventoryIsOpen(INV_2))) ||
+		    (libCode == CLOSEINVENTORY3 && _vm->_dialogs->inventoryIsOpen(INV_3)))
+			CloseInventory();
+		return 0;
+
+	case HIDESCALE:
+	case SHOWSCALE:
+		SetNoirScaleEnabled(pp[0], libCode == SHOWSCALE);
 		return -1;
 
 	case ADDTOPIC:
@@ -5428,6 +5822,9 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 
 	case BACKGROUND:
 		// Common to DW1 / DW2 / Noir
+		if (TinselVersion == 3)
+			debug(1, "BACKGROUND: hFilm=%08X (script hCode=%08X ip=%d)",
+				pp[0], pic->hCode, pic->ip);
 		startBackground(coroParam, pp[0]);
 		return -1;
 
@@ -5448,6 +5845,8 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		// DW2 only
 		pp -= 1;			// 2 parameters
 		if (*pResumeState == RES_1 && pic->resumeCode == RES_WAITING) {
+			if (TinselVersion == 3 && libCode == CALLGLOBALPROCESS)
+				debug(1, "CALLGLOBALPROCESS REENTRY (FinishWaiting): hCode=%08X resumeCode=%d", pic->hCode, pic->resumeCode);
 			bool result;
 			*pResumeState = RES_NOT;
 			FinishWaiting(coroParam, pic, &result);
@@ -5460,18 +5859,27 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 			uint32 v;
 			if (libCode == CALLACTOR)
 				v = SendActor(coroParam, pp[0], (TINSEL_EVENT)pp[1], pic->hPoly, pic->myEscape);
-			else if (libCode == CALLGLOBALPROCESS)
+			else if (libCode == CALLGLOBALPROCESS) {
+				if (TinselVersion == 3)
+					debug(1, "CALLGLOBALPROCESS: procId=%d event=%d hCode=%08X resumeState=%d resumeCode=%d",
+						pp[0], pp[1], pic->hCode, *pResumeState, pic->resumeCode);
 				v = SendGlobalProcess(coroParam, pp[0], (TINSEL_EVENT)pp[1], pic->myEscape);
+			}
 			else
 				v = SendObject(coroParam, pp[0], (TINSEL_EVENT)pp[1], pic->myEscape);
 
 			if (coroParam)
 				return 0;
+			if (TinselVersion == 3 && libCode == CALLGLOBALPROCESS)
+				debug(1, "CALLGLOBALPROCESS COMPLETED: hCode=%08X result=%d", pic->hCode, v);
 			pp[0] = v;
 		}
 
-		if (!pp[0])
+		if (!pp[0]) {
+			if (TinselVersion == 3 && libCode == CALLGLOBALPROCESS)
+				debug(1, "CALLGLOBALPROCESS: result=0 -> KillSelf! hCode=%08X", pic->hCode);
 			KillSelf(coroParam);
+		}
 		return -2;
 
 
@@ -5709,7 +6117,7 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		return -1;
 
 	case DELTOPIC:
-		// DW2 only
+		// DW2 / Noir
 		DelTopic(pp[0]);
 		return -1;
 
@@ -5837,13 +6245,24 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		pp[0] = HeldObject();
 		return 0;
 
+	case HELDTYPE: {
+		// PC43643C classifies the held object without changing it.
+		const int held = HeldObject();
+		if (!held) {
+			pp[0] = 0;
+		} else {
+			auto object = _vm->_dialogs->getInvObject(held);
+			pp[0] = (object->hasAttribute(InvObjAttr::NOTEBOOK_CLUE) || object->hasAttribute(InvObjAttr::NOTEBOOK_TITLE)) ? 1 :
+			        (object->hasAttribute(InvObjAttr::V3ATTR_X400) ? 2 : 3);
+		}
+		return 0;
+	}
+
 	case HELDOBJECTORTOPIC:
 		// Noir
-		if (_vm->_dialogs->isConvAndNotMove()) {
-			pp[0] = HeldObject();
-		} else {
-			pp[0] = Topic();
-		}
+		// Original PS1 library case75: only a selected topic uses Topic().
+		// Layout state must not make a later world ACTION reuse that topic.
+		pp[0] = _vm->_dialogs->isNoirTopicEvent() ? Topic() : HeldObject();
 		return 0;
 
 	case HIDEACTOR:
@@ -5934,6 +6353,11 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		Inventory(pp[0], pic->escOn, pic->myEscape);
 		return -1;
 
+	case INVENTORY3:
+	case INVENTORY4:
+		Inventory(libCode == INVENTORY3 ? INV_3 : INV_4, pic->escOn, pic->myEscape);
+		return 0;
+
 	case INVPLAY:
 		// DW2 only
 		pp -= 1;			// 2 parameters
@@ -5998,6 +6422,20 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		// DW2 only
 		pp -= 2;			// 3 parameters
 		MoveTagTo(pp[0], pp[1], pp[2], pic->hPoly);
+		return -3;
+
+	case MOVIESCENE:
+		// Noir only
+		// Queue a scene change to occur when the next PLAYMOVIE finishes.
+		// Only latches when empty (PS1 disasm FUN_8004e750).
+		pp -= 2;			// 3 parameters
+		if (g_movieSceneScene == 0) {
+			g_movieSceneScene = (SCNHANDLE)pp[0];
+			g_movieSceneEntry = pp[1];
+			g_movieSceneTrans = pp[2];
+			debug(1, "MOVIESCENE: queued scene %08X entry %d trans %d to follow next movie",
+				g_movieSceneScene, g_movieSceneEntry, g_movieSceneTrans);
+		}
 		return -3;
 
 	case NEWSCENE:
@@ -6205,7 +6643,10 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		// Common to both DW1 & DW2
 		if (TinselVersion >= 2) {
 			pp -= 4;			// 5 parameters
-			Print(coroParam, pp[0], pp[1], pp[2], pp[3], pp[4] != 0, pic->escOn, pic->myEscape);
+			if (TinselVersion == 3)
+				Print(coroParam, pp[0], pp[1], pp[2], pp[3], (pp[4] & 1) != 0, pic->escOn, pic->myEscape, pp[4]);
+			else
+				Print(coroParam, pp[0], pp[1], pp[2], pp[3], pp[4] != 0, pic->escOn, pic->myEscape);
 			return -5;
 		} else {
 			pp -= 5;			// 6 parameters
@@ -6291,7 +6732,7 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 	case SAY:
 		// DW2 only
 		pp -= 1;			// 2 parameters
-		TalkOrSay(coroParam, IS_SAY, pp[1], 0, 0, 0, pp[0], false, pic->escOn, pic->myEscape);
+		TalkOrSay(coroParam, IS_SAY, pp[1], 0, 0, 0, pp[0], false, pic->escOn, pic->myEscape, TinselVersion == 3 ? operand : 0);
 		return -2;
 
 	case SAYAT:
@@ -6338,6 +6779,25 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 			return -4;
 		}
 
+	case NOIROFFSET: {
+		const int flags = pp[0];
+		const int count = (flags & 0x20) ? 3 : 1;
+		pp -= count - 1;
+		NoirOffset(flags, count == 3 ? pp[0] : 0, count == 3 ? pp[1] : 0);
+		return -count;
+	}
+
+	case NOIRSCROLL: {
+		const int flags = pp[0];
+		const int xyCount = (flags & 0x20) ? 2 : 0;
+		const int speedCount = (flags & 0x40) ? 2 : 0;
+		const int count = 1 + xyCount + speedCount;
+		pp -= count - 1;
+		NoirScroll(coroParam, flags, xyCount ? pp[0] : 0, xyCount ? pp[1] : 0,
+			speedCount ? pp[xyCount] : 0, speedCount ? pp[xyCount + 1] : 0, pic->myEscape);
+		return -count;
+	}
+
 	case SCROLLPARAMETERS:
 		// DW2 only
 		pp -= 6;			// 7 parameters
@@ -6365,6 +6825,24 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 			pp[0] = result;
 		}
 		return -1;
+
+	case LOAD3DOVERLAY:
+		assert(TinselVersion == 3);
+		_vm->_spriter->LoadOverlay(pp[0]);
+		return -1;
+
+	case PRELOADNOIRMOVIE:
+		_vm->_bmv->PreloadBMV(pp[0]);
+		return -1;
+
+	case FADEOUTNOIRMUSIC:
+		_vm->_pcmMusic->fadeOutNoir(pp[0]);
+		return -1;
+
+	case PLAYNOIRSEQUENCE:
+		pp -= 3;
+		PlayNoirSequence(coroParam, pp[0], pp[1], pp[2], pp[3], pic->myEscape);
+		return -4;
 
 	case SET3DPALETTE:
 		// Noir only
@@ -6434,6 +6912,8 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 	case SETSYSTEMVAR:
 		// DW1 & Noir
 		pp -= 1;				// 2 parameters
+		if (TinselVersion == 3)
+			debug(1, "SETSYSTEMVAR: var=%d (0x%X) value=%d (0x%X) hCode=%08X", pp[0], pp[0], pp[1], pp[1], pic->hCode);
 		SetSystemVar(pp[0], pp[1]);
 		return -2;
 
@@ -6569,6 +7049,10 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 
 	case STOPSAMPLE:
 		// Common to both DW1 & DW2
+		if (TinselVersion == 3 && operand == 169) {
+			StopSample();
+			return 0;
+		}
 		if (TinselVersion >= 2) {
 			StopSample(pp[0]);
 			return -1;
@@ -6622,7 +7106,7 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		pp -= 1;			// 2 parameters
 
 		if (TinselVersion >= 2)
-			TalkOrSay(coroParam, IS_TALK, pp[1], 0, 0, pp[0], 0, false, pic->escOn, pic->myEscape);
+			TalkOrSay(coroParam, IS_TALK, pp[1], 0, 0, pp[0], 0, false, pic->escOn, pic->myEscape, TinselVersion == 3 ? operand : 0);
 		else if (pic->event == WALKIN || pic->event == WALKOUT)
 			TalkOrSay(coroParam, IS_TALK, pp[1], 0, 0, pp[0], 0, false, pic->escOn, pic->myEscape);
 		else
@@ -6752,6 +7236,10 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		WaitFrame(coroParam, pp[0], pp[1], pic->escOn, pic->myEscape);
 		return -2;
 
+	case WAITNOIRFRAME:
+		WaitNoirFrame(coroParam, pp[0], pic->myEscape);
+		return -1;
+
 	case WAITKEY:
 		// Common to both DW1 & DW2
 		WaitKey(coroParam, pic->escOn, pic->myEscape);
@@ -6849,6 +7337,14 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 
 	case ZZZZZZ:
 		// DW2 only - dummy routine used during debugging
+		return -1;
+
+	case SHOWACQUIREDITEM:
+		_vm->_dialogs->showNoirAcquiredItem(pp[0]);
+		return -1;
+
+	case POSTPOLY:
+		PostNoirPolygonEvent(pp[0]);
 		return -1;
 
 	default:

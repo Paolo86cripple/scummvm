@@ -124,7 +124,7 @@ private:
 
 class PCMMusicPlayer : public Audio::AudioStream {
 public:
-	PCMMusicPlayer();
+	explicit PCMMusicPlayer(bool secondaryNoirBank = false);
 	~PCMMusicPlayer() override;
 
 	bool isPlaying() const;
@@ -148,6 +148,8 @@ public:
 
 	void startFadeOut(int ticks);
 	void fadeOutIteration();
+	void fadeOutNoir(int duration);
+	void fadeMusicNoir(int tune, int fadeParams);
 
 	int readBuffer(int16 *buffer, const int numSamples) override;
 	bool isStereo() const override;
@@ -194,6 +196,22 @@ protected:
 
 	uint8 _fadeOutVolume;
 	int _fadeOutIteration;
+
+	// Noir keeps the fading stream separate from the next selected music bank.
+	PCMMusicPlayer *_noirAlternate;
+	bool _noirSelectAlternate;
+	SCNHANDLE _noirSceneScript, _noirSceneSegment;
+	Common::Path _noirSceneFile;
+	int _noirChannelVolume;
+	int _noirFadeStep;
+	PCMMusicPlayer *currentNoirBank();
+	const PCMMusicPlayer *currentNoirBank() const;
+	void setBankSceneDetails(SCNHANDLE hScript, SCNHANDLE hSegment, const char *fileName);
+	void startBankPlay(int id, int fadeIn = 0);
+	void selectOtherNoirBank();
+	void restoreBankTune(void *voidPtr);
+	void startNoirFade(int ticks);
+	void stepNoirFade(int targetVolume);
 
 	void play();
 	void stop();

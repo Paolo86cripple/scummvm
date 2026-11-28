@@ -38,7 +38,7 @@ uint32 DwGetCurrentTime();
 
 void RebootTimers();
 
-void syncTimerInfo(Common::Serializer &s);
+void syncTimerInfo(Common::Serializer &s, bool apply = true);
 
 void FettleTimers();
 

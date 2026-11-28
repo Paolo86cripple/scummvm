@@ -89,6 +89,11 @@ void NearestCorner(int *x, int *y, HPOLYGON spath, HPOLYGON dpath);
 bool IsPolyCorner(HPOLYGON hPath, int x, int y);
 int GetScale(HPOLYGON path, int y);
 int GetBrightness(HPOLYGON hPath, int y);
+bool NoirGroundPlaneTo3D(int x, int y, int &xOut, int &yOut, int &zOut);
+void ClearNoirGroundPlane();
+void SetNoirViewPolygons(int view);
+void PostNoirPolygonEvent(int event);
+void NoirGroundTest(int &points, int &maxErrorX, int &maxErrorY);
 void getNpathNode(HPOLYGON npath, int node, int *px, int *py);
 SCNHANDLE GetPolyFilm(HPOLYGON p);
 void GetPolyNode(HPOLYGON hp, int *pNodeX, int *pNodeY);
@@ -105,6 +110,7 @@ void DisablePath(int path);
 void EnablePath(int path);
 void DisableRefer(int refer);
 void EnableRefer(int refer);
+void SetNoirScaleEnabled(int id, bool enabled);
 HPOLYGON GetTagHandle(int tagno);
 void DisableTag(CORO_PARAM, int tag);
 void EnableTag(CORO_PARAM, int tag);
@@ -158,7 +164,7 @@ void NotebookPolyPrevPage(Common::Point c0, Common::Point c1, Common::Point c2, 
 
 /*-------------------------------------------------------------------------*/
 
-void UpdateGroundPlane();
+void UpdateGroundPlane(int cameraX, int cameraY, int cameraZ);
 
 enum class NoteBookPoly {
 	CLUE_0 = 0,

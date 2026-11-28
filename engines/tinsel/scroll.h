@@ -22,6 +22,8 @@
 #ifndef TINSEL_SCROLL_H // prevent multiple includes
 #define TINSEL_SCROLL_H
 
+#include "common/scummsys.h"
+
 namespace Tinsel {
 
 #define MAX_HNOSCROLL 10
@@ -63,6 +65,8 @@ public:
 	void ScrollTo(int x, int y, int xIter, int yIter);
 
 	void KillScroll();
+	void SetNoirParallax(const int32 ratios[8][2]);
+	void SetNoirOffset(int bank, int x, int y);
 
 	void GetNoScrollData(SCROLLDATA *ssd);
 	void RestoreNoScrollData(SCROLLDATA *ssd);
@@ -97,6 +101,7 @@ private:
 	    // whilst scrolling
 
 	int _scrollPixelsX, _scrollPixelsY;
+	int32 _noirParallax[8][2];
 };
 
 void ScrollProcess(CORO_PARAM, const void *);

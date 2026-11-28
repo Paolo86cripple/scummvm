@@ -508,9 +508,14 @@ static bool PolyTag(HotSpotTag *pTag, OBJECT **ppText) {
 
 		if ((TinselVersion >= 2) && (hp == NOPOLY))
 			continue;
+		// Noir's POINTED scripts also initialise map films at scene startup.
+		// Original PC/PS1 tag selection requires the cursor's POINTING flag.
+		if (TinselVersion == 3 && !PolyIsPointedTo(hp))
+			continue;
 
 		// Added code for un-tagged tags
-		if ((hp != NOPOLY) && (PolyPointState(hp) == PS_POINTING) && (PolyTagState(hp) != TAG_ON)) {
+		if ((TinselVersion == 3 && !PolyTagIsWanted(hp)) ||
+			((hp != NOPOLY) && (PolyPointState(hp) == PS_POINTING) && (PolyTagState(hp) != TAG_ON))) {
 			// This poly is entitled to be tagged
 			if (hp != GetTaggedPoly()) {
 				MultiDeleteObjectIfExists(FIELD_STATUS, ppText);
@@ -582,18 +587,22 @@ static bool PolyTag(HotSpotTag *pTag, OBJECT **ppText) {
 				if (ppText) {
 					MultiSetZPosition(*ppText, Z_TAG_TEXT);
 
-					/*
-					* New feature: Don't go off the side of the background
-					*/
-					shift = MultiRightmost(*ppText) + Loffset + 2;
-					if (shift >= _vm->_bg->BgWidth())			// Not off right
-						MultiMoveRelXY(*ppText, _vm->_bg->BgWidth() - shift, 0);
-					shift = MultiLeftmost(*ppText) + Loffset - 1;
-					if (shift <= 0)					// Not off left
-						MultiMoveRelXY(*ppText, -shift, 0);
-					shift = MultiLowest(*ppText) + Toffset;
-					if (shift > _vm->_bg->BgHeight())			// Not off bottom
-						MultiMoveRelXY(*ppText, 0, _vm->_bg->BgHeight() - shift);
+					// Don't go off the side of the background.
+					// During Noir scene transitions the previous scene's background can be
+					// dropped (DropBackground sets _pBG[0] to null) before the next scene's
+					// BG is loaded. TagProcess keeps running in that window, so guard the
+					// clipping logic — which calls BgWidth/BgHeight — against a null BG.
+					if (_vm->_bg->GetBgObject() != nullptr) {
+						shift = MultiRightmost(*ppText) + Loffset + 2;
+						if (shift >= _vm->_bg->BgWidth())			// Not off right
+							MultiMoveRelXY(*ppText, _vm->_bg->BgWidth() - shift, 0);
+						shift = MultiLeftmost(*ppText) + Loffset - 1;
+						if (shift <= 0)					// Not off left
+							MultiMoveRelXY(*ppText, -shift, 0);
+						shift = MultiLowest(*ppText) + Toffset;
+						if (shift > _vm->_bg->BgHeight())			// Not off bottom
+							MultiMoveRelXY(*ppText, 0, _vm->_bg->BgHeight() - shift);
+					}
 				}
 			} else if ((TinselVersion >= 2) && (*ppText)) {
 				if (!PolyTagFollowsCursor(hp)) {

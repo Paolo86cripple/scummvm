@@ -335,12 +335,16 @@ int LoadSubString(int id, int sub, char *pBuffer, int bufferMax) {
  * SubStringCount
  * @param id			Identifier of string to be tested
  */
-int SubStringCount(int id) {
+int SubStringCount(int id, bool withText) {
 	byte *pText;
 
 	pText = FindStringBase(id);
 
 	if (pText == NULL)
+		return 0;
+
+	// PC45E544 optionally distinguishes an authored empty entry from one substring.
+	if (TinselVersion == 3 && withText && *pText == 0)
 		return 0;
 
 	if ((*pText & 0x80) == 0 || *pText == 0x80 || *pText == 0x90) {

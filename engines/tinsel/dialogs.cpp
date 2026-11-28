@@ -195,8 +195,9 @@ enum PARTS_INDEX {
 
 #define MAX_ININV ((TinselVersion >= 2) ? 160 : 150) // Max in an inventory
 
-#define ITEM_WIDTH ((TinselVersion >= 2) ? 50 : 25)  // Dimensions of an icon
-#define ITEM_HEIGHT ((TinselVersion >= 2) ? 50 : 25) //
+#define NOIR_MAIN_INVENTORY (TinselVersion == 3 && _activeInv >= INV_1 && _activeInv <= INV_4)
+#define ITEM_WIDTH (NOIR_MAIN_INVENTORY ? 150 : ((TinselVersion >= 2) ? 50 : 25))
+#define ITEM_HEIGHT (NOIR_MAIN_INVENTORY ? 150 : ((TinselVersion >= 2) ? 50 : 25))
 #define I_SEPARATION ((TinselVersion >= 2) ? 2 : 1)  // Item separation
 
 #define NM_TOFF ((TinselVersion == 3) ? 21 : 11) // Title text Y offset from top
@@ -235,9 +236,9 @@ enum PARTS_INDEX {
 
 #define MAX_NAME_RIGHT ((TinselVersion >= 2) ? 417 : 213)
 
-#define SLIDE_RANGE ((TinselVersion >= 2) ? 120 : 81)
-#define SLIDE_MINX ((TinselVersion >= 2) ? 25 : 8)
-#define SLIDE_MAXX ((TinselVersion >= 2) ? 25 + 120 : 8 + 81)
+#define SLIDE_RANGE ((TinselVersion == 3) ? 138 : ((TinselVersion >= 2) ? 120 : 81))
+#define SLIDE_MINX ((TinselVersion == 3) ? 20 : ((TinselVersion >= 2) ? 25 : 8))
+#define SLIDE_MAXX (SLIDE_MINX + SLIDE_RANGE)
 
 #define MDTEXT_YOFF ((TinselVersion >= 2) ? -1 : 6)
 #define MDTEXT_XOFF -4
@@ -467,8 +468,8 @@ static CONFBOX t3LoadBox[] = {
 	{RGROUP, LOADGAME, TM_POINTER, NULL, 0, T3_BOXX, T3_BOXY + 6 * (T2_BOX_HEIGHT + T3_BOX_V2_SEP), T2_EDIT_BOX2_WIDTH, T2_BOX_HEIGHT, NULL, 0},
 	{RGROUP, LOADGAME, TM_POINTER, NULL, 0, T3_BOXX, T3_BOXY + 7 * (T2_BOX_HEIGHT + T3_BOX_V2_SEP), T2_EDIT_BOX2_WIDTH, T2_BOX_HEIGHT, NULL, 0},
 
-	{AABUT, LOADGAME, TM_NONE, NULL, 0, 460, 100, BW, BH, NULL, IX2_TICK1},
-	{AATBUT, CLOSEWIN, TM_NONE, NULL, 0, 460, 100 + 100, BW, BH, NULL, IX2_CROSS1}};
+	{ARSGBUT, LOADGAME, TM_NONE, NULL, 0, 475, 100, BW_T3, BH_T3, NULL, 28},
+	{AAGBUT, CLOSEWIN, TM_NONE, NULL, 0, 475, 200, BW_T3, BH_T3, NULL, 27}};
 
 static CONFINIT t1ciLoad = {10, 6, 20, 16, true, t1LoadBox, ARRAYSIZE(t1LoadBox), SIX_LOAD_HEADING};
 static CONFINIT t2ciLoad = {10, 6, 40, 16, true, t2LoadBox, ARRAYSIZE(t2LoadBox), SS_LOAD_HEADING};
@@ -513,8 +514,8 @@ static CONFBOX t3SaveBox[] = {
 	{RGROUP, SAVEGAME, TM_POINTER, NULL, 0, T3_BOXX, T3_BOXY + 6 * (T2_BOX_HEIGHT + T3_BOX_V2_SEP), T2_EDIT_BOX2_WIDTH, T2_BOX_HEIGHT, NULL, 0},
 	{RGROUP, SAVEGAME, TM_POINTER, NULL, 0, T3_BOXX, T3_BOXY + 7 * (T2_BOX_HEIGHT + T3_BOX_V2_SEP), T2_EDIT_BOX2_WIDTH, T2_BOX_HEIGHT, NULL, 0},
 
-	{AABUT, SAVEGAME, TM_NONE, NULL, 0, 460, 100, BW, BH, NULL, IX2_TICK1},
-	{AATBUT, CLOSEWIN, TM_NONE, NULL, 0, 460, 100 + 100, BW, BH, NULL, IX2_CROSS1}};
+	{ARSGBUT, SAVEGAME, TM_NONE, NULL, 0, 475, 100, BW_T3, BH_T3, NULL, 28},
+	{AAGBUT, CLOSEWIN, TM_NONE, NULL, 0, 475, 200, BW_T3, BH_T3, NULL, 27}};
 
 static CONFINIT t1ciSave = {10, 6, 20, 16, true, t1SaveBox, ARRAYSIZE(t1SaveBox), SIX_SAVE_HEADING};
 static CONFINIT t2ciSave = {10, 6, 40, 16, true, t2SaveBox, ARRAYSIZE(t2SaveBox), SS_SAVE_HEADING};
@@ -576,8 +577,8 @@ static CONFBOX t2RestartBox[] = {
 	{AAGBUT, CLOSEWIN, TM_NONE, NULL, 0, 60, 78, BW, BH, NULL, IX2_CROSS1}};
 
 static CONFBOX t3RestartBox[] = {
-	{AATBUT, INITGAME, TM_UNK4, NULL, 0, 140, 64, BW_T3, BH_T3, NULL, IX2_TICK1},
-	{AATBUT, CLOSEWIN, TM_UNK4, NULL, 0, 60, 64, BW_T3, BH_T3, NULL, IX2_CROSS1}};
+	{AATBUT, INITGAME, TM_NONE, NULL, 0, 140, 64, BW_T3, BH_T3, NULL, IX3_CROSS},
+	{AATBUT, CLOSEWIN, TM_NONE, NULL, 0, 60, 64, BW_T3, BH_T3, NULL, IX3_TICK}};
 
 #ifdef JAPAN
 static CONFINIT t1ciRestart = {6, 2, 72, 53, false, t1RestartBox, ARRAYSIZE(t1RestartBox), SIX_RESTART_HEADING};
@@ -617,12 +618,12 @@ static CONFBOX t2SoundBox[] = {
 	{ROTATE, NOFUNC, TM_INDEX, NULL, SS_LANGUAGE_SELECT, 320, 220, BW, BH, NULL, 0}};
 
 static CONFBOX t3SoundBox[] = {
-	{ARSGBUT, MUSICVOL, TM_INDEX, NULL, SS_MVOL_SLIDER, 280, 50, 100, 2, /*&_vm->_config->_musicVolume*/ 0, 0},
-	{ARSGBUT, NOFUNC, TM_INDEX, NULL, SS_SVOL_SLIDER, 280, 50 + 30 * 1, 100, 2, /*&_vm->_config->_soundVolume*/ 0, 0},
-	{ARSGBUT, NOFUNC, TM_INDEX, NULL, SS_VVOL_SLIDER, 280, 50 + 30 * 2, 100, 2, /*&_vm->_config->_voiceVolume*/ 0, 0},
-	{ARSGBUT, NOFUNC, TM_INDEX, NULL, SS_TSPEED_SLIDER, 280, 160, 100, 2, /*&_vm->_config->_textSpeed*/ 0, 0},
-	{SLIDER, NOFUNC, TM_INDEX, NULL, SS_STITLE_TOGGLE, 100, 220, BW_T3, BH_T3, /*&_vm->_config->_useSubtitles*/ 0, 0}, // Should have type 7
-	{TOGGLE1, NOFUNC, TM_INDEX, NULL, SS_LANGUAGE_SELECT, 320, 220, BW_T3, BH_T3, NULL, 0}
+	{SLIDER, MUSICVOL, TM_INDEX, NULL, SS_MVOL_SLIDER, 280, 50, Audio::Mixer::kMaxChannelVolume, 2, 0, 0},
+	{SLIDER, NOFUNC, TM_INDEX, NULL, SS_SVOL_SLIDER, 280, 80, Audio::Mixer::kMaxChannelVolume, 2, 0, 0},
+	{SLIDER, NOFUNC, TM_INDEX, NULL, SS_VVOL_SLIDER, 280, 110, Audio::Mixer::kMaxChannelVolume, 2, 0, 0},
+	{SLIDER, NOFUNC, TM_INDEX, NULL, SS_TSPEED_SLIDER, 280, 160, 100, 2, 0, 0},
+	{TOGGLE2, NOFUNC, TM_INDEX, NULL, SS_STITLE_TOGGLE, 100, 220, BW_T3, BH_T3, 0, 0},
+	{ROTATE, NOFUNC, TM_INDEX, NULL, SS_LANGUAGE_SELECT, 320, 220, BW_T3, BH_T3, NULL, 0}
 };
 
 static CONFINIT t1ciSound = {10, 5, 20, 16, false, t1SoundBox, ARRAYSIZE(t1SoundBox), NO_HEADING};
@@ -850,8 +851,8 @@ enum {
 #define M_IDT 10 // Y offset (from bottom) of top of down arrow
 #define M_IDB 3  // Y offset (from bottom) of bottom of down arrow
 
-#define START_ICONX ((TinselVersion >= 2) ? 12 : (M_SW + 1))         // } Relative offset of first icon
-#define START_ICONY ((TinselVersion >= 2) ? 40 : (M_TBB + M_TH + 1)) // } within the inventory window
+#define START_ICONX (NOIR_MAIN_INVENTORY ? 17 : ((TinselVersion >= 2) ? 12 : (M_SW + 1)))
+#define START_ICONY (NOIR_MAIN_INVENTORY ? 20 : ((TinselVersion >= 2) ? 40 : (M_TBB + M_TH + 1)))
 
 /*-------------------------------------------------------------------------*/
 
@@ -890,6 +891,7 @@ Dialogs::Dialogs() {
 	_activeInv = 0;
 
 	_InventoryHidden = false;
+	_noirConvSuspended = false;
 	_InventoryMaximised = false;
 
 	_SuppH = 0;
@@ -922,6 +924,7 @@ Dialogs::Dialogs() {
 	_numMdSlides = 0;
 	_glitterIndex = 0;
 	_thisIcon = 0;
+	_noirTopicEvent = false;
 
 	memset(&_thisConvFn, 0, sizeof(_thisConvFn));
 
@@ -954,6 +957,8 @@ Dialogs::Dialogs() {
 }
 
 Dialogs::~Dialogs() {
+	if (TinselVersion == 3)
+		clearNoirAcquiredItem();
 	delete _invObjects;
 	if (_objArray[0] != NULL) {
 		dumpObjArray();
@@ -1061,6 +1066,8 @@ void Dialogs::freeSceneHopper() {
 	_pHopper = nullptr;
 }
 
+#define NUM_MENU_ROWS ((TinselVersion == 3) ? 8 : NUM_RGROUP_BOXES)
+
 void Dialogs::firstScene(int first) {
 	int i;
 
@@ -1073,18 +1080,18 @@ void Dialogs::firstScene(int first) {
 	}
 
 	// Force it to a sensible value
-	if (first > _numScenes - NUM_RGROUP_BOXES)
-		first = _numScenes - NUM_RGROUP_BOXES;
+	if (first > _numScenes - NUM_MENU_ROWS)
+		first = _numScenes - NUM_MENU_ROWS;
 	if (first < 0)
 		first = 0;
 
 	// Fill in the rest
-	for (i = 0; i < NUM_RGROUP_BOXES && i + first < _numScenes; i++) {
+	for (i = 0; i < NUM_MENU_ROWS && i + first < _numScenes; i++) {
 		cd.box[i].textMethod = TM_STRINGNUM;
 		cd.box[i].ixText = _pHopper[i + first].hSceneDesc;
 	}
 	// Blank out the spare ones (if any)
-	while (i < NUM_RGROUP_BOXES) {
+	while (i < NUM_MENU_ROWS) {
 		cd.box[i].textMethod = TM_NONE;
 		cd.box[i++].ixText = 0;
 	}
@@ -1110,17 +1117,17 @@ void Dialogs::firstEntry(int first) {
 	_numEntries = _pChosenScene->numEntries;
 
 	// Force first to a sensible value
-	if (first > _numEntries - NUM_RGROUP_BOXES)
-		first = _numEntries - NUM_RGROUP_BOXES;
+	if (first > _numEntries - NUM_MENU_ROWS)
+		first = _numEntries - NUM_MENU_ROWS;
 	if (first < 0)
 		first = 0;
 
-	for (i = 0; i < NUM_RGROUP_BOXES && i < _numEntries; i++) {
+	for (i = 0; i < NUM_MENU_ROWS && i < _numEntries; i++) {
 		cd.box[i].textMethod = TM_STRINGNUM;
 		cd.box[i].ixText = _pEntries[_pChosenScene->entryIndex + i + first].hDesc;
 	}
 	// Blank out the spare ones (if any)
-	while (i < NUM_RGROUP_BOXES) {
+	while (i < NUM_MENU_ROWS) {
 		cd.box[i].textMethod = TM_NONE;
 		cd.box[i++].ixText = 0;
 	}
@@ -1224,6 +1231,16 @@ int Dialogs::getObjectIndex(int id) const {
  */
 int Dialogs::inventoryPos(int num) {
 	int i;
+	if (TinselVersion == 3) {
+		// PC436034: inventories 1/2/4, notebook, then held item.
+		for (int inv : {INV_1, INV_2, INV_4})
+			for (i = 0; i < _invD[inv].NoofItems; ++i)
+				if (_invD[inv].contents[i] == num)
+					return INV_HELDIN;
+		if (_vm->_notebook->containsClue(num))
+			return INV_HELDIN;
+		return _heldItem == num ? INV_HELDNOTIN : INV_NOICON;
+	}
 
 	for (i = 0; i < _invD[INV_1].NoofItems; i++) // First inventory
 		if (_invD[INV_1].contents[i] == num)
@@ -1271,7 +1288,7 @@ void Dialogs::inventoryIconCursor(bool bNewItem) {
 					auto invObj = getInvObject(_heldItem);
 
 					if (invObj->hasAttribute(InvObjAttr::NOTEBOOK_CLUE)) {
-						_heldFilm = _vm->_systemReel->get((SysReel)objIndex);
+						_heldFilm = _vm->_systemReel->get(SysReel::NOTEBOOK_CLUE_CURSOR);
 					} else {
 						_heldFilm = _invFilms[objIndex];
 					}
@@ -1326,8 +1343,8 @@ void Dialogs::firstFile(int first) {
 
 	if (first < 0)
 		first = 0;
-	else if (first > MAX_SAVED_FILES - NUM_RGROUP_BOXES)
-		first = MAX_SAVED_FILES - NUM_RGROUP_BOXES;
+	else if (first > MAX_SAVED_FILES - NUM_MENU_ROWS)
+		first = MAX_SAVED_FILES - NUM_MENU_ROWS;
 
 	if (first == 0 && i < MAX_SAVED_FILES && cd.box == saveBox) {
 		// Blank first entry for new save
@@ -1337,7 +1354,7 @@ void Dialogs::firstFile(int first) {
 		cd.modifier = j = 0;
 	}
 
-	for (i = first; j < NUM_RGROUP_BOXES; j++, i++) {
+	for (i = first; j < NUM_MENU_ROWS; j++, i++) {
 		cd.box[j].boxText = ListEntry(i, LE_DESC);
 	}
 
@@ -1579,7 +1596,7 @@ void Dialogs::addToInventory(int invno, int icon, bool hold) {
 	bool bOpen;
 
 	// Validate trying to add to a legal inventory
-	assert(invno == INV_1 || invno == INV_2 || invno == INV_3 || invno == INV_CONV || invno == INV_OPEN || (invno == INV_DEFAULT && TinselVersion >= 2));
+	assert(invno == INV_1 || invno == INV_2 || invno == INV_3 || invno == INV_4 || invno == INV_CONV || invno == INV_OPEN || (invno == INV_DEFAULT && TinselVersion >= 2));
 
 	if (invno == INV_OPEN) {
 		assert(_inventoryState == ACTIVE_INV && (_activeInv == INV_1 || _activeInv == INV_2)); // addopeninv() with inventry not open
@@ -1602,6 +1619,13 @@ void Dialogs::addToInventory(int invno, int icon, bool hold) {
 		}
 	}
 
+	// PC43670F: Noir's only-inventory bits differ from the older games.
+	if (TinselVersion == 3) {
+		auto invObj = getInvObject(icon);
+		assert(!invObj->hasAttribute(InvObjAttr::NOIR_ONLYINV1) || invno == INV_1);
+		assert(!invObj->hasAttribute(InvObjAttr::NOIR_ONLYINV2) || invno == INV_2);
+	}
+
 	if (invno == INV_1)
 		remFromInventory(INV_2, icon);
 	else if (invno == INV_2)
@@ -1615,6 +1639,8 @@ void Dialogs::addToInventory(int invno, int icon, bool hold) {
 
 	// Add it if it isn't already there
 	if (i == _invD[invno].NoofItems) {
+		if (TinselVersion == 3)
+			assert(_invD[invno].NoofItems < _invD[invno].MaxInvObj && _invD[invno].NoofItems < MAX_ININV);
 		if (!bOpen) {
 			if (invno == INV_CONV) {
 				if (TinselVersion >= 2) {
@@ -1643,6 +1669,16 @@ void Dialogs::addToInventory(int invno, int icon, bool hold) {
 					_invD[invno].contents[_invD[invno].NoofItems - 1] = icon;
 					_invD[invno].NoofItems++;
 				}
+			} else if (TinselVersion == 3 && getInvObject(icon)->hasAttribute(InvObjAttr::V3ATTR_X80)) {
+				// PC4368B9 inserts these objects after separators and peers.
+				for (i = 0; i < _invD[invno].NoofItems; ++i) {
+					auto object = getInvObject(_invD[invno].contents[i]);
+					if (!object->hasAttribute(InvObjAttr::NOIR_SEPARATOR) && !object->hasAttribute(InvObjAttr::V3ATTR_X80))
+						break;
+				}
+				memmove(&_invD[invno].contents[i + 1], &_invD[invno].contents[i], (_invD[invno].NoofItems - i) * sizeof(int));
+				_invD[invno].contents[i] = icon;
+				++_invD[invno].NoofItems;
 			} else {
 				_invD[invno].contents[_invD[invno].NoofItems++] = icon;
 			}
@@ -1677,7 +1713,8 @@ void Dialogs::addToInventory(int invno, int icon, bool hold) {
 bool Dialogs::remFromInventory(int invno, int icon) {
 	int i;
 
-	assert(invno == INV_1 || invno == INV_2 || invno == INV_CONV); // Trying to delete from illegal inventory
+	assert(invno == INV_1 || invno == INV_2 || invno == INV_CONV ||
+	       (TinselVersion == 3 && invno == INV_3)); // PC436A6C also removes from Noir inventory3
 
 	// See if it's there
 	for (i = 0; i < _invD[invno].NoofItems; i++) {
@@ -1800,11 +1837,25 @@ enum { I_NOTIN,
  */
 int Dialogs::invArea(int x, int y) {
 	if (TinselVersion == 3) {
+		if (_activeInv == INV_CONV && _inventoryState == ACTIVE_INV && !_InventoryHidden) {
+			Common::Rect bounds = MultiBounds(_rectObject);
+			return bounds.contains(x, y) ? I_BODY : I_NOTIN;
+		}
 		if (_vm->_notebook->isOpen()) {
 			if (_vm->_notebook->handlePointer(Common::Point(x, y)) != 0) {
 				return I_ENDCHANGE;
 			}
 			return I_NOTIN;
+		}
+		if (NOIR_MAIN_INVENTORY && _slideObject) {
+			const Common::Rect slider = MultiBounds(_slideObject);
+			if (x >= slider.left && x < slider.right && y >= _sliderYmin && y < _sliderYmax + slider.height()) {
+				if (y < _sliderYpos)
+					return I_SLIDE_UP;
+				if (y < _sliderYpos + slider.height())
+					return I_SLIDE;
+				return I_SLIDE_DOWN;
+			}
 		}
 	}
 	if (TinselVersion >= 2) {
@@ -1844,11 +1895,11 @@ int Dialogs::invArea(int x, int y) {
 			return I_RIGHT;
 
 		// In the move area?
-		if (y < TopY + NM_MOVE_AREA_B_Y)
+		if (y < TopY + NM_MOVE_AREA_B_Y && (!NOIR_MAIN_INVENTORY || _invD[_activeInv].bMoveable))
 			return I_HEADER;
 
 		// Scroll bits
-		if (!(_activeInv == INV_MENU && cd.bExtraWin)) {
+		if (!((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU) && cd.bExtraWin)) {
 			if (x > RightX - NM_SLIDE_INSET && x <= RightX - NM_SLIDE_INSET + NM_SLIDE_THICKNESS) {
 				if (y > TopY + NM_UP_ARROW_TOP && y < TopY + NM_UP_ARROW_BOTTOM)
 					return I_UP;
@@ -1939,6 +1990,13 @@ int Dialogs::invArea(int x, int y) {
  * Also return co-ordinates of items tag display position, if requested.
  */
 int Dialogs::invItem(int *x, int *y, bool update) {
+	if (TinselVersion == 3 && _vm->_notebook->isOpen()) {
+		// Original PC432BA8/PS1 800365EC uses the registered object index.
+		const int clue = _vm->_notebook->pointedEntry(x, y, update);
+		return clue ? getObjectIndex(clue) : INV_NOICON;
+	}
+	if (TinselVersion == 3 && _activeInv == INV_CONV)
+		return noirConversationItem(x, y, update);
 	int itop, ileft;
 	int row, col;
 	int item;
@@ -1965,7 +2023,7 @@ int Dialogs::invItem(int *x, int *y, bool update) {
 		}
 		itop += ITEM_HEIGHT + 1;
 	}
-	return INV_NOICON;
+	return NOIR_MAIN_INVENTORY ? NOOBJECT : INV_NOICON;
 }
 
 int Dialogs::invItem(Common::Point &coOrds, bool update) {
@@ -1980,12 +2038,22 @@ int Dialogs::invItem(Common::Point &coOrds, bool update) {
  * Returns the id of the icon displayed under the given position.
  */
 int Dialogs::invItemId(int x, int y) {
+	if (TinselVersion == 3 && _vm->_notebook->isOpen())
+		return _vm->_notebook->GetPointedClue(Common::Point(x, y), true);
+	if (TinselVersion == 3 && _activeInv == INV_CONV) {
+		int index = noirConversationItem(&x, &y, false);
+		return index == NOOBJECT ? INV_NOICON : _invD[INV_CONV].contents[index];
+	}
 	int itop, ileft;
 	int row, col;
 	int item;
 
 	if (_InventoryHidden || _inventoryState == IDLE_INV)
 		return INV_NOICON;
+	if (NOIR_MAIN_INVENTORY) {
+		const int index = invItem(&x, &y, false);
+		return index >= 0 && index < _invD[_activeInv].NoofItems ? _invD[_activeInv].contents[index] : INV_NOICON;
+	}
 
 	itop = _invD[_activeInv].inventoryY + START_ICONY;
 
@@ -2124,7 +2192,18 @@ void Dialogs::invBoxes(bool InBody, int curX, int curY) {
 		cd.pointBox = index;
 		// A new box is pointed to - high-light it
 		MultiDeleteObjectIfExists(FIELD_STATUS, &_iconArray[HL1]);
-		if ((cd.box[cd.pointBox].boxType == ARSBUT && cd.selBox != NOBOX) ||
+		if (TinselVersion == 3 && cd.box[cd.pointBox].boxType == AATBUT && cd.box[cd.pointBox].textMethod == TM_NONE) {
+			// A tick or cross button shows the second picture of its system reel
+			pfilm = (const FILM *)_vm->_handle->LockMem(
+				_vm->_systemReel->get(static_cast<SysReel>(cd.box[cd.pointBox].bi)));
+			if (FROM_32(pfilm->numreels) > 1) {
+				_iconArray[HL1] = InsertReelObj(&pfilm->reels[1]);
+				MultiSetAniXYZ(_iconArray[HL1],
+				               _invD[_activeInv].inventoryX + cd.box[cd.pointBox].xpos,
+				               _invD[_activeInv].inventoryY + cd.box[cd.pointBox].ypos,
+				               Z_INV_ICONS + 1);
+			}
+		} else if ((cd.box[cd.pointBox].boxType == ARSBUT && cd.selBox != NOBOX) ||
 		    ///* I don't agree */ cd.box[cd.pointBox].boxType == RGROUP ||
 		    cd.box[cd.pointBox].boxType == AATBUT ||
 		    cd.box[cd.pointBox].boxType == AABUT) {
@@ -2141,6 +2220,14 @@ void Dialogs::invBoxes(bool InBody, int curX, int curY) {
 		           cd.box[cd.pointBox].boxType == TOGGLE ||
 		           cd.box[cd.pointBox].boxType == TOGGLE1 ||
 		           cd.box[cd.pointBox].boxType == TOGGLE2) {
+			if (TinselVersion == 3) {
+				_iconArray[HL1] = RectangleObject(_vm->_bg->BgPal(), HighlightColor(),
+					cd.box[index].w, cd.box[index].h);
+				MultiInsertObject(_vm->_bg->GetPlayfieldList(FIELD_STATUS), _iconArray[HL1]);
+				MultiSetAniXYZ(_iconArray[HL1], _invD[_activeInv].inventoryX + cd.box[index].xpos,
+					_invD[_activeInv].inventoryY + cd.box[index].ypos, Z_INV_BRECT + 1);
+				return;
+			}
 			pfilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
 
 			_iconArray[HL1] = addObject(&pfilm->reels[cd.box[cd.pointBox].bi + HIGRAPH], -1);
@@ -2183,12 +2270,14 @@ void Dialogs::invLabels(bool InBody, int aniX, int aniY) {
 		index = INV_NOICON;
 	else {
 		index = invItem(&aniX, &aniY, false);
-		if (index != INV_NOICON) {
+		const int noIndex = (TinselVersion == 3 && (_activeInv == INV_CONV || NOIR_MAIN_INVENTORY)) ? NOOBJECT : INV_NOICON;
+		if (index != noIndex) {
 			if (index >= _invD[_activeInv].NoofItems)
 				index = INV_NOICON;
 			else
 				index = _invD[_activeInv].contents[index];
-		}
+		} else
+			index = INV_NOICON;
 	}
 
 	// If no icon pointed to, or points to (logical position of)
@@ -2206,6 +2295,17 @@ void Dialogs::invLabels(bool InBody, int aniX, int aniY) {
 
 void Dialogs::invPointEvent(const InventoryObject *invObj, int index) {
 	InvTinselEvent(invObj, POINTED, PLR_NOEVENT, index);
+}
+
+void Dialogs::invClueEvent(int clue, TINSEL_EVENT event) {
+	assert(TinselVersion == 3);
+	_thisIcon = clue;
+#ifdef ENABLE_EVENTRECORDER
+	if (ConfMan.hasKey("noir_test_route"))
+		debug(1, "noirclue: item %d event %d script %08X book %d conversation %d held %d",
+			clue, event, getInvObject(clue)->getScript(), _vm->_notebook->isOpen(), isConvWindow(), whichItemHeld());
+#endif
+	InvTinselEvent(getInvObject(clue), event, PLR_NOEVENT, -1);
 }
 
 /**************************************************************************/
@@ -2282,7 +2382,16 @@ void Dialogs::adjustTop() {
  */
 OBJECT *Dialogs::addInvObject(int num, SCNHANDLE *hNewScript, int *aniSpeed) {
 	auto invObj = getInvObject(num);
-	const FILM *pFilm = (const FILM *)_vm->_handle->LockMem(invObj->getIconFilm());
+	SCNHANDLE film = TinselVersion == 3 ? _invFilms[getObjectIndex(num)] : invObj->getIconFilm();
+	// Noir's 0x1000 topics store a string, not a film (PS1 FUN_8002c8d4).
+	if (TinselVersion == 3 && invObj->hasAttribute(InvObjAttr::V3ATTR_X1000)) {
+		LoadStringRes(film, _vm->_font->TextBufferAddr(), TBUFSZ);
+		*hNewScript = 0;
+		*aniSpeed = 0;
+		return ObjectTextOut(_vm->_bg->GetPlayfieldList(FIELD_STATUS),
+			_vm->_font->TextBufferAddr(), 0, 0, 0, _vm->_font->GetTagFontHandle(), 0, 0);
+	}
+	const FILM *pFilm = (const FILM *)_vm->_handle->LockMem(film);
 	const FREEL *pfr = (const FREEL *)&pFilm->reels[0];
 	const MULTI_INIT *pmi = pfr->GetMultiInit();
 	OBJECT *pPlayObj; // The object we insert
@@ -2302,6 +2411,10 @@ OBJECT *Dialogs::addInvObject(int num, SCNHANDLE *hNewScript, int *aniSpeed) {
  * Create display objects for the displayed icons in an inventory window.
  */
 void Dialogs::fillInInventory() {
+	if (TinselVersion == 3 && _activeInv == INV_CONV) {
+		fillNoirConversation();
+		return;
+	}
 	int index; // Index into contents[]
 	int n = 0; // index into iconArray[]
 	int xpos, ypos;
@@ -2331,6 +2444,12 @@ void Dialogs::fillInInventory() {
 				               _invD[_activeInv].inventoryX + xpos,
 				               _invD[_activeInv].inventoryY + ypos,
 				               Z_INV_ICONS);
+				if (NOIR_MAIN_INVENTORY) {
+					// PC43811F centres the authored art in its 150-pixel cell.
+					MultiMoveRelXY(_iconArray[n],
+						(ITEM_WIDTH - MultiRightmost(_iconArray[n]) + _invD[_activeInv].inventoryX + xpos) / 2,
+						(ITEM_HEIGHT - MultiLowest(_iconArray[n]) + _invD[_activeInv].inventoryY + ypos) / 2);
+				}
 
 				InitStepAnimScript(&_iconAnims[n], _iconArray[n], hNewScript, aniSpeed);
 
@@ -2468,6 +2587,14 @@ void Dialogs::addBox(int *pi, const int i) {
 
 	switch (cd.box[i].boxType) {
 	default:
+		// Noir draws its tick and cross buttons from system reels
+		if (TinselVersion == 3 && cd.box[i].boxType == AATBUT && cd.box[i].textMethod == TM_NONE) {
+			_iconArray[*pi] = InsertSystemReelObj(static_cast<SysReel>(cd.box[i].bi));
+			MultiSetAniXYZ(_iconArray[*pi], x, y, Z_INV_BRECT + 1);
+			*pi += 1;
+			break;
+		}
+
 		// Ignore if it's a blank scene hopper box
 		if ((TinselVersion >= 2) && (cd.box[i].textMethod == TM_NONE))
 			break;
@@ -2534,9 +2661,12 @@ void Dialogs::addBox(int *pi, const int i) {
 
 	case AAGBUT:
 	case ARSGBUT:
-		pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
-
-		_iconArray[*pi] = addObject(&pFilm->reels[cd.box[i].bi + NORMGRAPH], -1);
+		if (TinselVersion == 3)
+			_iconArray[*pi] = InsertSystemReelObj(static_cast<SysReel>(cd.box[i].bi));
+		else {
+			pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
+			_iconArray[*pi] = addObject(&pFilm->reels[cd.box[i].bi + NORMGRAPH], -1);
+		}
 		MultiSetAniXYZ(_iconArray[*pi], x, y, Z_INV_BRECT + 1);
 		*pi += 1;
 
@@ -2583,10 +2713,14 @@ void Dialogs::addBox(int *pi, const int i) {
 	case TOGGLE:
 	case TOGGLE1:
 	case TOGGLE2:
-		pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
-
-		cd.box[i].bi = *pival ? IX_TICK1 : IX_CROSS1;
-		_iconArray[*pi] = addObject(&pFilm->reels[cd.box[i].bi + NORMGRAPH], -1);
+		if (TinselVersion == 3) {
+			// Original PC 43B5C2 uses system reels 27/28, not DW2 window parts.
+			_iconArray[*pi] = InsertSystemReelObj(*pival ? SysReel::CHECKED : SysReel::UNCHECKED);
+		} else {
+			pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
+			cd.box[i].bi = *pival ? IX_TICK1 : IX_CROSS1;
+			_iconArray[*pi] = addObject(&pFilm->reels[cd.box[i].bi + NORMGRAPH], -1);
+		}
 		MultiSetAniXYZ(_iconArray[*pi], x, y, Z_INV_BRECT + 1);
 		*pi += 1;
 
@@ -2614,13 +2748,22 @@ void Dialogs::addBox(int *pi, const int i) {
 		break;
 
 	case SLIDER:
-		pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
 		xdisp = SLIDE_RANGE * (*pival) / cd.box[i].w;
 
-		_iconArray[*pi] = addObject(&pFilm->reels[IX_MDGROOVE], -1);
+		if (TinselVersion == 3)
+			_iconArray[*pi] = InsertSystemReelObj(SysReel::SLIDER_BG);
+		else {
+			pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
+			_iconArray[*pi] = addObject(&pFilm->reels[IX_MDGROOVE], -1);
+		}
 		MultiSetAniXYZ(_iconArray[*pi], x, y, Z_MDGROOVE);
 		*pi += 1;
-		_iconArray[*pi] = addObject(&pFilm->reels[IX_MDSLIDER], -1);
+		if (TinselVersion == 3)
+			_iconArray[*pi] = InsertSystemReelObj(SysReel::SLIDER_HI);
+		else {
+			pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
+			_iconArray[*pi] = addObject(&pFilm->reels[IX_MDSLIDER], -1);
+		}
 		MultiSetAniXYZ(_iconArray[*pi], x + SLIDE_MINX + xdisp, y, Z_MDSLIDER);
 		assert(_numMdSlides < MAXSLIDES);
 		_mdSlides[_numMdSlides].num = i;
@@ -2644,6 +2787,8 @@ void Dialogs::addBox(int *pi, const int i) {
 		break;
 
 	case ROTATE:
+		if (TinselVersion == 3 && _noLanguage)
+			break;
 		pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
 
 		// Left one
@@ -2701,25 +2846,25 @@ void Dialogs::addBoxes(bool bPosnSlide) {
 
 	if (cd.bExtraWin) {
 		if (bPosnSlide && TinselVersion <= 1)
-			_sliderYpos = _sliderYmin + (cd.extraBase * (_sliderYmax - _sliderYmin)) / (MAX_SAVED_FILES - NUM_RGROUP_BOXES);
+			_sliderYpos = _sliderYmin + (cd.extraBase * (_sliderYmax - _sliderYmin)) / (MAX_SAVED_FILES - NUM_MENU_ROWS);
 		else if (bPosnSlide) {
 			// Tinsel 2 bPosnSlide code
 			int lastY = _sliderYpos;
 
 			if (cd.box == loadBox || cd.box == saveBox)
 				_sliderYpos = _sliderYmin + (cd.extraBase * (sliderRange)) /
-				                                  (MAX_SAVED_FILES - NUM_RGROUP_BOXES);
+				                                  (MAX_SAVED_FILES - NUM_MENU_ROWS);
 			else if (cd.box == hopperBox1) {
-				if (_numScenes <= NUM_RGROUP_BOXES)
+				if (_numScenes <= NUM_MENU_ROWS)
 					_sliderYpos = _sliderYmin;
 				else
-					_sliderYpos = _sliderYmin + (cd.extraBase * (sliderRange)) / (_numScenes - NUM_RGROUP_BOXES);
+					_sliderYpos = _sliderYmin + (cd.extraBase * (sliderRange)) / (_numScenes - NUM_MENU_ROWS);
 			} else if (cd.box == hopperBox2) {
-				if (_numEntries <= NUM_RGROUP_BOXES)
+				if (_numEntries <= NUM_MENU_ROWS)
 					_sliderYpos = _sliderYmin;
 				else
 					_sliderYpos = _sliderYmin + (cd.extraBase * (sliderRange)) /
-					                                  (_numEntries - NUM_RGROUP_BOXES);
+					                                  (_numEntries - NUM_MENU_ROWS);
 			}
 
 			MultiMoveRelXY(_slideObject, 0, _sliderYpos - lastY);
@@ -2803,6 +2948,8 @@ int Dialogs::addExtraWindow(int x, int y, OBJECT **retObj) {
 
 void Dialogs::constructInventoryCommon(SysReel reel, bool hasTitle) {
 	dumpObjArray();
+	if (TinselVersion == 3)
+		_slideObject = nullptr;
 
 	// Get the frame's data
 	_objArray[0] = InsertSystemReelObj(reel);
@@ -2826,10 +2973,26 @@ void Dialogs::constructInventoryCommon(SysReel reel, bool hasTitle) {
 
 void Dialogs::constructMainInventory() {
 	warning("TODO: Complete implementation of constructMainInventory");
-	constructInventoryCommon(SysReel::INVMAIN, false);
-	_invD[_activeInv].FirstDisp = 0;
-
-	// TODO: Slider, Scrolling
+	SysReel frame = SysReel::INVMAIN;
+	if (TinselVersion == 3 && _activeInv == INV_3) {
+		// Original PC438796 selects a two- or three-cell frame for inventory3.
+		if (_invD[INV_3].NoofItems > 2) {
+			_invD[INV_3].NoofHicons = 3;
+			frame = SysReel::INV3_THREE;
+		} else {
+			frame = SysReel::INV3_TWO;
+		}
+	}
+	constructInventoryCommon(frame, false);
+	if (TinselVersion != 3 || _invD[_activeInv].NoofItems <= _invD[_activeInv].NoofHicons * _invD[_activeInv].NoofVicons) {
+		_invD[_activeInv].FirstDisp = 0;
+	} else if (TinselVersion == 3) {
+		// PC438988/438408: main-inventory slider at right edge -41, y61..257.
+		_sliderYpos = _sliderYmin = _invD[_activeInv].inventoryY + 61;
+		_sliderYmax = _invD[_activeInv].inventoryY + 257;
+		_objArray[2] = _slideObject = InsertSystemReelObj(SysReel::SLIDER);
+		MultiSetAniXYZ(_slideObject, MultiRightmost(_rectObject) - 41, _sliderYpos, 15);
+	}
 
 	fillInInventory();
 }
@@ -2848,6 +3011,7 @@ SysReel GetSysReelForMenu(int menuId) {
 		return SysReel::LOADSAVE_MENU;
 		break;
 	case QUIT_MENU:
+	case RESTART_MENU: // Noir asks both questions in the same frame
 		return SysReel::QUIT_MENU;
 		break;
 	case SOUND_MENU:
@@ -2859,24 +3023,125 @@ SysReel GetSysReelForMenu(int menuId) {
 }
 
 void Dialogs::constructConversationInventory() {
-	warning("TODO: Complete implementation of constructConversationInventory");
 	constructInventoryCommon(SysReel::CONVERSATION_FRAME, true);
+	// Noir's authored frame has separate permanent, icon and text areas.
+	_invD[INV_CONV].NoofHicons = 1;
+	_invD[INV_CONV].NoofVicons = MAX(1, (MultiBounds(_objArray[0]).height() - 164) / 22);
+	fillInInventory();
+}
+
+void Dialogs::fillNoirConversation() {
+	dumpIconArray();
+	memset(_iconAnims, 0, sizeof(_iconAnims));
+	for (int i = 0; i < MAX_ICONS; ++i)
+		_noirConvIndices[i] = NOOBJECT;
+
+	int n = 0, icons = 0, texts = 0;
+	for (int index = 0; index < _invD[INV_CONV].NoofItems && n < MAX_ICONS; ++index) {
+		const int id = _invD[INV_CONV].contents[index];
+		const bool permanent = index < _numPermIcons;
+		if (!permanent && index < _numPermIcons + _invD[INV_CONV].FirstDisp)
+			continue;
+		const bool text = getInvObject(id)->hasAttribute(InvObjAttr::V3ATTR_X1000);
+		if (!permanent && text && texts >= _invD[INV_CONV].NoofVicons)
+			continue;
+
+		SCNHANDLE script;
+		int speed;
+		_iconArray[n] = addInvObject(id, &script, &speed);
+		// PS1 FUN_8002d738 positions permanent icons at +250,+65,
+		// other icons at +32,+70 (96 pitch), and text at +16,+160 (22 pitch).
+		int x = permanent ? 250 + index * 96 : (text ? 16 : 32 + icons * 96);
+		int y = permanent ? 65 : (text ? 160 + texts * 22 : 70);
+		if (_iconArray[n]) {
+			MultiSetAniXYZ(_iconArray[n], _invD[INV_CONV].inventoryX + x,
+				_invD[INV_CONV].inventoryY + y, Z_INV_ICONS);
+			if (script)
+				InitStepAnimScript(&_iconAnims[n], _iconArray[n], script, speed);
+			_noirConvIndices[n] = index;
+			// Authored hit areas from FUN_8002e7fc, independent of text length.
+			_noirConvAreas[n] = text ? Common::Rect(16, y + 4, 439, y + 22)
+				: Common::Rect(x, y, x + 84, y + (permanent ? 74 : 84));
+			debug(2, "Noir conversation: item %d index %d type %s at (%d,%d)",
+				id, index, text ? "text" : "icon", _invD[INV_CONV].inventoryX + x,
+				_invD[INV_CONV].inventoryY + y);
+			++n;
+		}
+		if (!permanent) {
+			if (text) ++texts;
+			else ++icons;
+		}
+	}
+}
+
+#ifdef ENABLE_EVENTRECORDER
+bool Dialogs::getNoirTopicPoint(int id, Common::Point &point) const {
+	if (_InventoryHidden || _inventoryState != ACTIVE_INV || _activeInv != INV_CONV)
+		return false;
+	for (int i = 0; i < MAX_ICONS && _iconArray[i]; ++i) {
+		const int index = _noirConvIndices[i];
+		if (index >= 0 && index < _invD[INV_CONV].NoofItems && _invD[INV_CONV].contents[index] == id) {
+			const Common::Rect &area = _noirConvAreas[i];
+			point = Common::Point(_invD[INV_CONV].inventoryX + (area.left + area.right) / 2,
+				_invD[INV_CONV].inventoryY + (area.top + area.bottom) / 2);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool Dialogs::getNoirMenuPoint(int index, Common::Point &point) const {
+	if (_inventoryState != ACTIVE_INV || _InventoryHidden || _activeInv != INV_CONF ||
+		index < 0 || index >= cd.NumBoxes || cd.box[index].boxType == SLIDER)
+		return false;
+	point = Common::Point(_invD[INV_CONF].inventoryX + cd.box[index].xpos + cd.box[index].w / 2,
+		_invD[INV_CONF].inventoryY + cd.box[index].ypos + cd.box[index].h / 2);
+	debug(1, "Noir menu target: box %d type %d function %d at (%d,%d)",
+		index, cd.box[index].boxType, cd.box[index].boxFunc, point.x, point.y);
+	return true;
+}
+
+void Dialogs::debugNoirSettings() const {
+	debug(1, "noirsettings: active %d inventory %d hidden %d subtitles %d volumes (%d,%d,%d) speed %d selected %d",
+		_inventoryState == ACTIVE_INV, _activeInv, _InventoryHidden, _vm->_config->_useSubtitles,
+		_vm->_config->_musicVolume, _vm->_config->_soundVolume, _vm->_config->_voiceVolume,
+		_vm->_config->_textSpeed, cd.selBox);
+	debug(1, "noirinventory: count %d first %d grid (%d,%d) at (%d,%d)",
+		_invD[_activeInv].NoofItems, _invD[_activeInv].FirstDisp, _invD[_activeInv].NoofHicons,
+		_invD[_activeInv].NoofVicons, _invD[_activeInv].inventoryX, _invD[_activeInv].inventoryY);
+}
+#endif
+
+int Dialogs::noirConversationItem(int *x, int *y, bool update) {
+	if (_InventoryHidden || _inventoryState != ACTIVE_INV)
+		return NOOBJECT;
+	for (int i = 0; i < MAX_ICONS && _iconArray[i]; ++i) {
+		const Common::Rect &area = _noirConvAreas[i];
+		if (area.contains(*x - _invD[INV_CONV].inventoryX, *y - _invD[INV_CONV].inventoryY)) {
+			if (update) {
+				*x = _invD[INV_CONV].inventoryX + area.left;
+				*y = _invD[INV_CONV].inventoryY + area.top;
+			}
+			return _noirConvIndices[i];
+		}
+	}
+	return NOOBJECT;
 }
 
 void Dialogs::constructOtherInventory(int menuId) {
-	warning("TODO: Complete implementation of constructOtherInventory");
 	SysReel reel = GetSysReelForMenu(menuId);
 	constructInventoryCommon(reel, true);
 
 	if (cd.bExtraWin) {
-		warning("TODO: Complete scrollbar implementation");
+		_sliderYpos = _sliderYmin = _invD[_activeInv].inventoryY + T3_BOXY;
+		_sliderYmax = _sliderYmin + 7 * (T2_BOX_HEIGHT + T3_BOX_V2_SEP);
 		SCNHANDLE sliderReel = _vm->_systemReel->get(SysReel::SLIDER);
 		const FILM *pfilm = (const FILM *)_vm->_handle->LockMem(sliderReel);
 		_objArray[3] = _slideObject = InsertReelObj(pfilm->reels);
 		MultiSetAniXYZ(_slideObject,
 					   _invD[_activeInv].inventoryX + 420,
 					   _sliderYpos,
-					   Z_INV_MFRAME - 1);
+					   Z_INV_MFRAME + 1);
 	}
 	addBoxes(true);
 
@@ -3202,6 +3467,13 @@ void Dialogs::invCursor(InvCursorFN fn, int CurX, int CurY) {
 		else
 			_vm->_cursor->HideCursorTrails();
 
+		if (TinselVersion == 3 && area != I_ENDCHANGE) {
+			// PC436CA4 restores the main cursor for every ordinary window region.
+			// Noir uses authored frames, without the legacy resize-cursor reels.
+			restoreMain = true;
+			break;
+		}
+
 		switch (area) {
 		case I_NOTIN:
 			restoreMain = true;
@@ -3280,28 +3552,61 @@ void Dialogs::invCursor(InvCursorFN fn, int CurX, int CurY) {
 /******************** Conversation specific functions *********************/
 /**************************************************************************/
 
-void Dialogs::convAction(int index) {
+void Dialogs::convAction(int index, int selectedItem) {
+	int returnInventory = 0;
+	if (TinselVersion == 3 && _noirConvSuspended) {
+		// PC433D0B/434087: bag selections address the current conversation.
+		if (!selectedItem) {
+			if (index == NOOBJECT)
+				return;
+			returnInventory = _activeInv;
+			selectedItem = _invD[_activeInv].contents[index];
+		}
+		killInventory();
+		resumeNoirConversation();
+	}
 	assert(_activeInv == INV_CONV); // not conv. window!
 	MOVER *pMover = (TinselVersion >= 2) ? GetMover(_vm->_actor->GetLeadId()) : NULL;
+	if (TinselVersion == 3 && selectedItem) {
+		// PC432B17 -> 4316F0 closes the book before selecting the clue.
+		_vm->_notebook->close();
+		_thisIcon = selectedItem;
+		_noirTopicEvent = true;
+		_noirTopicInventory = returnInventory;
+#ifdef ENABLE_EVENTRECORDER
+		if (ConfMan.hasKey("noir_test_route"))
+			debug(1, "noirclue: converse item %d actor %d polygon %d held %d",
+				selectedItem, _thisConvActor, _thisConvPoly, whichItemHeld());
+#endif
+	} else {
+		if (TinselVersion == 3)
+			_noirTopicInventory = 0;
+		if (TinselVersion == 3 && index != NOOBJECT)
+			_noirTopicEvent = false; // PC4316F0: built-in conversation icons use zero.
 
-	switch (index) {
-	case NOOBJECT:
-		return;
+		switch (index) {
+		case NOOBJECT:
+			return;
 
-	case INV_CLOSEICON:
-		_thisIcon = NOOBJECT; // Postamble
-		break;
+		case INV_CLOSEICON:
+			_thisIcon = NOOBJECT; // Postamble
+			break;
 
-	case INV_OPENICON:
-		// Store the direction the lead character is facing in when the conversation starts
-		if (TinselVersion >= 2)
-			_initialDirection = GetMoverDirection(pMover);
-		_thisIcon = INV_CLOSEICON; // Preamble
-		break;
+		case INV_OPENICON:
+			// Store the direction the lead character is facing in when the conversation starts
+			if (TinselVersion >= 2)
+				_initialDirection = GetMoverDirection(pMover);
+			_thisIcon = INV_CLOSEICON; // Preamble
+			break;
 
-	default:
-		_thisIcon = _invD[_activeInv].contents[index];
-		break;
+		default:
+			_thisIcon = _invD[_activeInv].contents[index];
+			if (TinselVersion == 3 && index < _numPermIcons) {
+				InvTinselEvent(getInvObject(_thisIcon), CONVERSE, PLR_NOEVENT, index);
+				return;
+			}
+			break;
+		}
 	}
 
 	if (TinselVersion <= 1)
@@ -3379,6 +3684,34 @@ void Dialogs::permaConvIcon(int icon, bool bEnd) {
 	}
 }
 
+void Dialogs::addNoirPermanentTopic(int icon) {
+	const int previous = _numPermIcons;
+	permaConvIcon(icon);
+	// FUN_8002ba38 also inserts a newly registered item into an open window.
+	if (_numPermIcons != previous && isConvWindow()) {
+		assert(_invD[INV_CONV].NoofItems >= previous);
+		assert(_invD[INV_CONV].NoofItems < ARRAYSIZE(_invD[INV_CONV].contents));
+		memmove(&_invD[INV_CONV].contents[previous + 1], &_invD[INV_CONV].contents[previous],
+			(_invD[INV_CONV].NoofItems - previous) * sizeof(int));
+		_invD[INV_CONV].contents[previous] = icon;
+		++_invD[INV_CONV].NoofItems;
+		_ItemsChanged = true;
+	}
+}
+
+void Dialogs::removeNoirPermanentTopic(int icon) {
+	// PC4315D8 changes the registered list, leaving an open window intact.
+	for (int i = 0; i < _numPermIcons; ++i) {
+		if (_permIcons[i] != icon)
+			continue;
+		if (i >= _numPermIcons - _numEndIcons)
+			--_numEndIcons;
+		memmove(&_permIcons[i], &_permIcons[i + 1], (_numPermIcons - i - 1) * sizeof(int));
+		--_numPermIcons;
+		return;
+	}
+}
+
 /*-------------------------------------------------------------------------*/
 
 void Dialogs::convPos(int fn) {
@@ -3397,16 +3730,45 @@ int Dialogs::getIcon() {
 }
 
 void Dialogs::closeDownConv() {
+	if (TinselVersion == 3) {
+		if (_vm->_notebook->isOpen())
+			_vm->_notebook->close();
+		if (_noirConvSuspended) {
+			killInventory();
+			resumeNoirConversation();
+		}
+	}
 	if (_inventoryState == ACTIVE_INV && _activeInv == INV_CONV) {
+		// Noir's CONVERSATION(END) dispatches the authored postamble even
+		// while the selected topic has hidden the window (PS1 FUN_8002bdc4).
+		if (TinselVersion == 3)
+			convAction(INV_CLOSEICON);
 		killInventory();
 	}
 }
 
 void Dialogs::hideConversation(bool bHide) {
+	const bool reopenNotebook = TinselVersion == 3 && !bHide && _noirTopicEvent;
+	const int returnInventory = _noirTopicInventory;
+	if (TinselVersion == 3 && !bHide) {
+		_noirTopicEvent = false; // PS1 8002BE1C clears it on unhide.
+		_noirTopicInventory = 0;
+	}
 	int aniX, aniY;
 	int i;
 
 	if (_inventoryState == ACTIVE_INV && _activeInv == INV_CONV) {
+		// Original Noir unhide waits for the notebook to close.
+		if (TinselVersion == 3 && ((!bHide && _vm->_notebook->isOpen()) || bHide == _InventoryHidden))
+			return;
+		if (reopenNotebook) {
+			// PC4318F7/PS1 8002BE1C return to the selected clue's page.
+			if (returnInventory)
+				popUpInventory(returnInventory);
+			else
+				_vm->_notebook->show(true, true);
+			return;
+		}
 		if (bHide) {
 			// Move all the window and icons off-screen
 			for (i = 0; i < MAX_WCOMP && _objArray[i]; i++) {
@@ -3425,10 +3787,13 @@ void Dialogs::hideConversation(bool bHide) {
 			// Window is not hidden
 			_InventoryHidden = false;
 
-			if ((TinselVersion >= 2) && _ItemsChanged)
+			if ((TinselVersion >= 2) && _ItemsChanged) {
 				// Just rebuild the whole thing
-				constructInventory(FULL);
-			else {
+				if (TinselVersion == 3)
+					constructConversationInventory();
+				else
+					constructInventory(FULL);
+			} else {
 				// Move it all back on-screen
 				for (i = 0; i < MAX_WCOMP && _objArray[i]; i++) {
 					MultiAdjustXY(_objArray[i], -2 * SCREEN_WIDTH, 0);
@@ -3566,7 +3931,18 @@ bool Dialogs::convIsHidden() {
  * Start up an inventory window.
  */
 void Dialogs::popUpInventory(int invno, int menuId) {
-	assert(invno == INV_1 || invno == INV_2 || invno == INV_CONV || invno == INV_CONF || invno == INV_MENU); // Trying to open illegal inventory
+	assert(invno == INV_1 || invno == INV_2 || invno == INV_CONV || invno == INV_CONF || invno == INV_MENU ||
+	       (TinselVersion == 3 && invno == INV_4)); // Trying to open illegal inventory
+	// PC436E38 closes a different open inventory before constructing the new one.
+	if (TinselVersion == 3 && _inventoryState == ACTIVE_INV && _activeInv != invno && _activeInv != INV_CONV)
+		killInventory();
+	// Noir owns the conversation separately from its displayed inventory
+	// (PS1 FUN_80039420). Keep its contents while opening the bag.
+	if (TinselVersion == 3 && _inventoryState == ACTIVE_INV && _activeInv == INV_CONV &&
+		(invno == INV_1 || invno == INV_2 || invno == INV_3 || invno == INV_4)) {
+		killInventory();
+		_noirConvSuspended = true;
+	}
 
 	if (_inventoryState == IDLE_INV) {
 		_reOpenMenu = false; // Better safe than sorry...
@@ -3584,6 +3960,9 @@ void Dialogs::popUpInventory(int invno, int menuId) {
 			memset(_invD[INV_CONV].contents, 0, MAX_ININV * sizeof(int));
 			memcpy(_invD[INV_CONV].contents, _permIcons, _numPermIcons * sizeof(int));
 			_invD[INV_CONV].NoofItems = _numPermIcons;
+			if (TinselVersion == 3)
+				// PC433781 initializes the conversation's fixed 160-item capacity.
+				_invD[INV_CONV].MaxInvObj = MAX_ININV;
 			if (TinselVersion >= 2)
 				_invD[INV_CONV].NoofHicons = _numPermIcons;
 			else
@@ -3638,10 +4017,11 @@ void Dialogs::setMenuGlobals(CONFINIT *ci) {
 	cd.ixHeading = ci->ixHeading;
 
 	if (TinselVersion >= 2) {
+		const int menuInv = TinselVersion == 3 ? INV_CONF : INV_MENU;
 		if ((ci->ixHeading != NO_HEADING) && SysString(ci->ixHeading))
-			_invD[INV_MENU].hInvTitle = SysString(ci->ixHeading);
+			_invD[menuInv].hInvTitle = SysString(ci->ixHeading);
 		else
-			_invD[INV_MENU].hInvTitle = NO_HEADING;
+			_invD[menuInv].hInvTitle = NO_HEADING;
 	}
 }
 
@@ -3688,7 +4068,9 @@ void Dialogs::openMenu(CONFTYPE menuType) {
 		break;
 
 	case RESTART_MENU:
-		if (TinselVersion >= 2)
+		if (TinselVersion == 3)
+			_vm->_cursor->SetCursorScreenXY(363, 231);
+		else if (TinselVersion >= 2)
 			_vm->_cursor->SetCursorScreenXY(360, 153);
 		else if (_vm->getLanguage() == Common::JA_JPN)
 			_vm->_cursor->SetCursorScreenXY(180, 106);
@@ -3734,7 +4116,9 @@ void Dialogs::openMenu(CONFTYPE menuType) {
 		break;
 
 	case QUIT_MENU:
-		if (TinselVersion >= 2)
+		if (TinselVersion == 3)
+			_vm->_cursor->SetCursorScreenXY(363, 231);
+		else if (TinselVersion >= 2)
 			_vm->_cursor->SetCursorScreenXY(360, 153);
 		else if (_vm->getLanguage() == Common::JA_JPN)
 			_vm->_cursor->SetCursorScreenXY(180, 106);
@@ -3834,6 +4218,9 @@ void Dialogs::openMenu(CONFTYPE menuType) {
  * Close down an inventory window.
  */
 void Dialogs::killInventory() {
+	if (TinselVersion == 3)
+		clearNoirAcquiredItem();
+	_noirConvSuspended = false;
 	if (_objArray[0] != NULL) {
 		dumpObjArray();
 		dumpDobjArray();
@@ -3888,9 +4275,25 @@ void Dialogs::closeInventory() {
 	if (_activeInv == INV_CONV)
 		convAction(INV_CLOSEICON);
 
+	const bool resumeConversation = TinselVersion == 3 && _noirConvSuspended;
 	killInventory();
+	if (resumeConversation)
+		resumeNoirConversation();
 
 	_vm->_cursor->RestoreMainCursor();
+}
+
+void Dialogs::resumeNoirConversation() {
+	_activeInv = INV_CONV;
+	_inventoryState = ACTIVE_INV;
+	_InventoryHidden = false;
+	_InventoryMaximised = _invD[INV_CONV].bMax;
+	_ItemsChanged = false;
+	_invDragging = ID_NONE;
+	DisableTags();
+	DisablePointing();
+	_vm->_pcmMusic->dim(false);
+	constructConversationInventory();
 }
 
 /**************************************************************************/
@@ -4007,12 +4410,12 @@ void Dialogs::slideCSlider(int y, SSFN fn) {
 		fc = cd.extraBase;
 
 		if ((cd.box == saveBox || cd.box == loadBox))
-			firstFile((_sliderYpos - _sliderYmin) * (MAX_SAVED_FILES - NUM_RGROUP_BOXES) /
+			firstFile((_sliderYpos - _sliderYmin) * (MAX_SAVED_FILES - NUM_MENU_ROWS) /
 					  (_sliderYmax - _sliderYmin));
 		else if (cd.box == hopperBox1)
-			firstScene((_sliderYpos - _sliderYmin) * (_numScenes - NUM_RGROUP_BOXES) / sliderRange);
+			firstScene((_sliderYpos - _sliderYmin) * (_numScenes - NUM_MENU_ROWS) / sliderRange);
 		else if (cd.box == hopperBox2)
-			firstEntry((_sliderYpos - _sliderYmin) * (_numEntries - NUM_RGROUP_BOXES) / sliderRange);
+			firstEntry((_sliderYpos - _sliderYmin) * (_numEntries - NUM_MENU_ROWS) / sliderRange);
 
 		// If extraBase has changed...
 		if (fc != cd.extraBase) {
@@ -4023,8 +4426,8 @@ void Dialogs::slideCSlider(int y, SSFN fn) {
 			// Ensure within legal limits
 			if (cd.selBox < 0)
 				cd.selBox = 0;
-			else if (cd.selBox >= NUM_RGROUP_BOXES)
-				cd.selBox = NUM_RGROUP_BOXES - 1;
+			else if (cd.selBox >= NUM_MENU_ROWS)
+				cd.selBox = NUM_MENU_ROWS - 1;
 
 			select(cd.selBox, true);
 		}
@@ -4503,19 +4906,19 @@ void Dialogs::invDragEnd() {
 
 bool Dialogs::menuDown(int lines) {
 	if (cd.box == loadBox || cd.box == saveBox) {
-		if (cd.extraBase < MAX_SAVED_FILES - NUM_RGROUP_BOXES) {
+		if (cd.extraBase < MAX_SAVED_FILES - NUM_MENU_ROWS) {
 			firstFile(cd.extraBase + lines);
 			addBoxes(true);
 			return true;
 		}
 	} else if (cd.box == hopperBox1) {
-		if (cd.extraBase < _numScenes - NUM_RGROUP_BOXES) {
+		if (cd.extraBase < _numScenes - NUM_MENU_ROWS) {
 			firstScene(cd.extraBase + lines);
 			addBoxes(true);
 			return true;
 		}
 	} else if (cd.box == hopperBox2) {
-		if (cd.extraBase < _numEntries - NUM_RGROUP_BOXES) {
+		if (cd.extraBase < _numEntries - NUM_MENU_ROWS) {
 			firstEntry(cd.extraBase + lines);
 			addBoxes(true);
 			return true;
@@ -4551,21 +4954,21 @@ void Dialogs::menuRollDown() {
 
 void Dialogs::menuRollUp() {
 	if (menuUp(1)) {
-		if (cd.selBox < NUM_RGROUP_BOXES - 1)
+		if (cd.selBox < NUM_MENU_ROWS - 1)
 			cd.selBox++;
 		select(cd.selBox, true);
 	}
 }
 
 void Dialogs::menuPageDown() {
-	if (menuDown(NUM_RGROUP_BOXES - 1)) {
-		cd.selBox = NUM_RGROUP_BOXES - 1;
+	if (menuDown(NUM_MENU_ROWS - 1)) {
+		cd.selBox = NUM_MENU_ROWS - 1;
 		select(cd.selBox, true);
 	}
 }
 
 void Dialogs::menuPageUp() {
-	if (menuUp(NUM_RGROUP_BOXES - 1)) {
+	if (menuUp(NUM_MENU_ROWS - 1)) {
 		cd.selBox = 0;
 		select(cd.selBox, true);
 	}
@@ -4617,6 +5020,12 @@ void Dialogs::menuAction(int i, bool dbl) {
 		case TOGGLE:
 		case TOGGLE1:
 		case TOGGLE2:
+			if (TinselVersion == 3) {
+				*cd.box[i].ival ^= 1;
+				addBoxes(false);
+				debug(1, "Noir settings: subtitles %d", _vm->_config->_useSubtitles);
+				break;
+			}
 			if (!_buttonEffect.bButAnim) {
 				_buttonEffect.bButAnim = true;
 				_buttonEffect.box = &cd.box[i];
@@ -4697,14 +5106,14 @@ void Dialogs::confActionSpecial(int i) {
 				firstEntry(cd.extraBase - 1);
 
 			addBoxes(true);
-			if (cd.selBox < NUM_RGROUP_BOXES - 1)
+			if (cd.selBox < NUM_MENU_ROWS - 1)
 				cd.selBox += 1;
 			select(cd.selBox, true);
 		}
 		break;
 	case IB_DOWN: // Scroll down
 		if ((cd.box == loadBox) || (cd.box == saveBox)) {
-			if (cd.extraBase < MAX_SAVED_FILES - NUM_RGROUP_BOXES) {
+			if (cd.extraBase < MAX_SAVED_FILES - NUM_MENU_ROWS) {
 				firstFile(cd.extraBase + 1);
 				addBoxes(true);
 				if (cd.selBox)
@@ -4712,7 +5121,7 @@ void Dialogs::confActionSpecial(int i) {
 				select(cd.selBox, true);
 			}
 		} else if (cd.box == hopperBox1) {
-			if (cd.extraBase < _numScenes - NUM_RGROUP_BOXES) {
+			if (cd.extraBase < _numScenes - NUM_MENU_ROWS) {
 				firstScene(cd.extraBase + 1);
 				addBoxes(true);
 				if (cd.selBox)
@@ -4720,7 +5129,7 @@ void Dialogs::confActionSpecial(int i) {
 				select(cd.selBox, true);
 			}
 		} else if (cd.box == hopperBox2) {
-			if (cd.extraBase < _numEntries - NUM_RGROUP_BOXES) {
+			if (cd.extraBase < _numEntries - NUM_MENU_ROWS) {
 				firstEntry(cd.extraBase + 1);
 				addBoxes(true);
 				if (cd.selBox)
@@ -4750,6 +5159,12 @@ void Dialogs::invPutDown(int index) {
 	for (hiIndex = 0; hiIndex < _invD[_activeInv].NoofItems; hiIndex++)
 		if (_invD[_activeInv].contents[hiIndex] == _heldItem)
 			break;
+
+	// PC437445 keeps ordinary items after inventory separators.
+	if (TinselVersion == 3)
+		while (index < _invD[_activeInv].NoofItems && _invD[_activeInv].contents[index] &&
+		       getInvObject(_invD[_activeInv].contents[index])->hasAttribute(InvObjAttr::NOIR_SEPARATOR))
+			++index;
 
 	// If drop position would leave a gap, move it up
 	if (index >= _invD[_activeInv].NoofItems) {
@@ -4796,9 +5211,10 @@ void Dialogs::invPickup(int index) {
 	if (index == NOOBJECT)
 		return;
 
-	// If not holding anything
-	if (_heldItem == INV_NOICON && _invD[_activeInv].contents[index] &&
-	    ((TinselVersion <= 1) || _invD[_activeInv].contents[index] != _heldItem)) {
+	// PC43764C sends inventory3's target PICKUP even when another item is held.
+	const bool targetPickup = TinselVersion == 3 && _activeInv == INV_3;
+	if ((_heldItem == INV_NOICON || targetPickup) && _invD[_activeInv].contents[index] &&
+	    (targetPickup || (TinselVersion <= 1) || _invD[_activeInv].contents[index] != _heldItem)) {
 		// Pick-up
 		auto invObj = getInvObject(_invD[_activeInv].contents[index]);
 		_thisIcon = _invD[_activeInv].contents[index];
@@ -4810,6 +5226,19 @@ void Dialogs::invPickup(int index) {
 	} else if (_heldItem != INV_NOICON) {
 		// Put-down
 		auto invObj = getInvObject(_heldItem);
+		if (TinselVersion == 3) {
+			// PC43768C: notebook clues cancel; special objects only drop in4.
+			if (invObj->hasAttribute(InvObjAttr::NOTEBOOK_CLUE)) {
+				holdItem(INV_NOICON);
+			} else if (invObj->hasAttribute(InvObjAttr::NOIR_DROPCODE)) {
+				InvTinselEvent(invObj, PUTDOWN, INV_PICKUP, index);
+			} else if (invObj->hasAttribute(InvObjAttr::V3ATTR_X400) == (_activeInv == INV_4) &&
+			           (!invObj->hasAttribute(InvObjAttr::NOIR_ONLYINV1) || _activeInv == INV_1) &&
+			           (!invObj->hasAttribute(InvObjAttr::NOIR_ONLYINV2) || _activeInv == INV_2)) {
+				invPutDown(index);
+			}
+			return;
+		}
 
 		// If DROPCODE set, send event, otherwise it's a putdown
 		if (invObj->hasAttribute(InvObjAttr::IO_DROPCODE) && invObj->getScript())
@@ -4884,22 +5313,23 @@ void Dialogs::invWalkTo(const Common::Point &coOrds) {
 
 			// To cater for drop in dead space between icons,
 			// look 1 pixel right, then 1 down, then 1 right and down.
-			if (i == INV_NOICON && _heldItem != INV_NOICON &&
+			const int noIndex = NOIR_MAIN_INVENTORY ? NOOBJECT : INV_NOICON;
+			if (i == noIndex && _heldItem != INV_NOICON &&
 			    (_activeInv == INV_1 || _activeInv == INV_2)) {
 				pt.x += 1; // 1 to the right
 				i = invItem(pt, false);
-				if (i == INV_NOICON) {
+				if (i == noIndex) {
 					pt.x -= 1; // 1 down
 					pt.y += 1;
 					i = invItem(pt, false);
-					if (i == INV_NOICON) {
+					if (i == noIndex) {
 						pt.x += 1; // 1 down-right
 						i = invItem(pt, false);
 					}
 				}
 			}
 
-			if (_activeInv == INV_CONV) {
+			if (_activeInv == INV_CONV || (TinselVersion == 3 && _noirConvSuspended)) {
 				convAction(i);
 			} else
 				invPickup(i);
@@ -4924,12 +5354,12 @@ void Dialogs::invAction() {
 		if (_activeInv == INV_CONF) {
 			if (!_InventoryHidden)
 				menuAction(whichMenuBox(aniX, aniY, false), true);
-		} else if (_activeInv == INV_CONV) {
+		} else if (_activeInv == INV_CONV || (TinselVersion == 3 && _noirConvSuspended)) {
 			index = invItem(&aniX, &aniY, false);
 			convAction(index);
 		} else {
 			index = invItem(&aniX, &aniY, false);
-			if (index != INV_NOICON) {
+			if (index != (NOIR_MAIN_INVENTORY ? NOOBJECT : INV_NOICON)) {
 				if (_invD[_activeInv].contents[index] && _invD[_activeInv].contents[index] != _heldItem) {
 					invObj = getInvObject(_invD[_activeInv].contents[index]);
 					if (TinselVersion >= 2)
@@ -5002,7 +5432,7 @@ void Dialogs::invLook(const Common::Point &coOrds) {
 	switch (invArea(pt.x, pt.y)) {
 	case I_BODY:
 		index = invItem(pt, false);
-		if (index != INV_NOICON) {
+		if (index != ((TinselVersion == 3 && (_activeInv == INV_CONV || NOIR_MAIN_INVENTORY)) ? NOOBJECT : INV_NOICON)) {
 			if (_invD[_activeInv].contents[index] && _invD[_activeInv].contents[index] != _heldItem) {
 				auto invObj = getInvObject(_invD[_activeInv].contents[index]);
 				if (invObj->getScript())
@@ -5027,15 +5457,14 @@ void Dialogs::invLook(const Common::Point &coOrds) {
 /**************************************************************************/
 
 void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
-	if (_InventoryHidden)
-		return;
-
 	if (TinselVersion == 3) {
 		// If the Notebook handles the event, it has been consumed.
 		if (_vm->_notebook->handleEvent(pEvent, coOrds)) {
 			return;
 		}
 	}
+	if (_InventoryHidden)
+		return;
 
 	switch (pEvent) {
 	case PLR_PROV_WALKTO:
@@ -5082,7 +5511,7 @@ void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
 		break;
 
 	case PLR_PGDN:
-		if (_activeInv == INV_MENU) {
+		if ((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU)) {
 			// Load or Save screen
 			menuPageDown();
 		} else {
@@ -5092,7 +5521,7 @@ void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
 		break;
 
 	case PLR_PGUP:
-		if (_activeInv == INV_MENU) {
+		if ((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU)) {
 			// Load or Save screen
 			menuPageUp();
 		} else {
@@ -5102,7 +5531,7 @@ void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
 		break;
 
 	case PLR_WHEEL_DOWN:
-		if (_activeInv == INV_MENU) {
+		if ((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU)) {
 			// Load or Save screen
 			menuRollDown();
 		} else {
@@ -5112,7 +5541,7 @@ void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
 		break;
 
 	case PLR_WHEEL_UP:
-		if (_activeInv == INV_MENU) {
+		if ((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU)) {
 			// Load or Save screen
 			menuRollUp();
 		} else {
@@ -5122,7 +5551,7 @@ void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
 		break;
 
 	case PLR_HOME:
-		if (_activeInv == INV_MENU) {
+		if ((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU)) {
 			// Load or Save screen
 			if (cd.box == loadBox || cd.box == saveBox)
 				firstFile(0);
@@ -5144,7 +5573,7 @@ void Dialogs::eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds) {
 		break;
 
 	case PLR_END:
-		if (_activeInv == INV_MENU) {
+		if ((TinselVersion == 3 ? menuActive() : _activeInv == INV_MENU)) {
 			// Load or Save screen
 			if (cd.box == loadBox || cd.box == saveBox)
 				firstFile(MAX_SAVED_FILES); // Will get reduced to appropriate value
@@ -5197,37 +5626,81 @@ void Dialogs::setObjectFilm(int object, SCNHANDLE hFilm) {
 /**
  * (Un)serialize the inventory data for save/restore game.
  */
-void Dialogs::syncInvInfo(Common::Serializer &s) {
+bool Dialogs::syncInvInfo(Common::Serializer &s, bool apply) {
 	for (int i = 0; i < NUM_INV; i++) {
-		s.syncAsSint32LE(_invD[i].MinHicons);
-		s.syncAsSint32LE(_invD[i].MinVicons);
-		s.syncAsSint32LE(_invD[i].MaxHicons);
-		s.syncAsSint32LE(_invD[i].MaxVicons);
-		s.syncAsSint32LE(_invD[i].NoofHicons);
-		s.syncAsSint32LE(_invD[i].NoofVicons);
+		INV_DEF staged = _invD[i];
+		INV_DEF &inv = apply ? _invD[i] : staged;
+		s.syncAsSint32LE(inv.MinHicons);
+		s.syncAsSint32LE(inv.MinVicons);
+		s.syncAsSint32LE(inv.MaxHicons);
+		s.syncAsSint32LE(inv.MaxVicons);
+		s.syncAsSint32LE(inv.NoofHicons);
+		s.syncAsSint32LE(inv.NoofVicons);
 		for (int j = 0; j < MAX_ININV; j++) {
-			s.syncAsSint32LE(_invD[i].contents[j]);
+			s.syncAsSint32LE(inv.contents[j]);
 		}
-		s.syncAsSint32LE(_invD[i].NoofItems);
-		s.syncAsSint32LE(_invD[i].FirstDisp);
-		s.syncAsSint32LE(_invD[i].inventoryX);
-		s.syncAsSint32LE(_invD[i].inventoryY);
-		s.syncAsSint32LE(_invD[i].otherX);
-		s.syncAsSint32LE(_invD[i].otherY);
-		s.syncAsSint32LE(_invD[i].MaxInvObj);
-		s.syncAsSint32LE(_invD[i].hInvTitle);
-		s.syncAsSint32LE(_invD[i].resizable);
-		s.syncAsSint32LE(_invD[i].bMoveable);
-		s.syncAsSint32LE(_invD[i].sNoofHicons);
-		s.syncAsSint32LE(_invD[i].sNoofVicons);
-		s.syncAsSint32LE(_invD[i].bMax);
+		s.syncAsSint32LE(inv.NoofItems);
+		s.syncAsSint32LE(inv.FirstDisp);
+		s.syncAsSint32LE(inv.inventoryX);
+		s.syncAsSint32LE(inv.inventoryY);
+		s.syncAsSint32LE(inv.otherX);
+		s.syncAsSint32LE(inv.otherY);
+		s.syncAsSint32LE(inv.MaxInvObj);
+		s.syncAsSint32LE(inv.hInvTitle);
+		s.syncAsSint32LE(inv.resizable);
+		s.syncAsSint32LE(inv.bMoveable);
+		s.syncAsSint32LE(inv.sNoofHicons);
+		s.syncAsSint32LE(inv.sNoofVicons);
+		s.syncAsSint32LE(inv.bMax);
+		if (TinselVersion == 3 && s.isLoading()) {
+			if (inv.NoofItems < 0 || inv.NoofItems > MAX_ININV ||
+				inv.FirstDisp < 0 || inv.FirstDisp > MAX_ININV ||
+				inv.NoofHicons < 0 || inv.NoofHicons > MAX_ININV ||
+				inv.NoofVicons < 0 || inv.NoofVicons > MAX_ININV)
+				return false;
+			if (i == INV_CONV || i == INV_1 || i == INV_2 || i == INV_3 || i == INV_4)
+				for (int j = 0; j < inv.NoofItems; ++j)
+					if (inv.contents[j] && !getIsInvObject(inv.contents[j]))
+						return false;
+		}
 	}
 
 	if (TinselVersion >= 2) {
-		for (int i = 0; i < _invObjects->numObjects(); ++i)
-			s.syncAsUint32LE(_invFilms[i]);
-		s.syncAsUint32LE(_heldFilm);
+		for (int i = 0; i < _invObjects->numObjects(); ++i) {
+			SCNHANDLE film = _invFilms[i];
+			s.syncAsUint32LE(film);
+			if (TinselVersion == 3 && film && !_vm->_handle->IsValidSaveHandle(film))
+				return false;
+			if (s.isLoading() && apply)
+				_invFilms[i] = film;
+		}
+		SCNHANDLE held = _heldFilm;
+		s.syncAsUint32LE(held);
+		if (TinselVersion == 3 && held && !_vm->_handle->IsValidSaveHandle(held))
+			return false;
+		if (s.isLoading() && apply)
+			_heldFilm = held;
 	}
+	if (TinselVersion == 3) {
+		int count = _numPermIcons, end = _numEndIcons;
+		s.syncAsSint32LE(count);
+		s.syncAsSint32LE(end);
+		if (count < 0 || count > MAX_PERMICONS || end < 0 || end > count)
+			return false;
+		for (int i = 0; i < MAX_PERMICONS; ++i) {
+			int id = _permIcons[i];
+			s.syncAsSint32LE(id);
+			if (i < count && !getIsInvObject(id))
+				return false;
+			if (s.isLoading() && apply)
+				_permIcons[i] = id;
+		}
+		if (s.isLoading() && apply) {
+			_numPermIcons = count;
+			_numEndIcons = end;
+		}
+	}
+	return true;
 }
 
 // Let the debugger know all the available clues.
@@ -5502,7 +5975,7 @@ bool Dialogs::menuActive() {
 }
 
 bool Dialogs::isConvWindow() {
-	return (_inventoryState == ACTIVE_INV && _activeInv == INV_CONV);
+	return (TinselVersion == 3 && _noirConvSuspended) || (_inventoryState == ACTIVE_INV && _activeInv == INV_CONV);
 }
 
 void Dialogs::callFunction(BFUNC boxFunc) {
@@ -5596,7 +6069,7 @@ void Dialogs::redraw() {
 		}
 		if (!configurationIsActive()) {
 			for (int i = 0; i < MAX_ICONS; i++) {
-				if (_iconArray[i] != NULL)
+				if (_iconArray[i] != NULL && (TinselVersion != 3 || _iconAnims[i].hScript))
 					StepAnimScript(&_iconAnims[i]);
 			}
 		}
@@ -5625,14 +6098,36 @@ void Dialogs::redraw() {
 	}
 	if (TinselVersion == 3) {
 		_vm->_notebook->stepAnimScripts();
+		if (_noirAcquiredTicks && --_noirAcquiredTicks == 0)
+			clearNoirAcquiredItem();
 	}
 }
 
 // Noir
-bool Dialogs::isConvAndNotMove() {
-	// TODO: Ensure that the used global is correct
-	// If this is the right mapping, the variable is reversed in Noir
-	return isConvWindow() && !_bMoveOnUnHide;
+void Dialogs::clearNoirAcquiredItem() {
+	_noirAcquiredTicks = 0;
+	MultiDeleteObjectIfExists(FIELD_STATUS, &_noirAcquiredFrame);
+	MultiDeleteObjectIfExists(FIELD_STATUS, &_noirAcquiredItem);
+}
+
+void Dialogs::showNoirAcquiredItem(int object) {
+	assert(TinselVersion == 3);
+	// PC 00437760: independent frame and icon, cleared by the inventory tick.
+	clearNoirAcquiredItem();
+	_noirAcquiredTicks = SysVar(SV_ACQUIRED_ITEM_TIME);
+	_noirAcquiredFrame = InsertSystemReelObj(SysReel::ACQUIRED_ITEM_FRAME);
+	_noirAcquiredItem = addObject(getObjectFilm(object)->reels, -1);
+	int x = (MultiLeftmost(_noirAcquiredFrame) + MultiRightmost(_noirAcquiredFrame)) / 2 -
+		(MultiRightmost(_noirAcquiredItem) - MultiLeftmost(_noirAcquiredItem)) / 2;
+	int y = (MultiHighest(_noirAcquiredFrame) + MultiLowest(_noirAcquiredFrame)) / 2 -
+		(MultiLowest(_noirAcquiredItem) - MultiHighest(_noirAcquiredItem)) / 2;
+	MultiSetAniXY(_noirAcquiredItem, x, y);
+	MultiSetZPosition(_noirAcquiredItem, _noirAcquiredFrame->zPos);
+	debug(1, "Noir acquired item: object %d ticks %d", object, _noirAcquiredTicks);
+}
+
+bool Dialogs::isNoirTopicEvent() {
+	return isConvWindow() && _noirTopicEvent;
 }
 
 /**************************************************************************/
@@ -5803,7 +6298,8 @@ extern void InventoryProcess(CORO_PARAM, const void *) {
 			assert(_vm->_dialogs->_buttonEffect.box);
 			if (_vm->_dialogs->_buttonEffect.press) {
 				if (_vm->_dialogs->_buttonEffect.box->boxType == AAGBUT || _vm->_dialogs->_buttonEffect.box->boxType == ARSGBUT)
-					CORO_INVOKE_1(ButtonPress, _vm->_dialogs->_buttonEffect.box);
+					if (TinselVersion != 3)
+						CORO_INVOKE_1(ButtonPress, _vm->_dialogs->_buttonEffect.box);
 				_vm->_dialogs->callFunction(_vm->_dialogs->_buttonEffect.box->boxFunc);
 			} else
 				CORO_INVOKE_1(ButtonToggle, _vm->_dialogs->_buttonEffect.box);
@@ -5823,6 +6319,7 @@ struct OP_INIT {
 	TINSEL_EVENT event;
 	PLR_EVENT bev;
 	int myEscape;
+	INT_CONTEXT *pic;
 };
 
 /**
@@ -5842,10 +6339,17 @@ static void ObjectProcess(CORO_PARAM, const void *param) {
 
 	if (TinselVersion <= 1)
 		CORO_INVOKE_1(AllowDclick, to->bev);
+	// Noir's inventory CONVERSE uses the same hide/unhide bracket as
+	// polygon conversation scripts (PS1 FUN_80038734).
+	if (TinselVersion == 3 && to->event == CONVERSE)
+		_vm->_dialogs->hideConversation(true);
 
-	_ctx->pic = InitInterpretContext(GS_INVENTORY, to->pinvo->getScript(), to->event, NOPOLY, 0, to->pinvo,
-	                                 to->myEscape);
+	_ctx->pic = TinselVersion == 3 && to->pic ? to->pic :
+		InitInterpretContext(GS_INVENTORY, to->pinvo->getScript(), to->event, NOPOLY, 0, to->pinvo,
+		                     to->myEscape);
 	CORO_INVOKE_1(Interpret, _ctx->pic);
+	if (TinselVersion == 3 && to->event == CONVERSE)
+		_vm->_dialogs->hideConversation(false);
 
 	if (to->event == POINTED) {
 		_ctx->ThisPointedWait = ++_vm->_dialogs->_pointedWaitCount;
@@ -5872,9 +6376,10 @@ static void ObjectProcess(CORO_PARAM, const void *param) {
  * Run inventory item's Glitter code
  */
 static void InvTinselEvent(const InventoryObject *pinvo, TINSEL_EVENT event, PLR_EVENT be, int index) {
-	OP_INIT to = {pinvo, event, be, 0};
+	OP_INIT to = {pinvo, event, be, 0, nullptr};
 
-	if (_vm->_dialogs->inventoryIsHidden() || ((TinselVersion >= 2) && !pinvo->getScript()))
+	if ((_vm->_dialogs->inventoryIsHidden() && !(TinselVersion == 3 && _vm->_notebook->isOpen())) ||
+		((TinselVersion >= 2) && !pinvo->getScript()))
 		return;
 
 	_vm->_dialogs->_glitterIndex = index;
@@ -5901,7 +6406,16 @@ extern void ObjectEvent(CORO_PARAM, int objId, TINSEL_EVENT event, bool bWait, i
 	_ctx->op.event = event;
 	_ctx->op.myEscape = myEscape;
 
-	CoroScheduler.createProcess(PID_TCODE, ObjectProcess, &_ctx->op, sizeof(_ctx->op));
+	if (TinselVersion == 3) {
+		// PC436395 initializes and attaches the interpreter before waiting.
+		_ctx->op.bev = PLR_NOEVENT;
+		_ctx->op.pic = InitInterpretContext(GS_INVENTORY, _ctx->pInvo->getScript(), event,
+		                                   NOPOLY, 0, _ctx->pInvo, myEscape);
+		_ctx->pProc = CoroScheduler.createProcess(PID_TCODE, ObjectProcess, &_ctx->op, sizeof(_ctx->op));
+		AttachInterpret(_ctx->op.pic, _ctx->pProc);
+	} else {
+		CoroScheduler.createProcess(PID_TCODE, ObjectProcess, &_ctx->op, sizeof(_ctx->op));
+	}
 
 	if (bWait)
 		CORO_INVOKE_2(WaitInterpret, _ctx->pProc, result);
