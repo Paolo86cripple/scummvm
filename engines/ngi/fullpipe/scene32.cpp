@@ -187,11 +187,11 @@ void sceneHandler32_trySit(Command *cmd) {
 	if (g_vars->scene32_cactusIsGrowing || g_vars->scene32_cactus->_movement
 		|| g_vars->scene32_cactus->_statics->_staticsId != ST_CTS_EMPTY
 		|| (g_vars->scene32_cactusCounter >= 0 && g_vars->scene32_cactusCounter <= 20)) {
-		ex->_cmd = 0;
+		ex->_cmd = kCmdNone;
 		ex->_excFlags |= 1;
 	} else {
 		ex->_parentId = ANI_MAN;
-		ex->_cmd = 1;
+		ex->_cmd = kCmdStartMovement;
 		ex->_messageNum = MV_MAN32_SITDOWN;
 		ex->_param = g_nmi->_aniMan->_copyId;
 
@@ -252,7 +252,7 @@ void sceneHandler32_potLogic(Command *cmd) {
 	if (g_vars->scene32_cactusCounter < 0 || g_vars->scene32_cactusCounter > 20) {
 		MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
 
-		Command *ex = new Command(ANI_MAN, 1, MV_MAN32_STANDUP, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_MAN, kCmdStartMovement, MV_MAN32_STANDUP, 0, 0, 0, 1, 0, 0, 0);
 
 		ex->_excFlags |= 2;
 
@@ -274,7 +274,7 @@ void sceneHandler32_potLogic(Command *cmd) {
 }
 
 int sceneHandler32(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -346,7 +346,7 @@ int sceneHandler32(Command *cmd) {
 		sceneHandler32_buttonPush();
 		break;
 
-	case 64:
+	case kMsgResetDest:
 		g_nmi->lift_hoverButton(cmd);
 		break;
 
@@ -354,7 +354,7 @@ int sceneHandler32(Command *cmd) {
 		sceneHandler32_installHandle();
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 
@@ -402,10 +402,10 @@ int sceneHandler32(Command *cmd) {
 		}
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		if (g_vars->scene32_dudeOnLadder) {
 			sceneHandler32_ladderLogic(cmd);
-			cmd->_cmd = 0;
+			cmd->_cmd = kCmdNone;
 			break;
 		}
 
@@ -415,7 +415,7 @@ int sceneHandler32(Command *cmd) {
 			if (ani && ani->_id == ANI_LIFTBUTTON) {
 				g_nmi->lift_animateButton(ani);
 
-				cmd->_cmd = 0;
+				cmd->_cmd = kCmdNone;
 				break;
 			}
 
@@ -430,7 +430,7 @@ int sceneHandler32(Command *cmd) {
 		if (!g_vars->scene32_cactusIsGrowing)
 			sceneHandler32_potLogic(cmd);
 
-		cmd->_cmd = 0;
+		cmd->_cmd = kCmdNone;
 
 		break;
 

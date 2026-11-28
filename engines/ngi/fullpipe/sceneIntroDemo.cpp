@@ -58,7 +58,7 @@ void sceneHandlerIntroDemo_part2() {
 }
 
 int sceneHandlerIntroDemo(Command *ex) {
-	if (ex->_cmd != 17)
+	if (ex->_cmd != kCmdMessage)
 		return 0;
 
 	switch (ex->_messageNum) {
@@ -79,7 +79,7 @@ int sceneHandlerIntroDemo(Command *ex) {
 		sceneHandlerIntroDemo_part2();
 		return 0;
 
-	case 33:
+	case kMsgUpdate:
 		g_nmi->startSceneTrack();
 		break;
 

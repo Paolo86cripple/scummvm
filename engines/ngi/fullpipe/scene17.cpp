@@ -163,7 +163,7 @@ void sceneHandler17_updateFlies() {
 
 
 int sceneHandler17(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -205,7 +205,7 @@ int sceneHandler17(Command *cmd) {
 		sceneHandler17_showSugar();
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
 			int pic = g_nmi->_currentScene->getPictureObjectIdAtPos(cmd->_sceneClickX, cmd->_sceneClickY);
 
@@ -224,7 +224,7 @@ int sceneHandler17(Command *cmd) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		{
 			int x = g_vars->scene17_sceneEdgeX;
 			g_vars->scene17_sceneOldEdgeX = g_vars->scene17_sceneEdgeX;

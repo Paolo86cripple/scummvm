@@ -53,11 +53,11 @@ int scene36_updateCursor() {
 }
 
 int sceneHandler36(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
-	case 29:
+	case kMsgLButtonDown:
 		if (g_nmi->_currentScene->getPictureObjectIdAtPos(cmd->_sceneClickX, cmd->_sceneClickY) == PIC_SC36_MASK)
 			if (g_vars->scene36_scissors)
 				if (g_vars->scene36_scissors->_flags & 4)
@@ -65,12 +65,12 @@ int sceneHandler36(Command *cmd) {
 						if (!(g_nmi->_aniMan->_flags & 0x100) && g_nmi->_msgObjectId2 != g_vars->scene36_scissors->_id ) {
 							handleObjectInteraction(g_nmi->_aniMan, g_vars->scene36_scissors, cmd->_param);
 
-							cmd->_cmd = 0;
+							cmd->_cmd = kCmdNone;
 						}
 
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 

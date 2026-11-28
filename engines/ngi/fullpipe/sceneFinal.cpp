@@ -129,7 +129,7 @@ void updateMusic() {
 }
 
 int sceneHandlerFinal(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -159,7 +159,7 @@ int sceneHandlerFinal(Command *cmd) {
 		sceneHandlerFinal_startFinal();
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			g_vars->sceneFinal_var03 = g_nmi->_aniMan2->_x;
 

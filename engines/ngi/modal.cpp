@@ -73,10 +73,10 @@ ModalIntro::~ModalIntro() {
 }
 
 bool ModalIntro::handleMessage(Command *message) {
-	if (message->_cmd != 17)
+	if (message->_cmd != kCmdMessage)
 		return false;
 
-	if (message->_messageNum != 36)
+	if (message->_messageNum != kMsgKeyDown)
 		return false;
 
 	if (message->_param != kActionSkipIntro)
@@ -265,10 +265,10 @@ ModalIntroDemo::~ModalIntroDemo() {
 }
 
 bool ModalIntroDemo::handleMessage(Command *message) {
-	if (message->_cmd != 17)
+	if (message->_cmd != kCmdMessage)
 		return false;
 
-	if (message->_messageNum != 36)
+	if (message->_messageNum != kMsgKeyDown)
 		return false;
 
 	if (message->_param != kActionSkipIntro)
@@ -609,11 +609,11 @@ void MapWindow::update() {
 }
 
 bool MapWindow::handleMessage(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return false;
 
 	switch (cmd->_messageNum) {
-	case 29:
+	case kMsgLButtonDown:
 		if (_picI03) {
 			if (_highlightedPic)
 				clickButton(_highlightedPic);
@@ -630,20 +630,20 @@ bool MapWindow::handleMessage(Command *cmd) {
 
 		return false;
 
-	case 30:
+	case kMsgLButtonUp:
 		if (_picI03)
 			return false;
 
 		_flag = 0;
 		return false;
 
-	case 36:
+	case kMsgKeyDown:
 		if (cmd->_param != kActionMapClose)
 			return false;
 
 		break;
 
-	case 107:
+	case kMsgRButtonDown:
 		break;
 
 	default:
@@ -1138,7 +1138,7 @@ void ModalFinal::unloadScenes() {
 }
 
 bool ModalFinal::handleMessage(Command *cmd) {
-	if (cmd->_cmd == 17 && cmd->_messageNum == 36 && cmd->_param == kActionPause) {
+	if (cmd->_cmd == kCmdMessage && cmd->_messageNum == kMsgKeyDown && cmd->_param == kActionPause) {
 		g_nmi->_modalObject = new MainMenu();
 		g_nmi->_modalObject->_parentObj = this;
 
@@ -1217,7 +1217,7 @@ CreditsController::~CreditsController() {
 }
 
 bool CreditsController::handleMessage(Command *cmd) {
-	if (cmd->_cmd == 17 && cmd->_messageNum == 36 && cmd->_param == kActionSkipCredits) {
+	if (cmd->_cmd == kCmdMessage && cmd->_messageNum == kMsgKeyDown && cmd->_param == kActionSkipCredits) {
 		_fadeIn = false;
 
 		return true;
@@ -1376,7 +1376,7 @@ void MainMenu::update() {
 }
 
 bool MainMenu::handleMessage(Command *message) {
-	if (message->_cmd != 17)
+	if (message->_cmd != kCmdMessage)
 		return false;
 
 	if (!_scene)
@@ -1384,7 +1384,7 @@ bool MainMenu::handleMessage(Command *message) {
 
 	Common::Point point;
 
-	if (message->_messageNum == 29) {
+	if (message->_messageNum == kMsgLButtonDown) {
 		point.x = message->_x;
 		point.y = message->_y;
 
@@ -1411,14 +1411,14 @@ bool MainMenu::handleMessage(Command *message) {
 		return false;
 	}
 
-	if (message->_messageNum == 30) {
+	if (message->_messageNum == kMsgLButtonUp) {
 		if (_lastArea)
 			_lastArea = nullptr;
 
 		return false;
 	}
 
-	if (message->_messageNum != 36)
+	if (message->_messageNum != kMsgKeyDown)
 		return false;
 
 	if (message->_param == kActionPause)
@@ -1442,7 +1442,7 @@ bool MainMenu::init(int counterdiff) {
 
 	case PIC_MNU_EXIT_L:
 		{
-			ModalQuery *mq = new ModalQuery();
+			QueryDlg *mq = new QueryDlg();
 
 			g_nmi->_modalObject = mq;
 
@@ -1810,7 +1810,7 @@ ModalHelp::~ModalHelp() {
 }
 
 bool ModalHelp::handleMessage(Command *cmd) {
-	if (cmd->_cmd == 17) {
+	if (cmd->_cmd == kCmdMessage) {
 		int msg = cmd->_messageNum;
 
 		if (msg == 29 || msg == 36 || msg == 107) {
@@ -1850,7 +1850,7 @@ void ModalHelp::launch() {
 	}
 }
 
-ModalQuery::ModalQuery() {
+QueryDlg::QueryDlg() {
 	_bgScene = nullptr;
 	_bg = nullptr;
 	_okBtn = nullptr;
@@ -1858,13 +1858,13 @@ ModalQuery::ModalQuery() {
 	_queryResult = -1;
 }
 
-ModalQuery::~ModalQuery() {
+QueryDlg::~QueryDlg() {
 	_bg->_flags &= 0xFFFB;
 	_cancelBtn->_flags &= 0xFFFB;
 	_okBtn->_flags &= 0xFFFB;
 }
 
-bool ModalQuery::create(Scene *sc, Scene *bgScene, int id) {
+bool QueryDlg::create(Scene *sc, Scene *bgScene, int id) {
 	if (g_nmi->isDemo() && g_nmi->getLanguage() == Common::RU_RUS) {
 		Common::Keymapper *keymapper = g_system->getEventManager()->getKeymapper();
 		keymapper->getKeymap("ngi-default")->setEnabled(false);
@@ -1936,7 +1936,7 @@ bool ModalQuery::create(Scene *sc, Scene *bgScene, int id) {
 	return true;
 }
 
-void ModalQuery::update() {
+void QueryDlg::update() {
 	if (_bgScene)
 		_bgScene->render();
 
@@ -1949,9 +1949,9 @@ void ModalQuery::update() {
 		_cancelBtn->render();
 }
 
-bool ModalQuery::handleMessage(Command *cmd) {
-	if (cmd->_cmd == 17) {
-		if (cmd->_messageNum == 29) {
+bool QueryDlg::handleMessage(Command *cmd) {
+	if (cmd->_cmd == kCmdMessage) {
+		if (cmd->_messageNum == kMsgLButtonDown) {
 			if (_okBtn->isPointInside(g_nmi->_mouseScreenPos.x, g_nmi->_mouseScreenPos.y)) {
 				_queryResult = 1;
 
@@ -1960,7 +1960,7 @@ bool ModalQuery::handleMessage(Command *cmd) {
 
 			if (_cancelBtn->isPointInside(g_nmi->_mouseScreenPos.x, g_nmi->_mouseScreenPos.y))
 				_queryResult = 0;
-		} else if (cmd->_messageNum == 36 && cmd->_param == kActionCloseDialog) {
+		} else if (cmd->_messageNum == kMsgKeyDown && cmd->_param == kActionCloseDialog) {
 			_queryResult = 0;
 
 			return false;
@@ -1970,7 +1970,7 @@ bool ModalQuery::handleMessage(Command *cmd) {
 	return false;
 }
 
-bool ModalQuery::init(int counterdiff) {
+bool QueryDlg::init(int counterdiff) {
 	if (_okBtn->isPointInside(g_nmi->_mouseScreenPos.x, g_nmi->_mouseScreenPos.y))
 		_okBtn->_flags |= 4;
 	else
@@ -2039,7 +2039,7 @@ SaveGameDlg::SaveGameDlg() {
 	_queryRes = -1;
 	_rect = g_nmi->_sceneRect;
 	_queryDlg = nullptr;
-	_mode = 1;
+	_isSaving = 1;
 
 	_objtype = kObjTypeModalSaveGame;
 
@@ -2069,7 +2069,7 @@ void SaveGameDlg::processKey(int action) {
 bool SaveGameDlg::init(int counterdiff) {
 	if (_queryDlg) {
 		if (!_queryDlg->init(counterdiff)) {
-			if (!_queryDlg->getQueryResult())
+			if (!_queryDlg->getRetVal())
 				_queryRes = -1;
 
 			delete _queryDlg;
@@ -2111,7 +2111,7 @@ void SaveGameDlg::setup(Scene *sc, int mode) {
 	_files.clear();
 	_arrayL.clear();
 	_arrayD.clear();
-	_mode = mode;
+	_isSaving = mode;
 
 	if (mode) {
 		_bgr = sc->findPictureObjectById(PIC_MSV_BGR, 0);
@@ -2192,7 +2192,7 @@ void SaveGameDlg::setup(Scene *sc, int mode) {
 	}
 }
 
-char *SaveGameDlg::getSaveName() {
+char *SaveGameDlg::getRetVal() {
 	if (_queryRes < 0)
 		return nullptr;
 
@@ -2308,9 +2308,9 @@ bool SaveGameDlg::handleMessage(Command *cmd) {
 	if (_queryDlg)
 		return _queryDlg->handleMessage(cmd);
 
-	if (cmd->_messageNum == 29)
+	if (cmd->_messageNum == kMsgLButtonDown)
 		processMouse(cmd->_x, cmd->_y);
-	else if (cmd->_messageNum == 36)
+	else if (cmd->_messageNum == kMsgKeyDown)
 		processKey(cmd->_param);
 
 	return false;
@@ -2321,9 +2321,9 @@ void SaveGameDlg::processMouse(int x, int y) {
 		if (x >= _files[i].fx1 && x <= _files[i].fx2 && y >= _files[i].fy1 && y <= _files[i].fy2) {
 			_queryRes = i + 1;
 
-			if (_mode) {
+			if (_isSaving) {
 				if (!_files[i].empty) {
-					_queryDlg = new ModalQuery;
+					_queryDlg = new QueryDlg;
 
 					_queryDlg->create(_menuScene, nullptr, PIC_MOV_BGR);
 				}
@@ -2341,8 +2341,8 @@ void SaveGameDlg::saveload() {
 	if (_objtype != kObjTypeModalSaveGame)
 		return;
 
-	if (_mode) {
-		if (getSaveName()) {
+	if (_isSaving) {
+		if (getRetVal()) {
 			bool allowed = true;
 
 			for (Common::Array<MessageQueue *>::iterator s = g_nmi->_globalMessageQueueList->begin(); s != g_nmi->_globalMessageQueueList->end(); ++s) {
@@ -2351,10 +2351,10 @@ void SaveGameDlg::saveload() {
 			}
 
 			if (g_nmi->_isSaveAllowed && allowed)
-				g_nmi->_gameLoader->writeSavegame(g_nmi->_currentScene, getSaveName(), "");
+				g_nmi->_gameLoader->writeSavegame(g_nmi->_currentScene, getRetVal(), "");
 		}
 	} else {
-		if (getSaveName()) {
+		if (getRetVal()) {
 			if (_parentObj) {
 				delete _parentObj;
 
@@ -2364,7 +2364,7 @@ void SaveGameDlg::saveload() {
 			g_nmi->stopAllSoundStreams();
 			g_nmi->stopSoundStream2();
 
-			g_nmi->_gameLoader->readSavegame(getSaveName());
+			g_nmi->_gameLoader->readSavegame(getRetVal());
 		}
 	}
 }
@@ -2518,13 +2518,13 @@ void ModalDemo::update() {
 }
 
 bool ModalDemo::handleMessage(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return false;
 
-	if (cmd->_messageNum == 29) {
+	if (cmd->_messageNum == kMsgLButtonDown) {
 		if (_button->isPointInside(g_nmi->_mouseScreenPos.x, g_nmi->_mouseScreenPos.y))
 			_clickedQuit = 1;
-	} else if (cmd->_messageNum == 36 && (cmd->_param == kActionPause || g_nmi->getLanguage() == Common::RU_RUS)) {
+	} else if (cmd->_messageNum == kMsgKeyDown && (cmd->_param == kActionPause || g_nmi->getLanguage() == Common::RU_RUS)) {
 		_clickedQuit = 1;
 	}
 
@@ -2555,7 +2555,7 @@ void NGIEngine::openMainMenu() {
 	}
 
 	if (isDemo() && getLanguage() == Common::RU_RUS) {
-		ModalQuery *q = new ModalQuery;
+		QueryDlg *q = new QueryDlg;
 
 		Scene *sc = findScene(SC_MAINMENU);
 

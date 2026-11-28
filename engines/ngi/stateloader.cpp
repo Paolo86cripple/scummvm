@@ -158,7 +158,7 @@ bool GameLoader::readSavegame(const char *fname) {
 
 		loadScene(preloadItem.sceneId);
 
-		Command *ex = new Command(preloadItem.sceneId, 17, 62, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(preloadItem.sceneId, kCmdMessage, kMsgSetScene, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags = 2;
 		ex->_param = preloadItem.param;
 
@@ -517,10 +517,10 @@ bool PicAniInfo::load(MfcArchive &file) {
 
 	type = file.readUint32LE();
 	objectId = file.readUint16LE();
-	field_6 = file.readUint16LE();
+	padding6 = file.readUint16LE();
 	copyId = file.readUint32LE();
 	sceneId = file.readUint16LE();
-	field_E = file.readUint16LE();
+	paddingE = file.readUint16LE();
 	ox = file.readSint32LE();
 	oy = file.readSint32LE();
 	priority = file.readUint32LE();

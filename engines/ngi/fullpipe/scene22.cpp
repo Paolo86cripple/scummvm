@@ -291,7 +291,7 @@ void sceneHandler22_stoolLogic(Command *cmd) {
 }
 
 int sceneHandler22(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -331,7 +331,7 @@ int sceneHandler22(Command *cmd) {
 		sceneHandler22_onHandleDown();
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		if (!g_vars->scene22_interactionIsDisabled) {
 			AniObject *ani = g_nmi->_currentScene->findAniObjectAtPos(cmd->_sceneClickX, cmd->_sceneClickY);
 
@@ -363,10 +363,10 @@ int sceneHandler22(Command *cmd) {
 			}
 		}
 
-		cmd->_cmd = 0;
+		cmd->_cmd = kCmdNone;
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 

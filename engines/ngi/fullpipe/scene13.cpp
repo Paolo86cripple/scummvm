@@ -260,7 +260,7 @@ void sceneHandler13_walkBackward(bool flag) {
 }
 
 int sceneHandler13(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch(cmd->_messageNum) {
@@ -316,7 +316,7 @@ int sceneHandler13(Command *cmd) {
 		sceneHandler13_showGum();
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
 			AniObject *ani = g_nmi->_currentScene->findAniObjectAtPos(cmd->_sceneClickX, cmd->_sceneClickY);
 
@@ -335,7 +335,7 @@ int sceneHandler13(Command *cmd) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		{
 			int res = 0;
 			int x;

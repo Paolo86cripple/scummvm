@@ -80,7 +80,7 @@ void sceneHandler21_doWiggle() {
 }
 
 int sceneHandler21(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -97,7 +97,7 @@ int sceneHandler21(Command *cmd) {
 
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
 			AniObject *ani = g_nmi->_currentScene->findAniObjectAtPos(cmd->_sceneClickX, cmd->_sceneClickY);
 			if (!ani || !canInteractAny(g_nmi->_aniMan, ani, cmd->_param)) {
@@ -114,7 +114,7 @@ int sceneHandler21(Command *cmd) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 

@@ -135,7 +135,7 @@ bool scene01_click(Common::Point pos) {
 int sceneHandler01(Command *cmd) {
 	int res = 0;
 
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	if (g_nmi->isAndroidFullPipe() && !cmd->_messageName.empty()) {
@@ -185,7 +185,7 @@ int sceneHandler01(Command *cmd) {
 		return 0;
 	}
 
-	if (cmd->_messageNum != 0x21) {
+	if (cmd->_messageNum != kMsgUpdate) {
 		if (cmd->_messageNum == MSG_SC1_SHOWOSK2) {
 			g_vars->scene01_picSc01Osk2->_flags |= 4;
 			g_vars->scene01_picSc01Osk2->_z = 20;

@@ -93,7 +93,7 @@ void sceneHandler35_startFlow() {
 
 			mq->setFlags(mq->getFlags() | 1);
 
-			Command *cmd = new Command(g_vars->scene35_bellyInflater->_id, 34, 256, 0, 0, 0, 1, 0, 0, 0);
+			Command *cmd = new Command(g_vars->scene35_bellyInflater->_id, kCmdSetFlags, 256, 0, 0, 0, 1, 0, 0, 0);
 
 			cmd->_excFlags |= 3;
 			cmd->_z = 256;
@@ -150,7 +150,7 @@ void sceneHandler35_genFlies() {
 }
 
 int sceneHandler35(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -196,18 +196,18 @@ int sceneHandler35(Command *cmd) {
 		sceneHandler35_startFlow();
 		break;
 
-	case 64:
+	case kMsgResetDest:
 		g_nmi->lift_hoverButton(cmd);
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
 			AniObject *ani = g_nmi->_currentScene->findAniObjectAtPos(g_nmi->_sceneRect.left + cmd->_x, g_nmi->_sceneRect.top + cmd->_y);
 
 			if (ani)
 				if (ani->_id == ANI_LIFTBUTTON) {
 					g_nmi->lift_animateButton(ani);
-					cmd->_cmd = 0;
+					cmd->_cmd = kCmdNone;
 					break;
 				}
 
@@ -225,7 +225,7 @@ int sceneHandler35(Command *cmd) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 

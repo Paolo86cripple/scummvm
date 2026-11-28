@@ -457,7 +457,7 @@ void sceneHandler25_walkOnLadder(AniObject *ani, Common::Point *pnt, MessageQueu
 
 		ex = mq->getCommandByIndex(i);
 
-		if (ex->_cmd == 1 && ani->_id == ex->_parentId) {
+		if (ex->_cmd == kCmdStartMovement && ani->_id == ex->_parentId) {
 			if (ex->_excFlags & 0x10000) {
 				if (ex->_messageNum == MV_MAN_TOLADDER)
 					ex->_messageNum = MV_MAN_TOLADDER2;
@@ -486,7 +486,7 @@ void sceneHandler25_walkOnLadder(AniObject *ani, Common::Point *pnt, MessageQueu
 	for (int i = 0; i < numObsolete; i++)
 		mq->removeCommand(0, 1);
 
-	ex = new Command(ani->_id, 34, 256, 0, 0, 0, 1, 0, 0, 0);
+	ex = new Command(ani->_id, kCmdSetFlags, 256, 0, 0, 0, 1, 0, 0, 0);
 
 	ex->_z = 256;
 	ex->_messageNum = 0;
@@ -544,7 +544,7 @@ bool sceneHandler25_isOnLadder(Command *cmd) {
 }
 
 int sceneHandler25(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -585,7 +585,7 @@ int sceneHandler25(Command *cmd) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 			int y = g_nmi->_aniMan2->_y;
@@ -633,13 +633,13 @@ int sceneHandler25(Command *cmd) {
 		}
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
 			int picId = g_nmi->_currentScene->getPictureObjectIdAtPos(cmd->_sceneClickX, cmd->_sceneClickY);
 
 			if (!g_vars->scene25_waterIsPresent) {
 				if ((picId == PIC_SC25_LADDERUP || picId == PIC_SC25_LADDERDOWN) && sceneHandler25_isOnLadder(cmd))
-					cmd->_cmd = 0;
+					cmd->_cmd = kCmdNone;
 
 				return 0;
 			}
@@ -683,7 +683,7 @@ int sceneHandler25(Command *cmd) {
 			}
 
 			if (picId == PIC_SC25_LADDERUP && sceneHandler25_isOnLadder(cmd))
-				cmd->_cmd = 0;
+				cmd->_cmd = kCmdNone;
 
 			if (!g_nmi->_aniMan->isIdle() || (g_nmi->_aniMan->_flags & 0x100))
 				return 0;

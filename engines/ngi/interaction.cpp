@@ -102,7 +102,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 			return false;
 		Interact *action = nullptr;
 		for (Interact *candidate : _interactions) {
-			if (candidate->canRun(subj, obj, invId) && (!action || candidate->_field_28 > action->_field_28))
+			if (candidate->canRun(subj, obj, invId) && (!action || candidate->_weight > action->_weight))
 				action = candidate;
 		}
 		if (!action)
@@ -127,7 +127,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 		if (!queue)
 			queue.reset(new MessageQueue(0));
 		if (action->_heroId) {
-			Command *mirror = new Command(subj->_id, 34, action->_heroMirror ? 8 : 0, 0, 0, 0, 1, 0, 0, 0);
+			Command *mirror = new Command(subj->_id, kCmdSetFlags, action->_heroMirror ? 8 : 0, 0, 0, 0, 1, 0, 0, 0);
 			mirror->_z = 8;
 			mirror->_excFlags = 3;
 			queue->addCommandToEnd(mirror);
@@ -224,7 +224,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 					if (!mq)
 						return false;
 
-					ex = new Command((subj ? subj->_id : 0), 55, 0, 0, 0, 0, 1, 0, 0, 0);
+					ex = new Command((subj ? subj->_id : 0), kCmdObjectInteraction, 0, 0, 0, 0, 1, 0, 0, 0);
 					ex->_x = obj->_id;
 					ex->_y = obj->_copyId;
 					ex->_param = subj ? subj->_copyId : 0;
@@ -300,7 +300,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 		mq->_flags |= 1;
 
 		if (!(inter->_flags & 0x10000)) {
-			ex = new Command(obj->_id, 34, 0x80, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(obj->_id, kCmdSetFlags, 0x80, 0, 0, 0, 1, 0, 0, 0);
 			ex->_param = obj->_copyId;
 			ex->_z = 0x80;
 			ex->_messageNum = 0;
@@ -308,21 +308,21 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 			mq->addCommandToEnd(ex);
 		}
 
-		ex = new Command(obj->_id, 34, 0x100, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(obj->_id, kCmdSetFlags, 0x100, 0, 0, 0, 1, 0, 0, 0);
 		ex->_param = obj->_copyId;
 		ex->_z = 0x100;
 		ex->_messageNum = 0;
 		ex->_excFlags = 3;
 		mq->addCommandToEnd(ex);
 
-		ex = new Command(subj->_id, 34, 0x100, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(subj->_id, kCmdSetFlags, 0x100, 0, 0, 0, 1, 0, 0, 0);
 		ex->_param = subj->_copyId;
 		ex->_z = 0x100;
 		ex->_messageNum = 0;
 		ex->_excFlags = 3;
 		mq->addCommandToEnd(ex);
 
-		ex = new Command(subj->_id, 17, 0x40, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(subj->_id, kCmdMessage, kMsgResetDest, 0, 0, 0, 1, 0, 0, 0);
 		ex->_excFlags |= 3;
 		ex->_param = 0;
 		mq->addCommandToEnd(ex);
@@ -360,7 +360,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 			if (!mq)
 				return false;
 
-			ex = new Command(subj->_id, 55, 0, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(subj->_id, kCmdObjectInteraction, 0, 0, 0, 0, 1, 0, 0, 0);
 			ex->_x = obj->_id;
 			ex->_y = obj->_copyId;
 			ex->_param = subj->_copyId;
@@ -371,7 +371,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 
 			someFlag = true;
 
-			ex = new Command(subj->_id, 17, 0x40, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(subj->_id, kCmdMessage, kMsgResetDest, 0, 0, 0, 1, 0, 0, 0);
 			ex->_x = xpos;
 			ex->_y = ypos;
 			ex->_excFlags |= 3;
@@ -406,20 +406,20 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 					if (mq->_isFinished) {
 						ani->_flags |= 0x80u;
 					} else {
-						ex = new Command(ani->_id, 34, 0x80, 0, 0, 0, 1, 0, 0, 0);
+						ex = new Command(ani->_id, kCmdSetFlags, 0x80, 0, 0, 0, 1, 0, 0, 0);
 						ex->_z = 0x80;
 						ex->_param = ani->_copyId;
 						ex->_excFlags = 3;
 						mq->addCommandToEnd(ex);
 					}
 				}
-				ex = new Command(ani->_id, 34, 0x100, 0, 0, 0, 1, 0, 0, 0);
+				ex = new Command(ani->_id, kCmdSetFlags, 0x100, 0, 0, 0, 1, 0, 0, 0);
 				ex->_param = ani->_copyId;
 				ex->_z = 0x100;
 				ex->_excFlags = 3;
 				mq->addCommandToEnd(ex);
 			} else {
-				ex = new Command(subj->_id, 55, 0, 0, 0, 0, 1, 0, 0, 0);
+				ex = new Command(subj->_id, kCmdObjectInteraction, 0, 0, 0, 0, 1, 0, 0, 0);
 				ex->_x = ani->_id;
 				ex->_y = ani->_copyId;
 				ex->_param = subj->_copyId;
@@ -470,7 +470,7 @@ Interact::Interact() {
 	_heroOffsetY = 0;
 	_heroOffsetX = 0;
 	_heroStaticId = 0;
-	_field_28 = 0;
+	_weight = 0;
 	_sceneId = -1;
 }
 
@@ -585,7 +585,7 @@ bool Entrance::load(MfcArchive &file) {
 	_id = file.readUint32LE();
 	_queueId = file.readUint32LE();
 	file.skip(292); // FIXME: Ugh
-	_field_130 = file.readUint32LE();
+	_heroId = file.readUint32LE();
 
 	return true;
 }

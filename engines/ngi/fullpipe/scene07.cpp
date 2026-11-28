@@ -116,7 +116,7 @@ void sceneHandler07_hideBox() {
 }
 
 int sceneHandler07(Command *ex) {
-	if (ex->_cmd != 17)
+	if (ex->_cmd != kCmdMessage)
 		return 0;
 
 	switch(ex->_messageNum) {
@@ -148,7 +148,7 @@ int sceneHandler07(Command *ex) {
 		sceneHandler07_hideBox();
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		{
 			int res = 0;
 

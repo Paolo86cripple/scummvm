@@ -66,7 +66,7 @@ void sceneIntro_initMan(Scene &scene) {
 	g_vars->sceneIntro_needSleep = true;
 	g_vars->sceneIntro_needGetup = false;
 	g_vars->sceneIntro_playing = true;
-	g_vars->sceneIntro_fader.start(1025, 0, 0);
+	g_vars->sceneIntro_fader.startFade(1025, 0, 0);
 }
 
 static bool sceneIntro_updateMan() {
@@ -144,7 +144,7 @@ void sceneIntro_end() {
 }
 
 int sceneHandlerIntro(Command *ex) {
-	if (ex->_cmd != 17)
+	if (ex->_cmd != kCmdMessage)
 		return 0;
 
 	if (g_nmi->isAndroidFullPipe() && !ex->_messageName.empty()) {
@@ -174,7 +174,7 @@ int sceneHandlerIntro(Command *ex) {
 		sceneHandlerIntro_part2();
 		return 0;
 
-	case 33:
+	case kMsgUpdate:
 		// fall through
 		break;
 

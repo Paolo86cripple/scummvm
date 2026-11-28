@@ -77,7 +77,7 @@ void sceneHandler02_onHideLadder() {
 int sceneHandler02(Command *ex) {
 	int res = 0;
 
-	if (ex->_cmd != 17)
+	if (ex->_cmd != kCmdMessage)
 		return 0;
 
 	switch(ex->_messageNum) {
@@ -97,7 +97,7 @@ int sceneHandler02(Command *ex) {
 		sceneHandler02_onHideLadder();
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			if (g_nmi->_aniMan2->_x < g_nmi->_sceneRect.left + 200)
 				g_nmi->_currentScene->_x = g_nmi->_aniMan2->_x - g_nmi->_sceneRect.left - 300;

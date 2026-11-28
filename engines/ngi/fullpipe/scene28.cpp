@@ -266,7 +266,7 @@ void sceneHandler28_clickLift(int numLift) {
 
 		MessageQueue *mq = getCurrSceneSc2MotionController()->startMove(g_nmi->_aniMan, x, 472, 1, ST_MAN_UP);
 		if (mq) {
-			Command *ex = new Command(0, 17, MSG_SC28_CLICKLIFT, 0, 0, 0, 1, 0, 0, 0);
+			Command *ex = new Command(0, kCmdMessage, MSG_SC28_CLICKLIFT, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 3;
 			ex->_param = numLift;
 
@@ -304,7 +304,7 @@ void sceneHandler28_clickLift(int numLift) {
 }
 
 int sceneHandler28(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch (cmd->_messageNum) {
@@ -398,7 +398,7 @@ int sceneHandler28(Command *cmd) {
 		g_nmi->_aniMan->_flags &= 0xFEFF;
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		{
 			if (g_vars->scene28_lift6inside) {
 				runQueueByIdWithAni(g_nmi->_aniMan, QU_SC28_LIFT6_END, 1);
@@ -414,7 +414,7 @@ int sceneHandler28(Command *cmd) {
 				if (ani->_id == ANI_LIFT || ani->_id == ANI_LIFT_28 ) {
 					sceneHandler28_clickLift(ani->_copyId);
 
-					cmd->_cmd = 0;
+					cmd->_cmd = kCmdNone;
 					break;
 				}
 
@@ -431,7 +431,7 @@ int sceneHandler28(Command *cmd) {
 		}
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		if (g_nmi->_aniMan2) {
 			int x = g_nmi->_aniMan2->_x;
 

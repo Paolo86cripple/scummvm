@@ -140,14 +140,14 @@ void sceneHandler14_showBallGrandmaHit() {
 		g_vars->scene14_flyingBall->_z = 27;
 
 		MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
-		Command *ex = new Command(ANI_BALL14, 1, MV_BAL14_TOGMA, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_BALL14, kCmdStartMovement, MV_BAL14_TOGMA, 0, 0, 0, 1, 0, 0, 0);
 
 		ex->_param = g_vars->scene14_flyingBall->_copyId;
 		ex->_excFlags |= 2;
 		ex->_wait = 1;
 		mq->addCommandToEnd(ex);
 
-		ex = new Command(ANI_BALL14, 6, 0, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_BALL14, kCmdHide, 0, 0, 0, 0, 1, 0, 0, 0);
 		ex->_param = g_vars->scene14_flyingBall->_copyId;
 		ex->_excFlags |= 3;
 		mq->addCommandToEnd(ex);
@@ -182,14 +182,14 @@ void sceneHandler14_showBallMan() {
 		g_vars->scene14_flyingBall->_z = 27;
 
 		MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
-		Command *ex = new Command(ANI_BALL14, 1, MV_BAL14_TOGMA, 0, 0, 0, 1, 0, 0, 0);
+		Command *ex = new Command(ANI_BALL14, kCmdStartMovement, MV_BAL14_TOGMA, 0, 0, 0, 1, 0, 0, 0);
 
 		ex->_param = g_vars->scene14_flyingBall->_copyId;
 		ex->_excFlags |= 2;
 		ex->_wait = 1;
 		mq->addCommandToEnd(ex);
 
-		ex = new Command(ANI_BALL14, 6, 0, 0, 0, 0, 1, 0, 0, 0);
+		ex = new Command(ANI_BALL14, kCmdHide, 0, 0, 0, 0, 1, 0, 0, 0);
 		ex->_param = g_vars->scene14_flyingBall->_copyId;
 		ex->_excFlags |= 3;
 		mq->addCommandToEnd(ex);
@@ -437,7 +437,7 @@ bool sceneHandler14_arcadeProcessClick(Command *cmd) {
 				if (g_vars->scene14_pink->_flags & 4) {
 					if (cmd->_sceneClickX < g_vars->scene14_pink->_x + 40) {
 						handleObjectInteraction(g_nmi->_aniMan, g_vars->scene14_pink, 0);
-						cmd->_cmd = 0;
+						cmd->_cmd = kCmdNone;
 						return true;
 					}
 				}
@@ -460,7 +460,7 @@ bool sceneHandler14_arcadeProcessClick(Command *cmd) {
 	if (!mq)
 		return false;
 
-	Command *ex = new Command(0, 17, MSG_SC14_STARTARCADE, 0, 0, 0, 1, 0, 0, 0);
+	Command *ex = new Command(0, kCmdMessage, MSG_SC14_STARTARCADE, 0, 0, 0, 1, 0, 0, 0);
 
 	ex->_excFlags |= 3;
 	mq->addCommandToEnd(ex);
@@ -468,7 +468,7 @@ bool sceneHandler14_arcadeProcessClick(Command *cmd) {
 
 	postExCommand(g_nmi->_aniMan->_id, 2, 1237, 451, 0, -1);
 
-	cmd->_cmd = 0;
+	cmd->_cmd = kCmdNone;
 
 	getCurrSceneSc2MotionController()->deactivate();
 	getGameLoaderInteractionController()->disable();
@@ -479,12 +479,12 @@ void sceneHandler14_grandmaThrow() {
 	g_vars->scene14_grandma->setStatic(ST_GMA_SIT);
 
 	MessageQueue *mq = new MessageQueue(0);
-	Command *ex = new Command(ANI_GRANDMA, 2, 30, 0, 0, 0, 1, 0, 0, 0);
+	Command *ex = new Command(ANI_GRANDMA, kCmdSetAniQueue, 30, 0, 0, 0, 1, 0, 0, 0);
 
 	ex->_excFlags |= 2;
 	mq->addCommandToEnd(ex);
 
-	ex = new Command(ANI_GRANDMA, 1, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
+	ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
 	ex->_excFlags |= 2;
 	mq->addCommandToEnd(ex);
 
@@ -496,14 +496,14 @@ void sceneHandler14_passToGrandma() {
 	g_vars->scene14_flyingBall->_z = 27;
 
 	MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
-	Command *ex = new Command(ANI_BALL14, 1, MV_BAL14_FALL, 0, 0, 0, 1, 0, 0, 0);
+	Command *ex = new Command(ANI_BALL14, kCmdStartMovement, MV_BAL14_FALL, 0, 0, 0, 1, 0, 0, 0);
 
 	ex->_param = g_vars->scene14_flyingBall->_copyId;
 	ex->_excFlags |= 2;
 	ex->_wait = 1;
 	mq->addCommandToEnd(ex);
 
-	ex = new Command(ANI_BALL14, 6, 0, 0, 0, 0, 1, 0, 0, 0);
+	ex = new Command(ANI_BALL14, kCmdHide, 0, 0, 0, 0, 1, 0, 0, 0);
 	ex->_param = g_vars->scene14_flyingBall->_copyId;
 	ex->_excFlags |= 3;
 	mq->addCommandToEnd(ex);
@@ -519,16 +519,16 @@ void sceneHandler14_grandmaJumpThrow() {
 	g_vars->scene14_grandma->setStatic(ST_GMA_SIT);
 
 	MessageQueue *mq = new MessageQueue(0);
-	Command *ex = new Command(ANI_GRANDMA, 2, 30, 0, 0, 0, 1, 0, 0, 0);
+	Command *ex = new Command(ANI_GRANDMA, kCmdSetAniQueue, 30, 0, 0, 0, 1, 0, 0, 0);
 
 	ex->_excFlags |= 2;
 	mq->addCommandToEnd(ex);
 
-	ex = new Command(ANI_GRANDMA, 1, MV_GMA_JUMPFW, 0, 0, 0, 1, 0, 0, 0);
+	ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_JUMPFW, 0, 0, 0, 1, 0, 0, 0);
 	ex->_excFlags |= 2;
 	mq->addCommandToEnd(ex);
 
-	ex = new Command(ANI_GRANDMA, 1, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
+	ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
 	ex->_excFlags |= 2;
 	mq->addCommandToEnd(ex);
 
@@ -590,11 +590,11 @@ void sceneHandler14_arcadeLogic() {
 		if (g_vars->scene14_hitsLeft != 3 || g_vars->scene14_pink) {
 			MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
 
-			ex = new Command(ANI_GRANDMA, 1, MV_GMA_BACKOFF, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_BACKOFF, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
 			mq->addCommandToEnd(ex);
 
-			ex = new Command(ANI_GRANDMA, 1, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
 			mq->addCommandToEnd(ex);
 
@@ -602,11 +602,11 @@ void sceneHandler14_arcadeLogic() {
 		} else {
 			MessageQueue *mq = new MessageQueue(g_nmi->_globalMessageQueueList->compact());
 
-			ex = new Command(ANI_GRANDMA, 1, MV_GMA_BACKOFF2, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_BACKOFF2, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
 			mq->addCommandToEnd(ex);
 
-			ex = new Command(ANI_GRANDMA, 1, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
+			ex = new Command(ANI_GRANDMA, kCmdStartMovement, MV_GMA_THROW, 0, 0, 0, 1, 0, 0, 0);
 			ex->_excFlags |= 2;
 			mq->addCommandToEnd(ex);
 
@@ -650,7 +650,7 @@ void sceneHandler14_animateBall() {
 }
 
 int sceneHandler14(Command *cmd) {
-	if (cmd->_cmd != 17)
+	if (cmd->_cmd != kCmdMessage)
 		return 0;
 
 	switch(cmd->_messageNum) {
@@ -745,11 +745,11 @@ int sceneHandler14(Command *cmd) {
 		g_vars->scene14_grandmaIsHere = false;
 		break;
 
-	case 64:
+	case kMsgResetDest:
 		g_nmi->lift_hoverButton(cmd);
 		break;
 
-	case 33:
+	case kMsgUpdate:
 		{
 			Movement *mov = g_nmi->_aniMan->_movement;
 
@@ -796,7 +796,7 @@ int sceneHandler14(Command *cmd) {
 		}
 		break;
 
-	case 30:
+	case kMsgLButtonUp:
 		if (g_vars->scene14_dudeIsKicking) {
 			sceneHandler14_kickAnimation();
 			break;
@@ -807,7 +807,7 @@ int sceneHandler14(Command *cmd) {
 		}
 		break;
 
-	case 29:
+	case kMsgLButtonDown:
 		if (g_vars->scene14_arcadeIsOn) {
 			if (g_vars->scene14_dudeCanKick && g_nmi->_aniMan->hit(cmd->_sceneClickX, cmd->_sceneClickY) && !g_nmi->_aniMan->_movement) {
 				sceneHandler14_dudeDecline();
@@ -818,7 +818,7 @@ int sceneHandler14(Command *cmd) {
 
 			if (ani && ani->_id == ANI_LIFTBUTTON) {
 				g_nmi->lift_animateButton(ani);
-				cmd->_cmd = 0;
+				cmd->_cmd = kCmdNone;
 				break;
 			}
 
