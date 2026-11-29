@@ -19,6 +19,8 @@
  *
  */
 
+#include "math/utils.h"
+
 #include "ngi/ngi.h"
 
 #include "ngi/objects.h"
@@ -26,12 +28,15 @@
 #include "ngi/ngiarchive.h"
 #include "ngi/statics.h"
 #include "ngi/messages.h"
+#include "ngi/physics.h"
+#include "ngi/zcontroller.h"
 #include "ngi/motion.h"
 #include "ngi/gameloader.h"
 
 #include "ngi/constants.h"
 
 #include "common/algorithm.h"
+#include "common/debug-channels.h"
 #include "graphics/surface.h"
 
 namespace NGI {
@@ -45,7 +50,7 @@ Scene *GameProject::findScene(int sceneId) {
 		if (tag._sceneId != sceneId)
 			continue;
 		if (!tag._scene) {
-			if (g_nmi->usesXMLProject()) {
+			if (g_ngi->usesXMLProject()) {
 				tag.loadSceneXML(*this);
 				if (tag._scene && tag._scene->_guiManager)
 					tag._scene->_guiManager->load(*this);
@@ -110,7 +115,7 @@ void SceneTag::loadScene() {
 	if (_scene->_shadows)
 		_scene->_shadows->init();
 
-	g_nmi->_currArchive = nullptr;
+	g_ngi->_currArchive = nullptr;
 }
 
 Scene::Scene() : _sceneId(0), _field_BC(0) {}
@@ -120,6 +125,8 @@ void Exit::setState(int newState) {
 	releaseTime = -1;
 	if (!arrow)
 		return;
+	if (state == 3)
+		return; // rotating: the arrow keeps its current look (CExit::SetState does nothing for 3)
 	if (state == 1) {
 		arrow->_flags |= 4;
 		pressed->_flags &= ~4;
@@ -131,6 +138,45 @@ void Exit::setState(int newState) {
 			pressed->_flags |= 4;
 		else
 			pressed->_flags &= ~4;
+	}
+}
+
+// CExit::SetAngle
+void Exit::setAngle(float degrees) {
+	angle = degrees;
+	if (arrow)
+		arrow->_rotation = pressed->_rotation = Math::deg2rad(degrees);
+}
+
+// CExitManager::RotateArrow: MSG_TOLADDER turns the arrow around, MSG_FROMLADDER turns it back, anything else sets 0
+void Exit::rotateTo(const Common::String &where) {
+	float target = 0.0f;
+	if (where == "MSG_TOLADDER") {
+		target = angle + 180.0f;
+		if (target >= 360.0f)
+			target -= 360.0f;
+	} else if (where == "MSG_FROMLADDER") {
+		target = angle - 180.0f;
+		if (target < 0.0f)
+			target += 360.0f;
+	}
+	if (target != angle) {
+		newAngle = target;
+		setState(3);
+	}
+}
+
+// CExit::OnUpdate, rotating part
+void Exit::updateRotation(uint32 elapsed) {
+	if (state != 3)
+		return;
+	const bool up = newAngle > angle;
+	setAngle(angle + (up ? 1 : -1) * elapsed * 0.4f);
+	if (up ? angle >= newAngle : angle <= newAngle) {
+		// CExit::StopRotate
+		setAngle(newAngle);
+		setState(1);
+		newAngle = 0;
 	}
 }
 
@@ -158,7 +204,7 @@ void Scene::initExits(Scene &common) {
 			const Dims arrowSize = exit.arrow->getFullSize();
 			exit.arrow->setPos(center.x - arrowSize.x / 2, center.y - arrowSize.y / 2);
 			exit.pressed->setPos(center.x - pressedSize.x / 2, center.y - pressedSize.y / 2);
-			exit.arrow->_encodedRotation = exit.pressed->_angle = exit.angle;
+			exit.arrow->_rotation = exit.pressed->_rotation = Math::deg2rad(exit.angle);
 			exit.arrow->_objectFlags = exit.pressed->_objectFlags = 0;
 		}
 		exit.setState(exit.state);
@@ -171,6 +217,18 @@ void Scene::setExitState(int pictureId, int state) {
 			exit.setState(state);
 }
 
+void Scene::rotateExit(int pictureId, const Common::String &where) {
+	for (Exit &exit : _exits)
+		if (exit.destination->_id == pictureId)
+			exit.rotateTo(where);
+}
+
+void Scene::resetExitIntersect(int pictureId, bool intersect) {
+	for (Exit &exit : _exits)
+		if (exit.destination->_id == pictureId)
+			exit.intersect = intersect;
+}
+
 void Scene::updateExitInput(Common::Point pos, Common::EventType type) {
 	for (Exit &exit : _exits) {
 		if (!exit.arrow || !exit.state)
@@ -181,7 +239,7 @@ void Scene::updateExitInput(Common::Point pos, Common::EventType type) {
 		else if (hit && (type == Common::EVENT_LBUTTONDOWN || type == Common::EVENT_MOUSEMOVE)) {
 			exit.setState(2);
 			if (type == Common::EVENT_LBUTTONDOWN)
-				g_nmi->playSound(0x5ac6, 0);
+				g_ngi->playSound(0x5ac6, 0);
 		} else if (!hit && type == Common::EVENT_MOUSEMOVE && exit.state == 2)
 			exit.setState(1);
 	}
@@ -208,7 +266,7 @@ Scene::~Scene() {
 
 	_aniObjects.clear();
 
-	g_nmi->_globalPalette = &g_nmi->_defaultPalette;
+	g_ngi->_globalPalette = &g_ngi->_defaultPalette;
 
 	// delete _field_BC;
 }
@@ -230,7 +288,7 @@ bool Scene::load(MfcArchive &file) {
 		int aniNum = file.readUint16LE();
 		Common::Path aniname = genFileName(0, aniNum, "ani");
 
-		Common::SeekableReadStream *f = g_nmi->_currArchive->createReadStreamForMember(aniname);
+		Common::SeekableReadStream *f = g_ngi->_currArchive->createReadStreamForMember(aniname);
 
 		AniObject *ani = new AniObject();
 
@@ -251,7 +309,7 @@ bool Scene::load(MfcArchive &file) {
 		int qNum = file.readUint16LE();
 		Common::Path qname = genFileName(0, qNum, "qu");
 
-		Common::SeekableReadStream *f = g_nmi->_currArchive->createReadStreamForMember(qname);
+		Common::SeekableReadStream *f = g_ngi->_currArchive->createReadStreamForMember(qname);
 		MfcArchive archive(f);
 
 		archive.readUint16LE(); // Skip 2 bytes
@@ -273,7 +331,7 @@ bool Scene::load(MfcArchive &file) {
 		assert(0);
 	}
 
-	_libHandle.reset(g_nmi->_currArchive);
+	_libHandle.reset(g_ngi->_currArchive);
 
 	if (_pictureObjects.size() > 0 && !_bgname.empty()) {
 		char fname[260];
@@ -305,10 +363,10 @@ bool Scene::load(MfcArchive &file) {
 
 	Common::Path slsname = genFileName(0, _sceneId, "sls");
 
-	if (g_nmi->_soundEnabled) {
+	if (g_ngi->_soundEnabled) {
 		_soundList.reset(new SoundList());
 
-		if (g_nmi->_flgSoundList) {
+		if (g_ngi->_flgSoundList) {
 			Common::Path nlname = genFileName(17, _sceneId, "nl");
 
 			_soundList->loadFile(slsname, nlname);
@@ -334,7 +392,7 @@ void Scene::init() {
 	_x = 0;
 	_y = 0;
 
-	g_nmi->_sceneRect.moveTo(0, 0);
+	g_ngi->_sceneRect.moveTo(0, 0);
 
 	for (uint i = 0; i < _pictureObjects.size(); i++)
 		_pictureObjects[i]->clearFlags();
@@ -420,9 +478,13 @@ void Scene::stopAllSounds() {
 }
 
 PictureObject *Scene::findPictureObjectById(int objId, int flags) {
-	for (uint i = g_nmi->_gameVersion >= 201509 ? 0 : 1; i < _pictureObjects.size(); i++) {
+	for (uint i = g_ngi->_gameVersion >= 201509 ? 0 : 1; i < _pictureObjects.size(); i++) {
 		if (_pictureObjects[i]->_id == objId && _pictureObjects[i]->_copyId == flags)
 			return _pictureObjects[i];
+	}
+	for (PictureObject *picture : _roamingPictures) {
+		if (picture->_id == objId && picture->_copyId == flags)
+			return picture;
 	}
 
 	return nullptr;
@@ -490,7 +552,7 @@ void Scene::preloadMovements(GameVar *var) {
 }
 
 void Scene::initObjectCursors(const char *varname) {
-	GameVar *cursorsVar = g_nmi->getGameLoaderGameVar()->getSubVarByName(varname)->getSubVarByName("CURSORS");
+	GameVar *cursorsVar = g_ngi->getGameLoaderGameVar()->getSubVarByName(varname)->getSubVarByName("CURSORS");
 
 	if (!cursorsVar || !cursorsVar->_subVars)
 		return;
@@ -509,10 +571,10 @@ void Scene::initObjectCursors(const char *varname) {
 		}
 	}
 
-	g_nmi->_minCursorId = minId;
-	g_nmi->_maxCursorId = maxId;
+	g_ngi->_minCursorId = minId;
+	g_ngi->_maxCursorId = maxId;
 
-	g_nmi->_objectIdCursors.resize(maxId - minId + 1);
+	g_ngi->_objectIdCursors.resize(maxId - minId + 1);
 
 	for (GameVar *sub = cursorsVar->_subVars; sub; sub = sub->_nextVarObj) {
 		GameObject *obj = getPictureObjectByName(sub->_varName, -1);
@@ -523,7 +585,7 @@ void Scene::initObjectCursors(const char *varname) {
 		PictureObject *pic = getGameLoaderInventory()->getScene()->getPictureObjectByName(sub->_value.stringValue, -1);
 
 		if (obj && pic)
-			g_nmi->_objectIdCursors[obj->_id - minId] = pic->_id;
+			g_ngi->_objectIdCursors[obj->_id - minId] = pic->_id;
 	}
 }
 
@@ -531,7 +593,7 @@ template<typename T>
 void Scene::sortRenderables(Common::Array<T *> &list, uint startIndex) {
 	// The XML loader saves the declaration order across pictures and animations.
 	// Binary scenes retain their current list order at equal priority.
-	const bool xml = g_nmi->_gameVersion >= 201509;
+	const bool xml = g_ngi->_gameVersion >= 201509;
 	for (uint i = startIndex + 1; i < list.size(); ++i) {
 		T *object = list[i];
 		uint j = i;
@@ -548,10 +610,14 @@ void Scene::sortRenderables(Common::Array<T *> &list, uint startIndex) {
 void Scene::render(bool clear) {
 	debugC(6, kDebugDrawing, ">>>>> Scene::render()");
 	if (clear)
-		g_nmi->_backgroundSurface.clear(0);
-	if (g_nmi->_gameVersion >= 201509) {
+		g_ngi->_backgroundSurface.clear(0);
+	if (g_ngi->_gameVersion >= 201509) {
 		Common::Array<GameObject *> visibleObjects;
 		for (PictureObject *picture : _pictureObjects) {
+			if (picture->_flags & 4)
+				visibleObjects.push_back(picture);
+		}
+		for (PictureObject *picture : _roamingPictures) {
 			if (picture->_flags & 4)
 				visibleObjects.push_back(picture);
 		}
@@ -562,19 +628,25 @@ void Scene::render(bool clear) {
 
 		sortRenderables(visibleObjects);
 
-		bool renderedGui = false;
+		// CScene::Render: the controller draws its bottom layer, then come the objects with z >= 0 (sorted from the back to the
+		// front), the scene hook (OnRender), the GUI, the physics, the objects with z < 0 and the top layer of the controller
+		renderSceneBottom(*this);
+		bool renderedLayer = false;
 		for (GameObject *object : visibleObjects) {
-			if (!renderedGui && _guiManager && object->_z < 0) {
-				_guiManager->render(g_nmi->_backgroundSurface);
-				renderedGui = true;
+			if (!renderedLayer && object->_z < 0) {
+				renderMiddleLayer();
+				renderedLayer = true;
 			}
 			if (object->_objtype == kObjTypePictureObject)
 				static_cast<PictureObject *>(object)->render(Common::Point(_x, _y));
 			else
 				static_cast<AniObject *>(object)->render(Common::Point(_x, _y));
 		}
-		if (_guiManager && !renderedGui)
-			_guiManager->render(g_nmi->_backgroundSurface);
+		if (!renderedLayer)
+			renderMiddleLayer();
+		renderSceneTop(*this);
+		if (DebugMan.isDebugChannelEnabled(kDebugBounds))
+			renderDebug();
 		return;
 	}
 
@@ -600,9 +672,51 @@ void Scene::render(bool clear) {
 	drawContent(-1, priority, false);
 }
 
+// CScene::RenderDbg, CVisibleObject::RenderDbg (a red outline of the quad), CHitregionObject::RenderDbg (a green outline of the region),
+// CZController::RenderDbg
+void Scene::renderDebug() {
+	Graphics::ManagedSurface &target = g_ngi->_backgroundSurface;
+	const uint32 red = target.format.RGBToColor(255, 0, 0);
+	const uint32 green = target.format.RGBToColor(0, 255, 0);
+	const Common::Point scroll(_x, _y);
+
+	Common::Array<GameObject *> objects;
+	for (PictureObject *picture : _pictureObjects)
+		objects.push_back(picture);
+	for (AniObject *ani : _renderableAnis)
+		objects.push_back(ani);
+	for (GameObject *object : objects) {
+		if (!(object->_flags & 4))
+			continue;
+		Common::Rect bounds = object->getBounds();
+		bounds.translate(-scroll.x, -scroll.y);
+		target.frameRect(bounds, red);
+		if (object->_objtype == kObjTypePictureObject) {
+			Common::Rect region = static_cast<PictureObject *>(object)->_hitRegion;
+			if (!region.isEmpty()) {
+				region.translate(object->_x - scroll.x, object->_y - scroll.y);
+				target.frameRect(region, green);
+			}
+		}
+	}
+
+	if (_zController)
+		_zController->renderDebug();
+	// CMotion8Controller::RenderDbg (the grid) has no counterpart yet
+}
+
+void Scene::renderMiddleLayer() {
+	if (_renderHook)
+		_renderHook(*this);
+	if (_guiManager)
+		_guiManager->render(g_ngi->_backgroundSurface);
+	if (_physListener)
+		_physListener->render(); // CPhysListener::Render does nothing, the physical objects are drawn as objects
+}
+
 void Scene::updateScrolling() {
 	if (_messageQueueId && !_x && !_y) {
-		MessageQueue *mq = g_nmi->_globalMessageQueueList->getMessageQueueById(_messageQueueId);
+		MessageQueue *mq = g_ngi->_globalMessageQueueList->getMessageQueueById(_messageQueueId);
 
 		if (mq)
 			mq->update();
@@ -619,31 +733,31 @@ void Scene::updateScrolling() {
 		int offsetY = 0;
 
 		if (_x < 0) {
-			if (!g_nmi->_sceneRect.left && !(_pictureObjects[0]->_flags & 2))
+			if (!g_ngi->_sceneRect.left && !(_pictureObjects[0]->_flags & 2))
 				_x = 0;
 
-			if (_x <= -g_nmi->_scrollSpeed) {
-				offsetX = -g_nmi->_scrollSpeed;
-				_x += g_nmi->_scrollSpeed;
+			if (_x <= -g_ngi->_scrollSpeed) {
+				offsetX = -g_ngi->_scrollSpeed;
+				_x += g_ngi->_scrollSpeed;
 			}
-		} else if (_x >= g_nmi->_scrollSpeed) {
-			offsetX = g_nmi->_scrollSpeed;
-			_x -= g_nmi->_scrollSpeed;
+		} else if (_x >= g_ngi->_scrollSpeed) {
+			offsetX = g_ngi->_scrollSpeed;
+			_x -= g_ngi->_scrollSpeed;
 		} else {
 			_x = 0;
 		}
 
 		if (_y > 0) {
-			offsetY = g_nmi->_scrollSpeed;
-			_y -= g_nmi->_scrollSpeed;
+			offsetY = g_ngi->_scrollSpeed;
+			_y -= g_ngi->_scrollSpeed;
 		}
 
 		if (_y < 0) {
-			offsetY -= g_nmi->_scrollSpeed;
-			_y += g_nmi->_scrollSpeed;
+			offsetY -= g_ngi->_scrollSpeed;
+			_y += g_ngi->_scrollSpeed;
 		}
 
-		g_nmi->_sceneRect.translate(offsetX, offsetY);
+		g_ngi->_sceneRect.translate(offsetX, offsetY);
 	}
 
 	updateScrolling2();
@@ -657,19 +771,19 @@ void Scene::updateScrolling2() {
 		const Dims dims = _pictureObjects[0]->getFullSize();
 		const int flags = _pictureObjects[0]->_flags;
 
-		if (g_nmi->_sceneRect.left < 0 && !(flags & 2))
-			offsetX = -g_nmi->_sceneRect.left;
+		if (g_ngi->_sceneRect.left < 0 && !(flags & 2))
+			offsetX = -g_ngi->_sceneRect.left;
 
-		if (g_nmi->_sceneRect.top < 0 && !(flags & 0x20))
-			offsetY = -g_nmi->_sceneRect.top;
+		if (g_ngi->_sceneRect.top < 0 && !(flags & 0x20))
+			offsetY = -g_ngi->_sceneRect.top;
 
-		if (g_nmi->_sceneRect.right > dims.x - 1 && g_nmi->_sceneRect.left > 0 && !(flags & 2))
-			offsetX = dims.x - g_nmi->_sceneRect.right - 1;
+		if (g_ngi->_sceneRect.right > dims.x - 1 && g_ngi->_sceneRect.left > 0 && !(flags & 2))
+			offsetX = dims.x - g_ngi->_sceneRect.right - 1;
 
-		if (g_nmi->_sceneRect.bottom > dims.y - 1 && g_nmi->_sceneRect.top > 0 && !(flags & 0x20))
-			offsetY = dims.y - g_nmi->_sceneRect.bottom - 1;
+		if (g_ngi->_sceneRect.bottom > dims.y - 1 && g_ngi->_sceneRect.top > 0 && !(flags & 0x20))
+			offsetY = dims.y - g_ngi->_sceneRect.bottom - 1;
 
-		g_nmi->_sceneRect.translate(offsetX, offsetY);
+		g_ngi->_sceneRect.translate(offsetX, offsetY);
 	}
 }
 
@@ -679,7 +793,7 @@ AniObject *Scene::findAniObjectAtPos(int x, int y) {
 	for (uint i = 0; i < _aniObjects.size(); i++) {
 		AniObject *p = _aniObjects[i];
 
-		if ((p->_objectFlags & (g_nmi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
+		if ((p->_objectFlags & (g_ngi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
 				p->hit(x, y) &&
 				(!res || res->_z > p->_z))
 			res = p;
@@ -691,9 +805,11 @@ AniObject *Scene::findAniObjectAtPos(int x, int y) {
 PictureObject *Scene::findPictureObjectAtPos(int x, int y) {
 	PictureObject *res = nullptr;
 
-	for (uint i = 0; i < _pictureObjects.size(); i++) {
-		PictureObject *p = _pictureObjects[i];
-		if ((p->_objectFlags & (g_nmi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
+	Common::Array<PictureObject *> pictures(_pictureObjects);
+	pictures.push_back(_roamingPictures);
+	for (uint i = 0; i < pictures.size(); i++) {
+		PictureObject *p = pictures[i];
+		if ((p->_objectFlags & (g_ngi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
 				p->hit(x, y) &&
 				(!res || res->_z >= p->_z))
 			res = p;
@@ -706,9 +822,11 @@ int Scene::getPictureObjectIdAtPos(int x, int y) {
 	PictureObject *resp = nullptr;
 	int res = 0;
 
-	for (uint i = 0; i < _pictureObjects.size(); i++) {
-		PictureObject *p = _pictureObjects[i];
-		if ((p->_objectFlags & (g_nmi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
+	Common::Array<PictureObject *> pictures(_pictureObjects);
+	pictures.push_back(_roamingPictures);
+	for (uint i = 0; i < pictures.size(); i++) {
+		PictureObject *p = pictures[i];
+		if ((p->_objectFlags & (g_ngi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
 				p->hit(x, y) &&
 				(!res || resp->_z >= p->_z)) {
 			resp = p;
@@ -723,7 +841,7 @@ bool Scene::update(int counterdiff) {
 	debugC(6, kDebugDrawing, "Scene::update(%d)", counterdiff);
 
 	bool changed = false;
-	if (g_nmi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201509) {
 		for (Exit &exit : _exits) {
 			if (!exit.arrow)
 				continue;
@@ -731,21 +849,29 @@ bool Scene::update(int counterdiff) {
 				exit.setState(1);
 			if (exit.state == 1 && !exit.arrow->_movement)
 				exit.arrow->startMovement(exit.movementId, 0, -1);
-			const int z = g_nmi->_aniMan ? g_nmi->_aniMan->_z + 1 : exit.destination->_z - 1;
+			exit.updateRotation(counterdiff);
+			int z = g_ngi->_aniMan ? g_ngi->_aniMan->_z + 1 : exit.destination->_z - 1;
+			if (exit.intersect && z >= exit.destination->_z && (exit.destination->_flags & 4))
+				z = exit.destination->_z - 1;
 			exit.arrow->_z = exit.pressed->_z = z;
 		}
 		if (_behaviorController)
 			changed |= _behaviorController->update(counterdiff);
-		for (MessageQueue *queue : *g_nmi->_globalMessageQueueList)
+		for (MessageQueue *queue : *g_ngi->_globalMessageQueueList)
 			changed |= queue->updateCmdPause(counterdiff);
 		processMessages();
-		if (g_nmi->_modalObject || this != g_nmi->_currentScene)
+		if (g_ngi->_modalObject || this != g_ngi->_currentScene)
 			return true;
 	}
 	if (_guiManager)
 		changed |= _guiManager->update(counterdiff);
 	for (uint i = 0; i < _renderableAnis.size(); i++)
 		changed |= _renderableAnis[i]->update(counterdiff);
+	// CScene::Update: after the objects and the GUI come the physics, the 8 direction controller and the z controller
+	if (_physListener)
+		_physListener->update(counterdiff);
+	if (_zController)
+		_zController->update();
 	return changed;
 }
 
@@ -754,7 +880,7 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 		return;
 
 	if (_palette.size) {
-		g_nmi->_globalPalette = &_palette;
+		g_ngi->_globalPalette = &_palette;
 	}
 
 	debugC(1, kDebugDrawing, "Scene::drawContent(>%d, <%d, %d)", minPri, maxPri, drawBg);
@@ -786,7 +912,7 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 
 		debugC(8, kDebugDrawing, "w2: %d h2:%d", dims.x, dims.y);
 
-		int bgStX = g_nmi->_sceneRect.left % dims.x;
+		int bgStX = g_ngi->_sceneRect.left % dims.x;
 
 		if (bgStX < 0)
 			bgStX += dims.x;
@@ -794,7 +920,7 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 		int bgNumX = bgStX / width;
 		int bgOffsetX = bgStX % width;
 
-		int bgStY = g_nmi->_sceneRect.top % dims.y;
+		int bgStY = g_ngi->_sceneRect.top % dims.y;
 
 		if (bgStY < 0)
 			bgStY += dims.y;
@@ -802,12 +928,12 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 		int bgNumY = bgStY / height;
 		int bgOffsetY = bgStY % height;
 
-		int bgPosX = g_nmi->_sceneRect.left - bgOffsetX;
+		int bgPosX = g_ngi->_sceneRect.left - bgOffsetX;
 
-		if (bgPosX < g_nmi->_sceneRect.right - 1) {
+		if (bgPosX < g_ngi->_sceneRect.right - 1) {
 			for (;;) {
 				uint v25 = bgNumY;
-				for (int y = g_nmi->_sceneRect.top - bgOffsetY; y < g_nmi->_sceneRect.bottom - 1;) {
+				for (int y = g_ngi->_sceneRect.top - bgOffsetY; y < g_ngi->_sceneRect.bottom - 1;) {
 					BigPicture *v27 = getBigPicture(bgNumX, v25);
 					v27->render(bgPosX, y, 0, 0);
 					y += v27->getDimensions().y;
@@ -829,7 +955,7 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 						break;
 					bgNumX = 0;
 				}
-				if (oldx >= g_nmi->_sceneRect.right - 1)
+				if (oldx >= g_ngi->_sceneRect.right - 1)
 					break;
 			}
 		}
@@ -853,22 +979,22 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 		int height = dims.y;
 
 		if (obj->_flags & 8) {
-			while (objX > g_nmi->_sceneRect.right) {
+			while (objX > g_ngi->_sceneRect.right) {
 				objX -= width;
 				obj->setPos(objX, objY);
 			}
-			for (int j = width + objX; width + objX < g_nmi->_sceneRect.left; j = width + objX) {
+			for (int j = width + objX; width + objX < g_ngi->_sceneRect.left; j = width + objX) {
 				objX = j;
 				obj->setPos(j, objY);
 			}
 		}
 
 		if (obj->_flags & 0x10) {
-			while (objY > g_nmi->_sceneRect.bottom) {
+			while (objY > g_ngi->_sceneRect.bottom) {
 				objY -= height;
 				obj->setPos(objX, objY);
 			}
-			for (int j = objY + height; objY + height < g_nmi->_sceneRect.top; j = objY + height) {
+			for (int j = objY + height; objY + height < g_ngi->_sceneRect.top; j = objY + height) {
 				objY = j;
 				obj->setPos(objX, j);
 			}
@@ -877,12 +1003,12 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 			obj->render();
 
 		if (obj->_flags & 2) {
-			if (objX > g_nmi->_sceneRect.left) {
+			if (objX > g_ngi->_sceneRect.left) {
 				obj->setPos(objX - width, objY);
 				obj->render();
 				obj->setPos(objX, objY);
 			}
-			if (width + objX < g_nmi->_sceneRect.right) {
+			if (width + objX < g_ngi->_sceneRect.right) {
 				obj->setPos(width + objX, objY);
 				obj->render();
 				obj->setPos(objX, objY);
@@ -890,12 +1016,12 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 		}
 
 		if (obj->_flags & 0x20) {
-			if (objY > g_nmi->_sceneRect.top) {
+			if (objY > g_ngi->_sceneRect.top) {
 				obj->setPos(objX, objY - height);
 				obj->render();
 				obj->setPos(objX, objY);
 			}
-			if (height + objY < g_nmi->_sceneRect.bottom) {
+			if (height + objY < g_ngi->_sceneRect.bottom) {
 				obj->setPos(objX, height + objY);
 				obj->render();
 				obj->setPos(objX, objY);

@@ -98,7 +98,7 @@ enum MessageKind {
 	kMsgLButtonDown = 29,
 	kMsgLButtonUp = 30,
 	kMsgMouseMove = 31,
-	kMsgUpdate = 33,              // once per frame, not sent by the Android version
+	kMsgUpdate = 33,              // Windows: once per frame to all handlers; Android: scene handler only, _param is the elapsed ms (OnUpdate(dt))
 	kMsgKeyDown = 36,             // also keymapper actions, _param is the action or key
 	kMsgKeyUp = 37,
 	kMsgPreloadScene = 61,
@@ -133,6 +133,8 @@ class Message : public CObject {
 class Command : public Message {
  public:
 	Common::String _messageName;
+	// Android: every attribute of the XML command (the original keeps them as named parameters).
+	Common::StringMap _args;
 	bool _mirror = false;
 	int _messageNum;
 	int _field_3C;
@@ -234,6 +236,8 @@ class MessageQueue : public CObject {
 	bool checkGlobalExCommandList2();
 
 	int calcDuration(AniObject *obj);
+	/** CMessageQueue::GetCommandNumByType: the index of the first command of this kind, -1 when there is none */
+	int getCommandNumByType(int kind);
 	void setObjectCopyForId(int objId, int oldCopyId, int newCopyId);
 
 	int activateExCommandsByKind(int kind);

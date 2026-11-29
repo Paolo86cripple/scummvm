@@ -20,7 +20,8 @@
 #define B2_SETTINGS_H
 
 #include <cassert>
-#include <cmath>
+#include <float.h>
+#include <stddef.h>
 
 namespace NGI {
 

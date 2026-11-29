@@ -35,8 +35,8 @@ int handleObjectInteraction(AniObject *subject, GameObject *object, int invId) {
 bool canInteractAny(GameObject *obj1, GameObject *obj2, int invId) {
 	int sceneId = 0;
 
-	if (g_nmi->_currentScene)
-		sceneId = g_nmi->_currentScene->_sceneId;
+	if (g_ngi->_currentScene)
+		sceneId = g_ngi->_currentScene->_sceneId;
 
 	InteractionController *intC = getGameLoaderInteractionController();
 	for (InteractionController::InteractionList::iterator i = intC->_interactions.begin(); i != intC->_interactions.end(); ++i) {
@@ -97,7 +97,7 @@ void InteractionController::sortInteractions(int sceneId) {
 }
 
 bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, int invId) {
-	if (g_nmi->usesXMLProject()) {
+	if (g_ngi->usesXMLProject()) {
 		if (!_enabled || !subj || !obj || subj->_messageQueueId)
 			return false;
 		Interact *action = nullptr;
@@ -119,7 +119,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 				y += size.y / 2 - anchor.y;
 			}
 			if (x != subj->_x || y != subj->_y) {
-				queue.reset(getCurrSceneSc2MotionController()->makeQueue(subj, x, y, 0, action->_heroStaticId));
+				queue.reset(getCurrSceneSc2MotionController()->makeQueue(subj, x, y, 0, action->_heroStaticId, action->_heroMirror));
 				if (!queue)
 					return false;
 			}
@@ -183,7 +183,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 
 			if (abs(xpos - subj->_x) > 1 || abs(ypos - subj->_y) > 1) {
 				debugC(0, kDebugPathfinding, "Calling makeQueue() at [%d, %d]", xpos, ypos);
-				mq = getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->makeQueue(subj, xpos, ypos, 1, cinter->_heroStaticId);
+				mq = getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->makeQueue(subj, xpos, ypos, 1, cinter->_heroStaticId, cinter->_heroMirror);
 				if (mq) {
 					dur = mq->calcDuration(subj);
 					delete mq;
@@ -355,7 +355,7 @@ bool InteractionController::handleInteraction(AniObject *subj, GameObject *obj, 
 
 		if (abs(xpos - subj->_x) > 1 || abs(ypos - subj->_y) > 1
 				|| (inter->_heroStaticId != 0 && (subj->_statics == nullptr || subj->_statics->_staticsId != inter->_heroStaticId))) {
-			mq = getSc2MctlCompoundBySceneId(g_nmi->_currentScene->_sceneId)->startMove(subj, xpos, ypos, 1, inter->_heroStaticId);
+			mq = getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->startMove(subj, xpos, ypos, 1, inter->_heroStaticId, inter->_heroMirror);
 
 			if (!mq)
 				return false;
@@ -505,7 +505,10 @@ bool Interact::load(MfcArchive &file) {
 }
 
 bool Interact::canRun(GameObject *obj1, GameObject *obj2, int invId) {
-	if (_sceneId > 0 && g_nmi->_currentScene && g_nmi->_currentScene->_sceneId != _sceneId)
+	if (_activity < 0.9999f)
+		return false;
+
+	if (_sceneId > 0 && g_ngi->_currentScene && g_ngi->_currentScene->_sceneId != _sceneId)
 		return false;
 
 	if (_flags & 0x20000)
@@ -537,20 +540,20 @@ bool Interact::canRun(GameObject *obj1, GameObject *obj2, int invId) {
 
 	if (_objectState1) {
 		if (_flags & 0x10) {
-			if ((g_nmi->getStateId(obj1->getName()) & _objectState1) == 0)
+			if ((g_ngi->getStateId(obj1->getName()) & _objectState1) == 0)
 				return false;
 		} else {
-			if (g_nmi->getStateId(obj1->getName()) != _objectState1)
+			if (g_ngi->getStateId(obj1->getName()) != _objectState1)
 				return false;
 		}
 	}
 
 	if (_objectState2) {
 		if (_flags & 0x10) {
-			if ((g_nmi->getStateId(obj2->getName()) & _objectState2) == 0)
+			if ((g_ngi->getStateId(obj2->getName()) & _objectState2) == 0)
 				return false;
 		} else {
-			if (g_nmi->getStateId(obj2->getName()) != _objectState2)
+			if (g_ngi->getStateId(obj2->getName()) != _objectState2)
 				return false;
 		}
 	}
@@ -588,6 +591,69 @@ bool Entrance::load(MfcArchive &file) {
 	_heroId = file.readUint32LE();
 
 	return true;
+}
+
+GameObject *Interact::getObject() const {
+	Scene *scene = g_ngi->findScene(_sceneId);
+	if (!scene)
+		return nullptr;
+	if (GameObject *picture = scene->findPictureObjectById(_objectId, 0))
+		return picture;
+	return scene->findAniObjectById(_objectId, 0);
+}
+
+bool Interact::canBeRunNow() const {
+	if (_activity < 0.9999f)
+		return false;
+
+	GameObject *object = getObject();
+	if (!object || !(object->_flags & 4))
+		return false;
+
+	if (_objectStaticId && (_flags & 1) && object->_objtype == kObjTypeStaticANIObject) {
+		const AniObject *ani = static_cast<AniObject *>(object);
+		if (!ani->_statics || ani->_statics->_staticsId != _objectStaticId)
+			return false;
+	}
+
+	return true;
+}
+
+void InteractionController::getAllRunnableInteractions(Scene *scene, Common::Array<Interact *> &result) {
+	result.clear();
+
+	Common::Array<GameObject *> objects;
+	for (PictureObject *picture : scene->_pictureObjects)
+		objects.push_back(picture);
+	for (AniObject *ani : scene->_renderableAnis)
+		objects.push_back(ani);
+
+	for (GameObject *object : objects) {
+		// visible and not blocked (flag 4 of the object flags)
+		if (!(object->_flags & 4) || (object->_objectFlags & 4))
+			continue;
+		for (Interact *interaction : _interactions) {
+			if (interaction->_sceneId == scene->_sceneId && interaction->_objectId == object->_id && interaction->canBeRunNow())
+				result.push_back(interaction);
+		}
+	}
+}
+
+bool InteractionController::setActive(const Common::String &name, int sceneId, int objectId, float act, float add) {
+	for (Interact *interaction : _interactions) {
+		if ((sceneId && interaction->_sceneId != sceneId) || (objectId && interaction->_objectId != objectId))
+			continue;
+		if (interaction->_actionName != name)
+			continue;
+
+		if (add == 0.0f)
+			interaction->_activity = act;
+		else
+			interaction->_activity += add;
+		return true;
+	}
+
+	return false;
 }
 
 } // End of namespace NGI

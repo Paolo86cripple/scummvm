@@ -19,12 +19,11 @@
 #ifndef B2_MATH_H
 #define B2_MATH_H
 
-#include "engines/ngi/box2d/Common/b2Settings.h"
+#include <float.h>
+#include <limits.h>
+#include <math.h>
 
-#include <cmath>
-#include <cfloat>
-#include <cstddef>
-#include <limits>
+#include "engines/ngi/box2d/Common/b2Settings.h"
 
 namespace NGI {
 
@@ -38,7 +37,7 @@ inline bool b2IsValid(float32 x)
 		return false;
 	}
 
-	float32 infinity = std::numeric_limits<float32>::infinity();
+	float32 infinity = INFINITY;
 	return -infinity < x && x < infinity;
 }
 
@@ -59,8 +58,8 @@ inline float32 b2InvSqrt(float32 x)
 	return x;
 }
 
-#define	b2Sqrt(x)	std::sqrt(x)
-#define	b2Atan2(y, x)	std::atan2(y, x)
+#define	b2Sqrt(x)	sqrt(x)
+#define	b2Atan2(y, x)	atan2(y, x)
 
 /// A 2D column vector.
 struct b2Vec2
@@ -69,7 +68,7 @@ struct b2Vec2
 	b2Vec2() {}
 
 	/// Construct using coordinates.
-	constexpr b2Vec2(float32 x, float32 y) : x(x), y(y) {}
+	constexpr b2Vec2(float32 x_, float32 y_) : x(x_), y(y_) {}
 
 	/// Set this vector to all zeros.
 	void SetZero() { x = 0.0f; y = 0.0f; }
@@ -160,7 +159,7 @@ struct b2Vec3
 	b2Vec3() {}
 
 	/// Construct using coordinates.
-	b2Vec3(float32 x, float32 y, float32 z) : x(x), y(y), z(z) {}
+	b2Vec3(float32 x_, float32 y_, float32 z_) : x(x_), y(y_), z(z_) {}
 
 	/// Set this vector to all zeros.
 	void SetZero() { x = 0.0f; y = 0.0f; z = 0.0f; }

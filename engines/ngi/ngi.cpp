@@ -32,6 +32,10 @@
 #include "graphics/surface.h"
 
 #include "ngi/ngi.h"
+#include "ngi/chaptermanager.h"
+#include "ngi/notebook.h"
+#include "ngi/taskmanager.h"
+#include "ngi/tremble.h"
 #include "ngi/detection.h"
 #include "ngi/gameloader.h"
 #include "ngi/messages.h"
@@ -46,7 +50,7 @@
 #include "ngi/constants.h"
 namespace NGI {
 
-NGIEngine *g_nmi = nullptr;
+NGIEngine *g_ngi = nullptr;
 Vars *g_vars = nullptr;
 
 NGIEngine::NGIEngine(OSystem *syst, const NGIGameDescription *gameDesc) :
@@ -172,7 +176,7 @@ NGIEngine::NGIEngine(OSystem *syst, const NGIGameDescription *gameDesc) :
 
 	_isSaveAllowed = true;
 
-	g_nmi = this;
+	g_ngi = this;
 	g_vars = new Vars;
 }
 
@@ -184,6 +188,8 @@ NGIEngine::~NGIEngine() {
 
 void NGIEngine::restartGame() {
 	_floaters->deleteAllFlies();
+	if (_tremble)
+		_tremble->onHide();
 
 	clearGlobalMessageQueueList();
 	clearMessages();
@@ -225,14 +231,14 @@ bool NGIEngine::shouldQuit() {
 Common::Error NGIEngine::loadGameState(int slot) {
 	deleteModalObject();
 
-	if (_gameLoader->readSavegame(g_nmi->getMetaEngine()->getSavegameFile(slot,"fullpipe").c_str()))
+	if (_gameLoader->readSavegame(g_ngi->getMetaEngine()->getSavegameFile(slot,"fullpipe").c_str()))
 		return Common::kNoError;
 	else
 		return Common::kUnknownError;
 }
 
 Common::Error NGIEngine::saveGameState(int slot, const Common::String &description, bool isAutosave) {
-	if (_gameLoader->writeSavegame(_currentScene, g_nmi->getMetaEngine()->getSavegameFile(slot,"fullpipe").c_str(), description))
+	if (_gameLoader->writeSavegame(_currentScene, g_ngi->getMetaEngine()->getSavegameFile(slot,"fullpipe").c_str(), description))
 		return Common::kNoError;
 	else
 		return Common::kUnknownError;
@@ -296,10 +302,13 @@ bool NGIEngine::handleGuiEvent(const Common::Event &event) {
 		const bool back = (event.type == Common::EVENT_KEYUP &&
 				(event.kbd.keycode == Common::KEYCODE_ESCAPE || event.kbd.keycode == Common::KEYCODE_AC_BACK)) ||
 			(event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_END && event.customType == kActionCloseDialog);
-		if (event.type == Common::EVENT_LBUTTONUP || back) {
+		// XML projects: the notebook also scratches off hints and shows the hover of its buttons
+		const bool pointer = usesXMLProject() && (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_MOUSEMOVE);
+		if (event.type == Common::EVENT_LBUTTONUP || back || pointer) {
 			Command cmd;
 			cmd._cmd = kCmdMessage;
-			cmd._messageNum = back ? 37 : 30;
+			cmd._messageNum = back ? kMsgKeyUp : (event.type == Common::EVENT_LBUTTONDOWN ? kMsgLButtonDown :
+				(event.type == Common::EVENT_MOUSEMOVE ? kMsgMouseMove : kMsgLButtonUp));
 			cmd._x = event.mouse.x;
 			cmd._y = event.mouse.y;
 			cmd._param = back ? kActionCloseDialog : 0;
@@ -333,7 +342,7 @@ bool NGIEngine::handleGuiEvent(const Common::Event &event) {
 			}
 		}
 		if (event.type == Common::EVENT_LBUTTONUP && (!manager || !manager->hit(event.mouse)) &&
-				isAndroidFullPipe() && _currentScene->_sceneId == SC_1)
+				usesXMLProject() && _currentScene->_sceneId == SC_1)
 			return scene01_click(event.mouse);
 		if (!manager)
 			return false;
@@ -374,12 +383,14 @@ Common::Error NGIEngine::run() {
 	_aniHandler.reset(new AniHandler);
 	const bool timedUpdates = _gameVersion >= 201509;
 	const SceneTag *start = nullptr;
+	int startSceneId = 0;
 	int width = 800, height = 600;
 	Common::Error result = Common::kNoError;
 	if (usesXMLProject()) {
 		if (getGameGID() != GID_FULLPIPE)
 			return Common::kUnsupportedGameidError;
 		_gameLoader.reset(new GameLoader());
+		_floaters.reset(new FlyPack);
 		result = _gameLoader->loadXML("data/FullPipe.xml", start, width, height);
 		if (result.getCode() != Common::kNoError)
 			return result;
@@ -397,15 +408,25 @@ Common::Error NGIEngine::run() {
 		Common::Keymapper *mapper = _system->getEventManager()->getKeymapper();
 		mapper->disableAllGameKeymaps();
 		mapper->setGameKeymapState("ngi-default", true);
-		if (!_gameLoader->setScene(start->_sceneId, 0))
-			return Common::Error(Common::kNoGameDataFoundError, "Could not load the Full Pipe Android start scene");
+		// Debugging aid: --boot-param=N starts in scene N (1 to 38) instead of the intro.
+		// The scene is entered through its first entrance, so the hero is placed and the entry queue runs.
+		int startEntranceId = 0;
+		startSceneId = start->_sceneId;
+		if (ConfMan.getInt("boot_param")) {
+			startSceneId = convertScene(ConfMan.getInt("boot_param"));
+			const Scene *bootScene = _gameProject->findScene(startSceneId);
+			if (bootScene && !bootScene->_entrances.empty())
+				startEntranceId = bootScene->_entrances.front()._id;
+		}
+		if (!_gameLoader->setScene(startSceneId, startEntranceId))
+			return Common::Error(Common::kNoGameDataFoundError, "Could not load the Full Pipe start scene");
 	} else {
 		result = initGame();
 		if (result.getCode() != Common::kNoError)
 			return result;
 	}
 
-	const bool intro = start && isAndroidFullPipe() && start->_sceneId == SC_INTRO1;
+	const bool intro = start && startSceneId == SC_INTRO1;
 	byte brightness = intro ? 0 : 255;
 	if (usesXMLProject()) {
 		if (brightness)
@@ -414,7 +435,7 @@ Common::Error NGIEngine::run() {
 			_backgroundSurface.clear(0);
 		_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, width, height);
 		_system->updateScreen();
-		debugC(1, kDebugDrawing, "Presented first Full Pipe Android frame for %s", start->_tag.c_str());
+		debugC(1, kDebugDrawing, "Presented first Full Pipe frame for %s", start->_tag.c_str());
 	}
 
 	uint32 lastUpdate = _system->getMillis();
@@ -599,6 +620,8 @@ bool NGIEngine::updateEvents() {
 }
 
 void NGIEngine::freeGameLoader() {
+	// the effects of the tremble items belong to the scenes that are destroyed with the loader
+	_tremble.reset();
 	setCursor(0);
 	_floaters->deleteAllFlies();
 	_gameLoader.reset();
@@ -640,12 +663,14 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	const bool hadModal = _modalObject != nullptr;
 	if (!hadModal && (timedUpdates || _flgGameIsRunning)) {
 		redraw |= _gameLoader->updateContent(elapsed);
-		if (isAndroidFullPipe() && !_modalObject && scene == _currentScene && scene->_sceneId == SC_INTRO1)
+		if (usesXMLProject() && !_modalObject && scene == _currentScene && scene->_sceneId == SC_INTRO1)
 			redraw |= sceneIntro_updateAndroid(elapsed, brightness);
 		if (timedUpdates)
 			processMessages();
-		if (isAndroidFullPipe() && !_modalObject && !_gameLoader->_preloadSceneId)
+		if (usesXMLProject() && !_modalObject && !_gameLoader->_preloadSceneId) {
+			updateSceneLogic(elapsed);
 			sceneTutorial_check();
+		}
 	}
 	const bool renderScene = !_modalObject;
 	if (_modalObject && (timedUpdates || _flgGameIsRunning)) {
@@ -658,16 +683,18 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	if (timedUpdates && scene != _currentScene) {
 		if (scene->_guiManager)
 			scene->_guiManager->onHide();
+		if (_tremble)
+			_tremble->onHide();
 		stopAllSounds(Sound::kSpeech);
 		stopAllSounds(Sound::kEffect);
 		if (_currentScene->_behaviorController)
 			_currentScene->_behaviorController->onShow(*_currentScene);
-		debugC(2, kDebugDrawing, "Switched Android scene from %d to %d", scene->_sceneId, _currentScene->_sceneId);
+		debugC(2, kDebugDrawing, "Switched scene from %d to %d", scene->_sceneId, _currentScene->_sceneId);
 		redraw = true;
 	}
 	if (timedUpdates && !_modalObject && _gameLoader->_preloadSceneId) {
 		if (!_gameLoader->setScene(_gameLoader->_preloadSceneId, _gameLoader->_preloadEntranceId))
-			return Common::Error(Common::kNoGameDataFoundError, "Could not enter the requested Android scene");
+			return Common::Error(Common::kNoGameDataFoundError, "Could not enter the requested scene");
 		_gameLoader->_preloadSceneId = _gameLoader->_preloadEntranceId = 0;
 		brightness = 255;
 		redraw = true;
@@ -679,7 +706,7 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	} else if (_currentScene && (timedUpdates ? redraw : renderScene)) {
 		_currentScene->render();
 		if (_inventoryScene) {
-			if (isAndroidFullPipe()) {
+			if (usesXMLProject()) {
 				getGameLoaderInventory()->render();
 				if (_inventoryScene->_guiManager)
 					_inventoryScene->_guiManager->render(_backgroundSurface);
@@ -760,12 +787,12 @@ void NGIEngine::disableSaves(Command *ex) {
 }
 
 bool NGIEngine::isSaveAllowed() {
-	if (!g_nmi->_isSaveAllowed)
+	if (!g_ngi->_isSaveAllowed)
 		return false;
 
 	bool allowed = true;
 
-	for (Common::Array<MessageQueue *>::iterator s = g_nmi->_globalMessageQueueList->begin(); s != g_nmi->_globalMessageQueueList->end(); ++s) {
+	for (Common::Array<MessageQueue *>::iterator s = g_ngi->_globalMessageQueueList->begin(); s != g_ngi->_globalMessageQueueList->end(); ++s) {
 		if (!(*s)->_isFinished && ((*s)->getFlags() & 1))
 			allowed = false;
 	}

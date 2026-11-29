@@ -39,6 +39,7 @@ static const DebugChannelDef debugFlagList[] = {
 	{NGI::kDebugSceneLogic, "scenelogic", "Scene Logic"},
 	{NGI::kDebugInteractions, "interactions", "Interactions"},
 	{NGI::kDebugXML, "xml", "XML"},
+	{NGI::kDebugBounds, "bounds", "Outlines of the objects, hit regions and z controller"},
 	DEBUG_CHANNEL_END
 };
 
@@ -400,14 +401,17 @@ static const NGIGameDescription gameDescriptions[] = {
 
 	// Winx Club. Флора и ее питомцы
 	// 2011/08. Pipe Studio
+	// StarForce
 	NGI_STUB("winx_pets", 201108),
 
 	// Winx Club. Переполох в виртуальности
 	// 2011/10. Pipe Studio
+	// StarForce
 	NGI_STUB("winx_turmoil", 201110),
 
 	// Winx Club. Вечеринка
 	// 2011/10. Pipe Studio
+	// StarForce
 	NGI_STUB("winx_party", 201110),
 
 	// Иван Царевич и серый волк

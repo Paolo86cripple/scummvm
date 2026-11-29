@@ -36,15 +36,23 @@ class MessageQueue;
 class GameProject;
 class BehaviorController;
 class MctlCompound;
+class PhysListener;
+class ZController;
 
 struct Exit {
 	PictureObject *destination = nullptr;
 	AniObject *arrow = nullptr;
 	PictureObject *pressed = nullptr;
 	Common::Point offset;
-	int angle = 0, state = 1, releaseTime = -1;
+	// CExit: state 0 hidden, 1 shown, 2 pressed, 3 rotating the arrow to newAngle (degrees, 0.4 per millisecond)
+	float angle = 0, newAngle = 0;
+	int state = 1, releaseTime = -1;
 	int movementId = 0;
+	bool intersect = false; // the arrow is drawn behind the destination picture when they overlap
 	void setState(int newState);
+	void setAngle(float degrees);
+	void rotateTo(const Common::String &where);
+	void updateRotation(uint32 elapsed);
 };
 
 class Scene : public Background {
@@ -54,14 +62,26 @@ class Scene : public Background {
 
 	// Includes non-owning references to roaming XML actors from other scenes.
 	Common::Array<AniObject *> _renderableAnis;
+	// Non-owning references to pictures of other scenes (XML ADDPIC, CScene roaming pictures).
+	Common::Array<PictureObject *> _roamingPictures;
 	PicAniInfoList _roamingObjects;
 	Common::Array<Entrance> _entrances;
 	Common::Array<Exit> _exits;
 	void initExits(Scene &common);
 	void setExitState(int pictureId, int state);
+	void rotateExit(int pictureId, const Common::String &where);
+	void resetExitIntersect(int pictureId, bool intersect);
 	void updateExitInput(Common::Point pos, Common::EventType type);
 	int16 _heroId = 0;
+	/** CScene::GetSceneDims (CScene+312): the SCENE attributes width and height, the screen size when missing (Android) */
+	Dims _dims;
 	Common::ScopedPtr<GuiManager> _guiManager;
+	/** XML PHYSICS (CScene+56): the Box2D world, drawn between the layers; not implemented yet (physics.h) */
+	Common::ScopedPtr<PhysListener> _physListener;
+	/** XML ZCONTROLLER (CScene+72) */
+	Common::ScopedPtr<ZController> _zController;
+	/** CScNNController::OnRender: what the logic of the scene draws between the layers (CScene::Render, controller slot 25) */
+	void (*_renderHook)(Scene &) = nullptr;
 	void (*_guiEventHandler)(Scene &, const Common::String &, const Common::String &) = nullptr;
 	void onGuiEvent(const Common::String &id, const Common::String &event);
 	Common::Array<MessageQueue *> _messageQueues;
@@ -86,6 +106,9 @@ class Scene : public Background {
 	void initStaticANIObjects();
 	void init();
 	void render(bool clear = true);
+	void renderMiddleLayer();
+	/** CScene::RenderDbg (nothing in the original calls it): outlines, enabled with --debugflags=bounds */
+	void renderDebug();
 	void drawContent(int minPri, int maxPri, bool drawBG);
 	void updateScrolling();
 	void updateScrolling2();

@@ -30,6 +30,8 @@
 #include "ngi/objectnames.h"
 #include "ngi/gameloader.h"
 #include "ngi/behavior.h"
+#include "ngi/tremble.h"
+#include "ngi/zcontroller.h"
 #include "ngi/constants.h"
 #include "ngi/detection.h"
 #include "ngi/messages.h"
@@ -39,6 +41,9 @@
 #include "ngi/utils.h"
 #include "ngi/scene.h"
 #include "ngi/statics.h"
+#include "ngi/chaptermanager.h"
+#include "ngi/notebook.h"
+#include "ngi/taskmanager.h"
 
 namespace NGI {
 
@@ -95,6 +100,7 @@ public:
 private:
 	GameVar &_walkData;
 	GameVar *_object = nullptr;
+	GameVar *_ladder = nullptr;
 
 	CUSTOM_XML_PARSER(XMLWalkParser) {
 		XML_KEY(DATA)
@@ -112,9 +118,26 @@ private:
 		if (node->ignore || node->depth == 1)
 			return true;
 
-		if (node->depth == 2 && node->name == "Test_walk") {
-			_object = _walkData.addSubVarAsInt(parent->name, 0);
-			return _object != nullptr;
+		if (node->depth == 2 && (node->name == "Test_walk" || node->name == "Test_Ladder")) {
+			// One variable per object: ANI_MAN has Test_Ladder (CMctlLadder::FillData) and then Test_walk (CMctlGraph::FillData)
+			GameVar *object = _walkData.getSubVarByName(parent->name);
+			if (!object)
+				object = _walkData.addSubVarAsInt(parent->name, 0);
+			if (!object)
+				return false;
+			if (node->name == "Test_Ladder") {
+				_ladder = object->addSubVarAsInt("Test_Ladder", 0);
+				return _ladder != nullptr;
+			}
+			_object = object;
+			return true;
+		}
+		if (node->depth == 3 && parent->name == "Test_Ladder") {
+			GameVar *direction = _ladder->addSubVarAsInt(node->name, 0); // Up / Down
+			if (!direction)
+				return false;
+			for (const auto &attr : node->values)
+				direction->setSubVarAsInt(attr._key, atoi(attr._value.c_str()));
 		}
 		if (node->depth == 3 && parent->name == "Test_walk") {
 			GameVar *direction = _object->addSubVarAsInt(node->name, 0);
@@ -122,6 +145,90 @@ private:
 				return false;
 			for (const auto &attr : node->values)
 				direction->setSubVarAsInt(attr._key, atoi(attr._value.c_str()));
+		}
+		node->ignore = true;
+		return true;
+	}
+};
+
+// data.xml: per-scene data (flies, cursors, scroll borders). It is stored in the layout of the Windows game
+// variables (SC_N / Fliers / flyIdleRegion ...) so the shared scene code reads it unchanged.
+class XMLSceneDataParser : public Common::XMLParser {
+public:
+	explicit XMLSceneDataParser(GameVar &root) : _root(root) {}
+
+private:
+	GameVar &_root;
+	GameVar *_scene = nullptr;
+	GameVar *_group = nullptr;
+	Common::String _section;
+
+	CUSTOM_XML_PARSER(XMLSceneDataParser) {
+		XML_KEY(DATA)
+		KEY_END()
+	} PARSER_END()
+
+	bool parserCallback_DATA(ParserNode *) { return true; }
+
+	static GameVar *addVar(GameVar &parent, const Common::String &name, int value) {
+		GameVar *var = new GameVar();
+		var->_varType = 0;
+		var->_value.intValue = value;
+		var->_varName = name;
+		parent.addSubVar(var);
+		return var;
+	}
+
+	static GameVar *findOrAddVar(GameVar &parent, const Common::String &name) {
+		GameVar *var = parent.getSubVarByName(name);
+		return var ? var : addVar(parent, name, 0);
+	}
+
+	bool handleUnknownKey(ParserNode *node) override {
+		const ParserNode *parent = getParentNode(node);
+		if (!parent)
+			return false;
+		node->layout = parent->layout;
+		node->ignore = parent->ignore;
+		if (node->ignore || node->depth == 0)
+			return true;
+
+		if (node->depth == 1) {
+			if (!node->name.hasPrefix("SC_")) {
+				node->ignore = true;
+				return true;
+			}
+			_scene = findOrAddVar(_root, node->name);
+			return true;
+		}
+		if (node->depth == 2) {
+			_section = node->name;
+			node->ignore = _section != "FLIES" && _section != "CURSORS" && _section != "BORDER";
+			return true;
+		}
+		if (node->depth == 3) {
+			if (_section == "FLIES") {
+				const bool region = node->name == "FlyIdleRegion";
+				if (!region && node->name != "FlyPoints") {
+					node->ignore = true;
+					return true;
+				}
+				_group = findOrAddVar(*findOrAddVar(*_scene, sO_Fliers), region ? "flyIdleRegion" : "flyIdlePath");
+			} else if (_section == "CURSORS") {
+				if (node->name == "CURSOR")
+					addVar(*findOrAddVar(*_scene, "CURSORS"), node->values.getValOrDefault("id"), atoi(node->values.getValOrDefault("type").c_str()));
+			} else {
+				GameVar *border = addVar(*findOrAddVar(*_scene, "BORDER"), node->name, 0);
+				addVar(*border, "x", atoi(node->values.getValOrDefault("x").c_str()));
+				addVar(*border, "y", atoi(node->values.getValOrDefault("y").c_str()));
+			}
+			return true;
+		}
+		if (node->depth == 4 && _section == "FLIES" && node->name == "POINT" && _group) {
+			GameVar *point = addVar(*_group, "POINT", 0);
+			addVar(*point, "x", atoi(node->values.getValOrDefault("x").c_str()));
+			addVar(*point, "y", atoi(node->values.getValOrDefault("y").c_str()));
+			return true;
 		}
 		node->ignore = true;
 		return true;
@@ -174,6 +281,16 @@ private:
 
 	CUSTOM_XML_PARSER(XMLProjectParser) {
 		XML_KEY(PROJECT)
+			XML_PROP(trueFullscreen, false) // TODO
+			XML_PROP(pathPublishLogo, false) // TODO
+			XML_PROP(pathProgressBGR, false) // TODO
+			XML_PROP(pathProgress, false) // TODO
+			XML_PROP(pathDevLogo, false) // TODO
+			XML_PROP(minKoef, false) // TODO
+			XML_PROP(maxKoef, false) // TODO
+			XML_PROP(entrance, false) // TODO
+			XML_PROP(create_waitscreen, false) // TODO
+			XML_PROP(SPLASH, false) // TODO
 			XML_PROP(title, false)
 			XML_PROP(width, false)
 			XML_PROP(height, false)
@@ -185,6 +302,8 @@ private:
 			XML_PROP(adjust, false)
 			XML_PROP(create_inv, false)
 			XML_KEY(SCENE)
+				XML_PROP(interruptQueue, false) // TODO
+				XML_PROP(entrance, false) // TODO
 				XML_PROP(id, true)
 				XML_PROP(file, true)
 			KEY_END()
@@ -327,8 +446,10 @@ private:
 
 	CUSTOM_XML_PARSER(XMLSceneParser) {
 		XMLKeyLayout *commandLayout;
-		XMLKeyLayout *polygonLayout, *parallelLayout;
+		XMLKeyLayout *polygonLayout, *parallelLayout, *ellipticLayout;
 		XML_KEY(SCENE)
+			XML_PROP(interruptQueue, false) // TODO
+			XML_PROP(entrance, false) // TODO
 			XML_PROP(id, true)
 			XML_PROP(title, false)
 			XML_PROP(width, false)
@@ -365,6 +486,13 @@ private:
 						XML_PROP(left, false)
 						XML_PROP(right, false)
 					KEY_END()
+					XML_KEY(REACT_ELLIPTIC)
+						ellipticLayout = layout.top();
+						XML_PROP(centerX, false)
+						XML_PROP(centerY, false)
+						XML_PROP(radiusX, false)
+						XML_PROP(radiusY, false)
+					KEY_END()
 					XML_KEY(MCTL_GRAPH)
 						XML_KEY(GRAPH_NODE)
 							XML_PROP(id, true)
@@ -388,8 +516,155 @@ private:
 							layout.top()->children["GRAPH_DST"] = nodeLayout;
 							layout.top()->children["REACT_PARALLEL"] = parallelLayout;
 							layout.top()->children["REACT_POLYGONAL"] = polygonLayout;
+							layout.top()->children["REACT_ELLIPTIC"] = ellipticLayout;
 						KEY_END()
 					KEY_END()
+				KEY_END()
+			KEY_END()
+			XML_KEY(ADDPIC)
+				XML_PROP(copy, false)
+				XML_PROP(flags, false)
+				XML_PROP(id, false)
+				XML_PROP(scene, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(GRIDOBJECT)
+				XML_PROP(filter, false)
+				XML_PROP(fitTo, false)
+				XML_PROP(flags, false)
+				XML_PROP(height, false)
+				XML_PROP(hitAlpha, false)
+				XML_PROP(id, false)
+				XML_PROP(locale, false)
+				XML_PROP(mirror, false)
+				XML_PROP(rot, false)
+				XML_PROP(title, false)
+				XML_PROP(width, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(SELECTION)
+				XML_PROP(copy, false)
+				XML_PROP(filter, false)
+				XML_PROP(fitTo, false)
+				XML_PROP(flags, false)
+				XML_PROP(hitAlpha, false)
+				XML_PROP(id, false)
+				XML_PROP(intensity, false)
+				XML_PROP(locale, false)
+				XML_PROP(mirror, false)
+				XML_PROP(parent, false)
+				XML_PROP(radius, false)
+				XML_PROP(rot, false)
+				XML_PROP(sigma, false)
+				XML_PROP(title, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(MOVEANI)
+				XML_PROP(filter, false)
+				XML_PROP(fitTo, false)
+				XML_PROP(flags, false)
+				XML_PROP(hitAlpha, false)
+				XML_PROP(id, false)
+				XML_PROP(locale, false)
+				XML_PROP(mirror, false)
+				XML_PROP(movement, false)
+				XML_PROP(rot, false)
+				XML_PROP(static, false)
+				XML_PROP(title, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(MOVELINEANI)
+				XML_PROP(filter, false)
+				XML_PROP(fitTo, false)
+				XML_PROP(flags, false)
+				XML_PROP(hitAlpha, false)
+				XML_PROP(id, false)
+				XML_PROP(locale, false)
+				XML_PROP(mirror, false)
+				XML_PROP(movement, false)
+				XML_PROP(rot, false)
+				XML_PROP(static, false)
+				XML_PROP(title, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(PHYSOBJ)
+				XML_PROP(catbits, false)
+				XML_PROP(filter, false)
+				XML_PROP(fitTo, false)
+				XML_PROP(flags, false)
+				XML_PROP(hitAlpha, false)
+				XML_PROP(id, false)
+				XML_PROP(locale, false)
+				XML_PROP(maskbits, false)
+				XML_PROP(material, false)
+				XML_PROP(mirror, false)
+				XML_PROP(physflags, false)
+				XML_PROP(rot, false)
+				XML_PROP(title, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(PHYSGROUND)
+				XML_PROP(catbits, false)
+				XML_PROP(filter, false)
+				XML_PROP(fitTo, false)
+				XML_PROP(flags, false)
+				XML_PROP(hitAlpha, false)
+				XML_PROP(id, false)
+				XML_PROP(locale, false)
+				XML_PROP(maskbits, false)
+				XML_PROP(mirror, false)
+				XML_PROP(rot, false)
+				XML_PROP(title, false)
+				XML_PROP(x, false)
+				XML_PROP(y, false)
+				XML_PROP(z, false)
+			KEY_END()
+			XML_KEY(PRELOAD)
+				XML_KEY(ITEM)
+					XML_PROP(ani, false)
+					XML_PROP(move, false)
+				KEY_END()
+			KEY_END()
+			XML_KEY(ZCONTROLLER)
+				XML_KEY(ITEM)
+					XML_PROP(IdScene, false)
+					XML_PROP(id, false)
+					XML_PROP(startY, false)
+					XML_PROP(changeZ, false)
+					XML_PROP(changeY, false)
+				KEY_END()
+			KEY_END()
+			XML_KEY(MOTIONCONTROLLER)
+				XML_KEY(GRID)
+					XML_PROP(dir, false)
+					XML_PROP(hero, false)
+					XML_PROP(heroScene, false)
+					XML_PROP(id, false)
+					XML_PROP(pass, false)
+					XML_PROP(sizeX, false)
+					XML_PROP(sizeY, false)
+					XML_PROP(startX, false)
+					XML_PROP(startY, false)
+					XML_PROP(static, false)
+					XML_PROP(stepX, false)
+					XML_PROP(stepY, false)
+					XML_PROP(width, false)
+				KEY_END()
+			KEY_END()
+			XML_KEY(PHYSICS)
+				XML_KEY(MATERIALS)
 				KEY_END()
 			KEY_END()
 			XML_KEY(ADDANI)
@@ -402,6 +677,13 @@ private:
 				XML_PROP(id, true)
 				XML_PROP(scene, true)
 				XML_PROP(copy, false)
+				XML_KEY(ROAMING_PARAMS)
+					XML_PROP(flags, false)
+					XML_PROP(id, false)
+					XML_PROP(mirror, false)
+					XML_PROP(static, false)
+					XML_PROP(z, false)
+				KEY_END()
 			KEY_END()
 			XML_KEY(ENTRANCE)
 				XML_PROP(id, true)
@@ -443,9 +725,27 @@ private:
 				XML_PROP(id, true)
 				XML_PROP(title, false)
 				XML_KEY(COMMAND)
+					XML_PROP(uninterruptable, false) // TODO
+					XML_PROP(interupt_state, false) // TODO
 					commandLayout = layout.top();
-					XML_PROP(cmd, true)
+					XML_PROP(cmd, false)
+					XML_PROP(cmd_temp, false)
 					XML_PROP(interupt, false)
+					XML_PROP(scroll, false)
+					XML_PROP(param, false)
+					XML_PROP(intersect, false)
+					XML_PROP(achievementId, false)
+					XML_PROP(procent, false)
+					XML_PROP(item, false)
+					XML_PROP(taskId, false)
+					XML_PROP(check_closed, false)
+					XML_PROP(where, false)
+					XML_PROP(setHero, false)
+					XML_PROP(startFrame, false)
+					XML_PROP(int, false)
+					XML_PROP(sc, false)
+					XML_PROP(obj, false)
+					XML_PROP(act, false)
 					XML_PROP(scene, false)
 					XML_PROP(entr, false)
 					XML_PROP(needShow, false)
@@ -473,6 +773,11 @@ private:
 				KEY_END()
 			KEY_END()
 			XML_KEY(PICTURE)
+				XML_PROP(fitTo, false)
+				XML_PROP(rot, false)
+				XML_PROP(scene, false)
+				XML_PROP(visible, false)
+				XML_PROP(texture, false)
 				XML_PROP(hitAlpha, false)
 				XML_PROP(filter, false)
 				XML_PROP(serializable, false)
@@ -485,6 +790,9 @@ private:
 				XML_PROP(locale, false)
 			KEY_END()
 			XML_KEY(OLDANI)
+				XML_PROP(isUnlock, false) // TODO
+				XML_PROP(hitAlpha, false)
+				XML_PROP(fitTo, false)
 				XML_PROP(filter, false)
 				XML_PROP(mirror, false)
 				XML_PROP(serializable, false)
@@ -505,6 +813,7 @@ private:
 					XML_PROP(locale, false)
 				KEY_END()
 				XML_KEY(MOVEMENT)
+					XML_PROP(dxt, false) // TODO
 					XML_PROP(mirrorPrev, false)
 					XML_PROP(mirrorNext, false)
 					XML_PROP(id, true)
@@ -560,6 +869,8 @@ private:
 		if (node->values.contains("hero") && !node->values["hero"].empty() && !readId(node->values["hero"], _scene._heroId))
 			return parserError("Unknown scene hero");
 		_scene._sceneName = node->values.getValOrDefault("title");
+		_scene._dims = Dims(atoi(node->values.getValOrDefault("width", Common::String::format("%d", g_ngi->_backgroundSurface.w)).c_str()),
+			atoi(node->values.getValOrDefault("height", Common::String::format("%d", g_ngi->_backgroundSurface.h)).c_str()));
 		_scene._x = strtod(node->values.getValOrDefault("scrollX").c_str(), nullptr);
 		_scene._y = strtod(node->values.getValOrDefault("scrollY").c_str(), nullptr);
 		return true;
@@ -574,6 +885,139 @@ private:
 			atoi(node->values.getValOrDefault("h", "100").c_str()));
 		area.translate(intProperty(*node, "x"), intProperty(*node, "y"));
 		getGameLoaderInventory()->setItemArea(_scene._sceneId, area, atoi(node->values.getValOrDefault("interval", "10").c_str()));
+		return true;
+	}
+
+	// CScene::SetXmlData ADDPIC: a picture of another scene (usually SC_COMMON) shown in this one; the attributes that are given
+	// replace its position, z and flags when the scene is entered (see GameLoader::doSetScene, like ADDANI)
+	bool parserCallback_ADDPIC(ParserNode *node) {
+		PicAniInfo ref;
+		ref.type = 2;
+		if (!readId(node->values["id"], ref.objectId) || !readId(node->values["scene"], ref.sceneId))
+			return parserError("Unknown roaming picture or scene");
+		ref.copyId = atoi(node->values.getValOrDefault("copy").c_str());
+		ref.ox = atoi(node->values.getValOrDefault("x", "-1").c_str());
+		ref.oy = atoi(node->values.getValOrDefault("y", "-1").c_str());
+		ref.priority = atoi(node->values.getValOrDefault("z", "-1").c_str());
+		ref.objectFlags = atoi(node->values.getValOrDefault("flags", "-1").c_str());
+		_scene._roamingObjects.push_back(ref);
+		return true;
+	}
+
+	// CGridObject::Init
+	bool parserCallback_GRIDOBJECT(ParserNode *node) {
+		Common::ScopedPtr<GridObject> grid(new GridObject(intProperty(*node, "width"), intProperty(*node, "height")));
+		if (!parseObject(*grid, *node))
+			return false;
+		grid->setOXY2();
+		_scene.addPicture(grid.release());
+		return true;
+	}
+
+	bool parserCallback_SELECTION(ParserNode *node) {
+		warning("STUB: XML <SELECTION>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_MOVEANI(ParserNode *node) {
+		warning("STUB: XML <MOVEANI>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_MOVELINEANI(ParserNode *node) {
+		warning("STUB: XML <MOVELINEANI>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_PHYSOBJ(ParserNode *node) {
+		warning("STUB: XML <PHYSOBJ>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_PHYSGROUND(ParserNode *node) {
+		warning("STUB: XML <PHYSGROUND>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_ROAMING_PARAMS(ParserNode *node) {
+		warning("STUB: XML <ROAMING_PARAMS>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_REACT_ELLIPTIC(ParserNode *node) {
+		warning("STUB: XML <REACT_ELLIPTIC>");
+		node->ignore = true;
+		return true;
+	}
+
+	// CPreloadManager::AddItems: the list of the animations and movements that the scene loads into GPU memory before it is
+	// shown. The software renderer decodes the textures when they are first drawn, so the list is not needed.
+	bool parserCallback_PRELOAD(ParserNode *node) {
+		node->ignore = true;
+		return true;
+	}
+
+	// CZController::CZController
+	bool parserCallback_ZCONTROLLER(ParserNode *node) {
+		_scene._zController.reset(new ZController);
+		return true;
+	}
+
+	bool parserCallback_MOTIONCONTROLLER(ParserNode *node) {
+		warning("STUB: XML <MOTIONCONTROLLER>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_PHYSICS(ParserNode *node) {
+		warning("STUB: XML <PHYSICS>");
+		node->ignore = true;
+		return true;
+	}
+
+	// ITEM of ZCONTROLLER (CZController::CZController): IdScene names the scene of an object that is not in this one.
+	// The ITEM of PRELOAD is skipped with its parent.
+	bool parserCallback_ITEM(ParserNode *node) {
+		if (getParentNode(node)->name != "ZCONTROLLER") {
+			warning("STUB: XML <ITEM>");
+			node->ignore = true;
+			return true;
+		}
+		int16 id;
+		if (!readId(node->values["id"], id))
+			return parserError("Unknown z controller object " + node->values["id"]);
+		Scene *scene = &_scene;
+		if (node->values.contains("IdScene") && !node->values["IdScene"].empty()) {
+			// the other scene is loaded after this one, the item would have to wait for it
+			warning("STUB/untested: ZCONTROLLER ITEM with IdScene=%s is skipped", node->values["IdScene"].c_str());
+			return true;
+		}
+		GameObject *object = scene->findPictureObjectById(id, 0);
+		if (!object)
+			object = scene->findAniObjectById(id, 0);
+		if (!object) {
+			warning("ZCONTROLLER: object %s is not in the scene", node->values["id"].c_str());
+			return true;
+		}
+		_scene._zController->addItem(object, intProperty(*node, "startY"), boolProperty(*node, "changeZ"), boolProperty(*node, "changeY"));
+		return true;
+	}
+
+	bool parserCallback_GRID(ParserNode *node) {
+		warning("STUB: XML <GRID>");
+		node->ignore = true;
+		return true;
+	}
+
+	bool parserCallback_MATERIALS(ParserNode *node) {
+		warning("STUB: XML <MATERIALS>");
+		node->ignore = true;
 		return true;
 	}
 
@@ -709,6 +1153,7 @@ private:
 			return false;
 
 		picture->_picture = new Texture();
+		// CPictureObject ignores a "scene" attribute (sc_19 has one that names scene 18 while the texture is in scene 19).
 		const Common::String resource = Common::String::format("%08hu/%08hu",
 			getParentNode(node)->name == "INVENTORY" ? 0 : static_cast<uint16>(_scene._sceneId), static_cast<uint16>(picture->_id));
 		loadTexture(*picture->_picture, resource, isLocalized(*node));
@@ -752,6 +1197,9 @@ private:
 
 	bool parserCallback_BHVR_SOUND(ParserNode *node) {
 		BehaviorSound sound = {};
+		// Some scenes keep an unfinished entry with an empty id: it never plays (percent 0).
+		if (node->values.getValOrDefault("id").empty())
+			return true;
 		if (!readId(node->values["id"], sound._soundId))
 			return parserError("Unknown behavior sound " + node->values["id"]);
 		sound._delay = strtoul(node->values.getValOrDefault("delay").c_str(), nullptr, 10);
@@ -773,9 +1221,10 @@ private:
 	}
 
 	bool parserCallback_BHVR_MOVE(ParserNode *node) {
-		int16 staticsId;
-		if (!readId(node->values["static"], staticsId))
-			return parserError("Unknown statics in BHVR_MOVE");
+		// An empty static is an unfinished entry (id 0, percent 0): it never starts.
+		int16 staticsId = 0;
+		if (!node->values.getValOrDefault("static").empty() && !readId(node->values["static"], staticsId))
+			return parserError("Unknown statics '" + node->values["static"] + "' in BHVR_MOVE");
 		BehaviorMove &move = _behaviorAni->addMove(staticsId);
 		if ((node->values.contains("id") && !readId(node->values["id"], move._movementId)) ||
 				(node->values.contains("queue") && !readId(node->values["queue"], move._queueId)))
@@ -795,8 +1244,12 @@ private:
 
 	bool parserCallback_COMMAND(ParserNode *node) {
 		Common::ScopedPtr<Command> cmd(new Command());
-		Common::String kind = node->values["cmd"];
+		Common::String kind = node->values.getValOrDefault("cmd");
 		kind.toUppercase();
+		// A command whose "cmd" was renamed to "cmd_temp" is disabled in the data.
+		if (kind.empty() && node->values.contains("cmd_temp"))
+			return true;
+		cmd->_args = node->values;
 		cmd->_excFlags = 2;
 		cmd->_wait = boolProperty(*node, "wait");
 		cmd->_param = atoi(node->values.getValOrDefault("copy").c_str());
@@ -821,8 +1274,11 @@ private:
 			idProperty = "entr";
 		} else if (kind == "ADD_INV_ITEM" || kind == "REMOVE_INV_ITEM") {
 			cmd->_cmd = kind == "ADD_INV_ITEM" ? kCmdAddInvItem : kCmdRemoveInvItem;
-			if (!readId(node->values.getValOrDefault("id"), cmd->_parentId))
-				return parserError("Unknown inventory item");
+			if (!readId(node->values.getValOrDefault("id"), cmd->_parentId)) {
+				// ANI_INV_FIRECAN and ANI_INV_STOPPER are used by interactions but defined nowhere.
+				warning("Dropping %s command with unknown item '%s'", kind.c_str(), node->values.getValOrDefault("id").c_str());
+				return true;
+			}
 		} else if (kind == "USER" && node->values.getValOrDefault("type") == "SET_LOGIC") {
 			cmd->_cmd = kCmdSetLogic;
 			cmd->_messageName = node->values.getValOrDefault("title");
@@ -834,7 +1290,7 @@ private:
 				return parserError("Unknown object in MOVE_TO_STATIC");
 			if (!node->values.getValOrDefault("static").empty())
 				idProperty = "static";
-		} else if (kind == "USER" || kind == "12" || kind == "SET_STATIC" || kind == "25") {
+		} else if (kind == "USER" || kind == "12" || kind == "SET_STATIC" || kind == "25" || kind == "SET_ACTIVE_INTERACTION") {
 			cmd->_cmd = kCmdUser;
 			cmd->_messageName = node->values.getValOrDefault("type", kind);
 			cmd->_wait = 0;
@@ -874,8 +1330,12 @@ private:
 		}
 		if (idProperty) {
 			int16 id;
-			if (!readId(node->values.getValOrDefault(idProperty), id))
-				return parserError("Unknown " + Common::String(idProperty) + " in " + kind);
+			if (!readId(node->values.getValOrDefault(idProperty), id)) {
+				// The shipped data names a few movements that exist nowhere (MV_MAN6_PUSHBUTTON, ...). The original
+				// resolves them to id 0 and does nothing, so the command is dropped.
+				warning("Dropping %s command with unknown %s '%s'", kind.c_str(), idProperty, node->values.getValOrDefault(idProperty).c_str());
+				return true;
+			}
 			cmd->_messageNum = id;
 		}
 		if (getParentNode(node)->name == "INTERACTION") {
@@ -919,6 +1379,10 @@ private:
 		// XML bit 0 and NGI runtime bit 2 both mean visible.
 		object._flags = (object._objectFlags & 1) ? 4 : 0;
 		object._cnum = _objectOrder++;
+		// CVisibleObject::Init. fitTo shifts the object by the widescreen offsets of CRender, which are 0 at the base size.
+		object._rotation = strtof(node.values.getValOrDefault("rot").c_str(), nullptr);
+		object._hitAlpha = atoi(node.values.getValOrDefault("hitAlpha", "128").c_str());
+		object._filter = atoi(node.values.getValOrDefault("filter").c_str());
 		return true;
 	}
 
@@ -1011,15 +1475,15 @@ private:
 				link->_graphSrc = _graph->getNodeById(ids.first);
 				link->_graphDst = _graph->getNodeById(ids.second);
 				if (!link->_graphSrc || !link->_graphDst || !link->_movGraphReact)
-					return parserError("Incomplete Android motion graph link");
+					return parserError("Incomplete motion graph link");
 			}
 		}
 		if (node->name == "MCTL_ITEM" && !_motionItem->_motionControllerObj)
-			return parserError("Missing Android motion graph");
+			return parserError("Missing motion graph");
 		if (node->name == "MOVEMENT")
 			_scene._aniObjects.back()->_movements.back()->updateCurrDynamicPhase();
 		if (node->name == "OLDANI" && !_scene._aniObjects.back()->_statics)
-			return parserError("Missing initial statics for Android animation");
+			return parserError("Missing initial statics for animation");
 		return true;
 	}
 
@@ -1053,12 +1517,12 @@ private:
 		}
 		if (parent->name == "EXITMANAGER") {
 			node->layout = _XMLkeys;
-			int16 id;
+			int16 id = 0;
 			if (node->name == "EXIT" && readId(node->values.getValOrDefault("vis_dst"), id)) {
 				if (PictureObject *object = _scene.findPictureObjectById(id, 0)) {
 					Exit exit;
 					exit.destination = object;
-					exit.angle = intProperty(*node, "angle");
+					exit.angle = strtof(node->values.getValOrDefault("angle").c_str(), nullptr);
 					exit.offset = Common::Point(intProperty(*node, "offsetX"), intProperty(*node, "offsetY"));
 					exit.state = atoi(node->values.getValOrDefault("state", "1").c_str());
 					_scene._exits.push_back(exit);
@@ -1069,7 +1533,7 @@ private:
 		if (parent->name == "INTERACTIONS") {
 			node->layout = _XMLkeys;
 			_interaction = nullptr;
-			int16 sceneId;
+			int16 sceneId = 0;
 			if (node->name != "INTERACTION" || !readId(node->values.getValOrDefault("scene"), sceneId) || sceneId != _scene._sceneId)
 				return true;
 			Common::ScopedPtr<Interact> action(new Interact());
@@ -1083,6 +1547,7 @@ private:
 			action->_heroOffsetY = intProperty(*node, "y");
 			action->_heroMirror = boolProperty(*node, "heroMirror");
 			action->_weight = intProperty(*node, "ves");
+			action->_activity = strtof(node->values.getValOrDefault("act", "1.0").c_str(), nullptr);
 			const Common::String item = node->values.getValOrDefault("curor_obj_id");
 			if (item == "ANY_OBJECT")
 				action->_cursorObjectId = -2;
@@ -1142,18 +1607,20 @@ void SceneTag::loadSceneXML(const GameProject &project) {
 	Common::ScopedPtr<Scene> scene(new Scene());
 	scene->_sceneId = _sceneId;
 	const Common::Path path = Common::Path("data/res").join(_tag);
-	XMLSceneParser parser(project, *scene, g_nmi->getResourceLocale());
+	XMLSceneParser parser(project, *scene, g_ngi->getResourceLocale());
 	if (!parser.loadStream(SearchMan.createReadStreamForMember(path), path.toString()) || !parser.parse()) {
-		warning("Could not load Full Pipe Android scene %s", _tag.c_str());
+		warning("Could not load Full Pipe scene %s", _tag.c_str());
 		return;
 	}
 
-	if (g_nmi->isAndroidFullPipe() && (_sceneId == SC_1 || _sceneId == SC_2 || _sceneId == SC_3)) {
+	// Both files list every scene, the parsers pick the entries of this one.
+	// exits.xml is known from the 2015 revision on
+	if (g_ngi->_gameVersion >= 201509 && _sceneId != SC_INV) {
 		parser.close();
 		if (!parser.loadFile("data/exits.xml") || !parser.parse())
 			return;
 	}
-	if (_sceneId == SC_1) {
+	if (_sceneId != SC_INV) {
 		parser.close();
 		if (!parser.loadFile("data/interactions.xml") || !parser.parse())
 			return;
@@ -1165,44 +1632,50 @@ void SceneTag::loadSceneXML(const GameProject &project) {
 			return;
 	}
 
-	debugC(1, kDebugXML, "Loaded Full Pipe Android scene %s with %u pictures and %u animations",
+	debugC(1, kDebugXML, "Loaded Full Pipe scene %s with %u pictures and %u animations",
 		_tag.c_str(), scene->_pictureObjects.size(), scene->_aniObjects.size());
 	delete _scene;
 	_scene = scene.release();
 }
 
 Common::Error GameLoader::loadXML(const Common::Path &projectPath, const SceneTag *&start, int &width, int &height) {
-	if (g_nmi->getPlatform() == Common::kPlatformAndroid) {
-		const auto &files = g_nmi->_gameDescription->desc.filesDescriptions;
-		const Common::FSNode gameDirectory(ConfMan.getPath("path"));
-		Common::ScopedPtr<Common::Archive> apk(Common::makeZipArchive(gameDirectory.getChild(files[0].fileName)));
-		Common::ScopedPtr<Common::Archive> obb(Common::makeZipArchive(gameDirectory.getChild(files[1].fileName)));
-		if (!apk || !obb)
-			return Common::Error(Common::kNoGameDataFoundError, "Could not open the Full Pipe APK and OBB archives");
-
-		SearchMan.add("ngi-android-obb", obb.release());
-		SearchMan.add("ngi-android-apk", apk.release());
+	// XML projects may ship in zip containers (the 2015 build: an APK and an OBB), later entries win, so the
+	// containers are added in reverse order of the detection entry. Loose files in the game directory also work.
+	const auto &files = g_ngi->_gameDescription->desc.filesDescriptions;
+	const Common::FSNode gameDirectory(ConfMan.getPath("path"));
+	int fileCount = 0;
+	while (fileCount < (int)ARRAYSIZE(files) && files[fileCount].fileName)
+		fileCount++;
+	for (int i = fileCount - 1; i >= 0; i--) {
+		Common::String name(files[i].fileName);
+		name.toLowercase();
+		if (!name.hasSuffix(".apk") && !name.hasSuffix(".obb"))
+			continue;
+		Common::Archive *archive = Common::makeZipArchive(gameDirectory.getChild(files[i].fileName));
+		if (!archive)
+			return Common::Error(Common::kNoGameDataFoundError, Common::String::format("Could not open the game archive %s", files[i].fileName));
+		SearchMan.add(Common::String("ngi-") + files[i].fileName, archive);
 	}
 
 	_gameProject.reset(new GameProject());
 	GameProject &project = *_gameProject;
 	XMLTextureSizeParser(project).loadSizes();
 	if (!project._objectIds.load("data/obj.h"))
-		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe Android object IDs");
+		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe object IDs");
 
 	XMLProjectParser parser(project);
 	if (!parser.loadStream(SearchMan.createReadStreamForMember(projectPath), projectPath.toString()) || !parser.parse())
-		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe Android project");
+		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe project");
 
 	start = parser.startScene();
 	if (!start)
-		return Common::Error(Common::kNoGameDataFoundError, "Could not find the Full Pipe Android start scene");
-	debugC(1, kDebugXML, "Loaded Full Pipe Android project, start scene %s (%hu)",
+		return Common::Error(Common::kNoGameDataFoundError, "Could not find the Full Pipe start scene");
+	debugC(1, kDebugXML, "Loaded Full Pipe project, start scene %s (%hu)",
 		start->_tag.c_str(), static_cast<uint16>(start->_sceneId));
-	if (g_nmi->isAndroidFullPipe() && start->_sceneId == SC_INTRO1) {
+	if (start->_sceneId == SC_INTRO1) {
 		XMLWalkParser walkParser(project._walkData);
 		if (!walkParser.loadFile("data/data.xml") || !walkParser.parse())
-			return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe Android walking movements");
+			return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe walking movements");
 	}
 
 	_gameVar = new GameVar();
@@ -1210,10 +1683,25 @@ Common::Error GameLoader::loadXML(const Common::Path &projectPath, const SceneTa
 	XMLObjectStateParser stateParser(*states);
 	if (!stateParser.loadFile("data/objstates.xml") || !stateParser.parse())
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the object states");
-	g_nmi->setState(sO_EggCracker, g_nmi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg));
-	_gameVar->addSubVarAsInt("TASKS", 0);
-	_gameVar->addSubVarAsInt("VISITED", 0);
+	g_ngi->setState(sO_EggCracker, g_ngi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg));
+	XMLSceneDataParser sceneDataParser(*_gameVar);
+	if (!sceneDataParser.loadFile("data/data.xml") || !sceneDataParser.parse())
+		return Common::Error(Common::kNoGameDataFoundError, "Could not read the scene data");
 	_gameVar->addSubVarAsInt("CHAPTERS", 0);
+	if (g_ngi->_gameVersion >= 201509) { // tasks.xml is known from the 2015 revision on
+		g_ngi->_chapterManager.reset(new ChapterManager);
+		if (!g_ngi->_chapterManager->init("data/chapter.xml"))
+			return Common::Error(Common::kNoGameDataFoundError, "Could not read the chapters");
+		g_ngi->_taskManager.reset(new TaskManager);
+		g_ngi->_notebook.reset(new Notebook);
+		if (!g_ngi->_taskManager->init("data/tasks.xml", project._objectIds))
+			return Common::Error(Common::kNoGameDataFoundError, "Could not read the tasks");
+		g_ngi->_taskManager->onShow();
+		g_ngi->_tremble.reset(new Tremble);
+		if (!g_ngi->_tremble->init("data/tremble.xml", project._objectIds))
+			return Common::Error(Common::kNoGameDataFoundError, "Could not read the tremble objects");
+		warning("STUB: the task state is not saved yet (TaskManager::syncGame is not hooked into the savegames)");
+	}
 	width = parser.width();
 	height = parser.height();
 	return Common::kNoError;

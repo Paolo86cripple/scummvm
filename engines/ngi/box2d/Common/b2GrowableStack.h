@@ -42,7 +42,7 @@ public:
 		if (m_stack != m_array)
 		{
 			b2Free(m_stack);
-			m_stack = NULL;
+			m_stack = nullptr;
 		}
 	}
 
@@ -53,7 +53,7 @@ public:
 			T* old = m_stack;
 			m_capacity *= 2;
 			m_stack = (T*)b2Alloc(m_capacity * sizeof(T));
-			std::memcpy(m_stack, old, m_count * sizeof(T));
+			memcpy(m_stack, old, m_count * sizeof(T));
 			if (old != m_array)
 			{
 				b2Free(old);
