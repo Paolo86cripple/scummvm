@@ -19,10 +19,12 @@
  *
  */
 
+#include "common/debug.h"
 #include "common/endian.h"
 #include "common/str-enc.h"
 #include "common/textconsole.h"
 #include "common/util.h"
+#include "hollywood/debug.h"
 #include "hollywood/runaway/navigation.h"
 #include "hollywood/runaway/saveload.h"
 #include "hollywood/runaway/scene.h"
@@ -55,7 +57,7 @@ const RunawayResponse kGlobalResponses[] = {
 	{0, 31, 25, 0},
 };
 
-// New bindings for the original, unused response handlers.
+// Additional item interactions enabled by restored content.
 const RunawayItemAction kRestoredItemActions[] = {
 	{kHospitalStoreroom, 2, 8, 9, 0}, // Try the car keys in the left file cabinet.
 	{kHospitalStoreroom, 2, 9, 9, 0}, // Try the car keys in the right file cabinet.
@@ -72,6 +74,7 @@ const RunawayItemAction kRestoredItemActions[] = {
 	{kMuseumLaboratory, 9, 7, 12, 0}, // Discard the varnish in the wastepaper basket.
 	{kMuseumLaboratory, 9, 12, 26, 0}, // Return the varnish to the briefcase.
 	{6190, 20, 4, 27, 0}, // Return the ancient stapler to the bank shelves.
+	{8220, 22, 9, 324}, // Offer tobacco leaves to Oscar outside the sheriff's office.
 };
 
 } // End of anonymous namespace
@@ -303,6 +306,7 @@ bool RunawayRoomScene::enterRoom(uint16 number, Common::Point position, byte fac
 	_pendingAction = 0;
 	_lines.clear();
 	_lineIndex = 0;
+	_preparingSpeech = false;
 	_speech.reset();
 	_caption.clear();
 	for (uint i = 0; i < ARRAYSIZE(_foreground); ++i)
@@ -416,7 +420,9 @@ Common::U32String RunawayRoomScene::actionCaption(byte id, RunawayVerb verb, byt
 	return _strings.text(verb == kVerbLook ? RunawayStrings::kLook : RunawayStrings::kUse) + name;
 }
 
-void RunawayRoomScene::walkTo(Common::Point target, byte facing, bool scripted, bool reserved) {
+void RunawayRoomScene::walkTo(Common::Point target, byte facing, bool scripted, bool reserved, bool stop) {
+	debugC(1, kDebugPath, "Runaway room %u walk: (%d,%d) -> (%d,%d), facing %u -> %u, scripted %u, reserved %u, stop %u",
+		_room, _position.x, _position.y, target.x, target.y, _facing, facing, scripted, reserved, stop);
 	if (scripted) {
 		_walkPath.setTarget(target);
 	} else if (reserved) {
@@ -434,7 +440,16 @@ void RunawayRoomScene::walkTo(Common::Point target, byte facing, bool scripted, 
 		scales.push_back(actorWalkScale());
 	}
 	_position = position;
-	_walkPath.start(_facing, facing, scales, _game == kRunawayMuseumDemo);
+	_walkPath.start(_facing, facing, scales, _game == kRunawayMuseumDemo, stop);
+	const byte cursor = actionCursor(_pendingHotspot);
+	if (!stop && !_pendingItem && cursor >= 4 && cursor <= 7 &&
+			_walkPath.isSingleStep() && _walkPath.points()[0] == target) {
+		// WORKAROUND: The original can turn Brian back toward an exit's
+		// exact approach pixel for a single movement cel. He is close enough.
+		debugC(1, kDebugPath, "Runaway room %u: already at exit %u, keeping (%d,%d)",
+			_room, _pendingHotspot, _position.x, _position.y);
+		_walkPath.clear();
+	}
 	if (!_walkPath.active())
 		arrive();
 }
@@ -444,6 +459,8 @@ void RunawayRoomScene::findWalkPath(Common::Point target) {
 }
 
 void RunawayRoomScene::arrive() {
+	debugC(1, kDebugPath, "Runaway room %u arrived: (%d,%d), facing %u, frame %u, hotspot %u, action %u, item %u",
+		_room, _position.x, _position.y, _facing, _walkPath.frame(), _pendingHotspot, _pendingAction, _pendingItem);
 	_arrivalFacing = 0xff;
 	const byte id = _pendingHotspot;
 	_pendingHotspot = 0;
@@ -503,6 +520,7 @@ void RunawayRoomScene::waitForExitClick(uint32 now) {
 void RunawayRoomScene::skipExit(byte id) {
 	if (busy() || !canSkipExit(id))
 		return;
+	debugC(1, kDebugPath, "Runaway room %u skip exit: hotspot %u, position (%d,%d)", _room, id, _position.x, _position.y);
 	_walkPath.clear();
 	_arrivalFacing = 0xff;
 	_pendingHotspot = _pendingItem = 0;
@@ -545,10 +563,12 @@ void RunawayRoomScene::click(Common::Point mouse, RunawayVerb verb, byte item) {
 				approach = restored->approach;
 		}
 		approach = customizeSceneActionApproach(id, index != 0, item, approach);
+		debugC(1, kDebugPath, "Runaway room %u click: hotspot %u, action %u, approach %d, item %u, mouse (%d,%d)",
+			_room, id, _pendingAction, approach, item, mouse.x, mouse.y);
 		if (approach > 0) {
 			const Common::Point position(spot->x, spot->y);
 			const byte facing = approach > 1 ? 0xff : customizeSceneActionFacing(id, spot->facing);
-			walkTo(customizeSceneActionPosition(id, item, position), facing);
+			walkTo(customizeSceneActionPosition(id, item, position), facing, false, false, approach != 3);
 		} else {
 			const byte facing = approach < 0 ? 0xff : runawayFacingTo(_position, sceneActionLookPosition(id));
 			if (shouldUpdateActor() && shouldDrawActor()) {
@@ -568,6 +588,7 @@ void RunawayRoomScene::click(Common::Point mouse, RunawayVerb verb, byte item) {
 }
 
 void RunawayRoomScene::showLine() {
+	_preparingSpeech = false;
 	while (_lineIndex < _lines.size() && _lines[_lineIndex].pickup && !_lines[_lineIndex].animatePickup) {
 		_inventory.add(_lines[_lineIndex].pickup, false);
 		++_lineIndex;
@@ -579,6 +600,10 @@ void RunawayRoomScene::showLine() {
 		return;
 	}
 	const SpeechLine &line = _lines[_lineIndex];
+	if (!line.pickup && !prepareSpeech(line.speaker)) {
+		_preparingSpeech = true;
+		return;
+	}
 	if (line.pickup)
 		_inventory.beginPickup(line.pickup, line.pickupEffect);
 	else
@@ -688,7 +713,7 @@ void RunawayRoomScene::skipSpeech() {
 		_sequence.skipSpeech();
 		return;
 	}
-	if (!speaking())
+	if (!speaking() || _preparingSpeech)
 		return;
 	_speech.stop();
 	advanceLine();
@@ -1007,7 +1032,9 @@ void RunawayRoomScene::update(uint32 now, int scrollDirection, bool inventoryOpe
 		}
 		return;
 	}
-	if (speaking() && _speech.finished(now))
+	if (_preparingSpeech)
+		showLine();
+	else if (speaking() && _speech.finished(now))
 		skipSpeech();
 	if (_lineIndex < _lines.size() && _lines[_lineIndex].pickup && !_inventory.pickingUp())
 		advanceLine();
@@ -1122,14 +1149,14 @@ void RunawayRoomScene::updateActor(uint elapsed, int scrollDirection, bool inven
 		_idleBody.reset(_now);
 		return;
 	}
-	if (_idleBody.active() && _walkPath.active() && !speaking() && !_headMovement.active()) {
+	if (_idleBody.active() && _walkPath.active() && (!speaking() || canWalkDuringSpeech()) && !_headMovement.active()) {
 		_idleBody.interact(_now);
 		_idleHead.reset(_now);
 		if (_idleBody.update(_now, true, false, _facing, _actor, _random))
 			return;
 	}
 	uint cameraElapsed = elapsed;
-	if (_walkPath.active() && !speaking() && !_headMovement.active()) {
+	if (_walkPath.active() && (!speaking() || canWalkDuringSpeech()) && !_headMovement.active()) {
 		_cameraFollow.reset();
 		uint footsteps = 0;
 		while (cameraElapsed && _walkPath.active()) {
@@ -1154,7 +1181,7 @@ void RunawayRoomScene::updateActor(uint elapsed, int scrollDirection, bool inven
 		}
 	}
 	// Dialogue can pause a queued walk, including one scheduled on arrival.
-	const bool walking = _walkPath.active() && !speaking() && !_headMovement.active();
+	const bool walking = _walkPath.active() && (!speaking() || canWalkDuringSpeech()) && !_headMovement.active();
 	const bool idle = !walking && !busy() && shouldDrawActor();
 	_idleHead.update(_now, idle && !_idleBody.active(), _random, _game == kRunawayMuseumDemo);
 	const bool bodyIdle = _idleBody.update(_now, idle && _game != kRunawayMuseumDemo,
@@ -1164,7 +1191,9 @@ void RunawayRoomScene::updateActor(uint elapsed, int scrollDirection, bool inven
 	if (!_headMovement.active() && _actionUsesActor && _roomAction && !_actionFrames.empty() && !walking && !speaking()) {
 		_actor.setActionFrame(_actionFrames[_actionStep]);
 	} else if (!bodyIdle) {
-		_actor.setFrame(_facing, walking ? _walkPath.frame() : 0, headFrame);
+		// Walk-through exits retain their last cel until the room changes.
+		const bool exiting = _hospitalExit.scene && !_walkPath.active() && !speaking() && !_roomAction;
+		_actor.setFrame(_facing, walking || exiting ? _walkPath.frame() : 0, headFrame);
 	}
 	if (scrollDirection) {
 		_cameraFollow.reset();
@@ -1263,6 +1292,7 @@ void RunawayRoomScene::beginAnimation(uint16 action, uint frames, const byte *or
 	_actionUsesActor = false;
 	_actionHoldSpeech = false;
 	_actionLoopSpeech = false;
+	_actionParallel = false;
 	for (uint i = 0; i < (order ? count : frames); ++i)
 		_actionFrames.push_back(order ? order[i] : i);
 	_roomAction = action;
@@ -1312,12 +1342,16 @@ void RunawayRoomScene::playAnimationFootsteps(uint frame, byte surface, const An
 void RunawayRoomScene::updateRoomAnimation() {
 	if (!_roomAction || _actionFrames.empty())
 		return;
-	if ((speaking() && !_actionLoopSpeech) || _walkPath.active()) {
+	if (!_actionParallel && ((speaking() && !_actionLoopSpeech) || _walkPath.active())) {
 		_actionStarted = _now;
 		return;
 	}
 	while (_now - _actionStarted >= _actionFrameDuration) {
 		_actionStarted += _actionFrameDuration;
+		if (_actionParallel && _actionStep + 1 == _actionFrames.size() && (speaking() || _walkPath.active())) {
+			_actionStarted = _now;
+			return;
+		}
 		if (++_actionStep == _actionFrames.size()) {
 			if (_actionLoopSpeech && speaking()) {
 				_actionStep = 0;

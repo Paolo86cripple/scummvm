@@ -39,11 +39,11 @@ private:
 	void runCustomEntrySequence() override;
 	void resumeAmbientAudio(bool entering) override;
 	void advanceCustomGameplayLoop(uint32 delta) override;
-	void updateSatelliteDish();
 	void drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) override;
 	float actorHeight() const override;
 	int sceneViewportYOffset() const override;
 	bool shouldFollowCamera() const override { return !_lookingUp && Scene6370::shouldFollowCamera(); }
+	bool canWalkDuringSpeech() const override { return _sushiGreeting; }
 	void setupActorDepth(RunawayActor::RenderParams &params) const override;
 	void findWalkPath(Common::Point target) override;
 	bool adjustCustomWalkTargetToFloorMask(Common::Point &target) const override;
@@ -52,13 +52,11 @@ private:
 	bool updateCustomSequence() override;
 
 	RunawayAnimation _sushi, _fire, _dish;
-	uint32 _dishTick = 0;
-	byte _dishFrame = 0, _dishTarget = 0;
-	bool _dishMoving = false;
+	RunawayAntennaAnimation _antennaMovement;
 	uint32 _sushiTick = 0, _heatUntil = 0;
 	uint _sushiStep = 70;
 	byte _sushiState = 1;
-	bool _sushiCalling = false, _sushiAnimating = false;
+	bool _sushiGreeting = false, _sushiCalling = false;
 	bool _lookingUp = false;
 	uint16 _upstairsScene = 8380;
 };

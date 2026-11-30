@@ -121,13 +121,12 @@ void Scene8370::applyCustomHotspotState() {
 
 void Scene8370::prepareCustomGameplayLoop() {
 	_sushiTick = _now;
-	_dishTick = _now;
+	_antennaMovement.resetTimer(_now);
 }
 
 void Scene8370::resumeAmbientAudio(bool entering) {
 	_audio.playEffect(39, 30, 2, true);
-	if (_dishMoving)
-		_audio.playEffectAt(55, Common::Point(30, 200), 3, 1, true);
+	_antennaMovement.resumeAudio(_audio);
 	if (entering || !_audio.musicPlaying()) {
 		_audio.playMusic(12 + _random.getRandomNumber(4), false);
 	}
@@ -144,6 +143,7 @@ void Scene8370::runCustomEntrySequence() {
 		_facing = 5;
 		if (!_finale.hotelVisited || _finale.bankResearch == 2) {
 			_upstairsScene = _finale.bankResearch == 2 ? 8384 : 8380;
+			_sushiGreeting = true;
 			_sushiCalling = true;
 			say(0, _upstairsScene == 8384 ? 2 : 0, false, 1);
 			walkTo(Common::Point(1160, 701), 7, false, true);
@@ -181,14 +181,22 @@ void Scene8370::runCustomEntrySequence() {
 
 void Scene8370::advanceCustomGameplayLoop(uint32 delta) {
 	updateOutdoorMusic(5);
-	updateSatelliteDish();
-	if (_sushiCalling || _sushiAnimating) {
+	_antennaMovement.update(_now, _random, _audio);
+	if (_sushiCalling) {
 		_sushiTick = _now;
 		return;
 	}
 	while (_now - _sushiTick >= 80) {
 		_sushiTick += 80;
 		switch (_sushiState) {
+		case 0: // Return to the computer while Brian heads upstairs.
+			if (_sushiStep < 69) {
+				++_sushiStep;
+			} else {
+				_sushiStep = 71;
+				_sushiState = 1;
+			}
+			break;
 		case 1:
 			if (_sushiStep < 95) {
 				++_sushiStep;
@@ -226,33 +234,11 @@ void Scene8370::advanceCustomGameplayLoop(uint32 delta) {
 	}
 }
 
-void Scene8370::updateSatelliteDish() {
-	// Native 0x55dd50 uses an 80 ms timer and pauses at each end or the midpoint.
-	while (_now - _dishTick >= 80) {
-		_dishTick += 80;
-		if (_dishMoving) {
-			if (_dishFrame == _dishTarget) {
-				_dishMoving = false;
-				_audio.stopEffect(1);
-			} else {
-				_dishFrame += _dishFrame < _dishTarget ? 1 : -1;
-			}
-		} else if (!_random.getRandomNumber(99)) {
-			_dishTarget = _dishFrame == 47 ? (_random.getRandomBit() ? 0 : 96) : 47;
-			_dishFrame += _dishFrame < _dishTarget ? 1 : -1;
-			_dishMoving = true;
-			_audio.playEffectAt(55, Common::Point(30, 200), 3, 1, true);
-		}
-	}
-}
-
 void Scene8370::drawCustomBackgroundComposite(Graphics::ManagedSurface &viewport) {
-	_dish.draw(viewport, _dishFrame, _camera.x, -_camera.y);
+	_dish.draw(viewport, _antennaMovement.frame(), _camera.x, -_camera.y);
 	_fire.draw(viewport, (_now / 80) % 20, _camera.x, -_camera.y);
-	if (!_sushiAnimating || !drawingRoomAnimation()) {
-		const uint frame = _sushiCalling ? (speaker() ? speechFrame() % 6 : 0) : kSushiFrames[_sushiStep];
-		_sushi.draw(viewport, frame, _camera.x, -_camera.y);
-	}
+	const uint frame = _sushiCalling ? (speaker() ? speechFrame() % 6 : 0) : kSushiFrames[_sushiStep];
+	_sushi.draw(viewport, frame, _camera.x, -_camera.y);
 }
 
 float Scene8370::actorHeight() const {
@@ -330,8 +316,13 @@ RunawayRoomScene::ActionResult Scene8370::dispatchCustomSceneAction(uint16 actio
 		if (_finale.rifle == 2) {
 			break;
 		}
-		if (_restoredContent) {
-			say(15, 1);
+		if (_restoredContent || _finale.oscarNeedsRifle) {
+			if (_finale.oscarNeedsRifle) {
+				say(31, _finale.rifle == 0);
+			} else {
+				say(15, 1);
+			}
+			walkTo(Common::Point(1137, 348), 0, true);
 			deferAction(420);
 		} else {
 			say(15, 0);
@@ -365,25 +356,25 @@ RunawayRoomScene::ActionResult Scene8370::dispatchCustomSceneAction(uint16 actio
 		_actionStarted = _now;
 		deferAction(431);
 		break;
-	case 431:
-		_sushiAnimating = true;
-		beginRoomAnimationRange(401, 4, 94, 6, 55, false);
-		break;
-	case 1401: // Lower Brian's head after Sushi returns to her computer.
-		_sushiCalling = _sushiAnimating = false;
+	case 431: // Lower Brian's head once Sushi has finished calling him.
 		returnHeadToCenter(432);
 		break;
-	case 432:
-		say(0, _upstairsScene == 8384 ? 3 : 1);
-		deferAction(433);
-		break;
-	case 433: // Follow Sushi upstairs after answering her.
+	case 432: // Answer while walking upstairs and Sushi returns to her computer.
+		_sushiCalling = false;
+		_sushiState = 0;
+		_sushiStep = 20;
+		_sushiTick = _now;
 		_lookingUp = false;
 		_finale.hotelVisited = 1;
+		say(0, _upstairsScene == 8384 ? 3 : 1);
 		walkTo(Common::Point(775, 466), 6, false, true);
 		leaveRoom(_upstairsScene);
 		break;
-	case 410: // Take the rifle straight back to Oscar.
+	case 410: // Fetch the rifle for Oscar.
+	case 420: // Borrow the rifle before Oscar needs it.
+		beginActorAnimation(action, 147, 8);
+		break;
+	case 1410: // Take the rifle straight back to Oscar after reaching for it.
 		_finale.rifle = 2;
 		leaveRoom(8093);
 		return kBackgroundChanged;
@@ -419,7 +410,7 @@ RunawayRoomScene::ActionResult Scene8370::dispatchCustomSceneAction(uint16 actio
 		_inventory.finale().scalpel = 1;
 		say(19, 4);
 		break;
-	case 420: // Remove the rifle from the room and keep it in the inventory.
+	case 1420: // Remove the rifle from the room and keep it in the inventory.
 		_finale.rifle = 2;
 		pickUp(11, 15, 2);
 		return kBackgroundChanged;
@@ -430,6 +421,14 @@ RunawayRoomScene::ActionResult Scene8370::dispatchCustomSceneAction(uint16 actio
 }
 
 bool Scene8370::updateCustomSequence() {
+	if (_roomAction == 400) {
+		// Brian looks up on arrival even if Sushi is still calling him.
+		if (!_walkPath.active()) {
+			_roomAction = 0;
+			execute(400);
+		}
+		return true;
+	}
 	if (_roomAction == 431) {
 		const uint ticks = (_now - _actionStarted) / 10;
 		_actionStarted += ticks * 10;

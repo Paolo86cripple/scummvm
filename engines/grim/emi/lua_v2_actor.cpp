@@ -104,6 +104,7 @@ void Lua_V2::PutActorInOverworld() {
 	Actor *actor = getactor(actorObj);
 
 	actor->setInOverworld(true);
+	g_grim->invalidateActiveActorsList();
 }
 
 void Lua_V2::RemoveActorFromOverworld() {
@@ -117,6 +118,7 @@ void Lua_V2::RemoveActorFromOverworld() {
 		return;
 
 	actor->setInOverworld(false);
+	g_grim->invalidateActiveActorsList();
 }
 
 void Lua_V2::UnloadActor() {
@@ -217,6 +219,8 @@ void Lua_V2::IsActorChoring() {
 		Costume *costume = *it;
 		for (int i = 0; i < costume->getNumChores(); i++) {
 			int chore = costume->isChoring(i, excludeLoop);
+			if (chore != -1 && costume->getChore(chore)->isPaused())
+				continue;
 			if (chore != -1) {
 				// Ignore talk chores.
 				bool isTalk = false;
@@ -228,8 +232,6 @@ void Lua_V2::IsActorChoring() {
 				}
 				if (isTalk)
 					continue;
-
-				lua_pushnumber(chore);
 
 				pushbool(true);
 				return;

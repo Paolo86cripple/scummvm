@@ -88,6 +88,10 @@ void Scene6090::prepareCustomGameplayLoop() {
 }
 
 void Scene6090::runCustomEntrySequence() {
+	// Continue the walking pose from the wide view.
+	_facing = 7;
+	_walkPath.reset(_position, 5);
+	_actor.setFrame(_facing, 5);
 	if (!_town.oscarMet) {
 		walkTo(Common::Point(676, 510), 7);
 		deferTownAction(400);
@@ -188,6 +192,9 @@ RunawayRoomScene::ActionResult Scene6090::dispatchCustomSceneAction(uint16 actio
 	case 412: // Step back after giving Oscar the tobacco.
 		_oscar.setTalking(false);
 		walkTo(Common::Point(718, 543), 4);
+		deferTownAction(414);
+		break;
+	case 414: // Comment once Brian has stepped away from Oscar.
 		say(9, 6);
 		break;
 	case 312: // Examine the clay vessel.
