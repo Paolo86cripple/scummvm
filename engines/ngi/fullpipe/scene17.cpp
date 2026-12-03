@@ -21,17 +21,17 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
 #include "ngi/behavior.h"
-#include "ngi/floaters.h"
+#include "ngi/fullpipe/floaters.h"
 
 namespace NGI {
 
@@ -78,7 +78,7 @@ int scene17_updateCursor() {
 	if (!g_vars->scene17_handPhase)
 		return g_ngi->_cursorId;
 
-	int item = g_ngi->_inventory->getSelectedItemId();
+	int item = g_ngi->_inventory2->getSelectedItemId();
 
 	if ((g_ngi->_cursorId != PIC_CSR_DEFAULT_INV || item != ANI_INV_COIN) && item != ANI_INV_BOOT && item != ANI_INV_HAMMER)
 		; // empty

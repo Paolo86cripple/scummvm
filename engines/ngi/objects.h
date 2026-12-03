@@ -108,11 +108,16 @@ class GameProject : public CObject {
 	GameVar _walkData;
 	Common::HashMap<Common::Path, Common::Point, Common::Path::Hash> _textureSizes;
 	int _field_10;
+	/** PROJECT create_inv (CGame::CreateContent): the inventory scene is made from inventory.xml */
+	bool _createInventory = true;
+	/** create_waitscreen of the project: the scene SC_LDR of sc_waitscreen.xml (the Android build) */
+	bool _createWaitScreen = true;
 
  public:
 	GameProject();
 	bool load(MfcArchive &file) override;
 	Scene *findScene(int sceneId);
+	Scene *findLoadedScene(int sceneId);
 };
 
 } // End of namespace NGI

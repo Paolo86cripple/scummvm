@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -48,7 +48,7 @@ void scene26_initScene(Scene *sc) {
 
 	Interact *inter = getGameLoaderInteractionController()->findInteraction(ANI_LUK26, ANI_MAN, ANI_INV_SOCK);
 
-	if (getGameLoaderInventory()->getCountItemsWithId(ANI_INV_VENT) == 0)
+	if ((g_ngi->usesXMLProject() ? g_ngi->_inventory->getItemByName("ANI_INV_VENT")->_counter : getGameLoaderInventory()->getCountItemsWithId(ANI_INV_VENT)) == 0)
 		inter->_flags &= 0xFFFDFFFF;
 	else
 		inter->_flags |= 0x20000;

@@ -21,7 +21,8 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/constants.h"
+#include "ngi/fullpipe/constants.h"
+#include "ngi/fullpipe/statemanager.h"
 #include "ngi/detection.h"
 #include "ngi/gameloader.h"
 #include "ngi/interaction.h"
@@ -38,9 +39,8 @@
 
 namespace NGI {
 
-// Frees a GameVar tree that was loaded from a savegame. Only the links to the children (_subVars, _nextVarObj)
-// can be trusted: the links back to the parent and the previous sibling of savegames written by ScummVM point to
-// the wrong objects (see MfcArchive::writeObject), so the destructor must not follow them.
+// Frees a GameVar tree loaded from a savegame. Only the links to the children can be trusted: the
+// parent and previous sibling links of ScummVM savegames are wrong (see MfcArchive::writeObject)
 static void deleteLoadedVars(GameVar *var) {
 	GameVar *child = var->_subVars;
 
@@ -121,9 +121,13 @@ bool GameLoader::readSavegame(const char *fname) {
 	}
 
 	addVar(var, v);
-	// The values are merged into the live tree, the loaded one is not needed any more (the original frees it too)
+	// the values are merged into the live tree, the loaded one goes (as in the original)
 	if (var)
 		deleteLoadedVars(var);
+
+	// the 2015 build keeps the object states in CStateManager, the savegame has them in the GameVar
+	if (g_ngi->_stateManager)
+		g_ngi->_stateManager->syncFromGameVar(v);
 
 	getGameLoaderInventory()->loadPartial(archive);
 
@@ -169,6 +173,9 @@ bool GameLoader::readSavegame(const char *fname) {
 		}
 
 		clearGlobalMessageQueueList1();
+		// CSettings::Load: StopAllQueues of the scene of the stack
+		if (g_ngi->_gameVersion >= 201509 && g_ngi->_currentScene)
+			g_ngi->_currentScene->stopAllQueues();
 
 		if (g_ngi->_currentScene)
 			unloadScene(g_ngi->_currentScene->_sceneId);
@@ -235,19 +242,19 @@ bool NGIEngine::loadGam(const char *fname, int scene) {
 
 	addMessageHandlerByIndex(global_messageHandler1, 0, 4);
 
-	_inventory = getGameLoaderInventory();
+	_inventory2 = getGameLoaderInventory();
 
 	if (isDemo() && getLanguage() == Common::RU_RUS) {
-		_inventory->addItem(ANI_INV_HAMMER, 1);
+		_inventory2->addItem(ANI_INV_HAMMER, 1);
 	} else {
-		_inventory->setItemFlags(ANI_INV_MAP, 0x10003);
-		_inventory->addItem(ANI_INV_MAP, 1);
+		_inventory2->setItemFlags(ANI_INV_MAP, 0x10003);
+		_inventory2->addItem(ANI_INV_MAP, 1);
 	}
 
-	_inventory->recalcItemPos();
+	_inventory2->recalcItemPos();
 
-	for (uint i = 0; i < _inventory->getScene()->_pictureObjects.size(); i++)
-		_inventory->getScene()->_pictureObjects[i]->_picture->MemoryObject::load();
+	for (uint i = 0; i < _inventory2->getScene()->_pictureObjects.size(); i++)
+		_inventory2->getScene()->_pictureObjects[i]->_picture->MemoryObject::load();
 
 	// _sceneSwitcher = doSetScene; // substituted with direct call
 	_gameLoader->_preloadCallback = preloadCallback;

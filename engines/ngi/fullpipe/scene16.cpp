@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -236,7 +236,7 @@ void sceneHandler16_startLaugh() {
 	mq->setFlags(mq->getFlags() | 1);
 	mq->run(nullptr);
 
-	g_ngi->getGameLoaderGameVar()->getSubVarByName("OBJSTATES")->setSubVarAsInt(sO_DudeSwinged, 0);
+	g_ngi->setState(sO_DudeSwinged, 0);
 
 	g_vars->scene16_girlIsLaughing = true;
 }

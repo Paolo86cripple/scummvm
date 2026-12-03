@@ -33,27 +33,15 @@
 namespace NGI {
 
 class MessageQueue;
+class Interact;
 class GameProject;
 class BehaviorController;
 class MctlCompound;
 class PhysListener;
+class PhysicalObject;
+class Selection;
+class Motion8Controller;
 class ZController;
-
-struct Exit {
-	PictureObject *destination = nullptr;
-	AniObject *arrow = nullptr;
-	PictureObject *pressed = nullptr;
-	Common::Point offset;
-	// CExit: state 0 hidden, 1 shown, 2 pressed, 3 rotating the arrow to newAngle (degrees, 0.4 per millisecond)
-	float angle = 0, newAngle = 0;
-	int state = 1, releaseTime = -1;
-	int movementId = 0;
-	bool intersect = false; // the arrow is drawn behind the destination picture when they overlap
-	void setState(int newState);
-	void setAngle(float degrees);
-	void rotateTo(const Common::String &where);
-	void updateRotation(uint32 elapsed);
-};
 
 class Scene : public Background {
  public:
@@ -65,28 +53,100 @@ class Scene : public Background {
 	// Non-owning references to pictures of other scenes (XML ADDPIC, CScene roaming pictures).
 	Common::Array<PictureObject *> _roamingPictures;
 	PicAniInfoList _roamingObjects;
+	/** Non-owning: animations of other scenes that this scene shows (ADDANI), CScene +156 */
+	Common::Array<AniObject *> _roamingAnis;
+	/** CScene +309, the attribute "picNotLoad": the pictures are not loaded with the scene */
+	bool _picNotLoad = false;
+	/** CScene +356, +360: the objects a load goes through and how many are done */
+	uint _loadingTotal = 0;
+	uint _loadingCurrent = 0;
+	void updateLoadingTotal();
+	void resetCurrLoadingObj() { _loadingCurrent = 0; }
+	uint getLoadingPercent();
+	// CScene::LoadPictures ... UnloadAdditonal (CPreloadManager calls them), each returns the size;
+	// the wait screen runs after each object ("waitscreen"); "all" adds the roamings of scenes below
+	uint loadPictures();
+	uint unloadPictures();
+	uint loadAnis();
+	uint unloadAnis();
+	uint loadRoamings(bool all);
+	uint unloadRoamings(bool all);
+	uint loadMovement(int aniId, int movementId);
+	uint unloadMovement(int aniId, int movementId);
+	uint loadAdditional();
+	uint unloadAdditional();
 	Common::Array<Entrance> _entrances;
-	Common::Array<Exit> _exits;
-	void initExits(Scene &common);
-	void setExitState(int pictureId, int state);
-	void rotateExit(int pictureId, const Common::String &where);
-	void resetExitIntersect(int pictureId, bool intersect);
-	void updateExitInput(Common::Point pos, Common::EventType type);
 	int16 _heroId = 0;
-	/** CScene::GetSceneDims (CScene+312): the SCENE attributes width and height, the screen size when missing (Android) */
+	/** CScene::GetSceneDims (+312): SCENE width and height, the screen size when missing */
 	Dims _dims;
+	/** +348 (drawOffset): 0 draws into the widescreen margins, else black bars; -1 decides by width */
+	int _drawOffset = -1;
+	/** The widescreen flag of CRender::SetSrcRect (CRender +32): black bars over the margins */
+	bool hasWidescreenBars() const;
 	Common::ScopedPtr<GuiManager> _guiManager;
-	/** XML PHYSICS (CScene+56): the Box2D world, drawn between the layers; not implemented yet (physics.h) */
+	/** XML PHYSICS (+56): the Box2D world, not implemented yet (physics.h) */
 	Common::ScopedPtr<PhysListener> _physListener;
+	/** XML PHYSOBJ / PHYSGROUND, owned (stubs, physics.h) */
+	Common::Array<PhysicalObject *> _physicalObjects;
+	/** XML SELECTION, owned (stubs, sceneobjects.h) */
+	Common::Array<Selection *> _selections;
+	/** XML MOTIONCONTROLLER (CScene+68, stub) */
+	Common::ScopedPtr<Motion8Controller> _motion8Controller;
 	/** XML ZCONTROLLER (CScene+72) */
 	Common::ScopedPtr<ZController> _zController;
-	/** CScNNController::OnRender: what the logic of the scene draws between the layers (CScene::Render, controller slot 25) */
-	void (*_renderHook)(Scene &) = nullptr;
+	/** CScene +48 (SetController): the logic of the scene, owned here */
+	Common::ScopedPtr<class ISceneController> _controller;
+	void setController(ISceneController *controller);
+	/** CScene +392 (GetCurrentEntranceId): the entrance the scene was shown through, 0 if none */
+	int _currentEntranceId = 0;
+	/** CScene +308 (IsSoundPaused): PopScene does not resume the sounds of a scene with this set */
+	bool _soundPaused = false;
+	bool isSoundPaused() const { return _soundPaused; }
+	void setSoundPause(bool paused) { _soundPaused = paused; }
+	/** CScene +37 (SCENE putPrev): the scene is drawn over the one below it instead of replacing it */
+	bool _putPrev = false;
+	/** CScene +352 ("waitscreen", default true): show the wait screen while the textures load */
+	bool _waitscreen = true;
+	/** CScene::OnStartQueue (121DB8) / OnStopQueue (11FFF8) */
+	void onStartQueue(uint32 queueId, uint32 sceneId);
+	void onStopQueue();
+	/** CScene::IsEntranceQueue (11FFCC): the queue is the one of an entrance of the scene */
+	bool isEntranceQueue(uint32 queueId) const;
+	/** CScene +5: a queue started and none stopped since; +340: id of the last started queue */
+	bool _queueStarted = false;
+	int _runningQueueId = -1;
+	/** CScene::OnShow / OnHide: the parts that the controllers, the behaviors and the GUI need */
+	virtual void onShow();
+	virtual void onHide();
+	/** CScene::OnMouseLKeyDown ...: controller (Top), GUI, controller */
+	virtual bool onMouseLKeyDown(uint32 id, float x, float y);
+	virtual bool onMouseLKeyUp(uint32 id, float x, float y);
+	virtual bool onMouseRKeyDown(uint32 id, float x, float y);
+	virtual bool onMouseRKeyUp(uint32 id, float x, float y);
+	virtual bool onMouseMove(uint32 id, float x, float y);
+	void onKeyUp(uint32 key);
+	/** CScene::Message: the controller gets the message by its name */
+	void message(const Common::String &name, const Common::String &param, MessageQueue *queue);
+	bool isInventoryRendered() const;
+	bool isInventoryEnabled() const;
 	void (*_guiEventHandler)(Scene &, const Common::String &, const Common::String &) = nullptr;
 	void onGuiEvent(const Common::String &id, const Common::String &event);
+	// CScene +212: the XML queues, owned. From >= 201509 they run in place and Update polls them;
+	// the queues of the common scene (_commonQueueScene) are copied in at first use (findMessageQueue)
 	Common::Array<MessageQueue *> _messageQueues;
-	// XML queue templates are cloned when run and can be shared between scenes.
 	Scene *_commonQueueScene = nullptr;
+	/** Queues made by the code (CScene::AddQueue), owned, polled like _messageQueues (>= 201509) */
+	Common::Array<MessageQueue *> _madeQueues;
+	/** CScene +236 (>= 201509): the interaction queues (AddInteractionQueue), owned, polled too */
+	Common::Array<MessageQueue *> _interactionQueues;
+	/** CScene::AddInteractionQueue(CXmlNode &, CInteract *) (1227AE) */
+	MessageQueue *addInteractionQueue(Interact *interact);
+	/** CScene::AddInteractionQueue(CMessageQueue *, CInteract *) (12280A): the scene keeps a copy */
+	MessageQueue *addInteractionQueue(MessageQueue *source, Interact *interact);
+	/** CScene +292: DeleteObjAfter queues, deleted by RemoveObjectSafe at the end of the update */
+	Common::Array<MessageQueue *> _deleteAfterQueues;
+	/** The scene is being deleted: its queues do not look for animations pointing to them */
+	bool _destroying = false;
 	// PtrList _faObjectList; // not used
 	Common::ScopedPtr<Shadows> _shadows;
 	Common::ScopedPtr<SoundList> _soundList;
@@ -105,42 +165,84 @@ class Scene : public Background {
 
 	void initStaticANIObjects();
 	void init();
-	void render(bool clear = true);
+	virtual void render(bool clear = true);
 	void renderMiddleLayer();
-	/** CScene::RenderDbg (nothing in the original calls it): outlines, enabled with --debugflags=bounds */
+	/** CScene::RenderDbg: outlines, enabled with --debugflags=bounds */
 	void renderDebug();
 	void drawContent(int minPri, int maxPri, bool drawBG);
 	void updateScrolling();
 	void updateScrolling2();
 
 	/** Returns true if the scene may need redrawing. */
-	bool update(int counterdiff);
+	virtual bool update(int counterdiff);
+	/** The objects and the GUI of CScene::Update (what a scene that is not the current one updates) */
+	bool updateObjects(int counterdiff);
 
 	AniObject *getAniMan();
 	AniObject *findAniObjectById(int obj, int a3);
 	AniObject *getStaticANIObject1ByName(const Common::String &name, int a3);
 	MessageQueue *findMessageQueue(int messageId);
+	// CScene::RunQueue (1225A4): false without such a queue; interruptState 4 keeps the queue's own;
+	// from >= 201509 the queue itself runs (again if running), before that a copy of the template
+	bool runQueue(int queueId, int interruptState = 4, bool setHero = false);
+	/** CScene::AddQueue (12285A): the scene owns the queue from now on and Update polls it */
+	void addQueue(MessageQueue *queue);
+	/** CScene::DeleteObjAfter (122B78), RemoveObjectSafe (11FF24): delete at the end of the update */
+	void deleteObjAfter(MessageQueue *queue);
+	void removeObjectSafe();
+	/** CScene::RemoveQueue (11FDA2), and no animation keeps a pointer to the queue any more */
+	void forgetQueue(MessageQueue *queue);
+	/** The queue of the scene with this id (a template or one the code made) */
+	MessageQueue *findQueueById(int id);
+	/** CScene::HowManyQueuesProcessed (11FBFE), TryInterruptQueues (11FC50), CanInterruptQueues */
+	int howManyQueuesProcessed() const;
+	bool tryInterruptQueues();
+	bool canInterruptQueues() const;
+	/** not stopped (CMessageQueue +52 != 0) / started and not stopped since (+56 != -1) / stop */
+	bool isQueueRunning(int queueId);
+	bool isQueueStarted(int queueId);
+	void stopQueue(int queueId);
+	/** The scene keeps this queue (CScene +212) */
+	bool ownsQueue(const MessageQueue *queue) const;
+	/** CScene::RunQueueByIdWithAni (12263E), RunQueueWithAni (1228AE): the object gets the queue */
+	bool runQueueWithAni(int queueId, AniObject *ani, int interruptState = 4);
+	/** CScene::RunQueue / RunQueueWithAni with a queue of the caller; deleted if it does not start */
+	bool runQueueObject(MessageQueue *queue, AniObject *ani, int interruptState = 4);
+	/** CScene::StopAllQueues (120C40); StoppedAllInteractions is not ported */
+	void stopAllQueues();
+	/** CScene::IsQueuesProcessed (11FB98): copies of the template queues run in the global list */
+	bool isQueuesProcessed(bool ignoreInterruptState3) const;
 	MessageQueue *getMessageQueueByName(const Common::String &name);
 
 	void removeAni(AniObject *obj);
+	/** CScene::RemoveCopies: the copies of the objects (copy id != 0) are removed and destroyed */
+	void removeCopies();
 	/** takes ownership of the passed obj */
 	void addAni(AniObject *obj, bool addList2);
 
 	void setPictureObjectsFlag4();
 	PictureObject *findPictureObjectById(int objId, int flags);
+	/** CScene::FindVisibleObject: a picture, selection or animation by id and copy id */
+	GameObject *findVisibleObject(int objectId, int copyId);
 	PictureObject *getPictureObjectByName(const Common::String &name, int keyCode);
 	void removePicture(PictureObject *obj);
 	void preloadMovements(GameVar *var);
 
+	/** CScene::GetVisObjsVHitInteract (122A9C): hit objects without flag 8, lowest z first */
+	void getVisObjsVHitInteract(Common::Array<GameObject *> &result, float x, float y);
+	/** CScene::GetVisObjVHitInteract (11FE6C): the first of them */
+	GameObject *getVisObjVHitInteract(float x, float y);
 	AniObject *findAniObjectAtPos(int x, int y);
 	PictureObject *findPictureObjectAtPos(int x, int y);
 	int getPictureObjectIdAtPos(int x, int y);
+	/** The object under a point: the animation unless a picture is in front of it */
+	GameObject *findGameObjectAtPos(int x, int y);
 
 	void initObjectCursors(const char *name);
 
 	void stopAllSounds();
 
-  private:
+  protected:
 	template<typename T>
 	void sortRenderables(Common::Array<T*> &list, uint startIndex = 0);
 };

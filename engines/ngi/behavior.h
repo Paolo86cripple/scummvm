@@ -41,6 +41,9 @@ struct BehaviorMove {
 	bool _mirror = false;
 
 	bool canStart(uint32 elapsed, uint32 randomMax) const;
+	/** +24 of CBehaviorQueue (EnableMove): bit 1 of _flags, set when the queue is disabled */
+	bool isEnabled() const { return !(_flags & 1); }
+	void setEnabled(bool enabled) { if (enabled) _flags &= ~1; else _flags |= 1; }
 	BehaviorMove() = default;
 	BehaviorMove(GameVar *subvar, Scene *sc, int *delay);
 };
@@ -72,7 +75,9 @@ struct BehaviorAni {
 
 	void clear();
 	BehaviorMove &addMove(int16 staticsId);
-	bool update(uint32 elapsed);
+	bool update(uint32 elapsed, Scene *scene);
+	/** CBehaviorAni::Stop(scene, flag) (F2F08) */
+	void stop(Scene *scene, bool stopQueues);
 	void initAmbientBehavior(GameVar *var, Scene *sc);
 	void initObjectBehavior(GameVar *var, Scene *sc, AniObject *ani);
 };
@@ -107,17 +112,26 @@ class BehaviorController : public CObject {
 
 	void addSound(const BehaviorSound &sound, bool music);
 	void enableAllMusic();
+	/** CBehaviorController::DisableAllMusic: stops the tracks and switches them off */
+	void disableAllMusic();
 	BehaviorAni &addAni(int16 objectId, int16 sceneId, int flags);
 	void onShow(Scene &scene);
 	bool update(uint32 elapsed = 1);
+	/** CBehaviorController::OnSetQueue (F3774) and OnStartQueue (F3564) */
+	void onSetQueue(int aniId);
+	void onStartQueue();
 	void updateBehavior(BehaviorAni &behaviorInfo, BehaviorAnim &entry);
 	void updateStaticAniBehavior(AniObject &ani, int delay, const BehaviorAnim &beh);
 
 	bool enableAni(AniObject *obj, int aniId, int quId, int flag);
+	/** CBehaviorController::EnableAni -> CBehaviorAni::EnableMove */
+	void enableMoves(AniObject *ani, int queueId, bool enable);
 
 	void enableAllQueuesForAni(AniObject *ani, int flag);
 
 	BehaviorMove *getAniQueue(AniObject *ani, int id1, int id2);
+	/** CBehaviorController::GetAniQueue (F362C) */
+	BehaviorMove *getAniQueue(int aniId, int queueId);
 };
 
 } // End of namespace NGI

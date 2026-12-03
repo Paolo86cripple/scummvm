@@ -1,14 +1,12 @@
 MODULE := engines/ngi
 
 MODULE_OBJS = \
-	achievements.o \
 	anihandler.o \
 	behavior.o \
-	chaptermanager.o \
 	console.o \
-	floaters.o \
+	determinism.o \
+	fader.o \
 	font.o \
-	fpcontroller.o \
 	gameloader.o \
 	gfx.o \
 	guimanager.o \
@@ -16,7 +14,6 @@ MODULE_OBJS = \
 	input.o \
 	interaction.o \
 	inventory.o \
-	lift.o \
 	messagehandlers.o \
 	messages.o \
 	metaengine.o \
@@ -24,18 +21,18 @@ MODULE_OBJS = \
 	motion.o \
 	ngi.o \
 	ngiarchive.o \
-	notebook.o \
 	physics.o \
+	preloadmanager.o \
+	region.o \
 	scene.o \
+	scenecontroller.o \
 	sceneobjects.o \
-	scenes.o \
 	sound.o \
 	stateloader.o \
 	statesaver.o \
 	statics.o \
-	taskmanager.o \
-	tremble.o \
 	utils.o \
+	xmlnode.o \
 	xmlproject.o \
 	zcontroller.o \
 	box2d/Collision/Shapes/b2ChainShape.o \
@@ -83,6 +80,40 @@ MODULE_OBJS = \
 	box2d/Dynamics/b2World.o \
 	box2d/Dynamics/b2WorldCallbacks.o \
 	box2d/Rope/b2Rope.o \
+	debugger/testmode.o \
+	fullpipe/achievements.o \
+	fullpipe/arcadeinterface.o \
+	fullpipe/chaptercontroller.o \
+	fullpipe/chaptermanager.o \
+	fullpipe/controllerhelpers.o \
+	fullpipe/exitmanager.o \
+	fullpipe/floaters.o \
+	fullpipe/fpcontroller.o \
+	fullpipe/fpguicontroller.o \
+	fullpipe/help.o \
+	fullpipe/hintmanager.o \
+	fullpipe/inventorycontroller.o \
+	fullpipe/lift.o \
+	fullpipe/liftcontroller.o \
+	fullpipe/mainmenucontroller.o \
+	fullpipe/map.o \
+	fullpipe/mapwindowcontroller.o \
+	fullpipe/noactionlogger.o \
+	fullpipe/notebook.o \
+	fullpipe/objhelper.o \
+	fullpipe/sc01controller.o \
+	fullpipe/sc02controller.o \
+	fullpipe/sc03controller.o \
+	fullpipe/sc04controller.o \
+	fullpipe/sc06controller.o \
+	fullpipe/sc08controller.o \
+	fullpipe/sc09controller.o \
+	fullpipe/sc11controller.o \
+	fullpipe/sc14controller.o \
+	fullpipe/sc17controller.o \
+	fullpipe/sc27controller.o \
+	fullpipe/sc29controller.o \
+	fullpipe/sc38controller.o \
 	fullpipe/scene01.o \
 	fullpipe/scene02.o \
 	fullpipe/scene03.o \
@@ -120,13 +151,23 @@ MODULE_OBJS = \
 	fullpipe/scene36.o \
 	fullpipe/scene37.o \
 	fullpipe/scene38.o \
-	fullpipe/sceneChapter.o \
 	fullpipe/sceneDbg.o \
 	fullpipe/sceneFinal.o \
 	fullpipe/sceneIntro.o \
 	fullpipe/sceneIntroDemo.o \
-	fullpipe/sceneNotebook.o \
-	fullpipe/sceneTutorial.o
+	fullpipe/scenecontrollers.o \
+	fullpipe/scenes.o \
+	fullpipe/statemanager.o \
+	fullpipe/taskmanager.o \
+	fullpipe/tremble.o \
+	fullpipe/tutorialcontroller.o \
+	fullpipe/tutorialmanager.o \
+	fullpipe/waitscreen.o
+
+ifdef USE_IMGUI
+MODULE_OBJS += \
+	debugger/debugtools.o
+endif
 
 # This module can be built as a plugin
 ifeq ($(ENABLE_NGI), DYNAMIC_PLUGIN)

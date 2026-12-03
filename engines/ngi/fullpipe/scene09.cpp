@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -43,7 +43,7 @@ struct Hanger {
 
 void scene09_setupGrit(Scene *sc) {
 	if (g_vars->scene09_grit->_statics->_staticsId == ST_GRT9_GRIT) {
-		if (!getGameLoaderInventory()->getCountItemsWithId(ANI_INV_COIN)) {
+		if (!(g_ngi->usesXMLProject() ? g_ngi->_inventory->getItemByName("ANI_INV_COIN")->_counter : getGameLoaderInventory()->getCountItemsWithId(ANI_INV_COIN))) {
 			if (g_ngi->getStateId(sO_CoinSlot_1) == g_ngi->getStateValue(sO_CoinSlot_1, sO_Empty)
 				&& (g_vars->swallowedEgg1->_value.intValue == ANI_INV_EGGBOOT || g_vars->swallowedEgg2->_value.intValue == ANI_INV_EGGBOOT || g_vars->swallowedEgg3->_value.intValue == ANI_INV_EGGBOOT)) {
 				Scene *oldsc = g_ngi->_currentScene;
@@ -188,7 +188,7 @@ void sceneHandler09_spitterClick() {
 		PicAniInfo info;
 
 		g_vars->scene09_spitter->getPicAniInfo(info);
-		g_vars->scene09_spitter->_messageQueueId = 0;
+		g_vars->scene09_spitter->resetQueue();
 		g_vars->scene09_spitter->setStatic(ST_PLV_SIT);
 
 		int x = g_vars->scene09_spitter->_x - 10;

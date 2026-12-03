@@ -40,9 +40,14 @@ class PictureObject;
 class GuiElement {
 public:
 	GuiElement(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
+	/** CGuiElement::CGuiElement(): an element made by code (CHintManager::ShowHint) */
+	explicit GuiElement(Scene &scene);
 	virtual ~GuiElement() {}
 	virtual void load(GameProject &project);
 	virtual void unload() { _picture = nullptr; }
+	/** CGuiElement::Load and Unload (Android): returns the size, the base has none */
+	virtual uint loadTexture() { return 0; }
+	virtual uint unloadTexture() { return 0; }
 	virtual bool update(uint32 elapsed) { return false; }
 	virtual void onKeyDown(Common::KeyCode key) {}
 	virtual void onKeyUp(Common::KeyCode key) {}
@@ -58,6 +63,10 @@ public:
 	virtual void activate() { _active = true; }
 	void showAndActivate() { _visible = true; activate(); }
 	void hideAndDeactivate() { _visible = _active = _selected = false; }
+	// CGuiElement::Deactivate, Show and Hide (the flags separately)
+	void deactivate() { _active = _selected = false; }
+	void show() { _visible = true; }
+	void hide() { _visible = _selected = false; }
 	void setPos(Common::Point pos) { _pos = pos; }
 
 	Common::String _id;
@@ -68,9 +77,61 @@ public:
 protected:
 	Scene &_scene;
 	bool _scrolling, _hasX, _hasY;
+	Common::Point _fitShift; // fitTo: the widescreen margin of the edge the element sticks to
 	int _sourceScene, _pictureId;
 	PictureObject *_picture = nullptr;
 	Common::Point screenPos() const;
+};
+
+// CGuiProgressBar: the picture "vis" with a part cut out so that the fraction "perc" is left
+class GuiProgressBar : public GuiElement {
+public:
+	GuiProgressBar(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
+	void load(GameProject &project) override;
+	void unload() override;
+	uint loadTexture() override;
+	uint unloadTexture() override;
+	void render(Graphics::ManagedSurface &target) const override;
+	/** CArcadeInterface::Update sets the fraction to this (0..1) */
+	void setFraction(float perc) { _fraction = perc; }
+
+private:
+	int _visId;
+	PictureObject *_vis = nullptr;
+	float _fraction;
+	float _center;
+	bool _horizontal;
+	bool _lowBegin;
+};
+
+class BitmapFont;
+
+// CGuiText: a line (aligned to x) or, with "separate", text wrapped into the box w x h
+class GuiText : public GuiElement {
+public:
+	GuiText(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
+	/** CGuiText::CGuiText(): left, top, no font, the text wrapped into the box (+88) */
+	explicit GuiText(Scene &scene);
+	void render(Graphics::ManagedSurface &target) const override;
+	/** CGuiText::SetText: the id of a text of the game, or a string that is shown as it is */
+	void setText(const Common::String &id);
+	/** CGuiText::SetFont, SetAlign (vtable 47), SetVerticalAlign (48) */
+	void setFont(const BitmapFont *font) { _font = font; }
+	void setAlign(int align) { _align = align; }
+	void setVerticalAlign(int align) { _verticalAlign = align; }
+	void setSize(float width, float height) {
+		_width = width;
+		_height = height;
+	}
+
+private:
+	Common::String _text;
+	const BitmapFont *_font;
+	float _width;
+	float _height;
+	int _align;
+	int _verticalAlign;
+	bool _separate;
 };
 
 class GuiManager {
@@ -94,6 +155,9 @@ public:
 	void onChar(uint16 ch);
 	bool update(uint32 elapsed);
 	void unload();
+	/** CGuiManager::Load and Unload: the sum of the elements */
+	uint loadTextures();
+	uint unloadTextures();
 	bool hit(Common::Point pos) const;
 	int getCursorType(Common::Point pos) const;
 	bool isCursorObjectRender(Common::Point pos) const;

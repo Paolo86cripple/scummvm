@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -79,7 +79,10 @@ void scene25_initScene(Scene *sc, int entranceId) {
 		}
 	} else {
 		if (boardState == g_ngi->getStateValue(sO_Board_25, sO_WithDudeOnLeft)) {
-			if (!getGameLoaderInventory()->getCountItemsWithId(ANI_INV_BOARD)) {
+			if (g_ngi->usesXMLProject()) {
+				if (!g_ngi->_inventory->getItemByName("ANI_INV_BOARD")->_counter)
+					g_ngi->_inventory->addItem("ANI_INV_BOARD", 1);
+			} else if (!getGameLoaderInventory()->getCountItemsWithId(ANI_INV_BOARD)) {
 				getGameLoaderInventory()->addItem(ANI_INV_BOARD, 1);
 				getGameLoaderInventory()->recalcItemPos();
 			}
@@ -161,7 +164,7 @@ void sceneHandler25_enterTruba() {
 	PicAniInfo info;
 
 	g_ngi->_aniMan->getPicAniInfo(info);
-	g_ngi->_aniMan->_messageQueueId = 0;
+	g_ngi->_aniMan->resetQueue();
 	g_ngi->_aniMan->setStatic(g_ngi->_aniMan->_statics->_staticsId);
 
 	int x = g_ngi->_aniMan->_x;
@@ -196,7 +199,7 @@ void sceneHandler25_toLadder() {
 	PicAniInfo info;
 
 	g_ngi->_aniMan->getPicAniInfo(info);
-	g_ngi->_aniMan->_messageQueueId = 0;
+	g_ngi->_aniMan->resetQueue();
 	g_ngi->_aniMan->setStatic(g_ngi->_aniMan->_statics->_staticsId);
 
 	int x = g_ngi->_aniMan->_x;
@@ -275,7 +278,7 @@ void sceneHandler25_rowShovel() {
 	PicAniInfo info;
 
 	g_ngi->_aniMan->getPicAniInfo(info);
-	g_ngi->_aniMan->_messageQueueId = 0;
+	g_ngi->_aniMan->resetQueue();
 	g_ngi->_aniMan->setStatic(g_ngi->_aniMan->_statics->_staticsId);
 
 	int x = g_ngi->_aniMan->_x;
@@ -309,7 +312,7 @@ void sceneHandler25_rowHand() {
 	PicAniInfo info;
 
 	g_ngi->_aniMan->getPicAniInfo(info);
-	g_ngi->_aniMan->_messageQueueId = 0;
+	g_ngi->_aniMan->resetQueue();
 	g_ngi->_aniMan->setStatic(g_ngi->_aniMan->_statics->_staticsId);
 
 	int x = g_ngi->_aniMan->_x;
@@ -363,7 +366,7 @@ void sceneHandler25_tryRow(int obj) {
 	PicAniInfo info;
 
 	g_ngi->_aniMan->getPicAniInfo(info);
-	g_ngi->_aniMan->_messageQueueId = 0;
+	g_ngi->_aniMan->resetQueue();
 	g_ngi->_aniMan->setStatic(ST_MAN_RIGHT | 0x4000);
 
 	int x = g_ngi->_aniMan->_x;

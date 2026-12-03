@@ -52,6 +52,14 @@ void BehaviorController::enableAllMusic() {
 		track._enabled = true;
 }
 
+void BehaviorController::disableAllMusic() {
+	for (BehaviorSound &track : _music) {
+		if (Sound *sound = g_ngi->findSound(track._soundId))
+			sound->stop();
+		track._enabled = false;
+	}
+}
+
 BehaviorAni &BehaviorController::addAni(int16 objectId, int16 sceneId, int flags) {
 	_behaviors.push_back(BehaviorAni());
 	BehaviorAni &behavior = _behaviors.back();
@@ -73,6 +81,7 @@ BehaviorMove &BehaviorAni::addMove(int16 staticsId) {
 }
 
 void BehaviorController::onShow(Scene &scene) {
+	_scene = &scene;
 	for (BehaviorAni &behavior : _behaviors) {
 		AniObject *ani = scene.findAniObjectById(behavior._objectId, 0);
 		if (ani && ani->_sceneId != behavior._sourceSceneId)
@@ -83,6 +92,8 @@ void BehaviorController::onShow(Scene &scene) {
 			behavior._elapsed = 0;
 		}
 	}
+	if (scene._putPrev) // CBehaviorController::OnShow: music only for a replacing scene (+37 == 0)
+		return;
 	for (int i = 0; i < g_ngi->_currSoundListCount; ++i) {
 		SoundList &list = *g_ngi->_currSoundList1[i];
 		for (int j = 0; j < list.getCount(); ++j) {
@@ -102,7 +113,26 @@ bool BehaviorMove::canStart(uint32 elapsed, uint32 randomMax) const {
 	return !(_flags & 1) && (_delay <= 0 || elapsed >= (uint32)_delay) && _percent && g_ngi->_rnd.getRandomNumber(randomMax) <= _percent;
 }
 
-bool BehaviorAni::update(uint32 elapsed) {
+// CBehaviorAni::Stop(scene, flag) (F2F08): stops the movement and, if the flag allows, the queue
+void BehaviorAni::stop(Scene *scene, bool stopQueues) {
+	if (!_activeMove)
+		return;
+	if (_activeMove->_movementId) {
+		if (_ani && _ani->_movement && _ani->_movement->_id == _activeMove->_movementId)
+			_ani->stopMovement();
+	} else if (_activeMove->_queueId != 0 && stopQueues) {
+		MessageQueue *queue = scene ? scene->findMessageQueue(_activeMove->_queueId) : nullptr;
+		if (queue)
+			queue->stop(false);
+	} else {
+		return;
+	}
+	_activeMove = nullptr;
+	_elapsed = 0; // CBehaviorAni::ResetTimerForItem
+}
+
+// CBehaviorAni::Update: the move queue runs in the behavior's scene (not the current one)
+bool BehaviorAni::update(uint32 elapsed, Scene *scene) {
 	if (!_ani)
 		return false;
 	if (_activeMove) {
@@ -110,20 +140,19 @@ bool BehaviorAni::update(uint32 elapsed) {
 			if (_ani->_movement && _ani->_movement->_id == _activeMove->_movementId)
 				return false;
 		} else {
-			for (const MessageQueue *queue : *g_ngi->_globalMessageQueueList)
-				if (queue->_queueId == _activeMove->_queueId && !queue->_isFinished)
-					return false;
+			// the queue of the move is a queue of the scene: the move is over when it is stopped
+			const MessageQueue *queue = scene->findMessageQueue(_activeMove->_queueId);
+			if (queue && queue->_state != 0)
+				return false;
 		}
 		_activeMove = nullptr;
 		return false;
 	}
-	if (_ani->_movement || !_ani->_statics || !(_ani->_flags & 4) || _ani->_messageQueueId)
+	// CBehaviorAni::CanMove (F2FC4): standing, visible, no queue; the behavior flags add conditions
+	if (_ani->_movement || !_ani->_statics || !(_ani->_flags & 4) || _ani->_queue)
 		return false;
-	if (_flags & 1) {
-		for (const MessageQueue *queue : *g_ngi->_globalMessageQueueList)
-			if (!queue->_isFinished && !(queue->_flags & kBehaviorQueue))
-				return false;
-	}
+	if ((_flags & 1) && scene->isQueuesProcessed(true))
+		return false;
 
 	_elapsed += elapsed;
 	for (const BehaviorAnim &anim : _behaviorAnims) {
@@ -133,7 +162,7 @@ bool BehaviorAni::update(uint32 elapsed) {
 			if (move._mirror != ((_ani->_flags & 8) != 0) || !move.canStart(_elapsed, 99))
 				continue;
 			const bool started = move._movementId ? _ani->startMovement(move._movementId, 0, -1) :
-					runQueueByIdWithAni(_ani, move._queueId, kBehaviorQueue);
+					runQueueByIdWithAni(_ani, move._queueId, kBehaviorQueue, scene);
 			if (started) {
 				_elapsed = 0;
 				_activeMove = &move;
@@ -212,6 +241,22 @@ void BehaviorController::initBehavior(Scene *sc, GameVar *var) {
 	}
 }
 
+// CBehaviorController::OnSetQueue (F3774): a new queue stops what its behavior started
+void BehaviorController::onSetQueue(int aniId) {
+	for (BehaviorAni &beh : _behaviors) {
+		if (beh._ani && beh._ani->_id == aniId)
+			beh.stop(_scene, true);
+	}
+}
+
+// CBehaviorController::OnStartQueue (F3564), CBehaviorAni::OnStartQueue (F305C): flag 1 stops
+void BehaviorController::onStartQueue() {
+	for (BehaviorAni &beh : _behaviors) {
+		if (beh._flags & 1)
+			beh.stop(_scene, true);
+	}
+}
+
 bool BehaviorController::update(uint32 elapsed) {
 	if (!_isActive)
 		return false;
@@ -221,7 +266,7 @@ bool BehaviorController::update(uint32 elapsed) {
 	debugC(6, kDebugBehavior, "BehaviorController::update()");
 	for (BehaviorAni &beh : _behaviors) {
 		if (timedBehaviors) {
-			changed |= beh.update(elapsed);
+			changed |= beh.update(elapsed, _scene);
 			continue;
 		}
 
@@ -334,6 +379,23 @@ bool BehaviorController::enableAni(AniObject *obj, int aniId, int quId, int flag
 	return true;
 }
 
+void BehaviorController::enableMoves(AniObject *ani, int queueId, bool enable) {
+	for (BehaviorAni &behavior : _behaviors) {
+		if (behavior._ani != ani)
+			continue;
+		for (BehaviorAnim &anim : behavior._behaviorAnims) {
+			for (BehaviorMove &move : anim._behaviorMoves) {
+				if (move._queueId != queueId && move._movementId != queueId)
+					continue;
+				if (enable)
+					move._flags &= 0xFFFFFFFE;
+				else
+					move._flags |= 1;
+			}
+		}
+	}
+}
+
 void BehaviorController::enableAllQueuesForAni(AniObject *ani, int flag) {
 	for (uint i = 0; i < _behaviors.size(); i++) {
 		BehaviorAni &beh = _behaviors[i];
@@ -360,6 +422,22 @@ BehaviorMove *BehaviorController::getAniQueue(AniObject *ani, int id1, int id2) 
 				}
 			}
 		}
+	}
+
+	return nullptr;
+}
+
+BehaviorMove *BehaviorController::getAniQueue(int aniId, int queueId) {
+	for (BehaviorAni &behavior : _behaviors) {
+		if (!behavior._ani || behavior._ani->_id != aniId)
+			continue;
+		for (BehaviorAnim &anim : behavior._behaviorAnims) {
+			for (BehaviorMove &move : anim._behaviorMoves) {
+				if (move._queueId == queueId)
+					return &move;
+			}
+		}
+		return nullptr;
 	}
 
 	return nullptr;

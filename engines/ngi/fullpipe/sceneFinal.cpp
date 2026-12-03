@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -46,8 +46,12 @@ void sceneFinal_initScene() {
 	g_ngi->_gameLoader->loadScene(SC_FINAL4);
 	g_ngi->findScene(SC_FINAL4)->setPictureObjectsFlag4();
 
-	getGameLoaderInventory()->setIsLocked(false);
-	getGameLoaderInventory()->slideIn();
+	if (g_ngi->usesXMLProject()) {
+		warning("STUB/untested: the inventory is not slid in for the final scenes (CInventory has no slide)");
+	} else {
+		getGameLoaderInventory()->setIsLocked(false);
+		getGameLoaderInventory()->slideIn();
+	}
 
 	g_ngi->_updateFlag = false;
 	g_ngi->_flgCanOpenMap = false;
@@ -123,7 +127,7 @@ void sceneHandlerFinal_fallCoin() {
 }
 
 void updateMusic() {
-	if (g_vars->sceneFinal_trackHasStarted && !g_ngi->_mixer->isSoundHandleActive(g_ngi->_soundStream1)) { // loop music
+	if (g_vars->sceneFinal_trackHasStarted && !g_ngi->_mixer->isSoundHandleActive(g_ngi->_soundStream1)) {
 		sceneHandlerFinal_startMusic("track16.ogg");
 	}
 }

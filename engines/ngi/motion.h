@@ -62,7 +62,7 @@ public:
 	virtual int checkCurrentPath() { return 0; }
 	virtual bool canDropInventory(AniObject *ani, int x, int y) { return false; }
 	virtual bool checkPoint(int x, int y) { return false; }
-	// CMovGraph/CMctlCompound::GetNearestPoint(vector2): the nearest point of the graph to (x, y), (-1, -1) when there is none
+	// CMovGraph/CMctlCompound::GetNearestPoint(vector2): nearest graph point, (-1, -1) if none
 	virtual Common::Point getNearestWalkPoint(int x, int y) { return Common::Point(-1, -1); }
 	virtual int getStopStatics() { return -1; }
 	virtual MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) { return 0; }
@@ -161,6 +161,7 @@ public:
 	MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
 
 	MessageQueue *makeQueue(AniObject *ani, int off);
+	MessageQueue *makeQueue(AniObject *ani, int index, int from, int to);
 
 private:
 	int findIndex(AniObject *obj);
@@ -396,6 +397,7 @@ public:
 	using MovGraph::startMove;
 	MessageQueue *startMove(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
 	MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
+	void resetObjMove(AniObject *ani, int movementId, Common::Point center, int frame);
 
 	int getObjIndex(int objectId);
 	int getDirByStatics(int index, int staticsId, bool mirror = false);

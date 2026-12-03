@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/constants.h"
+#include "ngi/fullpipe/constants.h"
 #include "ngi/behavior.h"
-#include "ngi/chaptermanager.h"
+#include "ngi/fullpipe/chaptermanager.h"
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/modal.h"
 #include "ngi/statics.h"
 
@@ -45,6 +45,8 @@ static void sceneIntro_onGuiEvent(Scene &scene, const Common::String &id, const 
 			button->hideAndDeactivate();
 	}
 	clearGlobalMessageQueueList1();
+	for (int sceneId : {SC_INTRO1, SC_INTRO2})
+		g_ngi->findScene(sceneId)->stopAllQueues();
 	if (scene._soundList)
 		scene.stopAllSounds();
 	g_ngi->stopAllSounds(Sound::kSpeech);
@@ -67,7 +69,7 @@ void sceneIntro_initMan(Scene &scene) {
 	g_vars->sceneIntro_needSleep = true;
 	g_vars->sceneIntro_needGetup = false;
 	g_vars->sceneIntro_playing = true;
-	g_vars->sceneIntro_fader.startFade(1025, 0, 0);
+	g_ngi->_fader.startFade(1025, 0, 0);
 }
 
 static bool sceneIntro_updateMan() {
@@ -88,12 +90,14 @@ bool sceneIntro_updateAndroid(uint32 elapsed, byte &brightness) {
 	if (!g_vars->sceneIntro_playing)
 		return false;
 
-	Fader &fader = g_vars->sceneIntro_fader;
-	if (fader.active()) {
-		fader.update(elapsed);
-		const bool changed = brightness != fader.brightness();
-		brightness = fader.brightness();
-		if (!fader.active()) {
+	// D08: CScIntoController::OnUpdate / OnRender run the fader; brightness = opposite of its alpha
+	Fader &fader = g_ngi->_fader;
+	if (fader.getState() != Fader::kIdle) {
+		fader.onUpdate(elapsed);
+		const byte level = fader.getState() == Fader::kIdle ? 255 : CLIP<int>((int)(255.0f * (1.0f - fader.getAlpha())), 0, 255);
+		const bool changed = brightness != level;
+		brightness = level;
+		if (fader.getState() == Fader::kIdle) {
 			if (GuiElement *button = skipButton(*g_ngi->_currentScene))
 				button->showAndActivate();
 			runQueue(QU_INTR_STARTINTRO, 0);

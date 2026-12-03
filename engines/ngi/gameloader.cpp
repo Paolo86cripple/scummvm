@@ -27,13 +27,13 @@
 #include "ngi/statics.h"
 #include "ngi/interaction.h"
 #include "ngi/motion.h"
-#include "ngi/constants.h"
-#include "ngi/scenes.h"
-#include "ngi/floaters.h"
+#include "ngi/fullpipe/constants.h"
+#include "ngi/fullpipe/scenes.h"
+#include "ngi/fullpipe/floaters.h"
 
 namespace NGI {
 
-Inventory *getGameLoaderInventory() {
+Inventory2 *getGameLoaderInventory() {
 	return &g_ngi->_gameLoader->_inventory;
 }
 
@@ -231,7 +231,8 @@ bool GameLoader::setScene(int sceneId, int entranceId) {
 
 	g_ngi->_currentScene = scene;
 	if (xmlEntrances) {
-		if (entrance->_queueId && !runQueue(entrance->_queueId, 0))
+		// CScene::Entrance (1225FA)
+		if (entrance->_queueId && !scene->runQueue(entrance->_queueId, 2, true))
 			return false;
 		debugC(1, kDebugSceneLogic, "Entered scene %d through entrance %d, queue %d", sceneId, entranceId, entrance->_queueId);
 		return true;
@@ -584,8 +585,12 @@ PicAniInfoList GameLoader::savePicAniInfos(Scene *sc, int flag1, int flag2) {
 bool GameLoader::updateContent(int counterdiff) {
 	if (g_ngi->_currentScene) {
 		bool changed = g_ngi->_currentScene->update(counterdiff);
-		if (g_ngi->_gameVersion >= 201509)
+		if (g_ngi->_gameVersion >= 201509) {
+			// CGame::UpdateContent: the inventory is updated when it is enabled
+			if (g_ngi->isInventoryEnabled())
+				changed |= g_ngi->_inventory->update(counterdiff);
 			return changed;
+		}
 
 		_exCommand._cmd = kCmdMessage;
 		_updateCounter++;

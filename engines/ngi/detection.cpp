@@ -40,6 +40,10 @@ static const DebugChannelDef debugFlagList[] = {
 	{NGI::kDebugInteractions, "interactions", "Interactions"},
 	{NGI::kDebugXML, "xml", "XML"},
 	{NGI::kDebugBounds, "bounds", "Outlines of the objects, hit regions and z controller"},
+	{NGI::kDebugInfo, "info", "Log the state of Dude (movement, phase, position) whenever it changes"},
+	{NGI::kDebugFast, "fast", "Six times faster game, for test runs"},
+	{NGI::kDebugSkipIntro, "skipIntro", "Starts without the initial tutorial (the Skip button of it is pressed at the start)"},
+	{NGI::kDebugNoRandom, "noRandom", "Repeatable runs for tests: fixed random seed, fixed update steps, no cursor, --start-movie=freeze=N stops the updates"},
 	DEBUG_CHANNEL_END
 };
 
@@ -266,7 +270,7 @@ static const NGIGameDescription gameDescriptions[] = {
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
 			ADGF_UNSTABLE,
-			GUIO1(GUIO_NOMIDI)
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201509
 	},

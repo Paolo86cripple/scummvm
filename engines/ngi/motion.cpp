@@ -38,8 +38,8 @@ bool MotionController::load(MfcArchive &file) {
 
 void MotionController::lockLink(const char *linkName, bool enable) {
 	if (g_ngi->_gameVersion >= 201509) {
-		// CMctlCompound/CMctlGraph::LockLink: GetGraphLink(name) returns the FIRST link with this title and only that one is
-		// (un)locked (CMovGraphLink::Lock: flag 0x20000000). Scenes 6, 11, 20 and 35 have duplicate titles.
+		// LockLink takes the FIRST link of the title (CMovGraphLink::Lock, 0x20000000);
+		// scenes 6, 11, 20 and 35 have duplicate titles
 		if (MovGraphLink *lnk = getGraphLink(linkName)) {
 			if (enable)
 				lnk->_flags |= 0x20000000;
@@ -116,7 +116,7 @@ MovGraphLink *MotionController::getGraphLink(const char *name) {
 	return nullptr;
 }
 
-// CMctlCompound::GetNearestPoint: the nearest of the points of the graphs (squared distance), (-1, -1) when there is none
+// CMctlCompound::GetNearestPoint: nearest of the graph points, (-1, -1) when none
 Common::Point MctlCompound::getNearestWalkPoint(int x, int y) {
 	Common::Point best(-1, -1);
 	float bestDistance = 0.0f;
@@ -309,6 +309,9 @@ MessageQueue *MctlCompound::makeQueue(AniObject *subj, int xpos, int ypos, int f
 	if (!subj)
 		return nullptr;
 
+	// --debugflags=info: logged walks (scripts/ngi_play_actions.sh keeps them)
+	debugC(1, kDebugInfo, "INFO t %u WALK of %d from %d,%d to %d,%d fuzzy %d statics %d", g_system->getMillis(), subj->_id, subj->_x, subj->_y, xpos, ypos, fuzzyMatch, staticsId);
+
 	for (uint i = 0; i < _motionControllers.size(); i++) {
 		if (_motionControllers[i]->_movGraphReactObj) {
 			if (_motionControllers[i]->_movGraphReactObj->hitTest(subj->_x, subj->_y)) {
@@ -318,8 +321,10 @@ MessageQueue *MctlCompound::makeQueue(AniObject *subj, int xpos, int ypos, int f
 		}
 	}
 
-	if (match1 == -1)
+	if (match1 == -1) {
+		debugC(1, kDebugInfo, "INFO t %u WALK refused: the start %d,%d is on no motion controller", g_system->getMillis(), subj->_x, subj->_y);
 		return nullptr;
+	}
 
 	for (uint i = 0; i < _motionControllers.size(); i++) {
 		if (_motionControllers[i]->_movGraphReactObj) {
@@ -330,11 +335,16 @@ MessageQueue *MctlCompound::makeQueue(AniObject *subj, int xpos, int ypos, int f
 		}
 	}
 
-	if (match2 == -1)
+	if (match2 == -1) {
+		debugC(1, kDebugInfo, "INFO t %u WALK refused: the target %d,%d is on no motion controller", g_system->getMillis(), xpos, ypos);
 		return nullptr;
+	}
 
-	if (match1 == match2)
-		return _motionControllers[match1]->_motionControllerObj->makeQueue(subj, xpos, ypos, fuzzyMatch, staticsId, mirror);
+	if (match1 == match2) {
+		MessageQueue *queue = _motionControllers[match1]->_motionControllerObj->makeQueue(subj, xpos, ypos, fuzzyMatch, staticsId, mirror);
+		debugC(1, kDebugInfo, "INFO t %u WALK %s", g_system->getMillis(), queue ? "queue made" : "refused: no path on the graph");
+		return queue;
+	}
 
 	double dist;
 	MctlConnectionPoint *closestP = getNextPoint(subj->_x, subj->_y, match1, xpos, ypos, match2, &dist);
@@ -386,12 +396,15 @@ int MctlLadder::getCurrentStep(AniObject *man) {
 
 	double delta;
 
-	if ((double)(man->_y - _y) / (double)_stepY < 0.0)
+	// CMctlLadder::GetCurrentStep (1AD008): the height is the y of the center
+	const int manY = g_ngi->_gameVersion >= 201509 ? man->getCenter().y : man->_y;
+
+	if ((double)(manY - _y) / (double)_stepY < 0.0)
 		delta = -0.5;
 	else
 		delta = 0.5;
 
-	int res = (int)((double)(man->_y - _y) / (double)_stepY + delta);
+	int res = (int)((double)(manY - _y) / (double)_stepY + delta);
 
 	if (res < 0)
 		return 0;
@@ -430,7 +443,7 @@ bool MctlLadder::fillData(AniObject *ani, LmctlAni *movement) {
 	movement->staticIds = nullptr;
 
 	GameVar *v;
-	if (g_ngi->_gameVersion >= 201509) // CMctlLadder::FillData: the root data of the ani name, as MctlGraph::fillData
+	if (g_ngi->_gameVersion >= 201509) // CMctlLadder::FillData: as MctlGraph::fillData
 		v = g_ngi->_gameProject->_walkData.getSubVarByName(g_ngi->_gameProject->_objectIds.findName(static_cast<uint16>(ani->_id)));
 	else
 		v = g_ngi->getGameLoaderGameVar()->getSubVarByName(ani->getName());
@@ -492,7 +505,14 @@ void MctlLadder::detachAllObjects() {
 MessageQueue *MctlLadder::startMove(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror) {
 	debugC(4, kDebugPathfinding, "MctlLadder::startMove(*%d, %d, %d, %d, %d)", (subj ? subj->_id : -1), xpos, ypos, fuzzyMatch, staticsId);
 
-	MessageQueue *mq = makeQueue(subj, xpos, ypos, fuzzyMatch, staticsId);
+	MessageQueue *mq = makeQueue(subj, xpos, ypos, fuzzyMatch, staticsId, mirror);
+
+	if (g_ngi->_gameVersion >= 201509) {
+		// CMctlLadder::StartMove (1ACC56): CScene::RunQueue(scene, queue, 2, 1), never interrupted
+		if (mq)
+			g_ngi->getCurrentScene()->runQueueObject(mq, subj, 2);
+		return mq;
+	}
 
 	if (mq) {
 		if (mq->run(subj))
@@ -510,8 +530,16 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 	if (pos < 0)
 		return nullptr;
 
+	const bool revised = g_ngi->_gameVersion >= 201509;
+	static bool reported = false;
+	if (revised && !reported) {
+		reported = true;
+		warning("STUB/untested: CMctlLadder::MakeQueue / StartMove (the ladder of scene 4): played up and down from the foot, from ST_MAN_STANDLADDER and from the idle ST_MAN_LADDERDOWN with the scene 4 controller running the scene (not the shipped state, D02); not played: the cases of the idle statics ST_MAN_GOLADDER / ST_MAN_GOLADDERD and a call while a movement runs");
+	}
+	// CMctlLadder::MakeQueue (1AD110): every height is the y of the center of the object
+	const int aniY = revised ? ani->getCenter().y : ani->_y;
 	double dh = _stepY;
-	double corr = (double)(ani->_y - _y) / dh;
+	double corr = (double)(aniY - _y) / dh;
 	int dl = (int)(corr + (corr < 0.0 ? -0.5 : 0.5));
 
 	corr = (double)(ypos - _y) / dh;
@@ -523,7 +551,7 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 	if (dl == dl2 || dl2 < 0)
 		return nullptr;
 
-	int direction = (normy - ani->_y) < 0 ? 0 : 1;
+	int direction = (normy - aniY) < 0 ? 0 : 1;
 
 	MakeQueueStruct mkQueue;
 	PicAniInfo picinfo;
@@ -534,9 +562,10 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 	if (ani->_movement) {
 		ani->getPicAniInfo(picinfo);
 
-		if (g_ngi->_gameVersion >= 201509) {
-			// CMctlLadder::MakeQueue: CAniObject::StopMovement(false), the movement is cut at its current phase
-			ani->updateStepPos();
+		if (revised) {
+			// CMctlLadder::MakeQueue: StopMovement(false) again for the ladder step, no restore
+			ani->stopMovement(false);
+			return makeQueue(ani, normx, normy, fuzzyMatch, staticsId, mirror);
 		} else {
 			int ox = ani->_x;
 			int oy = ani->_y;
@@ -589,11 +618,14 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 			return _aniHandler.makeRunQueue(&mkQueue);
 		}
 
-		int ox = ani->_x;
-		int oy = ani->_y;
+		// CMctlLadder::MakeQueue reads +40, +44 (top left), not the center
+		const Common::Point topLeft = revised ? ani->getPosition() : Common::Point(ani->_x, ani->_y);
+		int ox = topLeft.x;
+		int oy = topLeft.y;
 
 		Movement *upStop = ani->getMovement(_ladmovements[pos]->movementIds->upStopId);
-		point = g_ngi->_gameVersion >= 201509 ? upStop->getCenterMovementSize(0, -1) : upStop->getMovementSize(0, -1); // CMovement::GetMovementSize
+		// CMovement::GetMovementSize
+		point = g_ngi->_gameVersion >= 201509 ? upStop->getCenterMovementSize(0, -1) : upStop->getMovementSize(0, -1);
 
 		mkQueue.ani = ani;
 
@@ -616,6 +648,8 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 		ex = new Command(ani->_id, kCmdStartMovement, _ladmovements[pos]->movementIds->upStopId, 0, 0, 0, 1, 0, 0, 0);
 		ex->_param = ani->_copyId;
 		ex->_excFlags |= 2;
+		if (revised)
+			ex->_wait = 1; // CCommand(START_MOVEMENT, wait 1)
 
 		mq->addCommand(0, ex);
 
@@ -627,6 +661,22 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 
 		if (!mq)
 			return nullptr;
+
+		if (revised) {
+			// ladder statics: StopMovement(false), SetStatic(statics, 0), step queue, MergeQueue, restore
+			ani->stopMovement(false);
+			const Common::Point center = ani->getCenter();
+			const int oldStatics = ani->getStaticsId();
+			ani->setStatic(_ladmovements[pos]->staticIds[0], false);
+			MessageQueue *next = makeQueue(ani, normx, normy, fuzzyMatch, staticsId, mirror);
+			if (next) {
+				mq->mergeQueue(next);
+				delete next;
+			}
+			ani->setStatic(oldStatics, false);
+			ani->setCenter(center);
+			return mq;
+		}
 
 		int nx = ani->_x;
 		int ny = ani->_y;
@@ -654,8 +704,10 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 	}
 
 	if (!direction) {
-		int nx = ani->_x;
-		int ny = ani->_y;
+		// +40, +44
+		const Common::Point topLeft = revised ? ani->getPosition() : Common::Point(ani->_x, ani->_y);
+		int nx = topLeft.x;
+		int ny = topLeft.y;
 
 		Movement *downStop = ani->getMovement(_ladmovements[pos]->movementIds->downStopId);
 		point = g_ngi->_gameVersion >= 201509 ? downStop->getCenterMovementSize(0, -1) : downStop->getMovementSize(0, -1);
@@ -683,6 +735,8 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 		ex = new Command(ani->_id, kCmdStartMovement, _ladmovements[pos]->movementIds->downStopId, 0, 0, 0, 1, 0, 0, 0);
 		ex->_param = ani->_copyId;
 		ex->_excFlags |= 2;
+		if (revised)
+			ex->_wait = 1; // CCommand(START_MOVEMENT, wait 1)
 
 		mq->addCommand(0, ex);
 
@@ -708,6 +762,37 @@ MessageQueue *MctlLadder::makeQueue(AniObject *ani, int xpos, int ypos, int fuzz
 
 MessageQueue *MctlLadder::makeQueue(AniObject *ani, int off) {
 	return makeQueue(ani, _x + off * _stepX, _y + off * _stepY, 1, 0);
+}
+
+// CMctlLadder::MakeQueue(CAniObject *, int, uint, uint) (1AD5E8): queue from step `from` to `to`
+MessageQueue *MctlLadder::makeQueue(AniObject *ani, int index, int from, int to) {
+	static bool reported = false;
+	if (!reported) {
+		reported = true;
+		warning("STUB/untested: CMctlLadder::MakeQueue(ani, index, from, to): ported from the decompile, the original has no caller");
+	}
+
+	if (from == to)
+		return nullptr;
+
+	// direction index: (to >> 31 logical) + (from >= to unsigned) + (from >> 31 arithmetic)
+	const uint uFrom = (uint)from;
+	const uint uTo = (uint)to;
+	const int dir = (int)(uTo >> 31) + (uFrom >= uTo ? 1 : 0) + (from >> 31);
+
+	MakeQueueStruct mkQueue;
+	mkQueue.ani = ani;
+	mkQueue.staticsId1 = _ladmovements[index]->staticIds[dir];
+	mkQueue.staticsId2 = _ladmovements[index]->staticIds[dir];
+	mkQueue.x2 = (int)(_x + _entryOffsetX * (float)from);
+	mkQueue.y2 = (int)(_y + _entryOffsetY * (float)from);
+	mkQueue.x1 = (int)(_x + _entryOffsetX * (float)to);
+	mkQueue.y1 = (int)(_y + _entryOffsetY * (float)to);
+	mkQueue.destZ = _z;
+	mkQueue.flags = 63;
+	mkQueue.movementId = dir ? _ladmovements[index]->movementIds->downGoId : _ladmovements[index]->movementIds->upGoId;
+
+	return _aniHandler.makeRunQueue(&mkQueue);
 }
 
 MctlConnectionPoint *MctlCompound::getNextPoint(int ox, int oy, int destIndex, int connectionX, int connectionY, int sourceIdx, double *minDistancePtr) {
@@ -972,8 +1057,8 @@ Common::Array<PathDesc *> *MovGraph::getPaths(AniObject *ani, int x, int y, int 
 	return nullptr;
 }
 
-// CMovGraph::GetNearestPoint(vector2) (@1AD998): for every link the projection of (x, y) on its line (the link ends are
-// not clamped, the reaction region decides), the nearest accepted one wins; without a link hit the nearest node
+// CMovGraph::GetNearestPoint(vector2) (1AD998): projection on every link (ends not clamped),
+// the nearest accepted wins, else the nearest node
 Common::Point MovGraph::getNearestWalkPoint(int x, int y) {
 	float bestX = -1.0f, bestY = -1.0f, best = 0.0f;
 	const float px = x, py = y;
@@ -2054,6 +2139,8 @@ void MctlGraph::generateList(GmctlMqStruct &movinfo, MovGraphLinkList *linkList,
 	}
 }
 
+static MessageQueue *newWalkQueue();
+
 MessageQueue *MctlGraph::makeWholeQueue(GmctlMqStruct &mctlMQ) {
 	debugC(4, kDebugPathfinding, "MctlGraph::makeWholeQueue(...)");
 
@@ -2063,7 +2150,7 @@ MessageQueue *MctlGraph::makeWholeQueue(GmctlMqStruct &mctlMQ) {
 	int curY = mctlMQ.sourcePos.y;
 	int curDistance = mctlMQ.sourceZ;
 
-	MessageQueue *mq = new MessageQueue(g_ngi->_globalMessageQueueList->compact());
+	MessageQueue *mq = newWalkQueue();
 
 	int numItems = mctlMQ.items.size();
 
@@ -2190,7 +2277,7 @@ MessageQueue *MctlGraph::makeWholeQueue(GmctlMqStruct &mctlMQ) {
 int MctlGraph::detachObject(AniObject *obj) {
 	debugC(4, kDebugPathfinding, "MctlGraph::detachObject(%d)", obj->_id);
 
-	// CMctlGraph::DetachObject: CMovGraph::DetachObject, then the entry of the object in the walk table
+	// CMctlGraph::DetachObject: CMovGraph::DetachObject, then the walk table entry
 	MovGraph::detachObject(obj);
 	const int idx = getObjIndex(obj->_id);
 	if (idx < 0)
@@ -2211,7 +2298,9 @@ void MctlGraph::detachAllObjects() {
 MessageQueue *MctlGraph::startMove(AniObject *ani, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror) {
 	debugC(4, kDebugPathfinding, "MctlGraph::startMove(*%d, %d, %d, %d, %d)", ani->_id, xpos, ypos, fuzzyMatch, staticsId);
 
-	if (!ani->isIdle())
+	// CFPController::MctlStartMove: CanInterruptManQueue, InterruptManQueue, RunQueueWithAni
+	const bool interrupting = g_ngi->_gameVersion >= 201509;
+	if (interrupting ? !ani->canInterruptQueue() : !ani->isIdle())
 		return nullptr;
 
 	if (ani->_flags & 0x100)
@@ -2222,8 +2311,10 @@ MessageQueue *MctlGraph::startMove(AniObject *ani, int xpos, int ypos, int fuzzy
 
 	if (!mq)
 		return nullptr;
+	if (interrupting)
+		ani->interruptQueue();
 
-	// CMctlGraph::StartMove is MakeQueue + RunQueueWithAni: MakeQueue stops a running movement itself (stopMovementToPrev)
+	// CMctlGraph::StartMove = MakeQueue + RunQueueWithAni; MakeQueue stops a running movement itself
 	if (ani->_movement && g_ngi->_gameVersion < 201509) {
 		if (mq->getCount() <= 1 || mq->getCommandByIndex(0)->_cmd != kCmdSetStatic) {
 			PicAniInfo picAniInfo;
@@ -2253,6 +2344,26 @@ MessageQueue *MctlGraph::startMove(AniObject *ani, int xpos, int ypos, int fuzzy
 	return mq;
 }
 
+// CMctlGraph::MakeQueue: CMctrlMessageQueue(scene, 1, 1), interrupt state 1
+static MessageQueue *newWalkQueue() {
+	if (g_ngi->_gameVersion >= 201509)
+		return new MctrlMessageQueue(nullptr, true, 1); // Scene::addQueue gives it its scene
+	return new MessageQueue(g_ngi->_globalMessageQueueList->compact());
+}
+
+// CMctlGraph::ResetObjMove (1AA3C2): after a failed MakeQueue the stopped movement restarts
+// at its frame and center; nothing when no movement ran (id 0)
+void MctlGraph::resetObjMove(AniObject *ani, int movementId, Common::Point center, int frame) {
+	if (movementId == 0)
+		return;
+
+	debugC(1, kDebugInfo, "INFO t %u WALK reset: the movement %d of %d goes back to frame %d at the center %d,%d", g_system->getMillis(), movementId, ani->_id, frame, center.x, center.y);
+
+	ani->startMovement(movementId, 0, -1, false, false, false, -1);
+	ani->setCurFrame(frame, true, false);
+	ani->setCenter(center);
+}
+
 MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror) {
 	LinkOrNode linkInfoDest;
 	LinkOrNode linkInfoSource;
@@ -2261,11 +2372,16 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 	Common::Point point;
 
 	debugC(1, kDebugPathfinding, "MctlGraph::makeQueue(%d, %d, %d, %d, %d)", obj->_id, xpos, ypos, fuzzyMatch, staticsId);
+	// --debugflags=info: walks asked for and refusals
+	debugC(1, kDebugInfo, "INFO t %u WALK of %d from %d,%d to %d,%d fuzzy %d statics %d%s", g_system->getMillis(), obj->_id, obj->_x, obj->_y, xpos, ypos, fuzzyMatch, staticsId,
+		obj->_movement ? " (while a movement runs)" : "");
 
 	int idx = getObjIndex(obj->_id);
 
-	if (idx < 0)
+	if (idx < 0) {
+		debugC(1, kDebugInfo, "INFO t %u WALK refused: the object %d is not in this graph", g_system->getMillis(), obj->_id);
 		return nullptr;
+	}
 
 	linkInfoSource.link = nullptr;
 	linkInfoSource.node = nullptr;
@@ -2279,8 +2395,8 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 
 	const bool revised = g_ngi->_gameVersion >= 201509;
 	if (revised && (staticsId & 0x4000)) {
-		// The scene code of the Windows games writes the facing of the target statics as 0x4000 | id; the 2015 build
-		// passes it as a separate argument (CMctlGraph::MakeQueue a7)
+		// Windows scene code passes the facing as 0x4000 | id, the 2015 build as a separate argument
+		// (CMctlGraph::MakeQueue a7)
 		mirror = true;
 		staticsId &= ~0x4000;
 	}
@@ -2296,8 +2412,9 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 	bool subMgm = false;
 
 	if (idxsub == -1 && revised) {
-		// CMctlGraph::MakeQueue: GetDirByTurn, then the facing of the object (GetDirByPoint never finds anything there)
-		idxsub = obj->_movement ? getDirByTurn(idx, obj->_movement->_id, objMirror) : -1;
+		// CMctlGraph::MakeQueue: GetDirByTurn, then the facing of the object
+		// +168, also when the object stands
+		idxsub = getDirByTurn(idx, obj->_movement ? obj->_movement->_id : obj->getLastMovementId(), objMirror);
 		if (idxsub == -1)
 			idxsub = objMirror ? 1 : 0;
 	} else if (idxsub == -1) {
@@ -2305,13 +2422,25 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 		idxsub = getDirByPoint(idx, obj);
 		subMgm = true;
 
-		if (idxsub == -1)
+		if (idxsub == -1) {
+			debugC(1, kDebugInfo, "INFO t %u WALK refused: no direction for the statics of the object", g_system->getMillis());
 			return nullptr;
+		}
 	}
 
+	// CMctlGraph::MakeQueue keeps id (+168), center and frame for ResetObjMove
+	int resetMovementId = 0;
+	int resetFrame = 0;
+	Common::Point resetCenter(-1, -1);
+
 	if (obj->_movement && revised) {
-		// CAniObject::StopMovementToPrev: back to the previous statics, the x of the center stays
+		resetMovementId = obj->_movement->_id; // +168 is the running movement while one runs
+		resetCenter = obj->getCenter();
+		resetFrame = obj->getCurFrame();
+
+		// CAniObject::StopMovementToPrev, then SetCenter(x before, y now)
 		obj->stopMovementToPrev(true);
+		obj->setCenter(Common::Point(resetCenter.x, obj->getCenter().y));
 	} else if (obj->_movement) {
 		int newx, newy;
 
@@ -2340,12 +2469,15 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 	// CMctlGraph::MakeQueue: already there within one pixel (of the sprite center)
 	const bool near = revised ? (abs(obj->_x - xpos) <= 1 && abs(obj->_y - ypos) <= 1) : (obj->_x == xpos && obj->_y == ypos);
 	if (near) {
-		MessageQueue *mq = new MessageQueue(g_ngi->_globalMessageQueueList->compact());
+		MessageQueue *mq = newWalkQueue();
 
 		if (staticsId && obj->_statics->_staticsId != staticsId) {
 			int idxwalk = getDirByStatics(idx, staticsId, mirror);
 			if (idxwalk == -1 || (revised && !_aniData[idx]._directions[idxsub]._turnS[idxwalk]._movementId)) {
-				obj->setPicAniInfo(picAniInfo);
+				if (revised)
+					resetObjMove(obj, resetMovementId, resetCenter, resetFrame);
+				else
+					obj->setPicAniInfo(picAniInfo);
 
 				delete mq;
 
@@ -2376,7 +2508,7 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 			mq->addCommandToEnd(ex);
 		}
 
-		// 2015: nothing to run, the object stays where the movement was stopped (the original returns the empty queue)
+		// 2015: the object stays where the movement stopped (the original returns the empty queue)
 		if (!revised)
 			obj->setPicAniInfo(picAniInfo);
 
@@ -2392,7 +2524,11 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 			linkInfoSource.link = getNearestLink(obj->_x, obj->_y);
 
 			if (!linkInfoSource.link) {
-				obj->setPicAniInfo(picAniInfo);
+				debugC(1, kDebugInfo, "INFO t %u WALK refused: no link near the start %d,%d", g_system->getMillis(), obj->_x, obj->_y);
+				if (revised)
+					resetObjMove(obj, resetMovementId, resetCenter, resetFrame);
+				else
+					obj->setPicAniInfo(picAniInfo);
 
 				return nullptr;
 			}
@@ -2405,7 +2541,11 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 		linkInfoDest.link = getHitLink(xpos, ypos, idxsub, fuzzyMatch);
 
 		if (!linkInfoDest.link) {
-			obj->setPicAniInfo(picAniInfo);
+			debugC(1, kDebugInfo, "INFO t %u WALK refused: the target %d,%d is on no node or link", g_system->getMillis(), xpos, ypos);
+			if (revised)
+				resetObjMove(obj, resetMovementId, resetCenter, resetFrame);
+			else
+				obj->setPicAniInfo(picAniInfo);
 
 			return nullptr;
 		}
@@ -2417,8 +2557,9 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 	debugC(0, kDebugPathfinding, "MctlGraph::makeQueue(): path: %g  parts: %d", minPath, tempLinkList.size());
 
 	if (minPath < 0.0 || ((linkInfoSource.node != linkInfoDest.node || !linkInfoSource.node) && !tempLinkList.size())) {
+		debugC(1, kDebugInfo, "INFO t %u WALK refused: no path (%g)", g_system->getMillis(), minPath);
 		if (revised)
-			obj->setPicAniInfo(picAniInfo);
+			resetObjMove(obj, resetMovementId, resetCenter, resetFrame);
 		return nullptr;
 	}
 
@@ -2515,9 +2656,11 @@ MessageQueue *MctlGraph::makeQueue(AniObject *obj, int xpos, int ypos, int fuzzy
 		mq = nullptr;
 	}
 
-	// 2015: on success the object stays stopped (the queue starts from there); on failure ResetObjMove restores it
-	if (!revised || !mq)
+	// 2015: on success the object stays stopped; on failure ResetObjMove restores it
+	if (!revised)
 		obj->setPicAniInfo(picAniInfo);
+	else if (!mq)
+		resetObjMove(obj, resetMovementId, resetCenter, resetFrame);
 
 	return mq;
 }
@@ -2731,7 +2874,8 @@ MessageQueue *MctlGraph::makeLineQueue(GmctlMqStruct *info) {
 		ex->_param = _aniData[info->objectIndex]._ani->_copyId;
 		ex->_wait = 1;
 		ex->_excFlags |= 2;
-		if (g_ngi->_gameVersion >= 201509) // CMctlGraph::MakeLineQueue: the Show command carries the "mirror" of its movement
+		// CMctlGraph::MakeLineQueue: Show carries the mirror of its movement
+		if (g_ngi->_gameVersion >= 201509)
 			ex->_auxParam = walk[1]._mirror;
 	} else {
 		ex = new Command(
@@ -2808,9 +2952,8 @@ MessageQueue *MctlGraph::makeLineQueue(GmctlMqStruct *info) {
 		mq->addCommandToEnd(ex);
 	}
 
-	// The final Show puts the object on the exact destination. The 2015 revision adds it only for an exact destination
-	// (flags & 1) and with the "mirror" of the stop movement: without it the command has no facing and the object
-	// turns to face right after walking left.
+	// The final Show puts the object on the exact destination; the 2015 build only for an exact
+	// one (flags & 1), with the stop movement's mirror, else it faces right after walking left
 	if (g_ngi->_gameVersion < 201509 || (info->flags & 1)) {
 		ex = new Command(_aniData[info->objectIndex]._objectId, kCmdShow, -1, info->destPos.x, info->destPos.y, 0, 1, 0, 0, 0);
 		ex->_z = info->destZ;

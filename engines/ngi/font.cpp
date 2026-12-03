@@ -28,6 +28,25 @@
 
 namespace NGI {
 
+Common::String NGIEngine::getText(const Common::String &id) {
+	if (!_textContainer) {
+		_textContainer.reset(new TextContainer());
+		if (!_textContainer->load(Common::Path(Common::String("data/res_") + getResourceLocale())))
+			warning("Could not load the texts of the game");
+	}
+	return _textContainer->getText(id);
+}
+
+const BitmapFont *NGIEngine::getFont(const Common::String &name) {
+	if (!_fonts.contains(name)) {
+		Common::SharedPtr<BitmapFont> font(new BitmapFont());
+		if (!font->load(Common::Path(Common::String("data/res_") + getResourceLocale()).join("Fonts").join(name)))
+			font.reset();
+		_fonts[name] = font;
+	}
+	return _fonts[name].get();
+}
+
 class TextContainer::Loader : public Common::XMLParser {
 public:
 	explicit Loader(Common::StringMap &strings) : _strings(strings) {}
@@ -99,6 +118,19 @@ private:
 
 	CUSTOM_XML_PARSER(Loader) {
 		XML_KEY(font)
+			// older CFont::CFont format (dlg.xml, dbg.xml, root Font): one texture, glyphs by rectangles
+			XML_PROP(texture, false)
+			XML_PROP(width, false)
+			XML_PROP(height, false)
+			XML_KEY(Char)
+				XML_PROP(char, true)
+				XML_PROP(tu, false)
+				XML_PROP(tv, false)
+				XML_PROP(tw, false)
+				XML_PROP(th, false)
+				XML_PROP(a, false)
+				XML_PROP(c, false)
+			KEY_END()
 			XML_KEY(info)
 				XML_PROP(face, false)
 				XML_PROP(size, false)
@@ -159,7 +191,37 @@ private:
 		KEY_END()
 	} PARSER_END()
 
-	bool parserCallback_font(ParserNode *) { return true; }
+	bool parserCallback_font(ParserNode *node) {
+		if (!node->values.contains("texture"))
+			return true;
+		Common::SharedPtr<Texture> page(new Texture());
+		page->loadPNG(_directory.join(node->values["texture"]), Dims());
+		if (page->getDimensions().x == 0)
+			return parserError("Missing bitmap font page");
+		_font._pages.push_back(page);
+		return true;
+	}
+
+	// CFont::CFont: glyph rect is (tu, tv, tw, th), no offset, advances by width; "a", "c" unused
+	bool parserCallback_Char(ParserNode *node) {
+		const int id = atoi(node->values["char"].c_str());
+		if (_font._glyphs.contains(id))
+			return true;
+		Glyph &g = _font._glyphs[id];
+		g.page = 0;
+		const int x = atoi(node->values.getValOrDefault("tu").c_str());
+		const int y = atoi(node->values.getValOrDefault("tv").c_str());
+		const int w = atoi(node->values.getValOrDefault("tw").c_str());
+		const int h = atoi(node->values.getValOrDefault("th").c_str());
+		const Dims size = _font._pages[0]->getDimensions();
+		if (x < 0 || y < 0 || w < 0 || h < 0 || x > size.x - w || y > size.y - h)
+			return parserError("Glyph outside bitmap font page");
+		g.source = Common::Rect(x, y, x + w, y + h);
+		g.advance = w;
+		_font._lineHeight = MAX(_font._lineHeight, h);
+		_font._maxWidth = MAX(_font._maxWidth, _font.getCharWidth(id));
+		return true;
+	}
 	bool parserCallback_pages(ParserNode *) { return true; }
 	bool parserCallback_chars(ParserNode *) { return true; }
 	bool parserCallback_kernings(ParserNode *) { return true; }
@@ -280,50 +342,196 @@ float BitmapFont::lineWidth(const Common::String &line) const {
 	return width;
 }
 
-void BitmapFont::drawCentered(Graphics::ManagedSurface &target, const Common::Rect &bounds, const Common::String &text) const {
+// CFont::DivideString: breaks at "%n" and at the last space before the line gets too wide
+Common::Array<Common::String> BitmapFont::divideString(const Common::String &text, float width) const {
 	Common::Array<Common::String> lines;
 	uint start = 0;
-	float width = 0;
+	float lineSize = 0;
 	for (uint i = 0; i < text.size(); ++i) {
 		if (text[i] == '%' && i + 1 < text.size() && text[i + 1] == 'n') {
 			lines.push_back(text.substr(start, i - start));
 			++i;
 			start = i + 1;
-			width = 0;
+			lineSize = 0;
 			continue;
 		}
-		width += getCharAdvance((byte)text[i]);
-		if (width >= bounds.width()) {
+		lineSize += getCharAdvance((byte)text[i]);
+		if (lineSize >= width) {
 			// DivideString breaks at a preceding space and resumes measuring after the next letter.
 			for (uint j = i; j > start; --j) {
 				if (text[j - 1] == ' ' && text[j] != 'n') {
 					lines.push_back(text.substr(start, j - 1 - start));
 					start = j;
 					i = j;
-					width = 0;
+					lineSize = 0;
 					break;
 				}
 			}
 		}
 	}
 	lines.push_back(text.substr(start));
+	return lines;
+}
+
+// CFont::Print (one line): x left edge, top of the glyphs; spaceExtra widens spaces (justified)
+void BitmapFont::printLine(Graphics::ManagedSurface &target, const Common::String &line, float x, float top, float spaceExtra) const {
+	const int y = (int)roundf(top);
+	float pen = x;
+	for (uint i = 0; i < line.size(); i++) {
+		if (i)
+			pen += getKerningOffset((byte)line[i - 1], (byte)line[i]);
+		drawChar(&target, (byte)line[i], (int)roundf(pen), y, 0);
+		pen += getCharAdvance((byte)line[i]) + (line[i] == ' ' ? spaceExtra : 0);
+	}
+}
+
+// CFont::GetTextSize (F9CCC): width = advances + kerning to the next letter, height = tallest
+void BitmapFont::getTextSize(const Common::String &text, float &width, float &height) const {
+	width = 0;
+	height = 0;
+	for (uint i = 0; i < text.size(); i++) {
+		width += getCharAdvance((byte)text[i]) + (i + 1 < text.size() ? getKerningOffset((byte)text[i], (byte)text[i + 1]) : 0);
+		height = MAX<float>(height, getBoundingBox((byte)text[i]).bottom + 2 * _outline + _spacing.y);
+	}
+}
+
+static int roundAwayFromZero(float value) {
+	return (int)(value + (value < 0.0f ? -0.5f : 0.5f));
+}
+
+// CFont::PrintRotate (FA358), PrintCharRotate (F9880), CRender::DrawFontQuadRotate (11E16C):
+// glyph quad corners turned about the text start (CalcRotatePoints), plain 2D rotation + pivot
+void BitmapFont::printRotate(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float angle) const {
+	const float cosine = cosf(angle);
+	const float sine = sinf(angle);
+	const Common::Point wide = &target == &g_ngi->_backgroundSurface ? Common::Point(g_ngi->_wideOfs, 0) : Common::Point();
+	float advance = 0;
+	for (uint i = 0; i < text.size(); i++) {
+		const int kerning = i ? getKerningOffset((byte)text[i - 1], (byte)text[i]) : 0;
+		const Glyph &g = glyph((byte)text[i]);
+		const Bitmap *bitmap = g.source.isEmpty() ? nullptr : _pages[g.page]->getPixelData();
+		if (bitmap && bitmap->_surface) {
+			const Graphics::ManagedSurface &page = *bitmap->_surface;
+			const int left = roundAwayFromZero(x + advance + g.offset.x + kerning);
+			const int top = roundAwayFromZero(y + g.offset.y);
+			const int width = g.source.width();
+			const int height = g.source.height();
+
+			// the bounding box of the turned quad
+			float minX = 1e9f;
+			float minY = 1e9f;
+			float maxX = -1e9f;
+			float maxY = -1e9f;
+			for (int corner = 0; corner < 4; corner++) {
+				const float dx = left + (corner & 1 ? width : 0) - x;
+				const float dy = top + (corner & 2 ? height : 0) - y;
+				const float rx = dx * cosine - dy * sine + x;
+				const float ry = dx * sine + dy * cosine + y;
+				minX = MIN(minX, rx);
+				maxX = MAX(maxX, rx);
+				minY = MIN(minY, ry);
+				maxY = MAX(maxY, ry);
+			}
+			const int boxLeft = (int)floorf(minX);
+			const int boxTop = (int)floorf(minY);
+			const int boxWidth = (int)ceilf(maxX) - boxLeft;
+			const int boxHeight = (int)ceilf(maxY) - boxTop;
+			if (boxWidth > 0 && boxHeight > 0) {
+				Graphics::ManagedSurface turned(boxWidth, boxHeight, Graphics::PixelFormat::createFormatARGB32());
+				turned.fillRect(Common::Rect(boxWidth, boxHeight), 0);
+				byte palette[256 * 3];
+				if (page.format.isCLUT8())
+					page.grabPalette(palette, 0, 256);
+				for (int v = 0; v < boxHeight; v++) {
+					for (int u = 0; u < boxWidth; u++) {
+						// the pixel of the glyph that lands on the center of this one
+						const float dx = boxLeft + u + 0.5f - x;
+						const float dy = boxTop + v + 0.5f - y;
+						const int sx = (int)floorf(dx * cosine + dy * sine + x - left);
+						const int sy = (int)floorf(-dx * sine + dy * cosine + y - top);
+						if (sx < 0 || sy < 0 || sx >= width || sy >= height)
+							continue;
+						const int px = g.source.left + sx;
+						const int py = g.source.top + sy;
+						byte a = 255, r, gr, b;
+						if (page.format.isCLUT8()) {
+							const byte index = *(const byte *)page.getBasePtr(px, py);
+							if (page.hasTransparentColor() && index == page.getTransparentColor())
+								continue;
+							r = palette[index * 3];
+							gr = palette[index * 3 + 1];
+							b = palette[index * 3 + 2];
+						} else {
+							uint32 pixel = page.format.bytesPerPixel == 4 ? *(const uint32 *)page.getBasePtr(px, py) : *(const uint16 *)page.getBasePtr(px, py);
+							page.format.colorToARGB(pixel, a, r, gr, b);
+						}
+						if (!a)
+							continue;
+						*(uint32 *)turned.getBasePtr(u, v) = turned.format.ARGBToColor(a, r, gr, b);
+					}
+				}
+				target.blitFrom(turned, Common::Point(boxLeft, boxTop) + wide);
+			}
+		}
+		advance += getCharAdvance((byte)text[i]) + kerning;
+	}
+}
+
+void BitmapFont::printAligned(Graphics::ManagedSurface &target, const Common::String &line, float x, float y, int align, float width) const {
+	const float lineSize = lineWidth(line);
+	float spaceExtra = 0;
+	switch (align) {
+	case kAlignCenter:
+		x -= lineSize * 0.5f;
+		y -= lineHeight(line) * 0.5f;
+		break;
+	case kAlignRight:
+		x -= lineSize;
+		break;
+	case kAlignJustify: {
+		int spaces = 0;
+		for (uint i = 0; i < line.size(); i++)
+			spaces += line[i] == ' ';
+		if (spaces) {
+			// the spaces get wider, but not more than five times
+			const float space = getCharAdvance(' ');
+			const float wider = (width - lineSize) / spaces;
+			if (wider <= space * 4)
+				spaceExtra = wider;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+	printLine(target, line, x, y, spaceExtra);
+}
+
+void BitmapFont::print(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float width, float height, int align, int verticalAlign) const {
+	const Common::Array<Common::String> lines = divideString(text, width);
+	if (align == kAlignRight)
+		x += width;
+	else if (align == kAlignCenter)
+		x += width * 0.5f;
+
 	float totalHeight = 0;
 	for (const Common::String &line : lines)
 		totalHeight += lineHeight(line);
-	float y = bounds.top + (bounds.height() - totalHeight) * 0.5f;
+	if (verticalAlign == kVerticalCenter)
+		y += (height - totalHeight) * 0.5f;
+	else if (verticalAlign == kVerticalBottom)
+		y += height - totalHeight;
+
 	for (const Common::String &line : lines) {
-		float pen = bounds.left + (bounds.width() - lineWidth(line)) * 0.5f;
-		const int top = (int)roundf(y - lineHeight(line) * 0.5f);
-		for (uint i = 0; i < line.size(); i++) {
-			if (i)
-				pen += getKerningOffset((byte)line[i - 1], (byte)line[i]);
-			drawChar(&target, (byte)line[i], (int)roundf(pen), top, 0);
-			pen += getCharAdvance((byte)line[i]);
-		}
-		y += (float)totalHeight / lines.size();
+		printAligned(target, line, x, y, align, width);
+		y += totalHeight / lines.size();
 		if (line == " ")
 			y += _extraLineSpacing;
 	}
+}
+
+void BitmapFont::drawCentered(Graphics::ManagedSurface &target, const Common::Rect &bounds, const Common::String &text) const {
+	print(target, text, bounds.left, bounds.top, bounds.width(), bounds.height(), kAlignCenter, kVerticalCenter);
 }
 
 } // End of namespace NGI

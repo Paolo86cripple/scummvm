@@ -19,8 +19,12 @@
  *
  */
 
+#include "common/tokenizer.h"
+
 #include "ngi/guimanager.h"
+#include "ngi/font.h"
 #include "ngi/ngi.h"
+#include "ngi/inventory.h"
 #include "ngi/scene.h"
 
 namespace NGI {
@@ -35,12 +39,30 @@ static bool guiFlag(const Common::StringMap &attrs, const char *key, bool fallba
 	return value == "1" || value == "true" || value == "yes";
 }
 
+// CGame::FindScene for the element pictures: scene 0 is the inventory, not in the project
+static Scene *guiSourceScene(GameProject &project, int sceneId) {
+	return sceneId == 0 && g_ngi->_inventory ? static_cast<Scene *>(g_ngi->_inventory) : project.findScene(sceneId);
+}
+
 GuiElement::GuiElement(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
 		_scene(scene) {
 	_id = attrs.getValOrDefault("id", "error");
 	_pos = Common::Point(atoi(attrs.getValOrDefault("x").c_str()), atoi(attrs.getValOrDefault("y").c_str()));
 	_hasX = attrs.contains("x");
 	_hasY = attrs.contains("y");
+	// CGuiElement "fitTo": sticks the element to a screen edge, the widescreen margin moves it
+	Common::StringTokenizer fitTo(attrs.getValOrDefault("fitTo"), " ");
+	while (!fitTo.empty()) {
+		const Common::String side = fitTo.nextToken();
+		if (side == "left")
+			_fitShift.x -= g_ngi->_wideOfs;
+		else if (side == "right")
+			_fitShift.x += g_ngi->_wideOfs;
+	}
+	if (_hasX)
+		_pos.x += _fitShift.x;
+	if (_hasY)
+		_pos.y += _fitShift.y;
 	_cursor = atoi(attrs.getValOrDefault("cursor", "1").c_str());
 	_z = atoi(attrs.getValOrDefault("z").c_str());
 	_active = guiFlag(attrs, "active", true);
@@ -50,14 +72,28 @@ GuiElement::GuiElement(Scene &scene, const Common::StringMap &attrs, const Objec
 	_pictureId = resourceId(attrs, "texture", ids);
 }
 
+GuiElement::GuiElement(Scene &scene) :
+		_scene(scene) {
+	_id = "error";
+	_cursor = 1;
+	_z = 0;
+	_active = false;
+	_visible = false;
+	_scrolling = false;
+	_hasX = true;
+	_hasY = true;
+	_sourceScene = scene._sceneId;
+	_pictureId = 0;
+}
+
 void GuiElement::load(GameProject &project) {
-	Scene *source = project.findScene(_sourceScene);
+	Scene *source = guiSourceScene(project, _sourceScene);
 	_picture = source && _pictureId ? source->findPictureObjectById(_pictureId, 0) : nullptr;
 	if (_picture) {
 		if (!_hasX)
-			_pos.x = _picture->_x;
+			_pos.x = _picture->_x + _fitShift.x;
 		if (!_hasY)
-			_pos.y = _picture->_y;
+			_pos.y = _picture->_y + _fitShift.y;
 		_size = _picture->getFullSize();
 	}
 }
@@ -76,17 +112,96 @@ public:
 class GuiPicture : public GuiElement {
 public:
 	GuiPicture(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) : GuiElement(scene, attrs, ids) {}
+	// CGuiPicture::Load and Unload: the size of the element is the one of the texture that was loaded
+	uint loadTexture() override {
+		const uint size = _picture ? _picture->load() : 0;
+		if (_picture)
+			_size = _picture->getFullSize();
+		return size;
+	}
+	uint unloadTexture() override { return _picture ? _picture->unload() : 0; }
 	void render(Graphics::ManagedSurface &target) const override {
 		if (_visible && _picture)
 			_picture->_picture->blitTo(target, screenPos());
 	}
 };
 
+GuiProgressBar::GuiProgressBar(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
+		GuiElement(scene, attrs, ids) {
+	_visId = resourceId(attrs, "vis", ids);
+	_fraction = atof(attrs.getValOrDefault("perc", "1.0").c_str());
+	_center = atof(attrs.getValOrDefault("cent", "0.5").c_str());
+	_horizontal = guiFlag(attrs, "horiz", true);
+	_lowBegin = guiFlag(attrs, "lb", true);
+}
+
+void GuiProgressBar::load(GameProject &project) {
+	GuiElement::load(project);
+	Scene *source = guiSourceScene(project, _sourceScene);
+	_vis = source && _visId ? source->findPictureObjectById(_visId, 0) : nullptr;
+	if (_vis) {
+		if (!_hasX)
+			_pos.x = _vis->_x;
+		if (!_hasY)
+			_pos.y = _vis->_y;
+		_size = _vis->getFullSize();
+	}
+}
+
+// CGuiProgressBar::Load and Unload: the picture of the bar
+uint GuiProgressBar::loadTexture() {
+	return _vis ? _vis->load() : 0;
+}
+
+uint GuiProgressBar::unloadTexture() {
+	return _vis ? _vis->unload() : 0;
+}
+
+void GuiProgressBar::unload() {
+	GuiElement::unload();
+	_vis = nullptr;
+}
+
+void GuiProgressBar::render(Graphics::ManagedSurface &target) const {
+	if (!_visible || !_vis || !_vis->_picture)
+		return;
+
+	// two parts, [0, cut start] and [cut end, 1]: one keeps its place, the other moves by the cut
+	const float start = _fraction * _center;
+	const float end = 1.0f - _fraction * (1.0f - _center);
+	const Common::Point size = _vis->getFullSize();
+	const int cut = _horizontal ? static_cast<int>(end * size.x) - static_cast<int>(start * size.x)
+		: static_cast<int>(end * size.y) - static_cast<int>(start * size.y);
+
+	RenderParams first;
+	RenderParams second;
+	if (_horizontal) {
+		first.right = start;
+		second.left = end;
+	} else {
+		first.bottom = start;
+		second.top = end;
+	}
+
+	const Common::Point pos = screenPos();
+	const Common::Point shift = _horizontal ? Common::Point(cut, 0) : Common::Point(0, cut);
+	// horizontal + lowBegin or vertical + not lowBegin: the first part stays, the second moves back
+	if (_horizontal == _lowBegin) {
+		_vis->_picture->blitTo(target, pos, first);
+		_vis->_picture->blitTo(target, pos - shift, second);
+	} else {
+		_vis->_picture->blitTo(target, pos, second);
+		_vis->_picture->blitTo(target, pos + shift, first);
+	}
+}
+
 class GuiButton : public GuiElement {
 public:
 	GuiButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
 	void load(GameProject &project) override;
 	void unload() override;
+	uint loadTexture() override;
+	uint unloadTexture() override;
 	void activate() override;
 	void render(Graphics::ManagedSurface &target) const override;
 	bool hit(Common::Point pos) const override;
@@ -94,7 +209,7 @@ public:
 	bool onMouseLKeyDown(Common::Point pos) override;
 	bool onMouseLKeyUp(Common::Point pos) override;
 
-private:
+protected:
 	enum State { kDisabled, kPressed, kSelected, kNumStates };
 	int _pictureIds[kNumStates];
 	PictureObject *_pictures[kNumStates] = {};
@@ -116,7 +231,7 @@ GuiButton::GuiButton(Scene &scene, const Common::StringMap &attrs, const ObjectI
 
 void GuiButton::load(GameProject &project) {
 	GuiElement::load(project);
-	Scene *source = project.findScene(_sourceScene);
+	Scene *source = guiSourceScene(project, _sourceScene);
 	PictureObject *first = _picture;
 	for (int i = 0; source && i < kNumStates; ++i) {
 		if (_pictureIds[i])
@@ -143,9 +258,31 @@ void GuiButton::unload() {
 		picture = nullptr;
 }
 
+// CGuiButton::Load and Unload (1010F0): the picture and the pictures of the states
+uint GuiButton::loadTexture() {
+	uint size = _picture ? _picture->load() : 0;
+	for (PictureObject *picture : _pictures) {
+		if (picture)
+			size += picture->load();
+	}
+	// the size of the first texture present: picture, disabled, pressed, selected
+	PictureObject *sized = _picture ? _picture : _pictures[kDisabled] ? _pictures[kDisabled] : _pictures[kPressed] ? _pictures[kPressed] : _pictures[kSelected];
+	_size = sized ? sized->getFullSize() : Common::Point();
+	return size;
+}
+
+uint GuiButton::unloadTexture() {
+	uint size = _picture ? _picture->unload() : 0;
+	for (PictureObject *picture : _pictures) {
+		if (picture)
+			size += picture->unload();
+	}
+	return size;
+}
+
 void GuiButton::activate() {
 	GuiElement::activate();
-	onMouseMove(g_system->getEventManager()->getMousePos());
+	onMouseMove(g_system->getEventManager()->getMousePos() - Common::Point(g_ngi->_wideOfs, 0));
 }
 
 void GuiButton::render(Graphics::ManagedSurface &target) const {
@@ -156,6 +293,106 @@ void GuiButton::render(Graphics::ManagedSurface &target) const {
 		_pictures[state]->_picture->blitTo(target, screenPos() + _offsets[state]);
 	else if (_picture)
 		_picture->_picture->blitTo(target, screenPos());
+}
+
+static int guiAlign(const Common::String &name, int fallback) {
+	if (name == "LEFT")
+		return BitmapFont::kAlignLeft;
+	if (name == "RIGHT")
+		return BitmapFont::kAlignRight;
+	if (name == "CENTER")
+		return BitmapFont::kAlignCenter;
+	if (name == "JUSTIFY")
+		return BitmapFont::kAlignJustify;
+	return fallback;
+}
+
+static void guiWarnColor(const Common::StringMap &attrs, const Common::String &id) {
+	if (attrs.contains("color") || attrs.contains("color_r"))
+		warning("STUB/untested: the text colour of the GUI element %s is not used (the fonts are drawn as they are)", id.c_str());
+}
+
+GuiText::GuiText(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
+		GuiElement(scene, attrs, ids) {
+	_font = g_ngi->getFont(attrs.getValOrDefault("font", "dlg.xml"));
+	_text = g_ngi->getText(attrs.getValOrDefault("text"));
+	_width = atof(attrs.getValOrDefault("w").c_str());
+	_height = atof(attrs.getValOrDefault("h").c_str());
+	_separate = guiFlag(attrs, "separate", false);
+	_align = guiAlign(attrs.getValOrDefault("align", "LEFT"), BitmapFont::kAlignLeft);
+	const Common::String vertical = attrs.getValOrDefault("vertical_align", "TOP");
+	_verticalAlign = vertical == "CENTER" ? BitmapFont::kVerticalCenter : vertical == "BOTTOM" ? BitmapFont::kVerticalBottom : BitmapFont::kVerticalTop;
+	guiWarnColor(attrs, _id);
+}
+
+GuiText::GuiText(Scene &scene) :
+		GuiElement(scene) {
+	_font = nullptr;
+	_width = 0;
+	_height = 0;
+	_align = BitmapFont::kAlignLeft;
+	_verticalAlign = BitmapFont::kVerticalTop;
+	_separate = true;
+}
+
+void GuiText::setText(const Common::String &id) {
+	// CTextContainer::GetText returns the id itself when it is not a game text
+	_text = g_ngi->getText(id);
+	if (_text.empty())
+		_text = id;
+}
+
+void GuiText::render(Graphics::ManagedSurface &target) const {
+	if (!_visible || !_font)
+		return;
+	const Common::Point pos = screenPos();
+	if (_separate)
+		_font->print(target, _text, pos.x, pos.y, _width, _height, _align, _verticalAlign);
+	else
+		_font->printAligned(target, _text, pos.x, pos.y, _align, _width);
+}
+
+// CGuiTextButton: up to ten lines of text (text0..text9), centered by default
+class GuiTextButton : public GuiButton {
+public:
+	GuiTextButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
+	void render(Graphics::ManagedSurface &target) const override;
+
+private:
+	struct Line {
+		Common::String text;
+		int y;
+	};
+	Common::Array<Line> _lines;
+	const BitmapFont *_font;
+	int _align;
+};
+
+GuiTextButton::GuiTextButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
+		GuiButton(scene, attrs, ids) {
+	for (char digit = '0'; digit <= '9'; ++digit) {
+		const Common::String key = Common::String("text") + digit;
+		if (!attrs.contains(key))
+			continue;
+		Line line;
+		line.text = g_ngi->getText(attrs.getValOrDefault(key));
+		line.y = atoi(attrs.getValOrDefault(Common::String("txt") + digit + "_y", "-1").c_str());
+		_lines.push_back(line);
+	}
+	_font = g_ngi->getFont(attrs.getValOrDefault("font", "dbg.xml"));
+	_align = guiAlign(attrs.getValOrDefault("align", "CENTER"), BitmapFont::kAlignCenter);
+	guiWarnColor(attrs, _id);
+}
+
+void GuiTextButton::render(Graphics::ManagedSurface &target) const {
+	GuiButton::render(target);
+	if (!_visible || !_font)
+		return;
+	const Common::Point pos = screenPos();
+	for (uint i = 0; i < _lines.size(); ++i) {
+		const float y = _lines[i].y == -1 ? (float)((i + 1) * _size.y) / (_lines.size() + 1) : _lines[i].y;
+		_font->printAligned(target, _lines[i].text, pos.x + _size.x * 0.5f, pos.y + y, _align, 0);
+	}
 }
 
 bool GuiButton::hit(Common::Point pos) const {
@@ -209,8 +446,13 @@ void GuiManager::createElement(const Common::String &type, const Common::StringM
 		addGuiElement(new GuiButton(_scene, attrs, ids));
 	else if (type == "PICTURE")
 		addGuiElement(new GuiPicture(_scene, attrs, ids));
-	else if (type == "TEXT" || type == "TEXTBUTTON" || type == "SLIDER" ||
-			type == "CHECKBOX" || type == "PROGRESSBAR") {
+	else if (type == "PROGRESSBAR")
+		addGuiElement(new GuiProgressBar(_scene, attrs, ids));
+	else if (type == "TEXT")
+		addGuiElement(new GuiText(_scene, attrs, ids));
+	else if (type == "TEXTBUTTON")
+		addGuiElement(new GuiTextButton(_scene, attrs, ids));
+	else if (type == "SLIDER" || type == "CHECKBOX") {
 		warning("STUB: %s", type.c_str());
 		addGuiElement(new GuiElementStub(_scene, attrs, ids));
 	} else
@@ -311,6 +553,22 @@ void GuiManager::onChar(uint16 ch) {
 void GuiManager::unload() {
 	for (const auto &entry : _elements)
 		entry.second->unload();
+}
+
+// CGuiManager::Load (100558)
+uint GuiManager::loadTextures() {
+	uint size = 0;
+	for (const auto &entry : _elements)
+		size += entry.second->loadTexture();
+	return size;
+}
+
+// CGuiManager::Unload (100580)
+uint GuiManager::unloadTextures() {
+	uint size = 0;
+	for (const auto &entry : _elements)
+		size += entry.second->unloadTexture();
+	return size;
 }
 
 bool GuiManager::update(uint32 elapsed) {

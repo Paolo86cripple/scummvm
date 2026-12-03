@@ -80,7 +80,7 @@ private:
 	Bitmap operator=(const Bitmap &);
 };
 
-/** The drawing state of the Android CVisibleObject (+60 rot, +64 mirror, +52/+56 scale, +80..+92 window). */
+/** CVisibleObject drawing state (+60 rot, +64 mirror, +52/+56 scale, +80..+92 window) */
 struct RenderParams {
 	bool mirror = false;
 	float rotation = 0.0f; // radians, as the XML attribute rot
@@ -107,8 +107,20 @@ public:
 
 	bool load(MfcArchive &file) override;
 	void loadPNG(const Common::Path &path, const Dims &sizeHint);
+	/** file and size of the texture of an XML project, the pixels are read by loadTexture */
+	void setPNG(const Common::Path &path, const Dims &size);
+	/** CRender::LoadTexture: reads the pixels if needed, returns the memory size at count 1 */
+	uint loadTexture();
+	/** CRender::UnloadTexture: frees the pixels when the load count reaches 0 */
+	uint unloadTexture();
+	/** CTexture::GetSizeInMemory: 4 bytes of every pixel */
+	uint getSizeInMemory() const { return 4 * _width * _height; }
+	/** The pixels are there (CPhase::IsTextureLoaded / CPictureObject::IsTextureLoaded) */
+	bool isTextureLoaded() const { return _bitmap != nullptr; }
+	/** CVisibleObject::Render: a texture that is not loaded is loaded before it is drawn */
+	void loadIfNeeded();
 	void blitTo(Graphics::ManagedSurface &target, const Common::Point &position, bool mirror = false, int angle = 0) const;
-	/** CTexture::Render / RenderRotate: scale, rotation about the center, mirror and the visible part of the texture. */
+	/** CTexture::Render / RenderRotate */
 	void blitTo(Graphics::ManagedSurface &target, const Common::Point &position, const struct RenderParams &params) const;
 	void blitTo(Graphics::ManagedSurface &target, const Common::Rect &source, const Common::Point &position) const;
 	void setAOIDs();
@@ -125,7 +137,7 @@ public:
 	/** a texture without pixels that only has a size (CGridObject) */
 	void setDimensions(const Dims &size) { _width = size.x; _height = size.y; }
 	bool isPointInside(int x, int y);
-	/** minAlpha: the XML projects (CTexture::Hit) hit a pixel from this alpha on, 0 = any visible pixel */
+	/** minAlpha: XML projects (CTexture::Hit) hit a pixel from this alpha on, 0 = any visible */
 	bool hit(int x, int y, int minAlpha = 0);
 	int getColor(int x, int y);
 	int getPixelAtPosEx(int x, int y);
@@ -145,6 +157,8 @@ protected:
 	int _width;
 	int _height;
 	Common::ScopedPtr<Bitmap> _bitmap;
+	int _loadCount = 0; // CTexture +28
+	bool _fileMissing = false; // the file of an XML texture is not there: it is not asked for again
 	int _hasMirroredBitmap;
 	Common::ScopedPtr<MemoryObject2> _memoryObject2;
 	int _alpha;
@@ -183,7 +197,7 @@ class GameObject : public CObject {
 	float _windowRight = 1.0f;
 	float _windowBottom = 1.0f;
 	int _hitAlpha = 128; // XML hitAlpha: the alpha above which a pixel counts as hit
-	int _filter = 0;     // XML filter: the texture filter of the GPU (0 nearest, 2 linear), no meaning for the software renderer
+	int _filter = 0; // XML filter (0 nearest, 2 linear), no meaning for the software renderer
 
   public:
 	GameObject();
@@ -191,7 +205,7 @@ class GameObject : public CObject {
 
 	virtual Common::String toXML();
 	bool load(MfcArchive &file) override;
-	void setPos(int x, int y);
+	virtual void setPos(int x, int y); // CVisibleObject::SetPos (vtable slot 80)
 	void assignCopyId(Common::Array<AniObject *> *lst);
 	void assignCopyId(Common::Array<PictureObject *> *lst);
 	void setFlags(int16 flags) { _flags = flags; }
@@ -199,11 +213,17 @@ class GameObject : public CObject {
 	Common::String getName() { return _title; }
 	/** The Android drawing parameters of this object. */
 	RenderParams getRenderParams(bool mirror = false) const;
+	/** CVisibleObject::GetPosition / SetPos: the texture's top left (_x, _y are a pivot) */
+	Common::Point getPosition() const;
+	void setPosition(Common::Point topLeft);
 	/** CVisibleObject::GetSize: the size of the drawn part of the texture, scale not applied */
 	Common::Point getSize() const;
-	/** CVisibleObject::GetCenter / SetCenter: the center of the window of the texture (the whole texture by default) */
+	/** CVisibleObject::GetCenter / SetCenter: the center of the texture window */
 	Common::Point getCenter() const;
 	void setCenter(Common::Point center);
+	/** CVisibleObject::IsOnScreenEntirely (127682) / IsOnScreen (12755E) */
+	bool isOnScreenEntirely(const Scene *scene) const;
+	bool isOnScreen(const Scene *scene) const;
 	/** the quad of the texture as drawn (CVisibleObject::GetRect without the rotation) */
 	Common::Rect getBounds() const;
 
@@ -220,6 +240,10 @@ public:
 
 	virtual bool load(MfcArchive &file, bool bigPicture);
 	bool load(MfcArchive &file) override { assert(0); return false; } // Disable base class
+	/** CPictureObject::Load / Unload (Android): the result is the size loaded / freed */
+	uint load();
+	uint unload();
+	bool isTextureLoaded() const { return _picture && _picture->isTextureLoaded(); }
 
 	Dims getFullSize() const { return _picture->getDimensions(); }
 	void render(Common::Point scroll = Common::Point());
@@ -240,10 +264,7 @@ private:
 	int _oy2;
 };
 
-/**
- * CGridObject (XML GRIDOBJECT): an invisible rectangle (x, y, width, height) that can be hit, found by id and used as the
- * object of an interaction or by the scene logic (GD_SC3_LIFT, ...). A picture without pixels whose hit region is the rectangle.
- */
+/** CGridObject (XML GRIDOBJECT): an invisible hit rectangle, found by id (GD_SC3_LIFT, ...) */
 class GridObject : public PictureObject {
 public:
 	GridObject(int width, int height);

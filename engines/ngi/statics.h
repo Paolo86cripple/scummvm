@@ -82,7 +82,6 @@ class Phase : public StaticPhase {
   public:
 	Phase();
 	Phase(Phase *src, bool reverse);
-	void setPNG(const Common::Path &path, const Dims &size);
 	void enter(int objectId);
 
 	bool load(MfcArchive &file) override;
@@ -122,6 +121,11 @@ class Movement : public GameObject {
 	Statics *_nextStatic;
 	bool _mirrorPrev = false;
 	bool _mirrorNext = false;
+	/** CMovement +62, XML "dxt": compressed textures, sizes count a quarter */
+	bool _dxt = false;
+	/** CMovement +60, +61: starts again when over, plays backwards */
+	bool _cycled = false;
+	bool _reverse = false;
 	int _prevStepX;
 	int _prevStepY;
 	int _nextStepX;
@@ -155,7 +159,7 @@ class Movement : public GameObject {
 	Dims getPhaseSize(int phaseIndex) const;
 
 	Common::Point getMovementSize(int idx, int dynidx);
-	// 2015 revision (CMovement::GetMovementSize): displacement of the sprite center, used to plan walks
+	// 2015 (CMovement::GetMovementSize): displacement of the sprite center, used to plan walks
 	Common::Point getCenterMovementSize(int idx, int dynidx);
 	void getCenterDisplacement(float &dx, float &dy) const;
 
@@ -172,12 +176,17 @@ class Movement : public GameObject {
 
 	void removeFirstPhase();
 	bool setNext(void (*_callback1)(int, Common::Point *point, int, int), void (*callback2)(int *), bool mirror = false);
-	bool gotoPrevFrame();
+	bool gotoPrevFrame(bool mirror = false);
+	/** CMovement::SetFrame (EF8B8) */
+	void setFrame(int frame, bool mirror);
 	void gotoFirstFrame();
 	void setLast();
 
-	void load();
-	void unload();
+	/** CMovement::Load and Unload (Android): returns the size loaded / freed (a quarter for "dxt") */
+	uint load();
+	uint unload();
+	/** CMovement::IsTextureLoaded: the texture of the current phase is there */
+	bool isTextureLoaded() const;
 
 	void draw(bool flipFlag, int angle);
 };
@@ -199,9 +208,14 @@ class AniObject : public GameObject {
 	Common::Array<Statics *> _staticsList;
 	StepArray _stepArray;
 	int16 _field_96;
+	/** the Windows queue id; 0 for _gameVersion >= 201509 (see _queue) */
 	int _messageQueueId;
+	/** CVisibleObject +104 (>= 201509): the queue that moves the object, owned by its scene */
+	MessageQueue *_queue = nullptr;
 	int _messageNum;
 	int _animExFlag;
+	/** CAniObject +168 (_gameVersion >= 201509): the movement started last, kept when it stops */
+	int _lastMovementId = 0;
 	int _counter;
 	int _targetFrame;
 
@@ -215,7 +229,7 @@ public:
 
 	bool load(MfcArchive &file) override;
 
-	void setPos(int x, int y);
+	void setPos(int x, int y) override;
 	Statics *getStatic(int id);
 	Statics *getStaticsByName(const Common::String &name);
 	Movement *getMovement(int id);
@@ -231,23 +245,45 @@ public:
 	void setAlpha(int alpha);
 
 	void stopQueue();
+	/** the Windows scene code writes _messageQueueId = 0 to free the object */
+	void resetQueue() { _messageQueueId = 0; _queue = nullptr; }
+	/** CVisibleObject::SetQueue (126E70) */
 	bool setQueue(MessageQueue *msg);
 	void restartMessageQueue(MessageQueue *msg);
 	MessageQueue *getMessageQueue();
+	/** CFPController::CanInterruptManQueue */
+	bool canInterruptQueue();
+	/** CFPController::InterruptManQueue (the part of the hero's queue) */
+	void interruptQueue();
 	bool trySetMessageQueue(int msgNum, int qId);
 	void startMQIfIdle(int qId, int flag);
 
 	void initMovements();
-	void loadMovements();
-	void unloadMovements();
+	/** CAniObject::LoadMovements and UnloadMovements (Android), Windows: 0 */
+	uint loadMovements();
+	uint unloadMovements();
+	/** CAniObject::LoadMovement and UnloadMovement: one movement by id */
+	uint loadMovement(int movementId);
+	uint unloadMovement(int movementId);
+	/** CAniObject::Load and Unload (Android): all statics, the current movement if not preloaded */
+	uint load();
+	uint unload();
+	/** CAniObject::IsTextureLoaded */
+	bool isTextureLoaded();
+	/** CAniObject::PushToPreload: copies the movements the scene lacks into it, preloads them */
+	void pushToPreload(Scene *scene);
 	void preloadMovements(MovTable *mt);
 
 	void setTargetFrame(int val) { _targetFrame = val; }
 	void adjustSomeXY();
 	void stopCutMovement(const Common::Point &pending);
-	void stopMovementToPrev(bool keepSounds);
+	/** CAniObject::StopMovementToPrev (F10F4); `exact` is the original way, not the default:
+	 *  it moved the tutorial man by 440 pixels (movement 11015) */
+	void stopMovementToPrev(bool keepSounds, bool exact = false);
 
-	bool startMovement(int movementId, int messageQueueId, int dynPhaseIdx, bool mirror = false);
+	/** CAniObject::StartMovement (F0D46); cycled, reverse, startFrame are START_MOVEMENT attributes */
+	bool startMovement(int movementId, int messageQueueId, int dynPhaseIdx, bool mirror = false, bool cycled = false, bool reverse = false, int startFrame = -1);
+	void startMovementWithoutPhases(Movement *movement, bool mirror, bool reverse, int startFrame);
 	bool startAnimEx(int movid, int parId, int flag1, int flag2);
 	void startSliding(int movementId, int messageQueueId, int x, int y, const PointList &points, int someDynamicPhaseIndex, bool mirror);
 
@@ -255,7 +291,10 @@ public:
 	void show1(int x, int y, int movementId, int mqId);
 	void show2(int x, int y, int movementId, int mqId);
 	void playIdle();
+	/** CAniObject::Update (F2D7C) */
 	bool update(int counterdiff);
+	/** The movement of the object (update without the queue pointer) */
+	bool updateAnimation(int counterdiff);
 
 	Statics *addReverseStatics(Statics *ani);
 	void render(Common::Point scroll = Common::Point());
@@ -267,11 +306,36 @@ public:
 	void setSpeed(int speed);
 
 	void updateStepPos();
-	void stopMovement();
+	/** CAniObject::StopMovement(bool) (F0F28); keepSounds skips sounds and phase commands */
+	void stopMovement(bool keepSounds = false);
+	/** CAniObject::IsSlidingEnd (F0EEE); the end point test for cycled movements is not ported */
+	bool isSlidingEnd(float endX, float endY) const;
 	Common::Point *calcNextStep(Common::Point *point);
 
 	MessageQueue *moveToStatic(int msgNum);
 	void setStatic(int objId);
+	/** CAniObject::SetStatic(statics, mirror) (F22BC); the overload without mirror keeps it */
+	void setStatic(int objId, bool mirror);
+	void setStatic(int objId, bool mirror, bool useMirror);
+	/** CAniObject +164: the id of the statics (0 without one) */
+	int getStaticsId() const { return _statics ? _statics->_staticsId : 0; }
+	int getLastMovementId() const;
+	/** CAniObject::GetCurFrame (F112C): the frame of the running movement, -1 without one */
+	int getCurFrame() const;
+	/** CAniObject::SetCurFrame (F0C76); not modelled: keepPhaseTimer, commands of skipped phases */
+	void setCurFrame(int frame, bool keepPhaseTimer = false, bool silent = false);
+	/** CAniObject::FastStartMovement (F0CC4) */
+	bool fastStartMovement(int movementId, bool reverse);
+	/** CAniObject::MoveToStatic (F1B0C), Android; moveToStatic(int) is the Windows version */
+	void moveToStaticChain(int staticsId);
+	/** CAniObject::GetLinkedMovements (F1770): a new queue (caller owns it), null while moving */
+	MessageQueue *getLinkedMovements(int fromStaticsId, int toStaticsId);
+	/** CAniObject::IsExistLinkedMovements (F1ED8) */
+	bool isExistLinkedMovements(int fromStaticsId, int toStaticsId);
+	/** the search of GetLinkedMovements, IsExistLinkedMovements and MoveToStatic */
+	bool findLinkedChain(int fromStaticsId, int toStaticsId, Common::Array<Movement *> &chain);
+	/** CAniObject::FindMovementsBeginStatic (F15EC) */
+	Common::Array<Movement *> findMovementsBeginStatic(int excludedMovementId, int fromStaticsId, int toStaticsId, Common::Array<Movement *> visited, bool ignoreLink);
 
 	bool getPixelAtPos(int x, int y, uint32 *pixel, bool hitOnly = false);
 	bool hit(int x, int y);

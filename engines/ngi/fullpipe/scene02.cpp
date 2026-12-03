@@ -21,22 +21,22 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
 #include "ngi/behavior.h"
-#include "ngi/floaters.h"
+#include "ngi/fullpipe/floaters.h"
 
 
 namespace NGI {
 
-// Android timers are milliseconds, 83 ms per Windows tick (CSc02Controller: 8300 * rand + 12450 and 41500 * rand + 83000).
+// Android timers are ms, 83 per Windows tick (8300 * rand + 12450, 41500 * rand + 83000)
 static int scene02_randomDelay(int rangeTicks, int baseTicks) {
 	const int scale = g_ngi->isAndroidFullPipe() ? 83 : 1;
 	return rangeTicks * scale * g_ngi->_rnd.getRandomNumber(32767) / 32767 + baseTicks * scale;

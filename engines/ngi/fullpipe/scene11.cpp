@@ -21,12 +21,12 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/objectnames.h"
-#include "ngi/constants.h"
+#include "ngi/fullpipe/objectnames.h"
+#include "ngi/fullpipe/constants.h"
 
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
-#include "ngi/scenes.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/statics.h"
 
 #include "ngi/interaction.h"
@@ -212,7 +212,7 @@ int scene11_updateCursor() {
 	if (g_vars->scene11_arcadeIsOn) {
 		if (g_ngi->_cursorId != PIC_CSR_DEFAULT_INV && g_ngi->_cursorId != PIC_CSR_ITN_INV)
 			g_ngi->_cursorId = -1;
-	} else if (g_vars->scene11_swingie == g_ngi->_objectAtCursor && g_ngi->_inventory->getSelectedItemId() == ANI_INV_BOOT)
+	} else if (g_vars->scene11_swingie == g_ngi->_objectAtCursor && g_ngi->_inventory2->getSelectedItemId() == ANI_INV_BOOT)
 		g_ngi->_cursorId = PIC_CSR_ITN_INV;
 
 	return g_ngi->_cursorId;
