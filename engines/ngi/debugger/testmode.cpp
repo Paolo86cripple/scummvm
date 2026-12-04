@@ -37,8 +37,8 @@
 #include "ngi/scene.h"
 #include "ngi/statics.h"
 #include "ngi/fullpipe/constants.h"
-#include "ngi/fullpipe/fpcontroller.h"
-#include "ngi/fullpipe/sc04controller.h"
+#include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/sc04controller.h"
 #include "ngi/debugger/testmode.h"
 
 namespace NGI {
@@ -70,8 +70,20 @@ Common::Array<int> &visits() { // function-local statics: no global destructors
 	static Common::Array<int> list;
 	return list;
 }
+Common::Array<int> &visitEntrances() {
+	static Common::Array<int> list;
+	return list;
+}
 uint g_nextVisit = 0;
 uint32 g_visitTimer = 0;
+uint32 g_firstVisit = 7000; // visitdelay=MS: the wait before the first visit
+int g_itemAt = -1; // itemat=MS:ITEM: the item is put into the inventory after MS ms
+Common::String &itemAtName() { // function-local static: no global destructor
+	static Common::String name;
+	return name;
+}
+uint32 g_setupTime = 0;
+int g_visitScene = 0; // visitscene=N: the visit timer only runs while scene N is shown
 struct LadderStep {
 	int step;
 	uint32 delay;
@@ -82,6 +94,22 @@ Common::Array<LadderStep> &ladderSteps() {
 	return list;
 }
 uint g_nextLadderStep = 0;
+Common::StringArray &watched() {
+	static Common::StringArray list;
+	return list;
+}
+bool &watchPositions() {
+	static bool positions = false;
+	return positions;
+}
+
+Common::Array<uint> &watchedHash() {
+	static Common::Array<uint> list;
+	return list;
+}
+int g_shootX = -1; // shootx=X: DoShootKozawka judges the shot by this x
+const int kNoPlankJump = -1000;
+int g_plankJump = kNoPlankJump; // plankjump=N: the hero jumps when the kozawka walks at its frame N (N < 0: on its way up)
 uint32 g_ladderTimer = 0;
 
 Common::String toGameEncoding(const Common::String &utf8) {
@@ -108,6 +136,15 @@ void runSetup() {
 			const Common::String state = toGameEncoding(value.substr(colon + 1));
 			warning("TESTMODE: state %s = %s", value.substr(0, colon).c_str(), value.substr(colon + 1).c_str());
 			g_ngi->setState(object, g_ngi->getStateValue(object, state.c_str()));
+		} else if (key == "watchpos") {
+			watchPositions() = value != "0";
+		} else if (key == "watch") {
+			// watch=ANI_NAME: a log line whenever its statics or movement changes
+			watched().push_back(value);
+			watchedHash().push_back(0);
+		} else if (key == "showstate") {
+			// showstate=Object: logs the number of its state
+			warning("TESTMODE: state of %s is %d", value.c_str(), g_ngi->getStateId(toGameEncoding(value)));
 		} else if (key == "item") {
 			warning("TESTMODE: item %s", value.c_str());
 			g_ngi->_inventory->addItem(value, 1);
@@ -126,10 +163,29 @@ void runSetup() {
 			const int at = value.findFirstOf('@');
 			ladder.delay = at == (int)Common::String::npos ? 0 : atoi(value.substr(at + 1).c_str());
 			ladderSteps().push_back(ladder);
+		} else if (key == "plankjump") {
+			g_plankJump = atoi(value.c_str());
+		} else if (key == "shootx") {
+			g_shootX = atoi(value.c_str());
+		} else if (key == "itemat") {
+			// itemat=MS:ITEM
+			g_itemAt = atoi(value.c_str());
+			const int colon = value.findFirstOf(':');
+			if (colon != (int)Common::String::npos)
+				itemAtName() = value.substr(colon + 1);
+		} else if (key == "visitscene") {
+			g_visitScene = atoi(value.c_str());
+		} else if (key == "visitdelay") {
+			g_firstVisit = atoi(value.c_str());
 		} else if (key == "visit") {
 			Common::StringTokenizer scenes(value, ",");
-			while (!scenes.empty())
-				visits().push_back(atoi(scenes.nextToken().c_str()));
+			while (!scenes.empty()) {
+				// SCENE or SCENE/ENTRANCE (4/696 = SC_4 TrubaRight)
+				const Common::String token = scenes.nextToken();
+				const int slash = token.findFirstOf('/');
+				visits().push_back(atoi(token.c_str()));
+				visitEntrances().push_back(slash == (int)Common::String::npos ? 0 : atoi(token.substr(slash + 1).c_str()));
+			}
 			g_visitTimer = 7000;
 		}
 	}
@@ -223,7 +279,7 @@ void testmode_getInfo(TestInfo &info) {
 	if (!hero)
 		return;
 	info.hero = true;
-	info.heroPos = Common::Point(hero->_x, hero->_y);
+	info.heroPos = Common::Point(hero->pivotX(), hero->pivotY());
 	info.heroZ = hero->_z;
 	info.heroFlags = hero->_flags;
 	info.heroQueue = hero->_queue ? hero->_queue->_id : hero->_messageQueueId;
@@ -274,8 +330,8 @@ void testmode_update(uint32 elapsed) {
 			if (eater) {
 				const Common::String eaterState = eater->_movement ? Common::String::format("movement %d %s", eater->_movement->_id, name(eater->_movement->_id).c_str()) :
 					eater->_statics ? Common::String::format("statics %d %s", eater->_statics->_staticsId, name(eater->_statics->_staticsId).c_str()) : Common::String("none");
-				const Common::String line = Common::String::format("%s flags %02x z %d center %d,%d", eaterState.c_str(), eater->_flags, eater->_z, eater->getCenter().x, eater->getCenter().y);
-				const uint eaterHash = Common::hashit(Common::String::format("%s %02x %d", eaterState.c_str(), eater->_flags, eater->_z).c_str());
+				const Common::String line = Common::String::format("%s flags %02x z %g center %d,%d", eaterState.c_str(), eater->_flags, eater->_z, eater->getCenter().x, eater->getCenter().y);
+				const uint eaterHash = Common::hashit(Common::String::format("%s %02x %g", eaterState.c_str(), eater->_flags, eater->_z).c_str());
 				if (eaterHash != g_lastEaterState) {
 					g_lastEaterState = eaterHash;
 					debugC(1, kDebugInfo, "INFO f %d t %u EGGEATER %s", g_frame, g_system->getMillis(), line.c_str());
@@ -284,13 +340,48 @@ void testmode_update(uint32 elapsed) {
 		}
 	}
 
-	if (g_setupDone && g_nextVisit < visits().size()) {
+	for (uint i = 0; i < watched().size() && g_ngi->_currentScene && g_ngi->_gameProject; i++) {
+		uint32 id = 0;
+		if (!g_ngi->_gameProject->_objectIds.findId(watched()[i], id))
+			continue;
+		const AniObject *ani = g_ngi->_currentScene->findAniObjectById(id, 0);
+		if (!ani)
+			continue;
+		const Common::String line = ani->_movement ? Common::String::format("movement %s", name(ani->_movement->_id).c_str()) :
+			ani->_statics ? Common::String::format("statics %s", name(ani->_statics->_staticsId).c_str()) : Common::String("none");
+		const Common::Point topLeft = ani->getPosition();
+		const int frame = ani->_movement ? ani->_movement->_curFrame : -1;
+		const Common::String state = Common::String::format("%s flags %02x z %g at %d,%d topleft %d,%d frame %d", line.c_str(), ani->_flags, ani->_z, ani->pivotX(), ani->pivotY(),
+			topLeft.x, topLeft.y, frame);
+		// watchpos=1: also a line for every frame and position change
+		const uint hash = watchPositions() ? Common::hashit(state.c_str()) : Common::hashit(Common::String::format("%s %02x", line.c_str(), ani->_flags).c_str());
+		if (hash != watchedHash()[i]) {
+			watchedHash()[i] = hash;
+			debugC(1, kDebugInfo, "INFO t %u WATCH %s %s", g_system->getMillis(), watched()[i].c_str(), state.c_str());
+		}
+	}
+
+	if (g_setupDone && g_itemAt >= 0) {
+		g_setupTime += elapsed;
+		if (g_setupTime >= (uint32)g_itemAt) {
+			warning("TESTMODE: item %s", itemAtName().c_str());
+			g_ngi->_inventory->addItem(itemAtName(), 1);
+			g_itemAt = -1;
+		}
+	}
+
+	if (g_setupDone && g_nextVisit < visits().size() && (!g_visitScene || (g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == g_ngi->convertScene(g_visitScene)))) {
 		g_visitTimer += elapsed;
-		if (g_visitTimer >= 7000) {
+		if (g_visitTimer >= (g_nextVisit == 0 ? g_firstVisit : 7000)) {
 			g_visitTimer = 0;
+			const int entranceId = visitEntrances()[g_nextVisit];
 			const int sceneId = g_ngi->convertScene(visits()[g_nextVisit++]);
-			warning("TESTMODE: visit scene %d", sceneId);
-			g_ngi->_gameLoader->setScene(sceneId, 0);
+			warning("TESTMODE: visit scene %d entrance %d", sceneId, entranceId);
+			// with an entrance it is the SETSCENE command of the game (scene change at the end of the frame)
+			if (entranceId)
+				g_ngi->_gameLoader->preloadScene(sceneId, entranceId);
+			else
+				g_ngi->_gameLoader->setScene(sceneId, 0);
 			return;
 		}
 	}
@@ -309,6 +400,13 @@ void testmode_update(uint32 elapsed) {
 		}
 	}
 
+	if (g_setupDone && g_plankJump != kNoPlankJump && g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == SC_4) {
+		Sc04Controller &controller = static_cast<Sc04Controller &>(sceneController(*g_ngi->_currentScene));
+		controller._testShootX = g_shootX;
+		if (controller.testPlankJump(g_plankJump))
+			warning("TESTMODE: plank jump");
+	}
+
 	if ((g_setupDone && !g_spot) || !hero || !g_ngi->_currentScene)
 		return;
 
@@ -320,6 +418,9 @@ void testmode_update(uint32 elapsed) {
 	if (!g_setupDone) {
 		g_setupDone = true;
 		runSetup();
+		// an earlier scene leaves Dude in the shared animation handler, a direct boot has to do it
+		if (g_ngi->_gameVersion >= 201509 && g_ngi->_aniHandler)
+			g_ngi->_aniHandler->attachObject(hero->_id);
 	}
 	if (!g_spot)
 		return;

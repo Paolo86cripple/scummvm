@@ -480,7 +480,7 @@ int global_messageHandler3(Command *cmd) {
 			}
 			ani = g_ngi->_currentScene->findAniObjectById(g_ngi->_gameLoader->_heroId, -1);
 			if (ani) {
-				getGameLoaderInventory()->removeItem2(g_ngi->_currentScene, cmd->_parentId, ani->_x + cmd->_x, ani->_y + cmd->_y, ani->_z + cmd->_z);
+				getGameLoaderInventory()->removeItem2(g_ngi->_currentScene, cmd->_parentId, ani->pivotX() + cmd->_x, ani->pivotY() + cmd->_y, ani->_z + cmd->_z);
 				getGameLoaderInventory()->recalcItemPos();
 				return 1;
 			}
@@ -615,10 +615,13 @@ int global_messageHandler4(Command *cmd) {
 		if (cmd->_objtype == kObjTypeExCommand2) {
 			ExCommand2 *cmd2 = static_cast<ExCommand2 *>(cmd);
 
+			// CMessageQueue::ExecuteCmdStartSliding (10D49C) reads "cycled" too
+			const Common::String cycled = cmd->_args.getValOrDefault("cycled");
+			const bool isCycled = cycled == "1" || cycled.equalsIgnoreCase("true");
 			if (cmd->_excFlags & 1) {
-				ani->startSliding(cmd->_messageNum, 0, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror);
+				ani->startSliding(cmd->_messageNum, 0, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror, isCycled);
 			} else {
-				ani->startSliding(cmd->_messageNum, cmd->_parId, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror);
+				ani->startSliding(cmd->_messageNum, cmd->_parId, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror, isCycled);
 			}
 		}
 		break;
@@ -686,6 +689,12 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
+		if (g_ngi->_gameVersion >= 201509) {
+			// CMessageQueue::ExecuteCmdStatic (10E514): the mirror stays unless the command gives it
+			ani->setStatic(cmd->_messageNum, cmd->_auxParam < 0 ? (ani->_flags & 8) != 0 : cmd->_auxParam != 0);
+			break;
+		}
+
 		ani->_flags |= 4;
 		ani->setStatic(cmd->_messageNum);
 		break;
@@ -693,6 +702,23 @@ int global_messageHandler4(Command *cmd) {
 	case kCmdHide:
 		if (!scene)
 			break;
+
+		if (g_ngi->_gameVersion >= 201509) {
+			// CMessageQueue::ExecuteCmdHide (10D184): any visible object, a picture too
+			GameObject *object = scene->findVisibleObject(cmd->_parentId, cmd->_param);
+			if (!object && !cmd->_param) {
+				// CScene::FindVisibleObjectAnyCopy
+				for (PictureObject *picture : scene->_pictureObjects) {
+					if (picture->_id == cmd->_parentId)
+						object = picture;
+				}
+				if (!object)
+					object = scene->findAniObjectById(cmd->_parentId, -1);
+			}
+			if (object)
+				object->_flags &= ~4;
+			break;
+		}
 
 		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
 		if (!ani)
@@ -723,7 +749,7 @@ int global_messageHandler4(Command *cmd) {
 
 		if (g_ngi->_gameVersion >= 201509) {
 			const bool mirror = cmd->_auxParam < 0 ? (ani->_flags & 8) != 0 : cmd->_auxParam != 0;
-			ani->show1(cmd->_x == -1 ? ani->_x : cmd->_x, cmd->_y == -1 ? ani->_y : cmd->_y, cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId);
+			ani->show1(cmd->_x == -1 ? ani->pivotX() : cmd->_x, cmd->_y == -1 ? ani->pivotY() : cmd->_y, cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId);
 			ani->_flags = (ani->_flags & ~8) | (mirror ? 8 : 0);
 		} else {
 			ani->show1(cmd->_x, cmd->_y, cmd->_messageNum, cmd->_parId);
@@ -799,10 +825,8 @@ int global_messageHandler4(Command *cmd) {
 			const Common::String itemId = g_ngi->_gameProject->_objectIds.findName(cmd->_parentId);
 			if (cmd->_cmd == kCmdAddInvItem)
 				g_ngi->_inventory->addItem(itemId, 1);
-			else if (InventoryItem *item = g_ngi->_inventory->getItemByName(itemId)) {
-				if (item->_counter)
-					g_ngi->_inventory->removeItem(itemId, -1);
-			}
+			else
+				g_ngi->_inventory->removeItem(itemId, -1);
 		}
 		break;
 	case kCmdUser:
@@ -844,8 +868,8 @@ int MovGraph::messageHandler(Command *cmd) {
 	Common::Point point;
 
 	for (LinkList::iterator i = gr->_links.begin(); i != gr->_links.end(); ++i) {
-		point.x = ani->_x;
-		point.y = ani->_y;
+		point.x = ani->pivotX();
+		point.y = ani->pivotY();
 
 		double dst = gr->putToLink(&point, *i, 0);
 		if (dst >= 0.0 && dst < mindistance) {
@@ -859,13 +883,13 @@ int MovGraph::messageHandler(Command *cmd) {
 	if (link) {
 		MovGraphNode *node = link->_graphSrc;
 
-		double sq = (ani->_y - node->_y) * (ani->_y - node->_y) + (ani->_x - node->_x) * (ani->_x - node->_x);
+		double sq = (ani->pivotY() - node->_y) * (ani->pivotY() - node->_y) + (ani->pivotX() - node->_x) * (ani->pivotX() - node->_x);
 		int off = (node->_z >> 16) & 0xFF;
 		double off2 = ((link->_graphDst->_z >> 8) & 0xff) - off;
 
 		top = off + (int)(sqrt(sq) * off2 / link->_length);
 	} else {
-		top = (gr->findNearestNode(ani->_x, ani->_y)->_z >> 8) & 0xff;
+		top = (gr->findNearestNode(ani->pivotX(), ani->pivotY())->_z >> 8) & 0xff;
 	}
 
 	if (ani->_movement) {

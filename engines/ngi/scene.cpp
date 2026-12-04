@@ -22,14 +22,15 @@
 #include "math/utils.h"
 
 #include "ngi/ngi.h"
-#include "ngi/fullpipe/waitscreen.h"
+#include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/preloadmanager.h"
 #include "ngi/scenecontroller.h"
-#include "ngi/fullpipe/fpcontroller.h"
+#include "ngi/fullpipe/mobile/fpcontroller.h"
 
 #include "ngi/objects.h"
 #include "ngi/behavior.h"
 #include "ngi/ngiarchive.h"
+#include "ngi/input.h"
 #include "ngi/statics.h"
 #include "ngi/messages.h"
 #include "ngi/physics.h"
@@ -133,7 +134,7 @@ void NGIEngine::pushScene(int sceneId) {
 	scene->onShow();
 }
 
-// CGame::PopScene (FCBAC): CGame::OnMouseMove with the cursor, CRender::SetSrcRect are not ported
+// CGame::PopScene (FCBAC): CRender::SetSrcRect is not ported
 void NGIEngine::popScene() {
 	Scene *scene = getCurrentScene();
 	if (!scene || _sceneStack.size() < 2) {
@@ -146,6 +147,10 @@ void NGIEngine::popScene() {
 	scene->onHide();
 	_soundManager.stopInScene(scene->_sceneId);
 	_sceneStack.pop_back();
+	// CGame::OnMouseMove with the cursor (the scene position goes in as the screen one)
+	getCurrentScene()->onMouseMove(0, _inputController->_hotSceneX, _inputController->_hotSceneY);
+	if (isInventoryEnabled())
+		_inventory->onMouseMove(0, _inputController->_hotSceneX, _inputController->_hotSceneY);
 	getCurrentScene()->resetCurrLoadingObj();
 	if (!getCurrentScene()->isSoundPaused())
 		_soundManager.resumeInScene(getCurrentScene()->_sceneId);
@@ -206,6 +211,19 @@ bool NGIEngine::handleSceneStackEvent(const Common::Event &event) {
 	case Common::EVENT_MOUSEMOVE:
 		handled = scene->onMouseMove(0, event.mouse.x, event.mouse.y);
 		break;
+	case Common::EVENT_KEYDOWN:
+	case Common::EVENT_KEYUP:
+		// CScene::OnKeyDown / OnKeyUp / OnChar: the GUI elements only
+		if (scene->_guiManager) {
+			if (event.type == Common::EVENT_KEYUP) {
+				scene->_guiManager->onKeyUp(event.kbd.keycode);
+			} else {
+				scene->_guiManager->onKeyDown(event.kbd.keycode);
+				if (event.kbd.ascii)
+					scene->_guiManager->onChar(event.kbd.ascii);
+			}
+		}
+		return false;
 	case Common::EVENT_CUSTOM_ENGINE_ACTION_END:
 		if (event.customType == kActionCloseDialog)
 			scene->onKeyUp(4); // AKEYCODE_BACK
@@ -356,6 +374,9 @@ Scene::~Scene() {
 	for (uint i = 0; i < _madeQueues.size(); i++)
 		delete _madeQueues[i];
 	_madeQueues.clear();
+	for (uint i = 0; i < _unmappedQueues.size(); i++)
+		delete _unmappedQueues[i];
+	_unmappedQueues.clear();
 	for (uint i = 0; i < _interactionQueues.size(); i++)
 		delete _interactionQueues[i];
 	_interactionQueues.clear();
@@ -425,6 +446,7 @@ bool Scene::load(MfcArchive &file) {
 		MessageQueue *mq = new MessageQueue();
 
 		mq->load(archive);
+		mq->_sceneKey = mq->_queueId;
 
 		_messageQueues.push_back(mq);
 
@@ -554,6 +576,12 @@ void Scene::removeAni(AniObject *obj) {
 			_renderableAnis.remove_at(i);
 			break;
 		}
+
+	for (uint i = 0; i < _renderables.size(); i++)
+		if (_renderables[i] == obj) {
+			_renderables.remove_at(i);
+			break;
+		}
 }
 
 // CScene::RemoveCopies (the roaming parameters of the copies are not ported)
@@ -574,6 +602,8 @@ void Scene::removeCopies() {
 			warning("STUB/untested: CScene::RemoveRoamingObjectAnyCopes (the roaming parameters of the removed copies)");
 		}
 	}
+	if (g_ngi->_gameVersion >= 201509)
+		repopulateRenderables();
 	if (_controller)
 		_controller->onRemoveCopies();
 }
@@ -587,6 +617,7 @@ void Scene::addAni(AniObject *obj, bool addList2) {
 		obj->assignCopyId(&_aniObjects);
 
 	_aniObjects.push_back(obj);
+	renderableAdded(obj);
 
 	if (addList2) {
 		if (!obj->_copyId)
@@ -643,6 +674,12 @@ void Scene::removePicture(PictureObject *obj) {
 	for (uint i = 0; i < _pictureObjects.size(); i++) {
 		if (_pictureObjects[i] == obj) {
 			_pictureObjects.remove_at(i);
+			for (uint j = 0; j < _renderables.size(); j++) {
+				if (_renderables[j] == obj) {
+					_renderables.remove_at(j);
+					break;
+				}
+			}
 			delete obj;
 
 			return;
@@ -652,18 +689,18 @@ void Scene::removePicture(PictureObject *obj) {
 
 MessageQueue *Scene::findMessageQueue(int messageId) {
 	for (uint i = 0; i < _messageQueues.size(); i++)
-		if (_messageQueues[i]->_queueId == messageId)
+		if (_messageQueues[i]->_sceneKey == (uint)messageId)
 			return _messageQueues[i];
-
-	MessageQueue *shared = _commonQueueScene ? _commonQueueScene->findMessageQueue(messageId) : nullptr;
-	if (shared && g_ngi->_gameVersion >= 201509) {
-		// as in the original (CScene::FindMessageQueue): the common queue becomes one of this scene
-		MessageQueue *own = new MessageQueue(shared, 0, 0);
-		own->_scene = this;
-		_messageQueues.push_back(own);
-		return own;
+	if (g_ngi->_gameVersion >= 201509) {
+		for (uint i = 0; i < _madeQueues.size(); i++)
+			if (_madeQueues[i]->_sceneKey == (uint)messageId)
+				return _madeQueues[i];
 	}
-	return shared;
+
+	// from >= 201509 CFPController::OnSceneInit has copied the queues of SC_COMMON into the scene
+	if (g_ngi->_gameVersion >= 201509)
+		return nullptr;
+	return _commonQueueScene ? _commonQueueScene->findMessageQueue(messageId) : nullptr;
 }
 
 // CScene::RunQueue (1225A4)
@@ -686,7 +723,52 @@ void Scene::addQueue(MessageQueue *queue) {
 	if (Common::find(_messageQueues.begin(), _messageQueues.end(), queue) != _messageQueues.end() ||
 			Common::find(_madeQueues.begin(), _madeQueues.end(), queue) != _madeQueues.end())
 		return;
+	if (g_ngi->_gameVersion < 201509) {
+		_madeQueues.push_back(queue);
+		return;
+	}
+	// the map takes a key once (_M_insert_unique); the counter goes on
+	const uint key = _queueCounter++;
+	queue->_sceneKey = key;
+	MessageQueue *taken = nextQueueByKey(true, 0);
+	while (taken && taken->_sceneKey < key)
+		taken = nextQueueByKey(false, taken->_sceneKey);
+	if (taken && taken->_sceneKey == key) {
+		_unmappedQueues.push_back(queue);
+		return;
+	}
 	_madeQueues.push_back(queue);
+}
+
+// CScene::AddQueue (122934)
+void Scene::addQueue(MessageQueue *queue, uint key) {
+	queue->_scene = this;
+	queue->_sceneKey = key;
+	// the map takes a key once (_M_insert_unique), a queue that is not taken is never found or polled
+	bool taken = false;
+	for (const MessageQueue *other : _messageQueues)
+		taken = taken || other->_sceneKey == key;
+	for (const MessageQueue *other : _madeQueues)
+		taken = taken || other->_sceneKey == key;
+	if (taken)
+		_unmappedQueues.push_back(queue);
+	else
+		_madeQueues.push_back(queue);
+}
+
+MessageQueue *Scene::nextQueueByKey(bool first, uint key) const {
+	MessageQueue *next = nullptr;
+	for (uint i = 0; i < _messageQueues.size(); i++) {
+		MessageQueue *queue = _messageQueues[i];
+		if ((first || queue->_sceneKey > key) && (!next || queue->_sceneKey < next->_sceneKey))
+			next = queue;
+	}
+	for (uint i = 0; i < _madeQueues.size(); i++) {
+		MessageQueue *queue = _madeQueues[i];
+		if ((first || queue->_sceneKey > key) && (!next || queue->_sceneKey < next->_sceneKey))
+			next = queue;
+	}
+	return next;
 }
 
 // CScene::RunQueue(queue, state, 0) (12287E) / RunQueueWithAni (1228AE): SetQueue, AddQueue, Run
@@ -706,6 +788,14 @@ bool Scene::runQueueObject(MessageQueue *queue, AniObject *ani, int interruptSta
 		return false;
 	}
 	return true;
+}
+
+// CScene::ExecCmd (1228CA)
+void Scene::execCmd(Command *cmd, int interruptState) {
+	MessageQueue *queue = new MessageQueue(this, true, interruptState);
+	queue->addCommandToEnd(new Command(cmd));
+	addQueue(queue);
+	queue->run(4);
 }
 
 // CScene::StopAllQueues (120C40)
@@ -782,6 +872,12 @@ void Scene::forgetQueue(MessageQueue *queue) {
 	for (uint i = 0; i < _madeQueues.size(); i++) {
 		if (_madeQueues[i] == queue) {
 			_madeQueues.remove_at(i);
+			break;
+		}
+	}
+	for (uint i = 0; i < _unmappedQueues.size(); i++) {
+		if (_unmappedQueues[i] == queue) {
+			_unmappedQueues.remove_at(i);
 			break;
 		}
 	}
@@ -916,6 +1012,60 @@ void Scene::initObjectCursors(const char *varname) {
 	}
 }
 
+// CScene::RepopulateRenderables (123688)
+void Scene::repopulateRenderables() {
+	struct ByKey {
+		static uint key(const GameObject *object) {
+			return ((uint)(uint16)object->_copyId << 16) | (uint16)object->_id;
+		}
+		static bool less(const GameObject *a, const GameObject *b) {
+			return key(a) < key(b);
+		}
+	};
+
+	Common::Array<GameObject *> pictures;
+	for (PictureObject *picture : _pictureObjects)
+		pictures.push_back(picture);
+	Common::sort(pictures.begin(), pictures.end(), ByKey::less);
+
+	Common::Array<GameObject *> anis;
+	for (AniObject *ani : _aniObjects)
+		anis.push_back(ani);
+	Common::sort(anis.begin(), anis.end(), ByKey::less);
+
+	Common::Array<GameObject *> roamings;
+	for (PictureObject *picture : _roamingPictures)
+		roamings.push_back(picture);
+	for (AniObject *ani : _roamingAnis)
+		roamings.push_back(ani);
+	Common::sort(roamings.begin(), roamings.end(), ByKey::less);
+
+	_renderables.clear();
+	_renderables.push_back(pictures);
+	_renderables.push_back(anis);
+	_renderables.push_back(roamings);
+}
+
+// CScene::SortRenderables (11FA20): bubble sort, highest z first, equal z keeps its place
+void Scene::sortRenderablesPersistent() {
+	bool swapped;
+	do {
+		swapped = false;
+		for (uint i = 1; i < _renderables.size(); i++) {
+			if (_renderables[i - 1]->_z < _renderables[i]->_z) {
+				SWAP(_renderables[i - 1], _renderables[i]);
+				swapped = true;
+			}
+		}
+	} while (swapped);
+}
+
+// CScene::AddPicture (122F5C), CScene::AddAni (122E60): the object goes to the end of the list
+void Scene::renderableAdded(GameObject *object) {
+	if (g_ngi->_gameVersion >= 201509)
+		_renderables.push_back(object);
+}
+
 template<typename T>
 void Scene::sortRenderables(Common::Array<T *> &list, uint startIndex) {
 	// The XML loader saves the declaration order across pictures and animations.
@@ -955,21 +1105,18 @@ void Scene::render(bool clear) {
 	if (clear)
 		g_ngi->_backgroundSurface.clear(0);
 	if (g_ngi->_gameVersion >= 201509) {
+		static bool warned = false;
+		if (!warned && _renderables.size() < _pictureObjects.size() + _aniObjects.size() + _roamingPictures.size() + _roamingAnis.size()) {
+			warned = true;
+			warning("STUB/untested: CScene +176: the render list does not hold every object of the scene %d (%u of %u + %u + %u + %u)", _sceneId, _renderables.size(), _pictureObjects.size(),
+				_aniObjects.size(), _roamingPictures.size(), _roamingAnis.size());
+		}
+		sortRenderablesPersistent();
 		Common::Array<GameObject *> visibleObjects;
-		for (PictureObject *picture : _pictureObjects) {
-			if (picture->_flags & 4)
-				visibleObjects.push_back(picture);
+		for (GameObject *object : _renderables) {
+			if (object->_flags & 4)
+				visibleObjects.push_back(object);
 		}
-		for (PictureObject *picture : _roamingPictures) {
-			if (picture->_flags & 4)
-				visibleObjects.push_back(picture);
-		}
-		for (AniObject *animation : _renderableAnis) {
-			if (animation->_flags & 4)
-				visibleObjects.push_back(animation);
-		}
-
-		sortRenderables(visibleObjects);
 
 		// CScene::Render: controller bottom layer, objects with z >= 0, OnRender hook, GUI, physics,
 		// objects with z < 0, controller top layer
@@ -1161,6 +1308,28 @@ uint Scene::unloadRoamings(bool all) {
 	return size;
 }
 
+// CScene::AddRoamingObject (123DF0): the roaming pictures load with the scene here, so only the
+// new one loads (the original calls CPreloadManager::LoadRoamings)
+void Scene::addRoamingObject(PictureObject *picture, bool load) {
+	if (findVisibleObject(picture->_id, picture->_copyId))
+		return;
+	debugC(4, kDebugLoading, "AddRoamingObject, id = %s", g_ngi->gameIdToStr(picture->_id).c_str());
+	_roamingPictures.push_back(picture);
+	if (load)
+		picture->load();
+	repopulateRenderables();
+}
+
+// CScene::RemoveRoamingObject (121E8A): the render list is not rebuilt
+void Scene::removeRoamingObject(int id) {
+	for (uint i = 0; i < _roamingPictures.size(); i++) {
+		if (_roamingPictures[i]->_id == id && !_roamingPictures[i]->_copyId) {
+			_roamingPictures.remove_at(i);
+			return;
+		}
+	}
+}
+
 // CScene::LoadMovement (121FA0) and UnloadMovement (121FB6)
 uint Scene::loadMovement(int aniId, int movementId) {
 	AniObject *ani = findAniObjectById(aniId, 0);
@@ -1183,10 +1352,13 @@ uint Scene::unloadAdditional() {
 
 // CScene::OnShow (the parts that are ported): the controller, the behaviors
 void Scene::onShow() {
+	_shown = true;
 	if (_behaviorController)
-		_behaviorController->onShow(*this);
+		_behaviorController->attachAnimations(*this);
 	if (_controller)
 		_controller->onShow();
+	if (_behaviorController)
+		_behaviorController->onShow(*this);
 }
 
 // CScene::OnHide (the parts that are ported): the controller and the GUI
@@ -1264,9 +1436,9 @@ bool Scene::onMouseMove(uint32 id, float x, float y) {
 	if (!_controller || !_controller->onMouseMoveTop(id, sceneX, sceneY)) {
 		if (_guiManager)
 			_guiManager->onMouseMove(Common::Point(x, y));
-		if (_controller)
-			_controller->onMouseMove(id, sceneX, sceneY);
 	}
+	if (_controller)
+		_controller->onMouseMove(id, sceneX, sceneY);
 	return false;
 }
 
@@ -1514,26 +1686,109 @@ bool Scene::update(int counterdiff) {
 	bool changed = false;
 	if (g_ngi->_gameVersion >= 201509) {
 		// CScene::Update (120A3E): behaviors, queues check their current command, then objects move
-		if (_behaviorController)
-			changed |= _behaviorController->update(counterdiff);
-		for (uint i = 0; i < _messageQueues.size(); i++)
-			_messageQueues[i]->update(counterdiff);
-		for (uint i = 0; i < _madeQueues.size(); i++)
-			_madeQueues[i]->update(counterdiff);
-		for (uint i = 0; i < _interactionQueues.size(); i++)
-			_interactionQueues[i]->update(counterdiff);
-		processMessages();
-		if (g_ngi->_modalObject || this != g_ngi->getCurrentScene()) {
-			getGameLoaderInteractionController()->onUpdate(counterdiff);
-			removeObjectSafe();
-			return true;
+		if (_shown) {
+			if (_behaviorController)
+				changed |= _behaviorController->update(counterdiff);
+			bool first = true;
+			uint key = 0;
+			while (MessageQueue *queue = nextQueueByKey(first, key)) {
+				first = false;
+				key = queue->_sceneKey;
+				queue->update(counterdiff);
+			}
+			for (uint i = 0; i < _interactionQueues.size(); i++)
+				_interactionQueues[i]->update(counterdiff);
+			processMessages();
+			// the pictures that move (CVisibleObject::Update); the animations do it in AniObject::update
+			for (uint i = 0; i < _pictureObjects.size(); i++) {
+				if (_pictureObjects[i]->_objectFlags & 2)
+					_pictureObjects[i]->updateMoveTo(counterdiff);
+			}
+			for (uint i = 0; i < _roamingPictures.size(); i++) {
+				if (_roamingPictures[i]->_objectFlags & 2)
+					_roamingPictures[i]->updateMoveTo(counterdiff);
+			}
+			for (uint i = 0; i < _renderableAnis.size(); i++)
+				changed |= _renderableAnis[i]->update(counterdiff);
+			if (_controller)
+				_controller->onUpdate(counterdiff);
+			if (_physListener)
+				_physListener->update(counterdiff);
+			if (_guiManager)
+				changed |= _guiManager->update(counterdiff);
+			if (_zController)
+				_zController->update();
+			if (_controller)
+				_controller->onUpdateTop(counterdiff);
 		}
-		changed |= updateObjects(counterdiff);
 		getGameLoaderInteractionController()->onUpdate(counterdiff);
 		removeObjectSafe();
 		return changed;
 	}
 	return changed | updateObjects(counterdiff);
+}
+
+// CScene::GetCursorType (120C94); the object name next to the cursor is not shown
+int Scene::getCursorType(float x, float y) {
+	int type = 0;
+	if (_controller && _controller->getCursorType(x, y) > 0)
+		type = _controller->getCursorType(x, y);
+	const int interactionType = getGameLoaderInteractionController()->getCursorType();
+	if (type < interactionType)
+		type = interactionType;
+	if (_guiManager) {
+		const int guiType = _guiManager->getCursorType(Common::Point(x - _x, y - _y));
+		if (guiType != -1)
+			type = guiType;
+	}
+	if (_controller && _controller->getCursorTypeTop(x, y) != -1)
+		return _controller->getCursorTypeTop(x, y);
+	return type;
+}
+
+// CScene::IsCursorObjectRender (11F6F4)
+bool Scene::isCursorObjectRender(float x, float y) {
+	if (_controller && !_controller->isCursorObjectRender(x, y))
+		return false;
+	if (_guiManager)
+		return _guiManager->isCursorObjectRender(Common::Point(x - _x, y - _y));
+	return true;
+}
+
+// the original keeps its objects in maps keyed by id | copy << 16
+static bool lessByKey(const GameObject *a, const GameObject *b) {
+	return ((uint16)a->_id | ((uint)a->_copyId << 16)) < ((uint16)b->_id | ((uint)b->_copyId << 16));
+}
+
+// CScene::RepopulateRenderables (123688): pictures, animations, then the roaming objects
+void Scene::getRenderables(Common::Array<GameObject *> &result) const {
+	result.clear();
+	Common::Array<GameObject *> group;
+	for (PictureObject *picture : _pictureObjects)
+		group.push_back(picture);
+	Common::sort(group.begin(), group.end(), lessByKey);
+	result.push_back(group);
+	group.clear();
+	for (AniObject *ani : _aniObjects)
+		group.push_back(ani);
+	Common::sort(group.begin(), group.end(), lessByKey);
+	result.push_back(group);
+	group.clear();
+	for (PictureObject *picture : _roamingPictures)
+		group.push_back(picture);
+	for (AniObject *ani : _roamingAnis)
+		group.push_back(ani);
+	Common::sort(group.begin(), group.end(), lessByKey);
+	result.push_back(group);
+}
+
+// CScene::IsAnyoneMoves (11FD24)
+bool Scene::isAnyoneMoves() const {
+	for (const AniObject *ani : _aniObjects) {
+		if (ani->_movement)
+			return true;
+	}
+	return false;
 }
 
 // CScene::IsQueuesProcessed (11FB98): a queue that is not stopped (interaction queues first)

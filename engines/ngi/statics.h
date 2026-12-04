@@ -82,7 +82,8 @@ class Phase : public StaticPhase {
   public:
 	Phase();
 	Phase(Phase *src, bool reverse);
-	void enter(int objectId);
+	void setCurrent(int objectId, bool load, bool silent);
+	void execCmd();
 
 	bool load(MfcArchive &file) override;
 
@@ -126,6 +127,8 @@ class Movement : public GameObject {
 	/** CMovement +60, +61: starts again when over, plays backwards */
 	bool _cycled = false;
 	bool _reverse = false;
+	/** CMovement +63: false holds the frame, the phase timer stands (SetCurFrame) */
+	bool _timerRuns = true;
 	int _prevStepX;
 	int _prevStepY;
 	int _nextStepX;
@@ -181,6 +184,8 @@ class Movement : public GameObject {
 	void setFrame(int frame, bool mirror);
 	void gotoFirstFrame();
 	void setLast();
+	/** CMovement::Stop (EEE70); width and height: the size of the end statics */
+	void stop(Common::Point &topLeft, float width, float height, float scaleX, float scaleY, float rotation, bool mirror);
 
 	/** CMovement::Load and Unload (Android): returns the size loaded / freed (a quarter for "dxt") */
 	uint load();
@@ -221,15 +226,24 @@ class AniObject : public GameObject {
 
 public:
 	int16 _sceneId;
+	bool _oldAni = false; // COldAniObject (XML OLDANI)
 
 public:
 	AniObject();
 	~AniObject() override;
 	AniObject(AniObject *src);
 
+	/** the Windows view of the position (the pivot), docs/float-model-plan.md */
+	int pivotX() const { return static_cast<int>(_x); }
+	int pivotY() const { return static_cast<int>(_y); }
+	void setPivotX(int x) { _x = x; }
+	void setPivotY(int y) { _y = y; }
+
 	bool load(MfcArchive &file) override;
 
 	void setPos(int x, int y) override;
+	void setOldAniPos(int x, int y, int z);
+	void setPosition(Common::Point pos) override;
 	Statics *getStatic(int id);
 	Statics *getStaticsByName(const Common::String &name);
 	Movement *getMovement(int id);
@@ -276,16 +290,17 @@ public:
 
 	void setTargetFrame(int val) { _targetFrame = val; }
 	void adjustSomeXY();
-	void stopCutMovement(const Common::Point &pending);
-	/** CAniObject::StopMovementToPrev (F10F4); `exact` is the original way, not the default:
-	 *  it moved the tutorial man by 440 pixels (movement 11015) */
-	void stopMovementToPrev(bool keepSounds, bool exact = false);
+	/** CAniObject::StopMovementToPrev (F10F4) */
+	void stopMovementToPrev(bool keepSounds);
+	/** CAniObject::SetReverse (F10BE): the stop frame (CMovement +92) is mirrored too */
+	void setReverse(bool reverse);
 
 	/** CAniObject::StartMovement (F0D46); cycled, reverse, startFrame are START_MOVEMENT attributes */
-	bool startMovement(int movementId, int messageQueueId, int dynPhaseIdx, bool mirror = false, bool cycled = false, bool reverse = false, int startFrame = -1);
+	bool startMovement(int movementId, int messageQueueId, int dynPhaseIdx, bool mirror = false, bool cycled = false, bool reverse = false, int startFrame = -1,
+		bool silent = false);
 	void startMovementWithoutPhases(Movement *movement, bool mirror, bool reverse, int startFrame);
 	bool startAnimEx(int movid, int parId, int flag1, int flag2);
-	void startSliding(int movementId, int messageQueueId, int x, int y, const PointList &points, int someDynamicPhaseIndex, bool mirror);
+	void startSliding(int movementId, int messageQueueId, int x, int y, const PointList &points, int someDynamicPhaseIndex, bool mirror, bool cycled = false);
 
 	void hide();
 	void show1(int x, int y, int movementId, int mqId);
@@ -308,6 +323,10 @@ public:
 	void updateStepPos();
 	/** CAniObject::StopMovement(bool) (F0F28); keepSounds skips sounds and phase commands */
 	void stopMovement(bool keepSounds = false);
+	/** CAniObject::StopMovement (F0F28), run by stopMovement from the 2015 build on */
+	void stopMovementAndroid(bool keepSounds);
+	/** CMovement +92: the last frame that the running movement shows */
+	int movementStopFrame() const;
 	/** CAniObject::IsSlidingEnd (F0EEE); the end point test for cycled movements is not ported */
 	bool isSlidingEnd(float endX, float endY) const;
 	Common::Point *calcNextStep(Common::Point *point);
@@ -324,6 +343,9 @@ public:
 	int getCurFrame() const;
 	/** CAniObject::SetCurFrame (F0C76); not modelled: keepPhaseTimer, commands of skipped phases */
 	void setCurFrame(int frame, bool keepPhaseTimer = false, bool silent = false);
+	void stepToFrame(int target, bool silent);
+	bool setNextFrame(bool silent);
+	void setMovementFrame(Movement *mov, int frame, bool silent);
 	/** CAniObject::FastStartMovement (F0CC4) */
 	bool fastStartMovement(int movementId, bool reverse);
 	/** CAniObject::MoveToStatic (F1B0C), Android; moveToStatic(int) is the Windows version */
@@ -339,6 +361,10 @@ public:
 
 	bool getPixelAtPos(int x, int y, uint32 *pixel, bool hitOnly = false);
 	bool hit(int x, int y);
+
+private:
+	using GameObject::_x;
+	using GameObject::_y;
 };
 
 } // End of namespace NGI

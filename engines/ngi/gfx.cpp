@@ -24,8 +24,10 @@
 #include "ngi/objects.h"
 #include "ngi/gfx.h"
 #include "ngi/modal.h"
+#include "ngi/movetoinfo.h"
 #include "ngi/statics.h"
 #include "ngi/scene.h"
+#include "ngi/sceneobjects.h"
 #include "ngi/interaction.h"
 #include "ngi/gameloader.h"
 
@@ -94,6 +96,8 @@ void Background::addPicture(PictureObject *pct) {
 	if (!inserted) {
 		_pictureObjects.push_back(pct);
 	}
+
+	renderableAdded(pct);
 }
 
 PictureObject::PictureObject() {
@@ -234,6 +238,8 @@ bool PictureObject::isPointInside(int x, int y) {
 bool PictureObject::hit(int x, int y) {
 	if (!_hitRegion.isEmpty())
 		return _hitRegion.contains(x - _x, y - _y);
+	if (g_ngi->_gameVersion >= 201509)
+		return hitTextureRect(x, y);
 	int oldx = _picture->_x;
 	int oldy = _picture->_y;
 
@@ -285,6 +291,44 @@ GameObject::GameObject(GameObject *src) {
 	_windowBottom = src->_windowBottom;
 	_hitAlpha = src->_hitAlpha;
 	_filter = src->_filter;
+	if (src->_hitregion) {
+		_hitregion = new HitregionObject(src->_hitregion);
+		_hitregion->_owner = this;
+	}
+}
+
+GameObject::~GameObject() {
+	stopMoveTo();
+	delete _hitregion;
+}
+
+// CVisibleObject::MoveTo (127BC0)
+void GameObject::moveTo(MoveToInfo *info) {
+	if (info->verifyItems(this)) {
+		_moveTo.push_back(info);
+		_objectFlags |= 6;
+	} else {
+		delete info;
+	}
+}
+
+// CVisibleObject::Update (127AFE)
+void GameObject::updateMoveTo(uint elapsed) {
+	if (!(_objectFlags & 4))
+		return;
+	if (_moveTo.empty()) {
+		_objectFlags &= ~4;
+	} else if (!_moveTo.front()->update(elapsed, this)) {
+		delete _moveTo.front();
+		_moveTo.remove_at(0);
+	}
+}
+
+// CVisibleObject::StopMoveTo (126D0E)
+void GameObject::stopMoveTo() {
+	for (uint i = 0; i < _moveTo.size(); i++)
+		delete _moveTo[i];
+	_moveTo.clear();
 }
 
 // Top left and size of the texture of a picture or the current animation phase, as in
@@ -309,7 +353,7 @@ static bool textureQuad(const GameObject *object, Common::Point &topLeft, Dims &
 	anchor = ani->getSomeXY();
 	if (ani->_flags & 8)
 		anchor.x = size.x - anchor.x;
-	topLeft = Common::Point(ani->_x, ani->_y) - anchor;
+	topLeft = Common::Point(ani->pivotX(), ani->pivotY()) - anchor;
 	return true;
 }
 
@@ -332,6 +376,30 @@ Common::Rect GameObject::getBounds() const {
 	return Common::Rect(topLeft.x, topLeft.y, topLeft.x + static_cast<int>(size.x * _scaleX), topLeft.y + static_cast<int>(size.y * _scaleY));
 }
 
+// CVisibleObject::Hit (1277B6) without a hit region: the rectangle of the texture, no alpha test
+bool GameObject::hitTextureRect(float x, float y) const {
+	Common::Point topLeft;
+	Common::Point anchor;
+	Dims size;
+	if (!textureQuad(this, topLeft, size, anchor))
+		return false;
+	float dx = x - topLeft.x;
+	float dy = y - topLeft.y;
+	if (_rotation != 0.0f) {
+		// CRender::CalcRotatePoints (11CFD0): the point is turned back about the middle of the window
+		const float pivotX = size.x * _scaleX * (_windowRight - _windowLeft) * (_windowLeft + _windowRight) * 0.5f;
+		const float pivotY = size.y * _scaleY * (_windowBottom - _windowTop) * (_windowTop + _windowBottom) * 0.5f;
+		const float c = cosf(-_rotation);
+		const float sn = sinf(-_rotation);
+		const float rx = (dx - pivotX) * c - (dy - pivotY) * sn + pivotX;
+		dy = (dx - pivotX) * sn + (dy - pivotY) * c + pivotY;
+		dx = rx;
+	}
+	const float u = dx / _scaleX;
+	const float v = dy / _scaleY;
+	return u >= 0.0f && v >= 0.0f && u < size.x && v < size.y;
+}
+
 Common::Point GameObject::getPosition() const {
 	Common::Point topLeft;
 	Common::Point anchor;
@@ -341,7 +409,7 @@ Common::Point GameObject::getPosition() const {
 	return topLeft;
 }
 
-void GameObject::setPosition(Common::Point topLeft) {
+void GameObject::setTopLeft(Common::Point topLeft) {
 	Common::Point current;
 	Common::Point anchor;
 	Dims size;
@@ -349,6 +417,11 @@ void GameObject::setPosition(Common::Point topLeft) {
 		setPos(topLeft.x, topLeft.y);
 	else
 		setPos(topLeft.x + anchor.x, topLeft.y + anchor.y);
+}
+
+// CVisibleObject::SetPos(vector3) (EEACC)
+void GameObject::setPosition(Common::Point pos) {
+	setTopLeft(pos);
 }
 
 Common::Point GameObject::getCenter() const {
@@ -428,7 +501,7 @@ RenderParams GameObject::getRenderParams(bool mirror) const {
 }
 
 Common::String GameObject::toXML() {
-	return Common::String::format("id=\"%s\" name=\"%s\" x=%d y=%d priority=%d f8=%d",
+	return Common::String::format("id=\"%s\" name=\"%s\" x=%g y=%g priority=%g f8=%d",
 		g_ngi->gameIdToStr(_id).c_str(), transCyrillic(_title), _x, _y, _z, _objectFlags);
 }
 
@@ -521,8 +594,8 @@ bool GameObject::getPicAniInfo(PicAniInfo &info) {
 			info.ox = ani->_movement->_x;
 			info.oy = ani->_movement->_y;
 		} else {
-			info.ox = ani->_x;
-			info.oy = ani->_y;
+			info.ox = ani->pivotX();
+			info.oy = ani->pivotY();
 		}
 		info.priority = ani->_z;
 

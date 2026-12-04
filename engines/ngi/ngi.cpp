@@ -37,27 +37,30 @@
 #include "ngi/determinism.h"
 #include "ngi/scenecontroller.h"
 #include "ngi/fullpipe/lift.h"
-#include "ngi/fullpipe/arcadeinterface.h"
-#include "ngi/fullpipe/fpcontroller.h"
-#include "ngi/fullpipe/map.h"
-#include "ngi/fullpipe/chaptermanager.h"
-#include "ngi/fullpipe/statemanager.h"
-#include "ngi/fullpipe/notebook.h"
-#include "ngi/fullpipe/taskmanager.h"
-#include "ngi/fullpipe/exitmanager.h"
+#include "ngi/fullpipe/mobile/arcadeinterface.h"
+#include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/map.h"
+#include "ngi/fullpipe/mobile/catalog.h"
+#include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
+#include "ngi/fullpipe/mobile/notebook.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/exitmanager.h"
+#include "ngi/fullpipe/mobile/settings.h"
 #include "ngi/preloadmanager.h"
-#include "ngi/fullpipe/achievements.h"
-#include "ngi/fullpipe/objhelper.h"
-#include "ngi/fullpipe/tutorialmanager.h"
-#include "ngi/fullpipe/hintmanager.h"
-#include "ngi/fullpipe/help.h"
-#include "ngi/fullpipe/noactionlogger.h"
+#include "ngi/fullpipe/mobile/achievements.h"
+#include "ngi/fullpipe/mobile/objhelper.h"
+#include "ngi/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/fullpipe/mobile/hintmanager.h"
+#include "ngi/fullpipe/mobile/help.h"
+#include "ngi/fullpipe/mobile/noactionlogger.h"
 #include "ngi/debugger/testmode.h"
 #include "ngi/debugger/debugtools.h"
-#include "ngi/fullpipe/tremble.h"
+#include "ngi/fullpipe/mobile/tremble.h"
 #include "ngi/detection.h"
 #include "ngi/gameloader.h"
 #include "ngi/messages.h"
+#include "ngi/messagequeuebuilder.h"
 #include "ngi/behavior.h"
 #include "ngi/modal.h"
 #include "ngi/input.h"
@@ -205,6 +208,12 @@ NGIEngine::~NGIEngine() {
 	g_vars = nullptr;
 }
 
+Settings &NGIEngine::settings() {
+	if (!_settings)
+		_settings.reset(new Settings());
+	return *_settings;
+}
+
 void NGIEngine::restartGame() {
 	_floaters->deleteAllFlies();
 	if (_tremble)
@@ -320,12 +329,12 @@ Common::Error NGIEngine::initGame() {
 }
 
 bool NGIEngine::handleGuiEvent(const Common::Event &event) {
-	// CCursorController::OnMouseMove: the cursor is the last touch (no hover on the device),
-	// updated while the button is down; the scene controllers read it
+	// D47, accepted deviation: the cursor follows the mouse as on Windows, not only a touch
+	// (CCursorController::OnMouseMove). noRandom keeps the device rule for the tests
 	if (event.type == Common::EVENT_LBUTTONDOWN)
 		_touchDown = true;
 	if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONDOWN ||
-			event.type == Common::EVENT_RBUTTONUP || (event.type == Common::EVENT_MOUSEMOVE && _touchDown)) {
+			event.type == Common::EVENT_RBUTTONUP || (event.type == Common::EVENT_MOUSEMOVE && (_touchDown || !determinismActive()))) {
 		_mouseScreenPos = event.mouse;
 		// CRender::EventProc: a pointer move goes to CCursorController::OnMouseMove
 		if (_inputController)
@@ -335,8 +344,8 @@ bool NGIEngine::handleGuiEvent(const Common::Event &event) {
 		_touchDown = false;
 	if (event.type == Common::EVENT_SCREEN_CHANGED) {
 		return true;
-	} else if (_sceneStack.size() > 1) {
-		// the dialogs of the Android build are scenes on the stack (CGame::OnMouse*)
+	} else if (_sceneStack.size() > 1 || (usesXMLProject() && _gameVersion >= 201509 && !_modalObject)) {
+		// CGame::OnMouse*: the current scene gets the event, the dialogs are scenes on the stack too
 		return handleSceneStackEvent(event);
 	} else if (_modalObject) {
 		const bool back = (event.type == Common::EVENT_KEYUP &&
@@ -374,7 +383,7 @@ bool NGIEngine::handleGuiEvent(const Common::Event &event) {
 bool NGIEngine::handleSceneEvent(const Common::Event &event, GuiManager *manager) {
 	{
 		// CFPController::OnMouseLKeyDown/Up: the touch scrolls the scene or sends the hero to its end
-		const bool sceneTouch = usesXMLProject() && _currentScene->_sceneId != SC_INTRO1;
+		const bool sceneTouch = usesXMLProject();
 		const bool onGui = manager && manager->hit(event.mouse);
 		FPController &controller = sceneController(*_currentScene);
 		const float sceneX = event.mouse.x + _currentScene->_x;
@@ -486,8 +495,9 @@ Common::Error NGIEngine::run() {
 			if (!_taskManager->isTaskClosed("FIND_APPLE_SC4"))
 				_taskManager->activateTask("FIND_APPLE_SC4");
 		}
+		// CGame::OnShow: the cursors are initialised, then the inventory (cursors, buttons) is loaded
+		_inputController->initPointers();
 		if (_preloadManager)
-			// CGame::OnShow: the inventory (cursors, buttons) is loaded before the first scene
 			_preloadManager->startGame();
 		if (!_gameLoader->setScene(startSceneId, startEntranceId))
 			return Common::Error(Common::kNoGameDataFoundError, "Could not load the Full Pipe start scene");
@@ -497,13 +507,9 @@ Common::Error NGIEngine::run() {
 			return result;
 	}
 
-	const bool intro = start && startSceneId == SC_INTRO1;
-	byte brightness = intro ? 0 : 255;
+	byte brightness = 255;
 	if (usesXMLProject()) {
-		if (brightness)
-			_currentScene->render();
-		else
-			_backgroundSurface.clear(0);
+		_currentScene->render();
 		_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, height);
 		_system->updateScreen();
 		debugC(1, kDebugDrawing, "Presented first Full Pipe frame for %s", start->_tag.c_str());
@@ -741,6 +747,12 @@ ArcadeInterface &NGIEngine::arcadeInterface() {
 	return *_arcadeInterface;
 }
 
+MessageQueueBuilder &NGIEngine::messageQueueBuilder() {
+	if (!_messageQueueBuilder)
+		_messageQueueBuilder.reset(new MessageQueueBuilder());
+	return *_messageQueueBuilder;
+}
+
 void NGIEngine::freeGameLoader() {
 	_preloadManager.reset();
 	// the effects of the tremble items belong to the scenes that are destroyed with the loader
@@ -816,24 +828,18 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	_mouseVirtY = _mouseScreenPos.y + _sceneRect.top;
 
 	Scene *scene = _currentScene;
-	// Android dialogs are scenes on the stack: while one is on top the scene below does not run
+	// Android dialogs are scenes on the stack: only the scene on top is updated (CGame::UpdateContent)
 	const bool hadDialog = timedUpdates && _sceneStack.size() > 1;
 	const bool hadModal = _modalObject != nullptr || hadDialog;
-	if (hadDialog) {
-		Scene *top = getCurrentScene();
-		top->update(elapsed);
-		if (top == getCurrentScene() && top->_controller)
-			top->_controller->onUpdate(elapsed);
+	if (hadDialog)
 		redraw = true;
-	}
-	if (!hadModal && (timedUpdates || _flgGameIsRunning)) {
+	if (!_modalObject && (timedUpdates || _flgGameIsRunning)) {
 		redraw |= _gameLoader->updateContent(elapsed);
-		if (usesXMLProject() && !isDialogShown() && scene == _currentScene && scene->_sceneId == SC_INTRO1)
-			redraw |= sceneIntro_updateAndroid(elapsed, brightness);
-		if (timedUpdates)
-			processMessages();
-		if (usesXMLProject() && !isDialogShown() && !_gameLoader->_preloadSceneId) {
-			updateSceneLogic(elapsed);
+		if (!hadDialog) {
+			if (timedUpdates)
+				processMessages();
+			if (usesXMLProject() && !_gameLoader->_preloadSceneId)
+				updateSceneLogic(elapsed);
 		}
 	}
 	const bool renderScene = !_modalObject;
@@ -875,7 +881,8 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, brightness);
 	} else if (_currentScene && (timedUpdates ? redraw : renderScene)) {
 		_currentScene->render();
-		if (_inventoryScene) {
+		// CGame::Render: the scene says whether the inventory is drawn (not in the intro)
+		if (usesXMLProject() ? isInventoryRendered() : _inventoryScene != nullptr) {
 			if (usesXMLProject())
 				_inventory->render();
 			else
@@ -891,7 +898,7 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 		if (redraw) {
 			drawWidescreenBars();
 			// CCursorController::Render comes after CGame::Render
-			if (usesXMLProject() && _inputController && !determinismActive())
+			if (usesXMLProject() && _inputController)
 				_inputController->render();
 			_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, _backgroundSurface.h);
 		}

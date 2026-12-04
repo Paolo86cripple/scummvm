@@ -28,15 +28,15 @@
 #include "common/tokenizer.h"
 
 #include "ngi/ngi.h"
-#include "ngi/fullpipe/fpcontroller.h"
-#include "ngi/fullpipe/map.h"
+#include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/map.h"
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/gameloader.h"
 #include "ngi/inventory.h"
 #include "ngi/behavior.h"
 #include "ngi/physics.h"
 #include "ngi/sceneobjects.h"
-#include "ngi/fullpipe/tremble.h"
+#include "ngi/fullpipe/mobile/tremble.h"
 #include "ngi/zcontroller.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/detection.h"
@@ -48,19 +48,20 @@
 #include "ngi/xmlnode.h"
 #include "ngi/scene.h"
 #include "ngi/statics.h"
-#include "ngi/fullpipe/chaptermanager.h"
-#include "ngi/fullpipe/exitmanager.h"
-#include "ngi/fullpipe/notebook.h"
-#include "ngi/fullpipe/statemanager.h"
-#include "ngi/fullpipe/taskmanager.h"
-#include "ngi/fullpipe/achievements.h"
-#include "ngi/fullpipe/objhelper.h"
-#include "ngi/fullpipe/tutorialmanager.h"
-#include "ngi/fullpipe/waitscreen.h"
+#include "ngi/fullpipe/mobile/catalog.h"
+#include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/exitmanager.h"
+#include "ngi/fullpipe/mobile/notebook.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/achievements.h"
+#include "ngi/fullpipe/mobile/objhelper.h"
+#include "ngi/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/preloadmanager.h"
-#include "ngi/fullpipe/hintmanager.h"
-#include "ngi/fullpipe/help.h"
-#include "ngi/fullpipe/noactionlogger.h"
+#include "ngi/fullpipe/mobile/hintmanager.h"
+#include "ngi/fullpipe/mobile/help.h"
+#include "ngi/fullpipe/mobile/noactionlogger.h"
 
 namespace NGI {
 
@@ -421,6 +422,17 @@ private:
 		if (!parent->ignore && (parent->name != "PROJECT" ||
 				(node->name != "DIALOGCONTROLLER" && node->name != "CURSORCONTROLLER")))
 			return false;
+		if (node->name == "CURSOR" && parent->name == "CURSORCONTROLLER") {
+			// CCursor::CCursor (F5150)
+			GameProject::PointerSpec spec;
+			spec.type = atoi(node->values.getValOrDefault("type", "0").c_str());
+			spec.offsetX = atof(node->values.getValOrDefault("ofsX", "0").c_str());
+			spec.offsetY = atof(node->values.getValOrDefault("ofsY", "0").c_str());
+			spec.scene = node->values.getValOrDefault("scene");
+			spec.picture = node->values.getValOrDefault("id");
+			spec.move = node->values.getValOrDefault("move");
+			_project._pointers.push_back(spec);
+		}
 		node->layout = _XMLkeys;
 		node->ignore = true;
 		return true;
@@ -1358,6 +1370,7 @@ private:
 		if (!readId(node->values["id"], queue->_queueId))
 			return parserError("Unknown queue ID " + node->values["id"]);
 		queue->_title = node->values.getValOrDefault("title");
+		queue->_sceneKey = (uint16)queue->_queueId; // the ids go up to 65535
 		_scene._messageQueues.push_back(queue.release());
 		return true;
 	}
@@ -1429,7 +1442,6 @@ private:
 		const char *idProperty = nullptr;
 		if (kind == "SHOW" || kind == "1") {
 			cmd->_cmd = kCmdShow;
-			cmd->_wait = 0;
 			if (!readId(node->values.getValOrDefault("ani"), cmd->_parentId))
 				return parserError("Unknown animation in SHOW");
 			cmd->_messageNum = -1;
@@ -1462,12 +1474,16 @@ private:
 				return parserError("Unknown object in MOVE_TO_STATIC");
 			if (!node->values.getValOrDefault("static").empty())
 				idProperty = "static";
-		} else if (kind == "USER" || kind == "12" || kind == "SET_STATIC" || kind == "25" || kind == "SET_ACTIVE_INTERACTION") {
+		} else if (kind == "SET_STATIC" || kind == "25") {
+			// CMessageQueue::ExecuteCmdStatic (10E514)
+			cmd->_cmd = kCmdSetStatic;
+			if (!readId(node->values.getValOrDefault("ani"), cmd->_parentId))
+				return parserError("Unknown animation in SET_STATIC");
+			cmd->_auxParam = node->values.contains("mirror") ? (int)boolProperty(*node, "mirror") : -1;
+			idProperty = "stat";
+		} else if (kind == "USER" || kind == "12" || kind == "SET_ACTIVE_INTERACTION") {
 			cmd->_cmd = kCmdUser;
 			cmd->_messageName = node->values.getValOrDefault("type", kind);
-			// only SET_SCROLL waits (CFPController::UpdateCmdScroll); GO_MCTL (UpdateCmdMctl) is not ported
-			if (cmd->_messageName != "SET_SCROLL")
-				cmd->_wait = 0;
 		} else if (kind == "START_MOVEMENT" || kind == "3") {
 			cmd->_cmd = kCmdStartMovement;
 			cmd->_mirror = boolProperty(*node, "mirror");
@@ -1477,7 +1493,6 @@ private:
 			idProperty = "mov";
 		} else if (kind == "HIDE" || kind == "2") {
 			cmd->_cmd = kCmdHide;
-			cmd->_wait = 0;
 			if (!readId(node->values.getValOrDefault("vis"), cmd->_parentId))
 				return parserError("Unknown object in HIDE");
 		} else if (kind == "QUEUE" || kind == "24") {
@@ -1497,6 +1512,8 @@ private:
 			uint32 id;
 			if (_project._objectIds.findId(cmd->_messageName, id))
 				cmd->_messageNum = id;
+		} else if (kind == "MOVETO" || kind == "13") {
+			cmd->_cmd = kCmdMoveTo;
 		} else if (kind == "PAUSE" || kind == "22") {
 			cmd->_cmd = kCmdPause;
 			cmd->_messageNum = MAX(0, atoi(node->values.getValOrDefault("delay").c_str()));
@@ -1538,6 +1555,7 @@ private:
 		if (boolProperty(*node, "mirror"))
 			animation->_flags |= 8;
 		animation->_sceneId = _scene._sceneId;
+		animation->_oldAni = node->name == "OLDANI";
 		return true;
 	}
 
@@ -1690,6 +1708,14 @@ private:
 			node->layout = _XMLkeys;
 			return true;
 		}
+		if (parent->name == "OLDANI" && node->name == "HITREGION") {
+			// CVisibleObject::Init: CHitregionObject::Init
+			AniObject *animation = _scene._aniObjects.back();
+			animation->_hitregion = new HitregionObject(animation);
+			animation->_hitregion->init(node->values);
+			node->layout = _XMLkeys;
+			return true;
+		}
 		if (parent->name == "INTERACTIONS") {
 			node->layout = _XMLkeys;
 			_interaction = nullptr;
@@ -1796,6 +1822,7 @@ void SceneTag::loadSceneXML(const GameProject &project) {
 	debugC(1, kDebugXML, "Loaded Full Pipe scene %s with %u pictures and %u animations",
 		_tag.c_str(), scene->_pictureObjects.size(), scene->_aniObjects.size());
 	scene->updateLoadingTotal();
+	scene->repopulateRenderables(); // CScene::Init
 	delete _scene;
 	_scene = scene.release();
 	// exits.xml exists from the 2015 revision on (the original reads all scenes at once)
@@ -1810,6 +1837,7 @@ static bool createWaitScreen(GameProject &project) {
 	XMLSceneParser parser(project, *scene, g_ngi->getResourceLocale());
 	if (!parser.loadFile("data/res/sc_waitscreen.xml") || !parser.parse())
 		return false;
+	scene->repopulateRenderables(); // CWaitScreen::Init: CScene::Init
 	project._sceneTagList->emplace_back();
 	SceneTag &tag = project._sceneTagList->back();
 	tag._sceneId = 1;
@@ -1946,6 +1974,8 @@ Common::Error GameLoader::loadXML(const Common::Path &projectPath, const SceneTa
 		g_ngi->_taskManager->onShow();
 		g_ngi->_tutorialManager.reset(new TutorialManager);
 		g_ngi->_tutorialManager->init("data/tutorials.xml");
+		g_ngi->_catalogManager.reset(new CatalogManager);
+		g_ngi->_catalogManager->init("data/catalog.xml");
 		// CAchievementsManager::Init (after CCatalogManager::Init): achievements.xml
 		g_ngi->_achievementsManager.reset(new AchievementsManager);
 		g_ngi->_achievementsManager->init("data/achievements.xml");
@@ -1963,7 +1993,7 @@ Common::Error GameLoader::loadXML(const Common::Path &projectPath, const SceneTa
 		g_ngi->_help.reset(new Help);
 		g_ngi->_help->init("data/help.xml");
 		g_ngi->_noActionLogger.reset(new NoActionLogger);
-		warning("STUB: the task state is not saved yet (TaskManager::syncGame is not hooked into the savegames)");
+		warning("STUB: the task and catalog state are not saved yet (their syncGame is not hooked into the savegames)");
 	}
 	width = parser.width();
 	height = parser.height();

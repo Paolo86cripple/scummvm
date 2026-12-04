@@ -46,6 +46,13 @@ namespace NGI {
 #define ANI_SC_TUTORIAL_ARROW 11025
 #define MV_SC_TUTORIAL_ARROW 11027
 #define ANI_MARK_CATALOG 23285
+#define PIC_CATALOG_UNLOCK_1 23286
+#define PIC_CATALOG_EMPTY_AVATAR 23405
+#define ST_MARK_CATALOG 23486
+#define QU_MARK_CATALOG 23488
+#define ST_MARK_CATALOG_BACK 23506
+#define SND_CMN_078 28080
+#define SND_CMN_081 23264
 #define SND_CMN_082 23540
 #define ANI_REACT 23132
 #define ST_REACT 23133
@@ -278,6 +285,7 @@ namespace NGI {
 #define SC_HELP 10002 // Android
 #define SC_LIFT 10003 // Android
 #define SC_NOTEBOOK 10005 // Android
+#define SC_CATALOG 10008 // Android
 #define SC_CHAPTER 10006 // Android
 #define SC_TUTORIAL 11000 // Android
 #define SC_COMMON 321
@@ -1908,5 +1916,120 @@ namespace NGI {
 // Android: names of obj.h that the ported controllers use
 #define QU_EGTR_FATASK 5334
 #define PIC_SC3_CLOUD_1 23509
+
+// Android: names of obj.h that the ported controllers use
+#define QU_HGN_OPENLUKE 824
+
+// Android: names of obj.h that the ported controllers use
+#define PIC_GUM_SEL 28048
+
+// Android: names of obj.h that the ported controllers use
+#define ANI_SLONIK 827
+
+// Android: names of obj.h that the ported controllers use
+#define QU_SC16_BOYDRINK 1353
+#define QU_SC16_FALLMUG 28049
+#define PIC_MUG_SEL 28051
+#define ANI_SC16_TUMBA 28052
+#define QU_SC16_GIRLDRINK 63314
+#define ST_GRL_POPA 3277
+
+// Android: names of obj.h that the ported controllers use
+#define ANI_CLEANERS 1767
+#define ST_CLN_STAND 1769
+#define ANI_HAMMER38 2194
+
+// Android: names of obj.h that the ported controllers use
+#define ANI_STOOL_20 2463
+
+// Android: names of obj.h that the ported controllers use
+#define PIC_SC24_LADDERD 1826
+
+// Android: names of obj.h that the ported controllers use
+#define PIC_SC31_DTRUBA 2441
+
+// Android: names of obj.h that the ported controllers use
+#define ST_LEG_DOWN3 2337
+
+// Android: names of obj.h that the ported controllers use
+#define ST_BTN_UP 600
+#define ANI_FIREFIGHTER 2229
+#define PIC_HELP_9_01 23231
+#define PIC_HELP_8_01 23226
+#define PIC_KADKA_SEL 28044
+#define MV_MAN32_POUR 2413
+#define MV_MAN32_SPIN 2403
+
+// Android: names of obj.h that the ported controllers use
+#define ST_LFT28_CLOSED 4240
+#define ST_LFT28_OPEN 4241
+#define QU_WMN_SHOWBEFORE 3450
+#define QU_SC28_ENTERWMN 3451
+#define QU_SC28_WORKINSIDE 3449
+#define QU_SC28_WMN_END 3453
+#define QU_SC28_LIFT1_END 4257
+#define QU_SC28_LIFT0_FINISH 28012
+#define ANI_BIGHEAD 4938
+#define ANI_WOMAN_28 3439
+#define ANI_INV_POT 986
+#define PIC_POT_SEL 28050
+#define PIC_HELP_7_01 23223
+#define SND_MUS_28 63305
+#define SND_MUS_5 63282
+
+// Android: names of obj.h that the ported controllers use
+#define ST_MUG33_FALL 28021
+#define QU_SC33_MUGFALL 28023
+#define ANI_SC33_TUMBA 28066
+#define ST_SC33_TUMBA_STATE1 28067
+
+// Android: names of obj.h that the ported controllers use
+#define PIC_INV_STOOL 1785
+#define PIC_INV_BOX 866
+
+// Android: names of obj.h that the ported controllers use
+#define ANI_BOARD_34 2506
+#define ST_BRD34_RIGHT 2509
+
+// Android: names of obj.h that the ported controllers use
+#define ST_BOY18_FLYFROM 1479
+#define ST_GRL18_FLYFROM 1486
+#define ST_MAN18_JUMP 1512
+#define ENT_SC19_LADDER2 20006
+#define ENT_SC18_UPRIGHT 23002
+#define PIC_SC18_BIGWHEEL 23007
+#define PIC_SC19_BIGWHEEL 23008
+#define ANI_SC18_BOARD 28063
+#define ST_SC18_BOARD_STATE1 28064
+#define ST_CDI_SUGAR 1532
+
+// Android: names of obj.h that the ported controllers use
+#define PIC_INV_BOARD 1245
+#define PIC_INV_BROOM 1783
+#define PIC_INV_SWAB 1923
+#define PIC_INV_LOPAT 1924
+#define PIC_HELP_6_01 23220
+#define SND_MUS_2 63279
+
+// Android: names of obj.h that the ported controllers use
+#define ST_LUK23_CLOSED 1815
+#define SC_23_MINI 10004
+#define GD_SC23_MINI 23126
+
+// Android: names of obj.h that the ported controllers use
+#define PIC_23M_BGR 23090
+#define ANI_23M_BUTTON 23113
+#define MV_23M_BUTTON 23115
+#define ANI_23M_CALENDWHEEL 23116
+#define ST_23M_CND_0 23093
+#define ST_23M_CND_1 23094
+#define ST_23M_CND_2 23095
+#define ST_23M_CND_3 23096
+#define ST_23M_CND_4 23097
+#define ST_23M_CND_5 23098
+#define ST_23M_CND_6 23099
+#define ST_23M_CND_7 23100
+#define ST_23M_CND_8 23101
+#define ST_23M_CND_9 23102
 
 #endif /* NGI_CONSTANTS_H */

@@ -105,9 +105,12 @@ class ObjHelperHint;
 class ExitManager;
 class Tremble;
 class Map;
+class Settings;
 class ArcadeInterface;
+class MessageQueueBuilder;
 class BitmapFont;
 class TextContainer;
+class CatalogManager;
 class ChapterManager;
 class StateManager;
 class Notebook;
@@ -191,6 +194,8 @@ public:
 	const char *getResourceLocale() const;
 	/** CSingleton<CArcadeInterface>::GetInst: created when first needed */
 	ArcadeInterface &arcadeInterface();
+	/** CSingleton<CMessageQueueBuilder>::GetInst (191AC8): created when first needed */
+	MessageQueueBuilder &messageQueueBuilder();
 	/** CTextContainer::GetText: the string of the game language (empty when there is none) */
 	Common::String getText(const Common::String &id);
 	/** CFontController::GetFont: the font file of res_<locale>/Fonts, loaded once; null on failure */
@@ -327,13 +332,19 @@ public:
 	/** CSingleton<CMap>: the state of the map of the game (Android) */
 	Common::ScopedPtr<Map> _map;
 	Common::ScopedPtr<ArcadeInterface> _arcadeInterface;
+	Common::ScopedPtr<MessageQueueBuilder> _messageQueueBuilder;
 	Common::ScopedPtr<ChapterManager> _chapterManager;
 	/** CSingleton<CStateManager>: objstates.xml (201509 and later), null in older builds */
 	Common::ScopedPtr<StateManager> _stateManager;
 	/** CSingleton<CAchievementsManager>: the achievements and their banners (achievements.xml) */
 	Common::ScopedPtr<AchievementsManager> _achievementsManager;
+	/** CSingleton<CCatalogManager>: the characters of catalog.xml (Android) */
+	Common::ScopedPtr<CatalogManager> _catalogManager;
 	/** CNotebookController, owned by its scene (SC_NOTEBOOK) */
 	Notebook *_notebook = nullptr;
+	/** CGame +112, made when first asked for (Android) */
+	Common::ScopedPtr<Settings> _settings;
+	Settings &settings();
 	Common::ScopedPtr<AniHandler> _aniHandler;
 
 	Common::Array<Common::Point> _arcadeKeys;
@@ -411,8 +422,7 @@ public:
 	Common::String getState(const Common::String &name);
 
 	void sceneAutoScrolling();
-	// XML projects: the shared per-scene logic (initScene, message handler)
-	bool initSceneLogic(Scene *scene, int entranceId);
+	// XML projects: the per-frame update of the scene logic
 	void updateSceneLogic(uint32 elapsed);
 	bool doSetScene(const Entrance &entrance);
 	Scene *findScene(int sceneId);
@@ -518,6 +528,7 @@ public:
 public:
 
 	bool _isSaveAllowed;
+	bool _sceneSetting = false; // CGame +28: DoSetScene is running
 
 	Common::Error loadGameState(int slot) override;
 	Common::Error saveGameState(int slot, const Common::String &description, bool isAutosave = false) override;

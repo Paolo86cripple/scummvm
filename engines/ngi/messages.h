@@ -74,7 +74,8 @@ enum CommandKind {
 	// Only produced by the XML loader, not present in the Windows engine
 	kCmdPause = 64,               // Android PAUSE
 	kCmdSetScene = 65,            // Android SETSC
-	kCmdSetLogic = 66
+	kCmdSetLogic = 66,
+	kCmdMoveTo = 67               // Android MOVETO
 };
 
 /** Messages of kCmdMessage (_messageNum) that the engine handles itself, not the scene MSG_* ids */
@@ -145,6 +146,10 @@ class Command : public Message {
 	float getParamFloat(const char *name, float defaultValue) const;
 	/** CCommand::SetParamFloat (10F494): sets the attribute and keeps the x, y, z fields in step */
 	void setParamFloat(const char *name, float value);
+	/** CCommand::GetParamInt (10CBF0): the attribute, the default when it has none */
+	int getParamInt(const char *name, int defaultValue) const;
+	/** CCommand::SetParamInt (10F384): sets the attribute and the matching fields */
+	void setParamInt(const char *name, int value);
 	/** CCommand::SetObjectCopy (10F45C): the parameter "copy", and the field of the copy */
 	void setObjectCopy(int copyId);
 	/** Command parameters as CMessageQueue::UpdateCmd* read them: ani, copy (-1 = all), mov */
@@ -194,6 +199,8 @@ class MessageQueue : public CObject {
 	int _flags;
 	Common::String _title;
 	int16 _queueId;
+	/** key in the queue map of the scene (CScene +212): the queue id, or the counter of AddQueue */
+	uint _sceneKey = 0;
 	CObject *_field_14;
 	int _counter;
 	int _field_38;
@@ -266,12 +273,14 @@ class MessageQueue : public CObject {
 	void updateCmdQueue(Command *cmd);
 	/** CMessageQueue::UpdateCmdPause (10FCF8): the timer counts down by the elapsed ms */
 	void updateCmdPause(Command *cmd, uint32 elapsed);
+	void updateCmdMoveTo(Command *cmd);
 	/** CMessageQueue::UpdateCmdSnd (10F984): the sound is not played any more */
 	void updateCmdSnd(Command *cmd);
 	/** CMessageQueue::UpdateUserCmd (10FA14): the controller says that the command is done */
 	void updateUserCmd(Command *cmd, uint32 elapsed);
 	/** CMessageQueue::ExecuteCmdPause (10F574): the timer starts at the delay */
 	void executeCmdPause(Command *cmd);
+	void executeCmdMoveTo(Command *cmd);
 	/** CMessageQueue::ExecuteCmdQueue (10E390): CScene::RunQueue(scene, id, state, setHero) */
 	static void executeCmdQueue(Command *cmd, Scene *queueScene);
 	void pause();

@@ -20,14 +20,14 @@
  */
 
 #include "ngi/ngi.h"
-#include "ngi/fullpipe/chaptermanager.h"
-#include "ngi/fullpipe/taskmanager.h"
-#include "ngi/fullpipe/scenecontrollers.h"
+#include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/scenecontrollers.h"
 #include "ngi/guimanager.h"
-#include "ngi/fullpipe/exitmanager.h"
-#include "ngi/fullpipe/help.h"
-#include "ngi/fullpipe/inventorycontroller.h"
-#include "ngi/fullpipe/tutorialmanager.h"
+#include "ngi/fullpipe/mobile/exitmanager.h"
+#include "ngi/fullpipe/mobile/help.h"
+#include "ngi/fullpipe/mobile/inventorycontroller.h"
+#include "ngi/fullpipe/mobile/tutorialmanager.h"
 #include "ngi/input.h"
 #include "ngi/inventory.h"
 
@@ -144,12 +144,12 @@ int sceneHandler01(Command *cmd) {
 		return 0; // Scene::update drives timed behavior and audio.
 
 	if (g_ngi->_aniMan2) {
-		if (g_ngi->_aniMan2->_x < g_ngi->_sceneRect.left + 200) {
-			g_ngi->_currentScene->_x = g_ngi->_aniMan2->_x - g_ngi->_sceneRect.left - 300;
+		if (g_ngi->_aniMan2->pivotX() < g_ngi->_sceneRect.left + 200) {
+			g_ngi->_currentScene->_x = g_ngi->_aniMan2->pivotX() - g_ngi->_sceneRect.left - 300;
 		}
 
-		if (g_ngi->_aniMan2->_x > g_ngi->_sceneRect.right - 200)
-			g_ngi->_currentScene->_x = g_ngi->_aniMan2->_x - g_ngi->_sceneRect.right + 300;
+		if (g_ngi->_aniMan2->pivotX() > g_ngi->_sceneRect.right - 200)
+			g_ngi->_currentScene->_x = g_ngi->_aniMan2->pivotX() - g_ngi->_sceneRect.right + 300;
 
 		res = 1;
 	}
