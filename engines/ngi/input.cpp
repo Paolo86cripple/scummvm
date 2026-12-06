@@ -125,8 +125,10 @@ void CursorController::initPointers() {
 		}
 		if (!pointer.picture)
 			warning("CCursor::Init: the picture %s of the pointer %d was not found", spec.picture.c_str(), spec.type);
-		if (!spec.move.empty())
+		if (!spec.move.empty()) {
 			warning("STUB/untested: CCursor::Init starts the movement %s of the pointer", spec.move.c_str());
+			pointer.frame = 0;
+		}
 		_pointers.push_back(pointer);
 	}
 }
@@ -172,9 +174,31 @@ void CursorController::calcCursorType() {
 		_objectVisible = _objectVisible && g_ngi->_inventory->Scene::isCursorObjectRender(_hotSceneX, _hotSceneY);
 }
 
+// CCursor::Update (F54B8)
+bool CursorController::Pointer::update(uint32 elapsed) {
+	if (frame < 0)
+		return false;
+	if (!picture || picture->_objtype != kObjTypeStaticANIObject) {
+		warning("STUB/untested: CCursor::Update of a pointer that is not an animation");
+		return false;
+	}
+	AniObject *ani = static_cast<AniObject *>(picture);
+	ani->update(elapsed);
+	const int curFrame = ani->getCurFrame();
+	if (curFrame == frame)
+		return false;
+	frame = curFrame;
+	return true;
+}
+
+// CCursorController::Update (F5C6C)
 void CursorController::update(uint32 elapsed) {
 	repopulateHitObjects(nullptr);
 	calcCursorType();
+	for (Pointer &pointer : _pointers) {
+		if (pointer.type == _cursorType)
+			pointer.update(elapsed);
+	}
 }
 
 void CursorController::render(int x, int y) {
@@ -441,9 +465,12 @@ void CursorController::onMouseMove(float x, float y) {
 }
 
 // hot spot of the cursor object: half its size plus the offset, halved again (F5718, F5B1C)
-static Common::Point hotSpot(const GameObject *object, float offsetX, float offsetY) {
-	const Common::Point size = object->getSize();
-	return Common::Point((size.x * 0.5f + offsetX) * 0.5f, (size.y * 0.5f + offsetY) * 0.5f);
+static Vector2 hotSpotF(const GameObject *object, float offsetX, float offsetY) {
+	const Vector2 size = object->getSizeF();
+	Vector2 hot;
+	hot.x = (size.x * 0.5f + offsetX) * 0.5f;
+	hot.y = (size.y * 0.5f + offsetY) * 0.5f;
+	return hot;
 }
 
 // CCursorController::RecalcCursorPos (F5718)
@@ -456,12 +483,27 @@ void CursorController::recalcCursorPos() {
 	_hotSceneX = _sceneX;
 	_hotSceneY = _sceneY;
 	if (_object) {
-		const Common::Point hot = hotSpot(_object, _objectOffsetX, _objectOffsetY);
+		const Vector2 hot = hotSpotF(_object, _objectOffsetX, _objectOffsetY);
 		_hotScreenX += hot.x;
 		_hotScreenY += hot.y;
 		_hotSceneX += hot.x;
 		_hotSceneY += hot.y;
 	}
+}
+
+// CCursorController::RecalcPos (F563E)
+void CursorController::recalcPos(int x, int y, float &gameX, float &gameY) const {
+	float px = x;
+	float py = y;
+	if (_object) {
+		const Vector2 hot = hotSpotF(_object, _objectOffsetX, _objectOffsetY);
+		px += hot.x;
+		py += hot.y;
+		px = px > 0.0f ? floorf(px) : 0.0f;
+		py = py > 0.0f ? floorf(py) : 0.0f;
+	}
+	gameX = px * _scaleX + _offsetX;
+	gameY = py * _scaleY + _offsetY;
 }
 
 // CCursorController::SetCursorPos (F5CA4)
@@ -479,7 +521,7 @@ void CursorController::setCursorPos(float x, float y) {
 	_hotSceneX = _sceneX;
 	_hotSceneY = _sceneY;
 	if (_object) {
-		const Common::Point hot = hotSpot(_object, _objectOffsetX, _objectOffsetY);
+		const Vector2 hot = hotSpotF(_object, _objectOffsetX, _objectOffsetY);
 		_hotScreenX += hot.x;
 		_hotScreenY += hot.y;
 		_hotSceneX += hot.x;
@@ -521,7 +563,7 @@ void CursorController::repopulateHitObjects(Scene *scene) {
 		_hotSceneX = _screenX + scene->_x;
 		_hotSceneY = _screenY + scene->_y;
 		if (_object) {
-			const Common::Point hot = hotSpot(_object, _objectOffsetX, _objectOffsetY);
+			const Vector2 hot = hotSpotF(_object, _objectOffsetX, _objectOffsetY);
 			_hotSceneX += hot.x;
 			_hotSceneY += hot.y;
 		}
@@ -536,8 +578,7 @@ void CursorController::repopulateHitObjects(Scene *scene) {
 			for (GameObject *object : scene->_renderables) {
 				if (!(object->_flags & 4))
 					continue;
-				const bool isPicture = object->_objtype == kObjTypePictureObject;
-				if (isPicture ? static_cast<PictureObject *>(object)->hit(_hotSceneX, _hotSceneY) : static_cast<AniObject *>(object)->hit(_hotSceneX, _hotSceneY))
+				if (object->visibleHit(_hotSceneX, _hotSceneY))
 					hit.push_back(object);
 			}
 		} else {

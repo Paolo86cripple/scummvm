@@ -24,6 +24,7 @@
 #include "common/hashmap.h"
 
 #include "ngi/ngi.h"
+#include "ngi/debugger.h"
 #include "ngi/gameloader.h"
 #include "ngi/objects.h"
 #include "ngi/anihandler.h"
@@ -34,12 +35,14 @@
 #include "ngi/gfx.h"
 #include "ngi/statics.h"
 #include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/hypertext.h"
 #include "ngi/guimanager.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/notebook.h"
 #include "ngi/scene.h"
 #include "ngi/fullpipe/scenes.h"
 #include "ngi/sound.h"
+#include "ngi/fullpipe/mobile/platformservices.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
 
@@ -76,15 +79,6 @@ enum {
 	kPicFoilBack = 23266,     // PIC_TASK_FOIL_BACK
 	kPicLine = 23271          // PIC_TASK_LINE
 };
-
-// CHyperText marks the words that open the catalog with [command]; the links are not ported
-Common::String plainText(Common::String text) {
-	while (text.contains("[command]")) {
-		const uint at = text.find("[command]");
-		text.erase(at, 9);
-	}
-	return text;
-}
 
 void warnOnce(const char *what) {
 	static Common::HashMap<Common::String, bool> reported;
@@ -528,8 +522,7 @@ void Notebook::onShow() {
 	_russian = g_ngi->getResourceLocale() == Common::String("ru");
 	const Common::Path directory(Common::String("data/res_") + g_ngi->getResourceLocale());
 	const Common::Path fonts = directory.join("Fonts");
-	if (!_texts.load(directory) || !_headingFont.load(fonts.join("task_dlg_29.fnt")) || !_font.load(fonts.join("task_dlg_25.fnt")) ||
-			!_hintFont.load(fonts.join(_russian ? "task_dlg_19.fnt" : "task_dlg_17_smile.fnt")))
+	if (!_texts.load(directory) || !_headingFont.load(fonts.join("task_dlg_29.fnt")) || !_font.load(fonts.join("task_dlg_25.fnt")))
 		warning("Could not load the texts or fonts of the notebook");
 	if (!_bookmarkFont.load(fonts.join("task_dlg_17.fnt")) || !_bookmarkLabelFont.load(fonts.join("task_dlg_16.fnt")))
 		warning("Could not load the fonts of the bookmarks of the notebook");
@@ -794,9 +787,13 @@ bool Notebook::onMouseLKeyUp(uint32 id, float x, float y) {
 	}
 
 	if (_page != kPageCatalog) {
-		warnOnce("CHyperText::OnMouseUp: the links of the task texts are not ported");
 		const Task *task = currentTask();
+		if (task)
+			task->getText()->onMouseUp(x, y);
 		for (uint i = 0; task && i < _foils.size(); i++) {
+			// the link of a hint that was scratched free
+			if (_foils[i]->isEnd() && task->isHintShowing(_foilHints[i]))
+				task->getHintText(_foilHints[i])->onMouseUp(x, y);
 			if (_foils[i]->hit(pos) && !task->isHintShowing(_foilHints[i])) {
 				_foils[i]->onMouseLKeyUp();
 				if (task->isHintBlocked(_foilHints[i])) {
@@ -874,7 +871,7 @@ void Notebook::onGuiEvent(const Common::String &id, const Common::String &event)
 			setCatalogMark(ST_MARK_CATALOG);
 		}
 	} else if (id == "BTN_MENU_BAY_1" || id == "BTN_MENU_BAY_2" || id == "BTN_MENU_BAY_3") {
-		warnOnce("CNotebookController::OnBuyButtonPressed: purchases of hints are not ported");
+		showNotImplemented("Purchases of hints (CNotebookController::OnBuyButtonPressed)");
 	} else if (id == "BTN_MARK_CATALOG") {
 		catalog->hidePage();
 		if (_page == kPageCatalog) {
@@ -994,7 +991,7 @@ void Notebook::renderTaskPage() const {
 	if (task->_state != Task::kStateClosed && g_ngi->_tutorialManager->isTutorialCompleted())
 		text(_headingFont, Common::Rect(507, 121, 657, 151), _texts.getText("STR_TASK_CONTROLLER_HINT"));
 
-	text(_font, Common::Rect(130, 240, 380, 360), plainText(_texts.getText(task->_textId)));
+	task->getText()->print(130.0f, 240.0f, 250.0f, 120.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalCenter);
 	if (task->_state == Task::kStateClosed) {
 		const int angle = notebook._current < (int)notebook._angles.size() ? (int)notebook._angles[notebook._current] : 0;
 		blit(kPicStamp, 180, 380, angle);
@@ -1011,8 +1008,7 @@ void Notebook::renderTaskPage() const {
 	if (task->_state != Task::kStateClosed) {
 		for (uint i = 0; i < notebook._foils.size(); i++) {
 			text(_font, Common::Rect(438, 200 + 110 * i - 15, 478, 200 + 110 * i + 15), Common::String::format("%d", i + 1));
-			text(_hintFont, Common::Rect(479, 180 + 110 * i, 479 + 221, 180 + 110 * i + 90),
-				plainText(_texts.getText(task->getHintText(notebook._foilHints[i]))));
+			task->getHintText(notebook._foilHints[i])->print(479.0f, i * 110.0f + 180.0f, 221.0f, 90.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalCenter);
 		}
 	}
 }
@@ -1025,11 +1021,12 @@ void Notebook::renderFoils() const {
 	if (!task || notebook._page != Notebook::kPageTask || task->_state == Task::kStateClosed)
 		return;
 
+	const bool cheater = g_ngi->debugger().isCheater();
 	const Dims piece = size(kPicFoil);
 	for (uint i = 0; i < notebook._foils.size(); i++) {
 		const Foil &foil = *notebook._foils[i];
 		blit(kPicFoilBack, foil._area.left + 4, foil._area.top + 4);
-		for (int column = 0; column < foil._columns; column++) {
+		for (int column = 0; !cheater && column < foil._columns; column++) {
 			for (int row = 0; row < foil._rows; row++) {
 				const int index = column + row * foil._columns;
 				if (foil._covered[index])
@@ -1037,7 +1034,7 @@ void Notebook::renderFoils() const {
 			}
 		}
 	}
-	for (uint i = 0; i < notebook._foils.size(); i++) {
+	for (uint i = 0; !cheater && i < notebook._foils.size(); i++) {
 		const Foil &foil = *notebook._foils[i];
 		if (!foil.isStart())
 			continue;

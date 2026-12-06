@@ -164,8 +164,7 @@ void Sc33Controller::onShow() {
 		}
 		AniObject *tumba = _scene->findAniObjectById(ANI_SC33_TUMBA, 0);
 		tumba->setStatic(ST_SC33_TUMBA_STATE1, false);
-		tumba->setPosition(Common::Point(289, 427));
-		tumba->_z = 40;
+		tumba->setOldAniPos(289, 427, 40);
 	}
 	_marginY = 200;
 	_marginX = 300;
@@ -182,11 +181,11 @@ void Sc33Controller::onShow() {
 	if (!(_mug->_flags & 4)) {
 		if (isState(sO_Mug, sO_In_33_OnTap)) {
 			_mug->setStatic(ST_MUG33_EMPTY, false);
-			_mug->setCenter(Common::Point(652, 65));
+			_mug->setCenterF(652.0f, 65.0f);
 			_mug->_flags |= 4;
 		} else if (isState(sO_Mug, sO_In_33_OnFloor)) {
 			_mug->setStatic(ST_MUG33_FALL, false);
-			_mug->setCenter(Common::Point(653, 531));
+			_mug->setCenterF(653.0f, 531.0f);
 			_mug->_flags |= 4;
 		}
 	}

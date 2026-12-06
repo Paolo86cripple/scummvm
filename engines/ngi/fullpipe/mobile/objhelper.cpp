@@ -22,6 +22,8 @@
 #include "common/debug.h"
 #include "common/ptr.h"
 
+#include "common/serializer.h"
+
 #include "ngi/ngi.h"
 #include "ngi/gameloader.h"
 #include "ngi/gfx.h"
@@ -40,14 +42,6 @@
 namespace NGI {
 
 namespace {
-
-// CIDList::FindId: 0 for an unknown name
-int findId(const char *name) {
-	uint32 id = 0;
-	if (name[0])
-		g_ngi->_gameProject->_objectIds.findId(name, id);
-	return id;
-}
 
 // the conversion of a float to unsigned int of the ARM code: a negative value gives 0
 uint32 floatToUint(float value) {
@@ -268,7 +262,7 @@ void ObjHelperManager::init(const char *path) {
 		helper.init(node);
 		uint32 key = 0;
 		if (name == "SCENE_INFO")
-			key = findId(node.attrStr("scene", ""));
+			key = g_ngi->_gameProject->_objectIds.find(node.attrStr("scene", ""));
 		// std::map::insert: an entry that exists stays
 		if (!_helpers.contains(key))
 			_helpers[key] = helper;
@@ -294,6 +288,17 @@ void ObjHelperManager::setXmlData(const XmlNode &node) {
 	hidePipeZone();
 	showPipeAction();
 	showPipeZone();
+}
+
+// CObjHelperManager::GetXmlData (1609F0), SetXmlData (160E20)
+void ObjHelperManager::syncGame(Common::Serializer &s) {
+	s.syncAsUint16LE(_count);
+	if (s.isLoading()) {
+		hidePipeAction();
+		hidePipeZone();
+		showPipeAction();
+		showPipeZone();
+	}
 }
 
 // CObjHelperManager::IsHitObjHelper (160C0A): circle of the glow width sitting on its bottom edge
@@ -493,7 +498,7 @@ void ObjHelperHint::init(const char *path) {
 		const Common::String name = root[i].name();
 		if (name == "OBJ") {
 			Item item;
-			item.objectId = findId(root[i].attrStr("id", ""));
+			item.objectId = g_ngi->_gameProject->_objectIds.find(root[i].attrStr("id", ""));
 			item.command = root[i].attrInt("cmd", 14);
 			_items.push_back(item);
 		}
@@ -537,7 +542,8 @@ void ObjHelperHint::initAniObjs(Scene *scene) {
 				return;
 			}
 			AniObject *ani = new AniObject(_template);
-			ani->setCenter(target->getCenter());
+			const Vector2 center = target->getCenterF();
+			ani->setCenterF(center.x, center.y);
 			HintAni entry;
 			entry.object = target;
 			entry.ani = ani;

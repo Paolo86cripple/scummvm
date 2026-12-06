@@ -1,0 +1,251 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/algorithm.h"
+#include "common/memstream.h"
+#include "common/ptr.h"
+
+#include "ngi/ngi.h"
+#include "ngi/messages.h"
+#include "ngi/objects.h"
+#include "ngi/scene.h"
+#include "ngi/sceneobjects.h"
+#include "ngi/sound.h"
+#include "ngi/statics.h"
+#include "ngi/xmlnode.h"
+#include "ngi/debugger/testmode.h"
+
+namespace NGI {
+
+namespace {
+
+uint g_failed = 0;
+
+void check(bool ok, const char *name) {
+	if (!ok)
+		g_failed++;
+	warning("XMLCHECK %s %s", ok ? "PASS" : "FAIL", name);
+}
+
+XmlNode *parseText(const char *text) {
+	const uint size = strlen(text);
+	byte *copy = static_cast<byte *>(malloc(size));
+	memcpy(copy, text, size);
+	return loadXmlDocument(new Common::MemoryReadStream(copy, size, DisposeAfterUse::YES), "xmlcheck");
+}
+
+void checkDocument() {
+	Common::ScopedPtr<XmlNode> document(parseText("<?xml version=\"1.0\"?><ROOT a=\"1\" b=\"2 3\" c=\"x y z w\" e=\"\"><ONE n=\"1\"/><TWO n=\"2\"><THREE/></TWO><ONE n=\"3\"/></ROOT>"));
+	check(document != nullptr, "loadXmlDocument(stream) parses");
+	if (!document)
+		return;
+	const XmlNode &root = document->first();
+	check(root.name() == "ROOT" && root.childCount() == 3 && root.attrCount() == 4, "document: root, children and attributes");
+	check(root.child("TWO").first().name() == "THREE" && root[2].attrInt("n", 0) == 3, "document: tree shape");
+
+	// the order of the attributes is the order of the parser, so they are compared as a set
+	Common::Array<Common::String> pairs;
+	bool consistent = true;
+	for (uint i = 0; i < root.attrCount(); i++) {
+		pairs.push_back(Common::String(root.attrName(i)) + "=" + root.attrValue(i));
+		consistent = consistent && Common::String(root.attrValue(i)) == root.attrStr(root.attrName(i), "?");
+	}
+	Common::sort(pairs.begin(), pairs.end());
+	check(pairs.size() == 4 && pairs[0] == "a=1" && pairs[1] == "b=2 3" && pairs[2] == "c=x y z w" && pairs[3] == "e=", "attrName(i), attrValue(i) list every attribute");
+	check(consistent, "attrValue(i) is the value of attrName(i)");
+	check(Common::String(root.attrName(9)) == root.attrName(0) && Common::String(root.attrValue(9)) == root.attrValue(0), "attrName/attrValue out of range: the first attribute");
+	check(Common::String(root.child("TWO").first().attrName(0)).empty() && Common::String(root.child("TWO").first().attrValue(3)).empty(), "attrName/attrValue without attributes: empty");
+	check(Common::String(root.child("NOPE").attrName(0)).empty(), "attrName of a node that was not found: empty");
+
+	Common::ScopedPtr<XmlNode> vectors(parseText("<?xml version=\"1.0\"?><V col=\"1.0 0.646 0.592 0.529\" col2=\"0.5\" v4=\"1 2 3 4\" v3=\"5 6 7\" v1=\"0.5\" f=\"0.5 -1.25 2e1 3\" bad=\"a b\"/>"));
+	if (!vectors) {
+		check(false, "attrVector4: the test document");
+		return;
+	}
+	const XmlNode &node = vectors->first();
+	const XmlVector4 full = node.attrVector4("v4", 0, 0, 0, 0);
+	check(full.x == 1 && full.y == 2 && full.z == 3 && full.w == 4, "attrVector4: four numbers");
+	const XmlVector4 three = node.attrVector4("v3", 9, 9, 9, 9);
+	check(three.x == 5 && three.y == 6 && three.z == 7 && three.w == 0, "attrVector4: a missing number is 0");
+	const XmlVector4 one = node.attrVector4("v1", 9, 9, 9, 9);
+	check(one.x == 0.5f && one.y == 0 && one.z == 0 && one.w == 0, "attrVector4: one number");
+	const XmlVector4 floats = node.attrVector4("f", 0, 0, 0, 0);
+	check(floats.x == 0.5f && floats.y == -1.25f && floats.z == 20.0f && floats.w == 3.0f, "attrVector4: floats");
+	const XmlVector4 text = node.attrVector4("bad", 9, 9, 9, 9);
+	check(text.x == 0 && text.y == 0 && text.z == 0 && text.w == 0, "attrVector4: no numbers");
+	const XmlVector4 defaults = node.attrVector4("missing", 7, 8, 9, 10);
+	check(defaults.x == 7 && defaults.y == 8 && defaults.z == 9 && defaults.w == 10, "attrVector4: the defaults of a missing attribute");
+	const XmlVector2 pair = node.attrVector2("v4", 0, 0);
+	check(pair.x == 1 && pair.y == 2, "attrVector2 is as it was");
+
+	const XmlColor color = node.attrColor("col", 0, 0, 0, 0);
+	check(color.a == 1.0f && color.r == 0.646f && color.g == 0.592f && color.b == 0.529f, "attrColor: the first number is the alpha");
+	const XmlColor partial = node.attrColor("col2", 9, 9, 9, 9);
+	check(partial.a == 0.5f && partial.r == 0 && partial.g == 0 && partial.b == 0, "attrColor: a missing number is 0");
+	const XmlColor colorDefaults = node.attrColor("missing", 0.1f, 0.2f, 0.3f, 0.4f);
+	check(colorDefaults.r == 0.1f && colorDefaults.g == 0.2f && colorDefaults.b == 0.3f && colorDefaults.a == 0.4f, "attrColor: the defaults of a missing attribute");
+
+	check(loadXmlDocument(static_cast<Common::SeekableReadStream *>(nullptr), "none") == nullptr, "loadXmlDocument(null stream) fails");
+}
+
+void checkCapture() {
+	XmlCapture capture;
+	Common::StringMap none;
+	Common::StringMap rootValues;
+	rootValues["a"] = "1";
+	Common::StringMap itemValues;
+	itemValues["id"] = "7";
+
+	check(!capture.active() && capture.root().empty() && !capture.add("X", 4, none) && !capture.isRootClosing(3), "capture: nothing before start");
+	capture.start("PHYSICS", 3, rootValues);
+	check(capture.active() && capture.root().name() == "PHYSICS" && capture.root().attrInt("a", 0) == 1, "capture: start");
+	check(capture.isRootClosing(3) && !capture.isRootClosing(4), "capture: the closing node of the root");
+	check(capture.add("MAT", 4, itemValues) && capture.add("X", 5, none) && capture.add("Y", 4, none), "capture: nodes below the root");
+	check(!capture.add("Z", 6, none) && !capture.add("W", 3, none) && !capture.add("V", 2, none), "capture: nodes too deep or not below the root");
+	const XmlNode &root = capture.root();
+	check(root.childCount() == 2 && root[0u].name() == "MAT" && root[0u].attrInt("id", 0) == 7 && root[0u].first().name() == "X" && root[1u].name() == "Y", "capture: tree shape");
+	capture.start("PHYSOBJ", 5, none);
+	check(capture.root().name() == "PHYSOBJ" && capture.root().childCount() == 0 && capture.isRootClosing(5), "capture: a new start drops the old one");
+	capture.clear();
+	check(!capture.active() && capture.root().empty(), "capture: clear");
+}
+
+void checkIds() {
+	if (!g_ngi->_gameProject) {
+		check(false, "ObjectIdList::find: no project");
+		return;
+	}
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	check(ids.find("SC_1") == 301 && ids.find("SC_COMMON") == 321, "ObjectIdList::find: known names");
+	uint32 byFind = 0;
+	check(ids.findId("ANI_MAN", byFind) && ids.find("ANI_MAN") == byFind, "ObjectIdList::find: same as findId");
+	check(ids.find("NO_SUCH_ID_XYZ") == 0 && ids.find("") == 0, "ObjectIdList::find: unknown and empty names give 0");
+}
+
+int idOf(const char *name) {
+	return static_cast<int16>(g_ngi->_gameProject->_objectIds.find(name));
+}
+
+void checkPictures(Scene &scene) {
+	PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	check(ladder != nullptr, "PICTURE: found");
+	if (ladder) {
+		check(!ladder->_serializable && ladder->_title == "empty" && (ladder->_flags & 8) && ladder->_objectFlags == 3, "PICTURE: serializable 0, title default, mirror, flags");
+		check(ladder->_x == 491.5f + g_ngi->_wideOfs && ladder->_y == 213.0f && ladder->_z == 60.0f, "PICTURE: x 491.5 with fitTo right, y, z as floats");
+		check(ladder->_hitregion && ladder->_hitregion->_rect && ladder->_hitregion->_left == 10.0f && ladder->_hitregion->_top == -2.5f
+			&& ladder->_hitregion->_right == -20.0f && ladder->_hitregion->_bottom == -30.0f, "PICTURE: the HITREGION in floats");
+		const Dims size = ladder->getFullSize();
+		check(ladder->_hitRegion == Common::Rect(10, -2, size.x - 20, size.y - 30), "PICTURE: the baked rectangle of the hit region (D46)");
+		check(ladder->_picture && ladder->_picture->getDimensions().x > 0, "PICTURE: the texture has its size from tex_data");
+	}
+	PictureObject *tube = scene.findPictureObjectById(idOf("PIC_SC1_RTRUBA"), 0);
+	check(tube != nullptr, "PICTURE 2: found");
+	if (tube) {
+		check(tube->_title == "named" && tube->_locale && tube->_rotation == 0.5f && tube->_hitAlpha == 64 && tube->_filter == 2 && !(tube->_flags & 8), "PICTURE 2: title, locale, rot, hitAlpha, filter, no mirror");
+		check(tube->_hitregion && !tube->_hitregion->_rect && tube->_hitRegion.isEmpty(), "PICTURE 2: a HITREGION of another type is no rectangle");
+		check(tube->_picture && tube->_picture->getFileName().toString('/').contains("res_"), "PICTURE 2: the texture is in the localized resources");
+	}
+	PictureObject *grid = scene.findPictureObjectById(idOf("GD_SC14_LIFT"), 0);
+	check(grid && grid->_picture && grid->_picture->getDimensions() == Dims(40, 30) && grid->_hitRegion == Common::Rect(40, 30) && grid->_x == 100.0f, "GRIDOBJECT: width, height, hit rectangle");
+}
+
+void checkSelections(Scene &scene) {
+	check(scene._selections.size() == 2, "SELECTION: two objects");
+	if (scene._selections.size() != 2)
+		return;
+	const Selection &selection = *scene._selections[0];
+	check(selection._parent == idOf("PIC_SC1_RTRUBA") && selection._radius == 7 && selection._sigma == 12.5f && selection._intensity == 2.5f, "SELECTION: parent, radius, sigma, intensity");
+	check(selection._color.a == 0.5f && selection._color.r == 0.25f && selection._color.g == 0.125f && selection._color.b == 0.0625f, "SELECTION: the color is a r g b (CXmlNode::AttrColor)");
+	check(selection._x == 10.5f && selection._y == 20.25f && selection._z == 3.0f, "SELECTION: position in floats");
+	const Selection &plain = *scene._selections[1];
+	check(plain._radius == 5 && plain._sigma == 50.0f && plain._intensity == 1.0f && plain._color.r == 0 && plain._color.a == 0 && plain._title == "empty", "SELECTION: the defaults");
+}
+
+void checkAnis(Scene &scene) {
+	AniObject *boy = scene.findAniObjectById(idOf("ANI_BOY"), 0);
+	check(boy != nullptr && boy->_staticsList.size() == 2 && boy->_statics && boy->_statics->_staticsId == idOf("ST_BOY_EMPTY"), "MOVEANI: the statics are loaded, static= is the initial one");
+	AniObject *girl = scene.findAniObjectById(idOf("ANI_GIRL"), 0);
+	check(girl != nullptr && girl->_staticsList.size() == 1 && girl->_movements.empty() && girl->_lastMovementId == 0, "MOVELINEANI: loaded as an animation, no movement");
+
+	AniObject *egg = scene.findAniObjectById(idOf("ANI_EGGBREAKER"), 0);
+	check(egg != nullptr && egg->_oldAni, "OLDANI: found");
+	if (!egg)
+		return;
+	check(egg->_staticsList.size() == 2 && static_cast<uint16>(egg->_staticsList[0]->_staticsId) < static_cast<uint16>(egg->_staticsList[1]->_staticsId), "OLDANI: the statics are sorted by id, the second statics of an id is dropped");
+	check(egg->_staticsList[0]->_staticsName == "empty" || egg->_staticsList[1]->_staticsName == "empty", "STATICS: the title default");
+	Statics *lower = egg->getStatic(idOf("ST_EGBR_HEADLOWER"));
+	check(lower && lower->_delayRelative == 0 && lower->_objectFlags == 5 && lower->_someX == 59, "STATICS: delayRelative is not read, flags are, the offset is kept negated (-59.5 gives 59)");
+	check(egg->_statics == egg->_staticsList[0], "OLDANI: without static= the statics with the lowest id is the initial one");
+	warning("XMLCHECK info OLDANI x 241.75 y 428.25 with the offset of its statics: top left %.2f,%.2f", egg->topLeftXF(), egg->topLeftYF());
+	check(egg->_lastMovementId == idOf("MV_EGBR_SIGH"), "OLDANI: movement= is kept as the last movement");
+	Movement *sigh = egg->getMovement(idOf("MV_EGBR_SIGH"));
+	check(sigh != nullptr && sigh->_title == "sigh" && sigh->_x == 0.0f && sigh->_z == 0.0f && sigh->_dxt && sigh->_mirrorNext && !sigh->_mirrorPrev && !sigh->_link && sigh->_loopDelay == 83,
+		"MOVEMENT: title, dxt, mirrors, link, loop delay; x y z are not read");
+	if (!sigh)
+		return;
+	check(sigh->_prevStepX == 2 && sigh->_nextStepX == 1 && sigh->_nextStepY == 2, "MOVEMENT: the steps (2.5 gives 2)");
+	check(sigh->_phases.size() == 4 && sigh->_framePosOffsets.size() == 4 && sigh->_phases[3] == sigh->_nextStatic && sigh->_prevStatic == lower, "MOVEMENT: 3 phases and the end statics, the end statics are found");
+	if (sigh->_phases.size() != 4)
+		return;
+	const Phase *second = sigh->_phases[1];
+	check(second->_soundId == idOf("SND_1_002") && second->_loopSound && second->_delayMs == 2 && second->_delayRelative == 1 && second->_flags == 3 && second->_x == 4 && second->_y == -6, "PHASE: sound, cycled, delay, flags, x y");
+	check(second->_command && second->_command->_cmd == kCmdSetLogic && second->_command->_messageNum == 7, "PHASE: the COMMAND child");
+	check(!sigh->_phases[2]->_loopSound && sigh->_phases[2]->_soundId == 0, "PHASE: cycled without a sound is not read");
+	check(sigh->_phases[2]->getFileName().toString('/').hasSuffix(".003.png"), "PHASE: the index of the file is the index among the children (a foreign child counts)");
+}
+
+void checkSounds(Scene &scene) {
+	check(scene._soundList && scene._soundList->getCount() == 2, "SOUND: two sounds, the one with an unknown id is skipped");
+	if (scene._soundList && scene._soundList->getCount() == 2) {
+		check(scene._soundList->getSound(idOf("SND_1_001")) != nullptr && scene._soundList->getSound(idOf("SND_1_002")) && scene._soundList->getSound(idOf("SND_1_002"))->getFlags() == 2, "SOUND: id and flags");
+	}
+}
+
+void checkSceneFile(const Common::String &path) {
+	Scene scene;
+	scene._sceneId = idOf("SC_1");
+	const bool loaded = loadSceneXmlFile(*g_ngi->_gameProject, scene, path);
+	check(loaded, "the scene file loads");
+	if (!loaded)
+		return;
+	checkPictures(scene);
+	checkSelections(scene);
+	checkAnis(scene);
+	checkSounds(scene);
+}
+
+} // End of anonymous namespace
+
+void runXmlCheck(const Common::String &what) {
+	g_failed = 0;
+	checkDocument();
+	checkCapture();
+	checkIds();
+	if (what.hasPrefix("load:"))
+		checkSceneFile(what.substr(5));
+	if (g_failed)
+		warning("XMLCHECK FAILED %u", g_failed);
+	else
+		warning("XMLCHECK ALL PASSED");
+	g_ngi->quitGame();
+}
+
+} // End of namespace NGI

@@ -21,6 +21,8 @@
 
 #include "common/debug.h"
 
+#include "common/serializer.h"
+
 #include "ngi/ngi.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/arcadeinterface.h"
@@ -45,6 +47,12 @@ InventoryController::InventoryController(int sceneId) : ISceneController(sceneId
 void InventoryController::setXmlData(const XmlNode &node) {
 	_stateHintMap = node.attrInt("stateHintMap", 0);
 	_stateHintNotebook = node.attrInt("stateHintNotebook", 0);
+}
+
+// CInventoryController::GetXmlData: stateHintMap, stateHintNotebook
+void InventoryController::syncGame(Common::Serializer &s) {
+	s.syncAsSint32LE(_stateHintMap);
+	s.syncAsSint32LE(_stateHintNotebook);
 }
 
 void InventoryController::cleanXml() {
@@ -120,19 +128,18 @@ void InventoryController::onUpdate(uint32 elapsed) {
 	// the bar leaves (1) and comes back (2): the scene scroll changes by 1.5 per update
 	if (_scrollState != 0 && _scrollState != 3) {
 		if (_scrollState == 1) {
-			_scrollY += 1.5f;
-			if (_scrollY >= 100.0f) {
-				_scrollY = 100.0f;
+			_scene->_y += 1.5f;
+			if (_scene->_y >= 100.0f) {
+				_scene->_y = 100.0f;
 				_scrollState = 3;
 			}
 		} else if (_scrollState == 2) {
-			_scrollY -= 1.5f;
-			if (_scrollY <= 0.0f) {
-				_scrollY = 0.0f;
+			_scene->_y -= 1.5f;
+			if (_scene->_y <= 0.0f) {
+				_scene->_y = 0.0f;
 				_scrollState = 0;
 			}
 		}
-		_scene->_y = (int)_scrollY;
 	}
 
 	if (_showTaskButtons && !_taskButtons.empty()) {

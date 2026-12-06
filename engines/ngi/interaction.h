@@ -26,6 +26,7 @@
 #include "common/str.h"
 
 #include "ngi/utils.h"
+#include "ngi/vector2.h"
 
 namespace NGI {
 
@@ -33,6 +34,7 @@ class GameObject;
 class MessageQueue;
 class AniObject;
 class Scene;
+class XmlNode;
 
 int handleObjectInteraction(AniObject *subject, GameObject *object, int invId);
 bool canInteractAny(GameObject *obj1, GameObject *obj2, int invId);
@@ -78,6 +80,8 @@ class Interact : public CObject {
 
  public:
 	Interact();
+	/** CInteract::CInteract(scene, node, cursor) (106010); the hero is found on demand (getHero) */
+	Interact(Scene *scene, const XmlNode &node, int cursor);
 	~Interact() override;
 
 	bool load(MfcArchive &file) override;
@@ -95,7 +99,7 @@ class Interact : public CObject {
 	/** +28: the hero (CAniObject of scene "heroScene"), looked up on demand */
 	AniObject *getHero() const;
 	/** CInteract::GetHeroPos (105A9E): the hero's center in the interaction statics; (0, 0) if none */
-	Common::Point getHeroPos();
+	Vector2 getHeroPos();
 	/** CInteract::Run (106468): INTERACT_PRESTART, movements to the statics, INTERACT_STARTED */
 	void run(Scene *scene);
 	/** CInteract::Stop (105A5A) and Init (105A4C) */
@@ -121,6 +125,7 @@ struct SceneInteractions {
 };
 
 class InteractionController : public CObject {
+	friend struct LoadDump;
 	friend bool canInteractAny(GameObject *obj1, GameObject *obj2, int invId);
 
 public:
@@ -143,6 +148,8 @@ public:
 
 	/** CInteractionController::AddInteract (107988): into the map of its scene and object */
 	void addInteract(Interact *interaction);
+	/** CInteractionController::AddInteract(node, scene) (107BFC) */
+	void addInteract(const XmlNode &node, Scene *scene);
 	void enable() { _enabled = true; }
 	void disable() { _enabled = false; }
 	/** +40: cursor type of an interaction whose XML node has none (root attribute "cursor", 1) */
@@ -203,6 +210,19 @@ struct Entrance {
 	int32 _id;
 	int32 _queueId;
 	int32 _heroId;
+	/** the CGameObject fields of the XML entrance (CEntrance, class id 7) */
+	Scene *_scene;
+	bool _serializable;
+	int _flags;
+	Common::String _title;
+	bool _locale;
+
+	Entrance();
+	Entrance(int32 sceneId, int32 id, int32 queueId, int32 heroId);
+	/** CEntrance::CEntrance: CGameObject::CGameObject(scene) */
+	explicit Entrance(Scene *scene);
+	/** CEntrance::Init (120034): the game object fields, queue, hero */
+	void init(const XmlNode &node);
 
 	bool load(MfcArchive &file);
 };

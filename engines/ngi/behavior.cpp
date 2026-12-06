@@ -25,6 +25,7 @@
 #include "ngi/behavior.h"
 #include "ngi/statics.h"
 #include "ngi/messages.h"
+#include "ngi/xmlnode.h"
 
 namespace NGI {
 
@@ -43,8 +44,19 @@ void BehaviorController::clear() {
 	_music.clear();
 }
 
-void BehaviorController::addSound(const BehaviorSound &sound, bool music) {
-	(music ? _music : _sounds).push_back(sound);
+// CBehaviorController::CBehaviorController (F4C0C)
+BehaviorController::BehaviorController(Scene *scene, const XmlNode &node) : _scene(scene), _isActive(true) {
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		if (child.name() == "BHVR_ANI") {
+			_behaviors.push_back(BehaviorAni(scene, child));
+		} else if (child.name() == "BHVR_SOUND" || child.name() == "BHVR_MUSIC") {
+			// some scenes keep an unfinished entry with an empty id: it never plays (percent 0)
+			if (!*child.attrStr("id", ""))
+				continue;
+			(child.name() == "BHVR_MUSIC" ? _music : _sounds).push_back(BehaviorSound(scene, child));
+		}
+	}
 }
 
 void BehaviorController::enableAllMusic() {
@@ -60,13 +72,29 @@ void BehaviorController::disableAllMusic() {
 	}
 }
 
-BehaviorAni &BehaviorController::addAni(int16 objectId, int16 sceneId, int flags) {
-	_behaviors.push_back(BehaviorAni());
-	BehaviorAni &behavior = _behaviors.back();
-	behavior._objectId = objectId;
-	behavior._sourceSceneId = sceneId;
-	behavior._flags = flags;
-	return behavior;
+// CBehaviorAni::CBehaviorAni (F49EC)
+BehaviorAni::BehaviorAni(Scene *scene, const XmlNode &node) {
+	clear();
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	_flags = node.attrInt("flags", 0);
+	_sourceSceneId = scene->_sceneId;
+	if (*node.attrStr("scene", ""))
+		_sourceSceneId = static_cast<int16>(ids.find(node.attrStr("scene", "")));
+	_objectId = static_cast<int16>(ids.find(node.attrStr("id", "")));
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		if (child.name() != "BHVR_MOVE")
+			continue;
+		// an empty static is an unfinished entry (id 0, percent 0): it never starts
+		BehaviorMove &move = addMove(static_cast<int16>(ids.find(child.attrStr("static", ""))));
+		move._movementId = static_cast<int16>(ids.find(child.attrStr("id", "")));
+		move._queueId = static_cast<int16>(ids.find(child.attrStr("queue", "")));
+		move._delay = child.attrInt("delay", 0);
+		move._percent = child.attrInt("percent", 0);
+		if (!child.attrBool("enable", true))
+			move._flags |= 1;
+		move._mirror = child.attrBool("mirror", false);
+	}
 }
 
 BehaviorMove &BehaviorAni::addMove(int16 staticsId) {
@@ -221,6 +249,16 @@ void BehaviorAni::resetTimer() {
 		for (BehaviorMove &move : anim._behaviorMoves)
 			move._timer = 0;
 	}
+}
+
+// CBehaviorSound::CBehaviorSound (F3850)
+BehaviorSound::BehaviorSound(Scene *, const XmlNode &node) {
+	_soundId = static_cast<uint16>(g_ngi->_gameProject->_objectIds.find(node.attrStr("id", "")));
+	_delay = node.attrInt("delay", 0);
+	_percent = node.attrInt("percent", 0);
+	_elapsed = 0;
+	_loop = node.attrInt("flags", 0) != 0;
+	_enabled = node.attrBool("enable", true);
 }
 
 bool BehaviorSound::update(uint32 elapsed) {

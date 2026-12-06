@@ -30,6 +30,7 @@ class AniObject;
 class GameVar;
 class MessageQueue;
 class Scene;
+class XmlNode;
 
 struct BehaviorMove {
 	MessageQueue *_messageQueue = nullptr;
@@ -73,6 +74,8 @@ struct BehaviorAni {
 	BehaviorMove *_activeMove = nullptr;
 
 	BehaviorAni() { clear(); }
+	/** CBehaviorAni::CBehaviorAni(scene, node) (F49EC); the animation is attached on show */
+	BehaviorAni(Scene *scene, const XmlNode &node);
 
 	void clear();
 	BehaviorMove &addMove(int16 staticsId);
@@ -100,10 +103,14 @@ struct BehaviorSound {
 	bool _loop;
 	bool _enabled;
 
+	BehaviorSound() : _soundId(0), _delay(0), _percent(0), _elapsed(0), _loop(false), _enabled(false) {}
+	/** CBehaviorSound::CBehaviorSound(scene, node) (F3850) */
+	BehaviorSound(Scene *scene, const XmlNode &node);
 	bool update(uint32 elapsed);
 };
 
 class BehaviorController : public CObject {
+	friend struct LoadDump;
 	Common::Array<BehaviorAni> _behaviors;
 	Common::Array<BehaviorSound> _sounds;
 	Common::Array<BehaviorSound> _music;
@@ -113,17 +120,17 @@ class BehaviorController : public CObject {
 
   public:
 	BehaviorController();
+	/** CBehaviorController::CBehaviorController(scene, node) (F4C0C) */
+	BehaviorController(Scene *scene, const XmlNode &node);
 	~BehaviorController() override;
 
 	void clear();
 
 	void initBehavior(Scene *scene, GameVar *var);
 
-	void addSound(const BehaviorSound &sound, bool music);
 	void enableAllMusic();
 	/** CBehaviorController::DisableAllMusic: stops the tracks and switches them off */
 	void disableAllMusic();
-	BehaviorAni &addAni(int16 objectId, int16 sceneId, int flags);
 	void attachAnimations(Scene &scene);
 	void onShow(Scene &scene);
 	bool update(uint32 elapsed = 1);

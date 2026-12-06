@@ -21,6 +21,8 @@
 
 #include "math/utils.h"
 
+#include "common/serializer.h"
+
 #include "ngi/ngi.h"
 #include "ngi/utils.h"
 #include "ngi/font.h"
@@ -35,15 +37,6 @@
 namespace NGI {
 
 namespace {
-
-
-// CIDList::FindId: 0 for an unknown name
-int findId(const char *name) {
-	uint32 id = 0;
-	if (name[0])
-		g_ngi->_gameProject->_objectIds.findId(name, id);
-	return id;
-}
 
 // CGame::FindVis for the pictures of the scenes that are loaded
 Scene *findSceneOfPicture(int pictureId) {
@@ -79,10 +72,14 @@ int Exit::getVisId() const {
 }
 
 // center of the hit region, else of the picture (CHitregionObject / CVisibleObject::GetCenter)
-Common::Point Exit::pictureCenter() const {
-	if (!_picture->_hitRegion.isEmpty())
-		return _picture->_hitRegion.center() + Common::Point(_picture->_x, _picture->_y);
-	return _picture->getCenter();
+Vector2 Exit::pictureCenter() const {
+	if (!_picture->_hitRegion.isEmpty()) {
+		Vector2 center;
+		center.x = _picture->_x + _picture->_hitRegion.left + _picture->_hitRegion.width() * 0.5f;
+		center.y = _picture->_y + _picture->_hitRegion.top + _picture->_hitRegion.height() * 0.5f;
+		return center;
+	}
+	return _picture->getCenterF();
 }
 
 // CExit::CreateAndAddInScene (144258): copies of the SC_COMMON arrow and its pressed picture go in
@@ -112,7 +109,7 @@ void Exit::createAndAddInScene() {
 
 // CExit::Init (144688)
 bool Exit::init(const XmlNode &node, Scene &scene) {
-	_picture = scene.findPictureObjectById(findId(node.attrStr("vis_dst", "")), 0);
+	_picture = scene.findPictureObjectById(g_ngi->_gameProject->_objectIds.find(node.attrStr("vis_dst", "")), 0);
 	_angle = node.attrFloat("angle", 0.0f);
 	const int state = node.attrInt("state", 1);
 	_type = node.attrInt("type", 0);
@@ -132,24 +129,24 @@ bool Exit::init(const XmlNode &node, Scene &scene) {
 	} else {
 		_arrow->_z = _picture->_z - 1;
 	}
-	const Common::Point center = pictureCenter();
+	const Vector2 center = pictureCenter();
 	_centerX = center.x;
 	_centerY = center.y;
-	_arrow->setCenter(Common::Point(_centerX + _offsetX, _centerY + _offsetY));
+	_arrow->setCenterF(_centerX + _offsetX, _centerY + _offsetY);
 	setState(state);
 	return true;
 }
 
 // CExit::LoadParam (1447DC)
 void Exit::loadParam(const XmlNode &node, Scene &scene) {
-	_picture = scene.findPictureObjectById(findId(node.attrStr("vis_dst", "")), 0);
+	_picture = scene.findPictureObjectById(g_ngi->_gameProject->_objectIds.find(node.attrStr("vis_dst", "")), 0);
 	_angle = node.attrFloat("angle", 0.0f);
 	const int state = node.attrInt("state", 1);
 	_offsetX = node.attrFloat("offsetX", 0.0f);
 	_offsetY = node.attrFloat("offsetY", 0.0f);
 	_type = node.attrInt("type", 0);
 	_intersect = node.attrBool("intersect", false);
-	const Common::Point center = pictureCenter();
+	const Vector2 center = pictureCenter();
 	_centerX = center.x;
 	_centerY = center.y;
 	if (!_scene->findAniObjectById(_type != 0 ? ANI_ARROW_CHAPTER : ANI_ARROW, _arrowCopyId))
@@ -160,7 +157,7 @@ void Exit::loadParam(const XmlNode &node, Scene &scene) {
 	} else {
 		_arrow->_z = _picture->_z - 1;
 	}
-	_arrow->setCenter(Common::Point(_centerX + _offsetX, _centerY + _offsetY));
+	_arrow->setCenterF(_centerX + _offsetX, _centerY + _offsetY);
 	setAngle(_angle);
 	setState(state);
 }
@@ -216,7 +213,8 @@ void Exit::setNewAngle(float angle) {
 
 // CExit::InitPicPressed (143EE0): the pressed arrow is where the arrow is
 void Exit::initPicPressed() {
-	_pressed->setCenter(_arrow->getCenter());
+	const Vector2 center = _arrow->getCenterF();
+	_pressed->setCenterF(center.x, center.y);
 	_pressed->_rotation = Math::deg2rad(_angle);
 	_pressed->_z = _arrow->_z;
 	_pressed->_flags |= 4;
@@ -235,11 +233,11 @@ void Exit::setOffset(float x, float y) {
 	_offsetX = x;
 	_offsetY = y;
 	if (_arrow) {
-		const Common::Point center = pictureCenter();
+		const Vector2 center = pictureCenter();
 		_centerX = center.x;
 		_centerY = center.y;
-		_arrow->setCenter(Common::Point(_centerX, _centerY));
-		_arrow->setCenter(Common::Point(_centerX + _offsetX, _centerY + _offsetY));
+		_arrow->setCenterF(_centerX, _centerY);
+		_arrow->setCenterF(_centerX + _offsetX, _centerY + _offsetY);
 	}
 }
 
@@ -314,7 +312,7 @@ void Exit::onRender(float scrollX, float scrollY) {
 		offsetY = 100.0f;
 	const BitmapFont *font = g_ngi->getFont("impact_20.fnt");
 	if (font)
-		font->print(g_ngi->_backgroundSurface, _hint, (_arrow->pivotX() - scrollX) + offsetX, (_arrow->pivotY() - scrollY) + offsetY, 120.0f, 0, BitmapFont::kAlignCenter, 0);
+		font->print(g_ngi->_backgroundSurface, _hint, (_arrow->pivotX() - scrollX) + offsetX, (_arrow->pivotY() - scrollY) + offsetY, 120.0f, 0, BitmapFont::kAlignCenter, 0, XmlColor(), 0);
 }
 
 // CExit::OnMouseLKeyDown (144150)
@@ -382,7 +380,7 @@ void ExitManager::init(const char *path, Scene *scene) {
 	for (uint i = 0; i < root.childCount(); i++) {
 		if (root[i].name() != "EXIT")
 			continue;
-		const int pictureId = findId(root[i].attrStr("vis_dst", ""));
+		const int pictureId = g_ngi->_gameProject->_objectIds.find(root[i].attrStr("vis_dst", ""));
 		Scene *owner = scene;
 		if (owner && !owner->findPictureObjectById(pictureId, 0))
 			continue;
@@ -395,10 +393,16 @@ void ExitManager::init(const char *path, Scene *scene) {
 				exit->loadParam(root[i], *owner);
 		} else if (owner) {
 			exit = new Exit();
-			if (exit->init(root[i], *owner))
+			if (exit->init(root[i], *owner)) {
 				_exits.push_back(exit);
-			else
+				// the state of a loaded game (CExitManager::SetXmlData) is applied when the exit exists
+				if (_saved.contains(pictureId)) {
+					applySaved(pictureId, _saved[pictureId]);
+					_saved.erase(pictureId);
+				}
+			} else {
 				delete exit;
+			}
 		}
 	}
 }
@@ -564,7 +568,7 @@ void ExitManager::setXmlData(const XmlNode &node) {
 	for (uint i = 0; i < node.childCount(); i++) {
 		if (node[i].name() != "EXIT")
 			continue;
-		const int id = findId(node[i].attrStr("vis_dst", ""));
+		const int id = g_ngi->_gameProject->_objectIds.find(node[i].attrStr("vis_dst", ""));
 		setExitState(id, node[i].attrInt("curState", 1));
 		setExitAngle(id, node[i].attrFloat("angle", 0.0f));
 		resetExitIntersect(id, node[i].attrBool("intersect", false));
@@ -573,8 +577,73 @@ void ExitManager::setXmlData(const XmlNode &node) {
 	}
 }
 
+void ExitManager::applySaved(uint pictureId, const SavedExit &saved) {
+	setExitState(pictureId, saved.state);
+	setExitAngle(pictureId, saved.angle);
+	resetExitIntersect(pictureId, saved.intersect);
+	setExitOffset(pictureId, saved.offsetX, saved.offsetY);
+}
+
+// CExit::GetXmlData (144940), CExitManager::GetXmlData (144A68): the exits in their order
+void ExitManager::syncGame(Common::Serializer &s) {
+	uint32 count = _exits.size();
+	if (s.isSaving()) {
+		// the exits of the scenes that did not load yet keep their saved state
+		count += _saved.size();
+	}
+	s.syncAsUint32LE(count);
+
+	if (s.isSaving()) {
+		for (uint i = 0; i < _exits.size(); i++) {
+			int32 id = _exits[i]->getVisId();
+			int32 state = _exits[i]->getState();
+			float angle = _exits[i]->getAngle();
+			bool intersect = _exits[i]->getIntersect();
+			float offsetX = _exits[i]->getOffsetX();
+			float offsetY = _exits[i]->getOffsetY();
+			s.syncAsSint32LE(id);
+			s.syncAsSint32LE(state);
+			s.syncAsFloatLE(angle);
+			s.syncAsByte(intersect);
+			s.syncAsFloatLE(offsetX);
+			s.syncAsFloatLE(offsetY);
+		}
+		for (Common::HashMap<int, SavedExit>::iterator it = _saved.begin(); it != _saved.end(); ++it) {
+			int32 id = it->_key;
+			int32 state = it->_value.state;
+			float angle = it->_value.angle;
+			bool intersect = it->_value.intersect;
+			float offsetX = it->_value.offsetX;
+			float offsetY = it->_value.offsetY;
+			s.syncAsSint32LE(id);
+			s.syncAsSint32LE(state);
+			s.syncAsFloatLE(angle);
+			s.syncAsByte(intersect);
+			s.syncAsFloatLE(offsetX);
+			s.syncAsFloatLE(offsetY);
+		}
+		return;
+	}
+
+	for (uint32 i = 0; i < count; i++) {
+		int32 id = 0;
+		SavedExit saved;
+		s.syncAsSint32LE(id);
+		s.syncAsSint32LE(saved.state);
+		s.syncAsFloatLE(saved.angle);
+		s.syncAsByte(saved.intersect);
+		s.syncAsFloatLE(saved.offsetX);
+		s.syncAsFloatLE(saved.offsetY);
+		if (find(id))
+			applySaved(id, saved);
+		else
+			_saved[id] = saved;
+	}
+}
+
 // CExitManager::CleanXml (144F64): the exits are read again
 void ExitManager::cleanXml() {
+	_saved.clear();
 	_sceneExits.clear();
 	init("data/exits.xml", nullptr);
 }

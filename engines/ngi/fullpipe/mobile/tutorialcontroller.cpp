@@ -414,9 +414,9 @@ void TutorialController::onRenderAfterInventory() {
 	if (_cloud)
 		_cloud->render(Common::Point());
 	if (_button)
-		_button->render(g_ngi->_backgroundSurface);
+		_button->render(g_ngi->_backgroundSurface, Vector2{ 0, 0 });
 	if (_buttonNo)
-		_buttonNo->render(g_ngi->_backgroundSurface);
+		_buttonNo->render(g_ngi->_backgroundSurface, Vector2{ 0, 0 });
 	Tutorial *tutorial = g_ngi->_tutorialManager->findActiveTutorial();
 	for (uint i = 0; i < _arrows.size(); i++) {
 		if (tutorial && tutorial->getArrowData(i).shown) {
@@ -547,6 +547,7 @@ void TutorialController::loadLayout() {
 	_state = 2;
 	// the scripted playthroughs (scripts/ngi_play_actions.sh, `waittut`) tap a second after this line
 	debugC(1, kDebugEvents, "TUTORIAL ready: %s", tutorial->_id.c_str());
+	debugC(1, kDebugInfo, "INFO t %u TUTORIAL ready %s", g_system->getMillis(), tutorial->_id.c_str());
 }
 
 // CTutorialController::AddContinueBtnIfNeed (1A34C0): MAKE_TASK_BOOT shows its arrow after 5 s;

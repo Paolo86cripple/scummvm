@@ -66,10 +66,11 @@ public:
 	// CMovGraph/CMctlCompound::GetNearestPoint(vector2): nearest graph point, (-1, -1) if none
 	virtual Common::Point getNearestWalkPoint(int x, int y) { return Common::Point(-1, -1); }
 	virtual int getStopStatics() { return -1; }
-	virtual MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) { return 0; }
+	virtual MessageQueue *makeQueue(AniObject *subj, float x, float y, int fuzzyMatch, int staticsId, bool mirror = false) { return 0; }
 
 	void lockLink(const char *linkName, bool enable);
-	MovGraphLink *getGraphLink(const char *name);
+	// CMotionController::GetGraphLink (1ACC2E), slot 21
+	virtual MovGraphLink *getGraphLink(const char *name) { return nullptr; }
 };
 
 class MovGraphReact : public CObject {
@@ -107,12 +108,13 @@ public:
 	bool load(MfcArchive &file) override;
 	bool checkPoint(int x, int y) override;
 	Common::Point getNearestWalkPoint(int x, int y) override;
+	MovGraphLink *getGraphLink(const char *name) override;
 
 	void attachObject(AniObject *obj) override;
 	int detachObject(AniObject *obj) override;
 	void detachAllObjects() override;
 	MessageQueue *startMove(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
-	MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
+	MessageQueue *makeQueue(AniObject *subj, float x, float y, int fuzzyMatch, int staticsId, bool mirror = false) override;
 
 	void initMctlGraph();
 	MctlConnectionPoint *getNextPoint(int ox, int oy, int destIndex, int connectionX, int connectionY, int sourceIndex, double *minDistancePtr);
@@ -165,7 +167,7 @@ public:
 	int detachObject(AniObject *obj) override { return 1; }
 	void detachAllObjects() override;
 	MessageQueue *startMove(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
-	MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
+	MessageQueue *makeQueue(AniObject *subj, float x, float y, int fuzzyMatch, int staticsId, bool mirror = false) override;
 
 	MessageQueue *makeQueue(AniObject *ani, int off);
 	MessageQueue *makeQueue(AniObject *ani, int index, int from, int to);
@@ -190,6 +192,7 @@ public:
 };
 
 class ReactParallel : public MovGraphReact {
+	friend struct LoadDump;
 	//CRgn _rgn;
 	int _x1;
 	int _y1;
@@ -207,6 +210,7 @@ public:
 };
 
 class ReactPolygonal : public MovGraphReact {
+	friend struct LoadDump;
 	Common::Rect _bbox;
 	int _centerX;
 	int _centerY;
@@ -311,6 +315,7 @@ public:
 	bool load(MfcArchive &file) override;
 
 	Common::Point getNearestWalkPoint(int x, int y) override;
+	MovGraphLink *getGraphLink(const char *name) override;
 	void attachObject(AniObject *obj) override;
 	int detachObject(AniObject *obj) override;
 	void detachAllObjects() override;
@@ -320,7 +325,7 @@ public:
 	void setSelFunc(GrPathDesc *(*_selFunc)(AniObject *ani, Common::Array<PathDesc *> *items, signed int counter)) override;
 	bool resetPosition(AniObject *ani, int flag) override;
 	bool canDropInventory(AniObject *ani, int x, int y) override;
-	MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
+	MessageQueue *makeQueue(AniObject *subj, float x, float y, int fuzzyMatch, int staticsId, bool mirror = false) override;
 	virtual MessageQueue *startMove(AniObject *ani, GrPathDesc *movarr, int staticsId);
 
 	double putToLink(Common::Point *point, MovGraphLink *link, int fuzzyMatch);
@@ -374,8 +379,9 @@ struct GmctlPathItem {
 
 struct GmctlMqStruct {
 	int objectIndex;
-	Common::Point sourcePos;
-	Common::Point destPos;
+	/** floats in the original (CGmctlMqStruct +4 .. +16) */
+	Vector2 sourcePos;
+	Vector2 destPos;
 	int sourceZ;
 	int destZ;
 	int sourceDir;
@@ -404,8 +410,8 @@ public:
 	void detachAllObjects() override;
 	using MovGraph::startMove;
 	MessageQueue *startMove(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
-	MessageQueue *makeQueue(AniObject *subj, int xpos, int ypos, int fuzzyMatch, int staticsId, bool mirror = false) override;
-	void resetObjMove(AniObject *ani, int movementId, Common::Point center, int frame);
+	MessageQueue *makeQueue(AniObject *subj, float x, float y, int fuzzyMatch, int staticsId, bool mirror = false) override;
+	void resetObjMove(AniObject *ani, int movementId, Vector2 center, int frame);
 
 	int getObjIndex(int objectId);
 	int getDirByStatics(int index, int staticsId, bool mirror = false);
@@ -426,6 +432,8 @@ public:
 	double iterate(LinkOrNode *linkInfoSource, LinkOrNode *linkInfoDest, MovGraphLinkList *listObj);
 
 	MessageQueue *makeLineQueue(GmctlMqStruct *movinfo);
+	/** CMctlGraph::MakeLineQueue (1AB174), run by makeLineQueue from 201509 on */
+	MessageQueue *makeLineQueueAndroid(GmctlMqStruct *info);
 };
 
 class MctlConnectionPoint : public CObject {

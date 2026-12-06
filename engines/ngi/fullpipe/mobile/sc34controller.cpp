@@ -71,7 +71,8 @@ bool Sc34Controller::canSwipeMan(float x, float y) {
 // CSc34Controller::DoShowBox (192808)
 void Sc34Controller::doShowBox() {
 	_stool->moveToStaticChain(ST_STL34_BOX2);
-	_scene->findAniObjectById(ANI_STOOL_34, 0)->setPosition(Common::Point(919, 410));
+	AniObject *stool = _scene->findAniObjectById(ANI_STOOL_34, 0);
+	stool->setOldAniPos(919, 410, stool->_z);
 }
 
 // CSc34Controller::DoHideStool (192844)
@@ -194,12 +195,12 @@ void Sc34Controller::onTestVent() {
 bool Sc34Controller::onMouseDown(float x, float y) {
 	if (hero()->_movement)
 		return false;
-	const Common::Point center = hero()->getCenter();
-	const float heroX = (float)center.x;
-	const float heroY = (float)center.y;
-	AniObject *under = _scene->findAniObjectAtPos((int)x, (int)y);
+	const Vector2 center = hero()->getCenterF();
+	const float heroX = center.x;
+	const float heroY = center.y;
+	GameObject *under = _scene->findAniObjectAt(x, y);
 	MessageQueue *queue;
-	if (under && under->_id == ANI_VENT_34 && under->_copyId == 0) {
+	if (under && under->_id == ANI_VENT_34) {
 		if (fabsf(heroX - 887.0f) > 3.0f || fabsf(heroY - 369.0f) > 3.0f) {
 			if (fabsf(heroX - 917.0f) <= 3.0f) {
 				if (fabsf(heroY - 285.0f) <= 3.0f) {
@@ -423,7 +424,7 @@ void Sc34Controller::onMessage(const Common::String &message, const Common::Stri
 		g_ngi->_aniHandler->attachObject(hero()->_id);
 		FPController::onMouseLKeyUp(0, _savedX, _savedY);
 	} else if (message == "MSG_MOVECACTUS") {
-		_cactus->setPosition(Common::Point(519, 371));
+		_cactus->setOldAniPos(519, 371, _cactus->_z);
 	} else if (message == "MSG_BREAK_GRIT") {
 		AniObject *grit;
 		int frame;

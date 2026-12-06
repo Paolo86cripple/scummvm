@@ -29,6 +29,10 @@
 #include "ngi/utils.h"
 #include "ngi/xmlnode.h"
 
+namespace Common {
+class Serializer;
+}
+
 namespace NGI {
 
 class Scene;
@@ -158,8 +162,8 @@ public:
 
 	void setPos(int x, int y);
 	Common::Point getPos() const;
-	void setCenter(Common::Point center);
-	Common::Point getCenter() const;
+	void setCenter(float x, float y);
+	Vector2 getCenter() const;
 	/** CInventoryItem::GetSize: the size of the picture without the scale of the item */
 	void getSize(float &width, float &height) const;
 	bool hit(float x, float y) const;
@@ -212,7 +216,6 @@ public:
 	bool _addNext = true; // +157
 	int _state = 0; // +160: 1 draws the selected picture (CInventory::SetItemsState)
 	int _presentDelay = 0; // +164: grows while the item is in the inventory
-	bool _warnedFont = false;
 };
 
 /** CInventory: the inventory bar scene (id 0, inventory.xml); Windows games use Inventory2 */
@@ -225,6 +228,8 @@ public:
 	void init();
 	/** CInventory::SetXmlData: the saved state of the items ("counter", "presentDelay") */
 	void setXmlData(const XmlNode &node);
+	/** CInventory::GetXmlData (108304) and SetXmlData for the savegames: the items, the assemblies */
+	void syncGame(Common::Serializer &s);
 	/** CInventory::CleanXml */
 	void cleanXml();
 	/** CInventory::SaveXml (CGObject::SaveXml: the object saves itself to GetSavePath) */

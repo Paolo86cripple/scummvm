@@ -27,6 +27,8 @@
 namespace NGI {
 
 class Command;
+class Scene;
+class XmlNode;
 
 class StepArray : public CObject {
 	int _currPointIndex;
@@ -81,6 +83,8 @@ class Phase : public StaticPhase {
 
   public:
 	Phase();
+	/** CPhase::CPhase (EF508): the PHASE node of a movement */
+	Phase(const XmlNode &node, int sceneId, int aniId, int movementId, int index, bool dxt, bool locale);
 	Phase(Phase *src, bool reverse);
 	void setCurrent(int objectId, bool load, bool silent);
 	void execCmd();
@@ -97,10 +101,20 @@ class Statics : public Phase {
  	int16 _staticsId;
 	Common::String _staticsName;
 	Texture _picture;
+	/** the CGameObject part of CStatics: +20, +84 (the animation), +4, +8, +36 */
+	Scene *_scene = nullptr;
+	int _aniId = 0;
+	bool _serializable = true;
+	int _objectFlags = 0;
+	bool _locale = false;
 
   public:
 	Statics();
+	/** CStatics::CStatics (F0500) */
+	Statics(Scene *scene, int aniId);
 	Statics(Statics *src, bool reverse);
+	/** CStatics::Init (EF69C); the offset is kept negated in _someX, _someY */
+	void init(const XmlNode &node);
 
 	bool load(MfcArchive &file) override;
 	void init() override;
@@ -129,6 +143,14 @@ class Movement : public GameObject {
 	bool _reverse = false;
 	/** CMovement +63: false holds the frame, the phase timer stands (SetCurFrame) */
 	bool _timerRuns = true;
+	/** CMovement +80, +84 (>= 201509): the slide, for the phases with the flag 1 (x) or 2 (y) */
+	float _slideX = 0.0f;
+	float _slideY = 0.0f;
+	/** CMovement +40, +44: nIdPrev, nIdNext, resolved by CAniObject::Init */
+	int _prevStaticId = -1;
+	int _nextStaticId = -1;
+	/** CMovement +112: the id of the animation */
+	int _aniId = 0;
 	int _prevStepX;
 	int _prevStepY;
 	int _nextStepX;
@@ -149,7 +171,12 @@ class Movement : public GameObject {
 
   public:
 	Movement();
+	/** CMovement::CMovement (F053C) */
+	Movement(Scene *scene, int aniId);
 	~Movement() override;
+
+	/** CMovement::Init (F0618); CAniObject::Init adds the end statics */
+	void init(const XmlNode &node) override;
 
 	Movement(Movement *src, AniObject *ani);
 	Movement(Movement *src, int *flag1, int flag2, AniObject *ani);
@@ -164,7 +191,10 @@ class Movement : public GameObject {
 	Common::Point getMovementSize(int idx, int dynidx);
 	// 2015 (CMovement::GetMovementSize): displacement of the sprite center, used to plan walks
 	Common::Point getCenterMovementSize(int idx, int dynidx);
-	void getCenterDisplacement(float &dx, float &dy) const;
+	/** CMovement::GetMovementSize (EFEC2) in floats */
+	Vector2 getCenterMovementSizeF(int idx, int dynidx);
+	/** CMovement::GetStepToFrame (EF05E) */
+	void getStepToFrame(int frame, float &dx, float &dy) const;
 
 	void initStatics(AniObject *ani);
 	void updateCurrDynamicPhase();
@@ -180,12 +210,16 @@ class Movement : public GameObject {
 	void removeFirstPhase();
 	bool setNext(void (*_callback1)(int, Common::Point *point, int, int), void (*callback2)(int *), bool mirror = false);
 	bool gotoPrevFrame(bool mirror = false);
-	/** CMovement::SetFrame (EF8B8) */
-	void setFrame(int frame, bool mirror);
+	/** CMovement::SetFrame (EF8B8): moves the top left x, y by the offset of the frame */
+	void setFrame(int frame, float &x, float &y, float scaleX, float scaleY, float rotation, bool mirror);
+	/** CMovement::Start (EFC96): moves the top left by the previous step (reverse: the next, back) */
+	void start(float &x, float &y, float oldWidth, float oldHeight, float scaleX, float scaleY, float rotation, bool mirror, bool reverse);
+	/** CMovement::Slide (F00B2): Start with the slide vector */
+	void slide(float &x, float &y, float oldWidth, float oldHeight, float scaleX, float scaleY, float rotation, bool mirror, float stepX, float stepY);
 	void gotoFirstFrame();
 	void setLast();
 	/** CMovement::Stop (EEE70); width and height: the size of the end statics */
-	void stop(Common::Point &topLeft, float width, float height, float scaleX, float scaleY, float rotation, bool mirror);
+	void stop(float &x, float &y, float width, float height, float scaleX, float scaleY, float rotation, bool mirror);
 
 	/** CMovement::Load and Unload (Android): returns the size loaded / freed (a quarter for "dxt") */
 	uint load();
@@ -227,29 +261,51 @@ class AniObject : public GameObject {
 public:
 	int16 _sceneId;
 	bool _oldAni = false; // COldAniObject (XML OLDANI)
+	bool _characterSent = false; // COldAniObject +176: ENABLE_CHARACTER was sent
 
 public:
 	AniObject();
+	/** CAniObject::CAniObject (F08B8) */
+	explicit AniObject(Scene *scene);
 	~AniObject() override;
 	AniObject(AniObject *src);
 
-	/** the Windows view of the position (the pivot), docs/float-model-plan.md */
-	int pivotX() const { return static_cast<int>(_x); }
-	int pivotY() const { return static_cast<int>(_y); }
-	void setPivotX(int x) { _x = x; }
-	void setPivotY(int y) { _y = y; }
+	/** CAniObject::Init (F29FC) */
+	void init(const XmlNode &node) override;
+
+	/** the Windows view of the position, the pivot (_x/_y hold the top left from 201509) */
+	int pivotX() const override;
+	int pivotY() const override;
+	/** the pivot with the fraction of the stored top left */
+	float pivotXF() const;
+	float pivotYF() const;
+	void setPivotX(int x);
+	void setPivotY(int y);
+	/** the pivot minus the top left: someXY of the current phase, mirrored with the flag 8 */
+	Common::Point pivotAnchor() const;
+	/** the top left of the texture as drawn */
+	Common::Point topLeft() const;
+	/** the stored top left with its fraction (201509) */
+	float topLeftXF() const { return _x; }
+	float topLeftYF() const { return _y; }
+	/** CVisibleObject::SetPos (EEACC) for 201509: the stored top left */
+	void setTopLeft(Common::Point topLeft) override;
+	void setTopLeftF(float x, float y) override;
 
 	bool load(MfcArchive &file) override;
 
 	void setPos(int x, int y) override;
-	void setOldAniPos(int x, int y, int z);
+	/** setPos with the fraction kept from 201509 */
+	void setPosF(float x, float y);
+	void setOldAniPos(float x, float y, float z);
 	void setPosition(Common::Point pos) override;
+	void setPositionF(float x, float y) override;
 	Statics *getStatic(int id);
 	Statics *getStaticsByName(const Common::String &name);
 	Movement *getMovement(int id);
 	int getMovementIdById(int itemId) const;
 	Movement *getMovementByName(const Common::String &name);
-	Common::Point getFullSize() const;
+	Vector2 getFullSize() const;
 
 	Common::Point getSomeXY() const;
 
@@ -299,15 +355,19 @@ public:
 	bool startMovement(int movementId, int messageQueueId, int dynPhaseIdx, bool mirror = false, bool cycled = false, bool reverse = false, int startFrame = -1,
 		bool silent = false);
 	void startMovementWithoutPhases(Movement *movement, bool mirror, bool reverse, int startFrame);
+	bool startMovementTimed(Movement *mov, int messageQueueId, int dynPhaseIdx, bool mirror, bool cycled, bool reverse, int startFrame, bool silent, const Vector2 *slide = nullptr);
 	bool startAnimEx(int movid, int parId, int flag1, int flag2);
 	void startSliding(int movementId, int messageQueueId, int x, int y, const PointList &points, int someDynamicPhaseIndex, bool mirror, bool cycled = false);
+	/** CAniObject::StartSliding (F0E3C), >= 201509: one slide vector for the whole movement */
+	bool startSliding(int movementId, bool cycled, int stopFrame, bool mirror, float stepX, float stepY);
 
 	void hide();
-	void show1(int x, int y, int movementId, int mqId);
+	void show1(float x, float y, int movementId, int mqId);
 	void show2(int x, int y, int movementId, int mqId);
 	void playIdle();
 	/** CAniObject::Update (F2D7C) */
 	bool update(int counterdiff);
+	void updateEnableCharacter();
 	/** The movement of the object (update without the queue pointer) */
 	bool updateAnimation(int counterdiff);
 
@@ -330,6 +390,8 @@ public:
 	/** CAniObject::IsSlidingEnd (F0EEE); the end point test for cycled movements is not ported */
 	bool isSlidingEnd(float endX, float endY) const;
 	Common::Point *calcNextStep(Common::Point *point);
+	/** mqGetMovementSizeLeft (1A84A8): what the running movement still moves the center */
+	Vector2 getMovementSizeLeft();
 
 	MessageQueue *moveToStatic(int msgNum);
 	void setStatic(int objId);
@@ -363,6 +425,9 @@ public:
 	bool hit(int x, int y);
 
 private:
+	/** the stored position, see pivotX; the Movement keeps a copy of the pivot for the Windows code */
+	void storeTopLeft(float x, float y);
+
 	using GameObject::_x;
 	using GameObject::_y;
 };

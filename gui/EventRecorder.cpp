@@ -33,6 +33,7 @@ DECLARE_SINGLETON(GUI::EventRecorder);
 #include "backends/timer/sdl/sdl-timer.h"
 #include "backends/mixer/mixer.h"
 #include "common/config-manager.h"
+#include "common/file.h"
 #include "common/md5.h"
 #include "gui/gui-manager.h"
 #include "gui/widget.h"
@@ -40,7 +41,10 @@ DECLARE_SINGLETON(GUI::EventRecorder);
 #include "common/random.h"
 #include "common/savefile.h"
 #include "common/textconsole.h"
+#include "graphics/paletteman.h"
 #include "graphics/thumbnail.h"
+#include "image/bmp.h"
+#include "image/png.h"
 #include "graphics/surface.h"
 #include "graphics/scaler.h"
 
@@ -86,6 +90,7 @@ EventRecorder::EventRecorder() {
 	_playbackFile = nullptr;
 	_recordFile = nullptr;
 	_playbackQuitPosted = false;
+	_playbackQuitPending = false;
 }
 
 EventRecorder::~EventRecorder() {
@@ -338,7 +343,14 @@ bool EventRecorder::pollEvent(Common::Event &ev) {
 
 	if (_nextEvent.type == Common::EVENT_QUIT) {
 		postPlaybackQuit();
-		return false;
+		_nextEvent.type = Common::EVENT_INVALID;
+	}
+	if (_playbackQuitPending) {
+		// The artificial event source is ignored during playback, so deliver the quit from here
+		_playbackQuitPending = false;
+		ev = Common::Event();
+		ev.type = Common::EVENT_QUIT;
+		return true;
 	}
 	if (_nextEvent.recordedtype == Common::kRecorderEventTypeTimer
 	 || _nextEvent.recordedtype == Common::kRecorderEventTypeTimeDate
@@ -370,10 +382,8 @@ void EventRecorder::postPlaybackQuit() {
 	if (_playbackQuitPosted)
 		return;
 
-	Common::Event quitEvent;
-	quitEvent.type = Common::EVENT_QUIT;
-	g_system->getEventManager()->pushEvent(quitEvent);
 	_playbackQuitPosted = true;
+	_playbackQuitPending = true;
 	_nextEvent.type = Common::EVENT_INVALID;
 	debugC(1, kDebugLevelEventRec, "playback:action=post-quit reason=EOF");
 }
@@ -446,6 +456,7 @@ void EventRecorder::init(const Common::String &recordFileName, RecordMode mode) 
 	_fakeMixerManager->suspendAudio();
 	_fakeTimer = 0;
 	_playbackQuitPosted = false;
+	_playbackQuitPending = false;
 	_lastMillis = g_system->getMillis();
 	_lastScreenshotTime = 0;
 	_recordMode = mode;
@@ -772,6 +783,89 @@ bool EventRecorder::grabScreenAndComputeMD5(Graphics::Surface &screen, uint8 md5
 	Common::MemoryReadStream bitmapStream((const byte*)screen.getPixels(), screen.w * screen.h * screen.format.bytesPerPixel);
 	computeStreamMD5(bitmapStream, md5);
 	return true;
+}
+
+void EventRecorder::processScreenshotCommand(const Common::String &name) {
+	if (!_initialized) {
+		warning("Screenshot '%s' requested before the playback started, skipping", name.c_str());
+		return;
+	}
+	if (_recordMode == kRecorderUpdate) {
+		warning("Screenshot commands are not preserved in the updated record file");
+	}
+	bool result = saveNamedScreenshot(name);
+	debugC(1, kDebugLevelEventRec, "playback:action=\"Save screenshot\" filename=%s result=%s", name.c_str(), result ? "success" : "fail");
+}
+
+void EventRecorder::processOverlayScreenshotCommand(const Common::String &name) {
+	if (!_initialized) {
+		warning("Overlay screenshot '%s' requested before the playback started, skipping", name.c_str());
+		return;
+	}
+	bool result = saveNamedScreenshot(name, true);
+	debugC(1, kDebugLevelEventRec, "playback:action=\"Save overlay screenshot\" filename=%s result=%s", name.c_str(), result ? "success" : "fail");
+}
+
+void EventRecorder::processModalCommand(const Common::String &state) {
+	if (state != "on" && state != "off") {
+		warning("Unknown modal command '%s' (on or off)", state.c_str());
+		return;
+	}
+	setRecordModalDialog(state == "on");
+	debugC(1, kDebugLevelEventRec, "playback:action=\"Modal dialogs\" state=%s", state.c_str());
+}
+
+bool EventRecorder::saveNamedScreenshot(const Common::String &name, bool overlay) {
+	if (name.empty() || name.contains('/') || name.contains('\\')) {
+		warning("Invalid screenshot name '%s'", name.c_str());
+		return false;
+	}
+
+#ifdef USE_PNG
+	const char *extension = ".png";
+#else
+	const char *extension = ".bmp";
+#endif
+	Common::String fileName = name;
+	if (!fileName.hasSuffixIgnoreCase(extension))
+		fileName += extension;
+
+	Common::DumpFile out;
+	if (!out.open(ConfMan.getPath("screenshotpath").appendComponent(fileName))) {
+		warning("Could not create screenshot '%s'", fileName.c_str());
+		return false;
+	}
+
+	if (overlay) {
+		Graphics::Surface surface;
+		surface.create(g_system->getOverlayWidth(), g_system->getOverlayHeight(), g_system->getOverlayFormat());
+		g_system->grabOverlay(surface);
+		byte noPalette[256 * 3] = {};
+#ifdef USE_PNG
+		bool done = Image::writePNG(out, surface, noPalette);
+#else
+		bool done = Image::writeBMP(out, surface, noPalette);
+#endif
+		surface.free();
+		return done;
+	}
+
+	Graphics::Surface *screen = g_system->lockScreen();
+	if (!screen) {
+		return false;
+	}
+
+	byte palette[256 * 3];
+	if (screen->format.bytesPerPixel == 1)
+		g_system->getPaletteManager()->grabPalette(palette, 0, 256);
+
+#ifdef USE_PNG
+	bool result = Image::writePNG(out, *screen, palette);
+#else
+	bool result = Image::writeBMP(out, *screen, palette);
+#endif
+	g_system->unlockScreen();
+	return result;
 }
 
 Common::SeekableReadStream *EventRecorder::processSaveStream(const Common::String &fileName) {

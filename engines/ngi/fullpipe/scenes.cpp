@@ -557,13 +557,10 @@ void NGIEngine::sceneAutoScrolling() {
 // with the elapsed milliseconds in _param.
 void NGIEngine::updateSceneLogic(uint32 elapsed) {
 	testmode_update(elapsed);
-	// CInventoryController::OnUpdate runs the arcade interface
-	if (_arcadeInterface)
-		_arcadeInterface->update(elapsed);
 
 	// the controller is updated by Scene::update; it is made here at the first use of the scene
 	if (_currentScene)
-		sceneController(*_currentScene);
+		ensureSceneController(*_currentScene);
 
 	const MessageHandler *handler = getMessageHandlerById(2);
 	if (!handler || !_currentScene)
@@ -594,26 +591,15 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_inventoryScene = nullptr;
 		Scene *common = findScene(SC_COMMON);
 		scene->_commonQueueScene = common == scene ? nullptr : common;
-		scene->_roamingPictures.clear();
-		scene->_roamingAnis.clear();
+		// the roaming objects stay between visits (CScene::RemoveRoamingObjects 121682: destructor)
 		for (const PicAniInfo &ref : scene->_roamingObjects) {
 			Scene *source = findScene(ref.sceneId);
 			if (!source)
 				return false;
 			if (ref.type & 2) {
-				// ADDPIC: the picture of this scene, else the source scene's, else a copy it owns
 				PictureObject *picture = scene->findPictureObjectById(ref.objectId, ref.copyId);
-				if (!picture) {
-					picture = source->findPictureObjectById(ref.objectId, ref.copyId);
-					if (!picture) {
-						PictureObject *original = source->findPictureObjectById(ref.objectId, 0);
-						if (!original)
-							return false;
-						picture = new PictureObject(original);
-						source->addPicture(picture);
-					}
-					scene->_roamingPictures.push_back(picture);
-				}
+				if (!picture)
+					return false;
 				picture->setPos(ref.ox == -1 ? picture->_x : ref.ox, ref.oy == -1 ? picture->_y : ref.oy);
 				if (ref.priority != -1)
 					picture->_z = ref.priority;
@@ -642,9 +628,10 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 				scene->_renderableAnis.push_back(actor);
 				scene->_roamingAnis.push_back(actor);
 			}
+			const int pivotX = ref.ox == -1 ? actor->pivotX() : ref.ox;
+			const int pivotY = ref.oy == -1 ? actor->pivotY() : ref.oy;
 			if (ref.staticsId)
 				actor->_statics = actor->getStatic(ref.staticsId);
-			actor->setPos(ref.ox == -1 ? actor->pivotX() : ref.ox, ref.oy == -1 ? actor->pivotY() : ref.oy);
 			if (ref.priority != -1)
 				actor->_z = ref.priority;
 			if (ref.objectFlags != -1) {
@@ -653,8 +640,12 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 			}
 			if (ref.flags != -1)
 				actor->_flags = (actor->_flags & ~8) | (ref.flags ? 8 : 0);
+			actor->setPos(pivotX, pivotY);
 		}
 		_aniMan = scene->findAniObjectById(scene->_heroId, 0);
+		// CFPController::OnSceneInit (14F9C8): the hero is the ANI_MAN of SC_COMMON, a "hero" is optional
+		if (!_aniMan && !scene->_heroId && usesXMLProject() && common)
+			_aniMan = common->findAniObjectById(ANI_MAN, 0);
 		_aniMan2 = _aniMan;
 		if (scene->_heroId && !_aniMan)
 			return false;
@@ -664,8 +655,14 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 
 		clearGlobalMessageQueueList1();
 		removeMessageHandler(2, -1);
-		stopAllSounds(Sound::kSpeech);
-		stopAllSounds(Sound::kEffect);
+		if (_gameVersion >= 201509) {
+			// CGame::DoSetScene (FE430): CSoundManager::StopAllSoundsByFlag over all sounds
+			_soundManager.stopAllSoundsByFlag(Sound::kSpeech);
+			_soundManager.stopAllSoundsByFlag(Sound::kEffect);
+		} else {
+			stopAllSounds(Sound::kSpeech);
+			stopAllSounds(Sound::kEffect);
+		}
 		_currSoundListCount = 0;
 		if (scene->_soundList)
 			_currSoundList1[_currSoundListCount++] = scene->_soundList.get();
@@ -695,7 +692,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_sceneStack.clear();
 		_sceneStack.push_back(scene);
 		scene->_currentEntranceId = entrance._id;
-		FPController &controller = sceneController(*scene);
+		ISceneController &controller = ensureSceneController(*scene);
 		scene->_shown = true; // CScene::OnShow
 		if (scene->_behaviorController)
 			scene->_behaviorController->attachAnimations(*scene);

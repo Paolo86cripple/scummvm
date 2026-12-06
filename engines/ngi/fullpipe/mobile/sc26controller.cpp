@@ -150,14 +150,14 @@ void Sc26Controller::doTestVent() {
 		if (isState(sO_Valve2_26, sO_Opened)) {
 			if (!_scene->runQueue(QU_SC26_AUTOCLOSE2, 4)) {
 				// CLogger::WriteLog(1, ...)
-				warning("sc26::DoTestVent: m_scene->RunQueue returned false!");
+				warning("sc26::DoTestVent: m_scene->RunQueue(QU) returned false!");
 			}
 			g_ngi->playSound(SND_26_020, 0);
 		}
 		if (isState(sO_Valve3_26, sO_Opened)) {
 			if (!_scene->runQueue(QU_SC26_AUTOCLOSE3, 4)) {
 				// CLogger::WriteLog(1, ...)
-				warning("sc26::DoTestVent: m_scene->RunQueue returned false!");
+				warning("sc26::DoTestVent: m_scene->RunQueue(QU) returned false!");
 			}
 			g_ngi->playSound(SND_26_020, 0);
 		}
@@ -169,7 +169,7 @@ void Sc26Controller::doTestVent() {
 			g_ngi->stopAllSoundInstances(SND_26_018);
 			if (!_scene->runQueue(QU_SC26_AUTOCLOSE1, 4)) {
 				// CLogger::WriteLog(1, ...)
-				warning("sc26::DoTestVent: m_scene->RunQueue returned false!");
+				warning("sc26::DoTestVent: m_scene->RunQueue(QU) returned false!");
 			}
 		}
 	} else if (_activeVent->_copyId == 2) {
@@ -180,7 +180,7 @@ void Sc26Controller::doTestVent() {
 			g_ngi->stopAllSoundInstances(SND_26_018);
 			if (!_scene->runQueue(QU_SC26_AUTOCLOSE1, 4)) {
 				// CLogger::WriteLog(1, ...)
-				warning("sc26::DoTestVent: m_scene->RunQueue returned false!");
+				warning("sc26::DoTestVent: m_scene->RunQueue(QU) returned false!");
 			}
 		}
 	}
@@ -191,30 +191,30 @@ bool Sc26Controller::onClickVent(AniObject *vent) {
 	if (vent->_copyId == 0 && isState(sO_Hatch_26, sO_Opened))
 		return false;
 	if (hero()->getMessageQueue()) {
-		MessageQueue *queue = hero()->getMessageQueue();
-		Command *cmd = queue->getCurCommand();
+		Command *cmd = hero()->getMessageQueue()->getCurCommand();
 		if (cmd) {
-			for (Common::StringMap::const_iterator it = cmd->_args.begin(); it != cmd->_args.end(); ++it) {
+			const Common::StringMap args = cmd->_args;
+			for (Common::StringMap::const_iterator it = args.begin(); it != args.end(); ++it) {
 				if (it->_value == "MSG_SC26_CLICKVENT") {
-					hero()->getMessageQueue()->interrupt(false);
+					hero()->getMessageQueue()->stop(false);
 					hero()->setQueue(nullptr);
 				}
 			}
 		}
 	}
 	if (hero()->getMessageQueue() && canInterruptManQueue()) {
-		hero()->getMessageQueue()->interrupt(false);
+		hero()->getMessageQueue()->stop(false);
 		hero()->setQueue(nullptr);
 	}
 	if (hero()->getMessageQueue())
 		return false;
 	_activeVent = vent;
-	const Common::Point ventCenter = vent->getCenter();
-	const float x = (float)ventCenter.x - 19.0f;
-	const float y = (float)ventCenter.y + 61.0f;
-	const Common::Point heroCenter = hero()->getCenter();
-	if (fabsf(x - (float)heroCenter.x) > 3.0f || fabsf(y - (float)heroCenter.y) > 3.0f || hero()->_movement) {
-		MessageQueue *queue = mctlStartMove((int)x, (int)y, true, ST_MAN_UP, false);
+	const Vector2 ventCenter = vent->getCenterF();
+	const float x = ventCenter.x - 19.0f;
+	const float y = ventCenter.y + 61.0f;
+	const Vector2 heroCenter = hero()->getCenterF();
+	if (fabsf(x - heroCenter.x) > 3.0f || fabsf(y - heroCenter.y) > 3.0f || hero()->_movement) {
+		MessageQueue *queue = mctlStartMove(x, y, true, ST_MAN_UP, false);
 		if (queue) {
 			queue->addCommandToEnd(messageCommand("MSG_SC26_CLICKVENT", 0, 2,
 					Common::String::format("%d", (vent->_copyId << 16) | (uint16)vent->_id).c_str()));
@@ -307,8 +307,7 @@ void Sc26Controller::onMessage(const Common::String &message, const Common::Stri
 		updateDrop();
 	} else if (message == "MSG_SC26_MOVELUK") {
 		AniObject *hatch = _scene->findAniObjectById(ANI_LUK26, 0);
-		hatch->setPosition(Common::Point(94, 381));
-		hatch->_z = 27;
+		hatch->setOldAniPos(94, 381, 27);
 	} else {
 		FPController::onMessage(message, param, queue);
 	}

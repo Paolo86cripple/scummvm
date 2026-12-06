@@ -57,7 +57,7 @@ void Sc28Controller::doStartWork1() {
 	AniObject *worker = _scene->findAniObjectById(ANI_MAN_28, 0);
 	worker->setStatic(ST_MAN28_RIGHT, false);
 	const Common::Point heroPos = hero()->getPosition();
-	worker->setPosition(Common::Point(heroPos.x + 50, heroPos.y + 50));
+	worker->setOldAniPos(heroPos.x + 50, heroPos.y + 50, worker->_z);
 	worker->_z = hero()->_z;
 	worker->_flags |= 4;
 	if (!_scene->isQueueStarted(QU_SC28_LIFT1_WORK))
@@ -167,7 +167,7 @@ void Sc28Controller::tryVtorpers() {
 		}
 		if (!started) {
 			// CLogger::WriteLog(1, ...)
-			warning("sc28::TryVtorPers: m_scene->RunQueue returned false!");
+			warning("sc28::TryVtorPers: m_scene->RunQueue() returned false!");
 		}
 		_headLeft = !_headLeft;
 	} else {
@@ -190,7 +190,7 @@ void Sc28Controller::tryVtorpers() {
 			started = _scene->runQueueObject(queue, nullptr, 3);
 			if (!started) {
 				// CLogger::WriteLog(1, ...)
-				warning("sc28::TryVtorPers: m_scene->RunQueue returned false!");
+				warning("sc28::TryVtorPers: m_scene->RunQueue() returned false!");
 			}
 		}
 		_vtorpersLeft = !_vtorpersLeft;
@@ -213,15 +213,15 @@ void Sc28Controller::onClickLift(uint lift) {
 		if (lift == 0)
 			staticsId = ST_MAN_RIGHT;
 	}
-	const Common::Point center = hero()->getCenter();
-	if (fabsf(x - (float)center.x) > 20.0f || fabsf(y - (float)hero()->getCenter().y) > 20.0f ||
+	const Vector2 center = hero()->getCenterF();
+	if (fabsf(x - center.x) > 20.0f || fabsf(y - hero()->getCenterF().y) > 20.0f ||
 			hero()->_movement || staticsId != hero()->_statics->_staticsId) {
 		if (!_scene->isQueueStarted(QU_SC28_WMN_START) && !_scene->isQueueStarted(QU_WMN_SHOWBEFORE) &&
 				!_scene->isQueueStarted(QU_SC28_ENTERWMN) && !_scene->isQueueStarted(QU_SC28_WORKINSIDE) &&
 				!_scene->isQueueStarted(QU_SC28_WMN_END) && !_scene->isQueueStarted(QU_SC28_LIFT1_END) &&
 				!_scene->isQueueStarted(QU_SC28_LIFT0_FINISH) && !_scene->isQueueStarted(QU_SC28_LIFT0_START)) {
 			if (!_walkQueue || (_lastTargetX - x) > 10.0f || (_lastTargetY - y) > 10.0f) {
-				MessageQueue *queue = mctlStartMove((int)x, (int)y, true, staticsId, false);
+				MessageQueue *queue = mctlStartMove(x, y, true, staticsId, false);
 				if (queue)
 					queue->addCommandToEnd(messageCommand("MSG_SC28_CLICKLIFT", 0, 2, Common::String::format("%d", lift).c_str()));
 			}

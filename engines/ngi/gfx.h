@@ -24,6 +24,8 @@
 
 #include "common/ptr.h"
 
+#include "ngi/vector2.h"
+
 namespace Graphics {
 	struct Surface;
 	class ManagedSurface;
@@ -33,6 +35,8 @@ namespace NGI {
 
 class Phase;
 class Movement;
+class Scene;
+class XmlNode;
 struct PicAniInfo;
 
 typedef Common::Point Dims;
@@ -190,6 +194,12 @@ class GameObject : public CObject {
 	float _y;
 	float _z;
 	int _field_20;
+	/** CGameObject +20 (the XML objects): the scene that made the object */
+	Scene *_scene = nullptr;
+	/** CGObject +4, XML "serializable" */
+	bool _serializable = true;
+	/** CGameObject +36, XML "locale": the resources are in res_<language> */
+	bool _locale = false;
 
 	// Android CVisibleObject drawing state (CTexture::Render parameters), see RenderParams
 	float _rotation = 0.0f; // radians; XML rot, MoveToRotate, CExit::SetAngle
@@ -206,12 +216,22 @@ class GameObject : public CObject {
 
   public:
 	GameObject();
+	/** CGameObject::CGameObject (F0484) */
+	explicit GameObject(Scene *scene);
 	GameObject(GameObject *src);
 	~GameObject() override;
+
+	/** CGObject::Init (FE930), CGameObject::Init (EF26C) */
+	virtual void init(const XmlNode &node);
+	/** CVisibleObject::Init (127218) */
+	void initVisible(const XmlNode &node);
 
 	virtual Common::String toXML();
 	bool load(MfcArchive &file) override;
 	virtual void setPos(int x, int y); // CVisibleObject::SetPos (vtable slot 80)
+	/** the position as the Windows code reads it (an AniObject answers with its pivot) */
+	virtual int pivotX() const { return static_cast<int>(_x); }
+	virtual int pivotY() const { return static_cast<int>(_y); }
 	void assignCopyId(Common::Array<AniObject *> *lst);
 	void assignCopyId(Common::Array<PictureObject *> *lst);
 	void setFlags(int16 flags) { _flags = flags; }
@@ -221,18 +241,25 @@ class GameObject : public CObject {
 	RenderParams getRenderParams(bool mirror = false) const;
 	/** the texture's top left, +40/+44 of CVisibleObject (_x, _y are a pivot) */
 	Common::Point getPosition() const;
-	void setTopLeft(Common::Point topLeft);
+	virtual void setTopLeft(Common::Point topLeft);
 	/** CVisibleObject::SetPos (11F648): the virtual SetPos (slot 20), the z stays */
 	virtual void setPosition(Common::Point pos);
+	virtual void setPositionF(float x, float y);
 	/** CVisibleObject::MoveTo (127BC0) owns the info, Update (127AFE) runs it, StopMoveTo (126D0E) */
 	void moveTo(MoveToInfo *info);
 	void updateMoveTo(uint elapsed);
 	void stopMoveTo();
 	/** CVisibleObject::GetSize: the size of the drawn part of the texture, scale not applied */
 	Common::Point getSize() const;
+	Vector2 getSizeF() const;
 	/** CVisibleObject::GetCenter / SetCenter: the center of the texture window */
 	Common::Point getCenter() const;
 	void setCenter(Common::Point center);
+	/** CVisibleObject::GetCenter (126D3C), SetCenter (126DBC) in floats (>= 201509) */
+	Vector2 getCenterF() const;
+	void setCenterF(float x, float y);
+	/** writes +40, +44 as they are */
+	virtual void setTopLeftF(float x, float y);
 	/** CVisibleObject::IsOnScreenEntirely (127682) / IsOnScreen (12755E) */
 	bool isOnScreenEntirely(const Scene *scene) const;
 	bool isOnScreen(const Scene *scene) const;
@@ -240,6 +267,8 @@ class GameObject : public CObject {
 	Common::Rect getBounds() const;
 	/** CVisibleObject::Hit (1277B6) of an object without a hit region */
 	bool hitTextureRect(float x, float y) const;
+	/** CVisibleObject::Hit (1277B6): the hit region, else the rectangle of the texture */
+	virtual bool visibleHit(float x, float y);
 
 	bool getPicAniInfo(PicAniInfo &info);
 	bool setPicAniInfo(const PicAniInfo &info);
@@ -248,9 +277,14 @@ class GameObject : public CObject {
 class PictureObject : public GameObject {
 public:
 	PictureObject();
+	/** CPictureObject::CPictureObject (119E64) */
+	explicit PictureObject(Scene *scene);
 	~PictureObject();
 
 	PictureObject(PictureObject *src);
+
+	/** CPictureObject::Init (11A0E4) */
+	void init(const XmlNode &node) override;
 
 	virtual bool load(MfcArchive &file, bool bigPicture);
 	bool load(MfcArchive &file) override { assert(0); return false; } // Disable base class
@@ -267,6 +301,7 @@ public:
 	Common::Rect _hitRegion; // XML region in picture coordinates.
 	bool isPointInside(int x, int y);
 	bool hit(int x, int y);
+	bool visibleHit(float x, float y) override;
 	void setOXY2();
 
 	Texture *_picture;
@@ -281,7 +316,10 @@ private:
 /** CGridObject (XML GRIDOBJECT): an invisible hit rectangle, found by id (GD_SC3_LIFT, ...) */
 class GridObject : public PictureObject {
 public:
-	GridObject(int width, int height);
+	/** CGridObject::CGridObject (FF738) */
+	explicit GridObject(Scene *scene);
+	/** CGridObject::Init (FF798) */
+	void init(const XmlNode &node) override;
 };
 
 class Background : public CObject {

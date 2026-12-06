@@ -22,6 +22,7 @@
 #include "common/tokenizer.h"
 
 #include "ngi/guimanager.h"
+#include "ngi/debugger.h"
 #include "ngi/font.h"
 #include "ngi/ngi.h"
 #include "ngi/inventory.h"
@@ -63,6 +64,7 @@ GuiElement::GuiElement(Scene &scene, const Common::StringMap &attrs, const Objec
 		_pos.x += _fitShift.x;
 	if (_hasY)
 		_pos.y += _fitShift.y;
+	_hitAlpha = atoi(attrs.getValOrDefault("hitAlpha", "128").c_str());
 	_cursor = atoi(attrs.getValOrDefault("cursor", "1").c_str());
 	_z = atoi(attrs.getValOrDefault("z").c_str());
 	_active = guiFlag(attrs, "active", true);
@@ -99,15 +101,12 @@ void GuiElement::load(GameProject &project) {
 }
 
 Common::Point GuiElement::screenPos() const {
-	return _scrolling ? _pos - Common::Point(_scene._x, _scene._y) : _pos;
+	return screenPos(Vector2{ _scene._x, _scene._y });
 }
 
-class GuiElementStub : public GuiElement {
-public:
-	GuiElementStub(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) : GuiElement(scene, attrs, ids) {}
-	void load(GameProject &project) override {}
-	void render(Graphics::ManagedSurface &target) const override {}
-};
+Common::Point GuiElement::screenPos(const Vector2 &scroll) const {
+	return _scrolling ? _pos - Common::Point(static_cast<int>(scroll.x), static_cast<int>(scroll.y)) : _pos;
+}
 
 class GuiPicture : public GuiElement {
 public:
@@ -120,9 +119,9 @@ public:
 		return size;
 	}
 	uint unloadTexture() override { return _picture ? _picture->unload() : 0; }
-	void render(Graphics::ManagedSurface &target) const override {
+	void render(Graphics::ManagedSurface &target, const Vector2 &scroll) const override {
 		if (_visible && _picture)
-			_picture->_picture->blitTo(target, screenPos());
+			_picture->_picture->blitTo(target, screenPos(scroll));
 	}
 };
 
@@ -162,7 +161,7 @@ void GuiProgressBar::unload() {
 	_vis = nullptr;
 }
 
-void GuiProgressBar::render(Graphics::ManagedSurface &target) const {
+void GuiProgressBar::render(Graphics::ManagedSurface &target, const Vector2 &scroll) const {
 	if (!_visible || !_vis || !_vis->_picture)
 		return;
 
@@ -183,7 +182,7 @@ void GuiProgressBar::render(Graphics::ManagedSurface &target) const {
 		second.top = end;
 	}
 
-	const Common::Point pos = screenPos();
+	const Common::Point pos = screenPos(scroll);
 	const Common::Point shift = _horizontal ? Common::Point(cut, 0) : Common::Point(0, cut);
 	// horizontal + lowBegin or vertical + not lowBegin: the first part stays, the second moves back
 	if (_horizontal == _lowBegin) {
@@ -194,30 +193,6 @@ void GuiProgressBar::render(Graphics::ManagedSurface &target) const {
 		_vis->_picture->blitTo(target, pos + shift, first);
 	}
 }
-
-class GuiButton : public GuiElement {
-public:
-	GuiButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
-	GuiButton(Scene &scene, const GuiButtonInit &init);
-	void load(GameProject &project) override;
-	void unload() override;
-	uint loadTexture() override;
-	uint unloadTexture() override;
-	void activate() override;
-	void render(Graphics::ManagedSurface &target) const override;
-	bool hit(Common::Point pos) const override;
-	bool onMouseMove(Common::Point pos) override;
-	bool onMouseLKeyDown(Common::Point pos) override;
-	bool onMouseLKeyUp(Common::Point pos) override;
-
-protected:
-	enum State { kDisabled, kPressed, kSelected, kNumStates };
-	int _pictureIds[kNumStates];
-	PictureObject *_pictures[kNumStates] = {};
-	Common::Point _offsets[kNumStates];
-	bool _useOffsets;
-	int _pressSound, _inactiveSound, _selectSound;
-};
 
 GuiButton::GuiButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
 		GuiElement(scene, attrs, ids) {
@@ -301,14 +276,14 @@ void GuiButton::activate() {
 	onMouseMove(g_system->getEventManager()->getMousePos() - Common::Point(g_ngi->_wideOfs, 0));
 }
 
-void GuiButton::render(Graphics::ManagedSurface &target) const {
+void GuiButton::render(Graphics::ManagedSurface &target, const Vector2 &scroll) const {
 	if (!_visible)
 		return;
 	int state = !_active ? kDisabled : _pressed ? kPressed : _selected ? kSelected : kNumStates;
 	if (state != kNumStates && _pictures[state])
-		_pictures[state]->_picture->blitTo(target, screenPos() + _offsets[state]);
+		_pictures[state]->_picture->blitTo(target, screenPos(scroll) + _offsets[state]);
 	else if (_picture)
-		_picture->_picture->blitTo(target, screenPos());
+		_picture->_picture->blitTo(target, screenPos(scroll));
 }
 
 static int guiAlign(const Common::String &name, int fallback) {
@@ -323,9 +298,27 @@ static int guiAlign(const Common::String &name, int fallback) {
 	return fallback;
 }
 
-static void guiWarnColor(const Common::StringMap &attrs, const Common::String &id) {
-	if (attrs.contains("color") || attrs.contains("color_r"))
-		warning("STUB/untested: the text colour of the GUI element %s is not used (the fonts are drawn as they are)", id.c_str());
+// CGuiText (103554), CGuiTextButton (103B3C): color_r/g/b/a (text only), then "color" (a r g b)
+static XmlColor guiColor(const Common::StringMap &attrs, bool components) {
+	XmlColor color;
+	if (components) {
+		const int r = atoi(attrs.getValOrDefault("color_r", "-1").c_str());
+		const int g = atoi(attrs.getValOrDefault("color_g", "-1").c_str());
+		const int b = atoi(attrs.getValOrDefault("color_b", "-1").c_str());
+		const int a = atoi(attrs.getValOrDefault("color_a", "255").c_str());
+		if (r != -1 && g != -1 && b != -1) {
+			color.r = r / 255.0f;
+			color.g = g / 255.0f;
+			color.b = b / 255.0f;
+			color.a = a / 255.0f;
+		}
+	}
+	if (attrs.contains("color")) {
+		XmlNode node("element");
+		node.appendAttr("color", attrs.getValOrDefault("color"));
+		color = node.attrColor("color", color.r, color.g, color.b, color.a);
+	}
+	return color;
 }
 
 GuiText::GuiText(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
@@ -338,7 +331,7 @@ GuiText::GuiText(Scene &scene, const Common::StringMap &attrs, const ObjectIdLis
 	_align = guiAlign(attrs.getValOrDefault("align", "LEFT"), BitmapFont::kAlignLeft);
 	const Common::String vertical = attrs.getValOrDefault("vertical_align", "TOP");
 	_verticalAlign = vertical == "CENTER" ? BitmapFont::kVerticalCenter : vertical == "BOTTOM" ? BitmapFont::kVerticalBottom : BitmapFont::kVerticalTop;
-	guiWarnColor(attrs, _id);
+	_color = guiColor(attrs, true);
 }
 
 GuiText::GuiText(Scene &scene) :
@@ -352,27 +345,24 @@ GuiText::GuiText(Scene &scene) :
 }
 
 void GuiText::setText(const Common::String &id) {
-	// CTextContainer::GetText returns the id itself when it is not a game text
 	_text = g_ngi->getText(id);
-	if (_text.empty())
-		_text = id;
 }
 
-void GuiText::render(Graphics::ManagedSurface &target) const {
+void GuiText::render(Graphics::ManagedSurface &target, const Vector2 &scroll) const {
 	if (!_visible || !_font)
 		return;
-	const Common::Point pos = screenPos();
+	const Common::Point pos = screenPos(scroll);
 	if (_separate)
-		_font->print(target, _text, pos.x, pos.y, _width, _height, _align, _verticalAlign);
+		_font->print(target, _text, pos.x, pos.y, _width, _height, _align, _verticalAlign, _color, static_cast<float>(_z));
 	else
-		_font->printAligned(target, _text, pos.x, pos.y, _align, _width);
+		_font->printAligned(target, _text, pos.x, pos.y, _align, _width, _color, static_cast<float>(_z));
 }
 
 // CGuiTextButton: up to ten lines of text (text0..text9), centered by default
 class GuiTextButton : public GuiButton {
 public:
 	GuiTextButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids);
-	void render(Graphics::ManagedSurface &target) const override;
+	void render(Graphics::ManagedSurface &target, const Vector2 &scroll) const override;
 
 private:
 	struct Line {
@@ -382,6 +372,7 @@ private:
 	Common::Array<Line> _lines;
 	const BitmapFont *_font;
 	int _align;
+	XmlColor _color; // +156
 };
 
 GuiTextButton::GuiTextButton(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
@@ -395,19 +386,21 @@ GuiTextButton::GuiTextButton(Scene &scene, const Common::StringMap &attrs, const
 		line.y = atoi(attrs.getValOrDefault(Common::String("txt") + digit + "_y", "-1").c_str());
 		_lines.push_back(line);
 	}
-	_font = g_ngi->getFont(attrs.getValOrDefault("font", "dbg.xml"));
+	// CGuiTextButton: no font in the XML gives the font of CDebugger
+	const Common::String font = attrs.getValOrDefault("font");
+	_font = font.empty() ? g_ngi->debugger().getFont() : g_ngi->getFont(font);
 	_align = guiAlign(attrs.getValOrDefault("align", "CENTER"), BitmapFont::kAlignCenter);
-	guiWarnColor(attrs, _id);
+	_color = guiColor(attrs, false);
 }
 
-void GuiTextButton::render(Graphics::ManagedSurface &target) const {
-	GuiButton::render(target);
+void GuiTextButton::render(Graphics::ManagedSurface &target, const Vector2 &scroll) const {
+	GuiButton::render(target, scroll);
 	if (!_visible || !_font)
 		return;
-	const Common::Point pos = screenPos();
+	const Common::Point pos = screenPos(scroll);
 	for (uint i = 0; i < _lines.size(); ++i) {
 		const float y = _lines[i].y == -1 ? (float)((i + 1) * _size.y) / (_lines.size() + 1) : _lines[i].y;
-		_font->printAligned(target, _lines[i].text, pos.x + _size.x * 0.5f, pos.y + y, _align, 0);
+		_font->printAligned(target, _lines[i].text, pos.x + _size.x * 0.5f, pos.y + y, _align, 0, _color, 0);
 	}
 }
 
@@ -452,6 +445,217 @@ bool GuiButton::onMouseLKeyUp(Common::Point pos) {
 	return handled;
 }
 
+// CGuiSlider::CGuiSlider (101EC4)
+GuiSlider::GuiSlider(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
+		GuiElement(scene, attrs, ids) {
+	_x = (float)atof(attrs.getValOrDefault("x").c_str()) + _fitShift.x;
+	_y = (float)atof(attrs.getValOrDefault("y").c_str()) + _fitShift.y;
+	_pressSound = resourceId(attrs, "press", ids);
+	_selectSound = resourceId(attrs, "select", ids);
+	_startX = (float)atof(attrs.getValOrDefault("startX").c_str());
+	_startY = (float)atof(attrs.getValOrDefault("startY").c_str());
+	_endX = (float)atof(attrs.getValOrDefault("endX").c_str());
+	_endY = (float)atof(attrs.getValOrDefault("endY").c_str());
+}
+
+// CGuiSlider::Load (10149E) and Unload (1014C4): the size is the one of the texture
+uint GuiSlider::loadTexture() {
+	const uint size = _picture ? _picture->load() : 0;
+	if (_picture)
+		_size = _picture->getFullSize();
+	return size;
+}
+
+uint GuiSlider::unloadTexture() {
+	return _picture ? _picture->unload() : 0;
+}
+
+// CGuiSlider::Render (101512)
+void GuiSlider::render(Graphics::ManagedSurface &target, const Vector2 &scroll) const {
+	if (!_visible || !_picture)
+		return;
+	float x = _x;
+	float y = _y;
+	if (_scrolling) {
+		x -= scroll.x;
+		y -= scroll.y;
+	}
+	_picture->_picture->blitTo(target, Common::Point((int)floorf(x + 0.5f), (int)floorf(y + 0.5f)));
+}
+
+// CGuiSlider::Hit (FFDC4): a scene point; the knob is hit where its texture is opaque enough
+bool GuiSlider::hitScene(float x, float y) const {
+	if (!_scrolling) {
+		x -= _scene._x;
+		y -= _scene._y;
+	}
+	if (!_visible)
+		return false;
+	const float localX = x - _x;
+	if (!(localX > 0.0f))
+		return false;
+	const float localY = y - _y;
+	if (!(localY > 0.0f))
+		return false;
+	if (!_picture)
+		return false;
+	Texture *texture = _picture->_picture;
+	const int oldX = texture->_x;
+	const int oldY = texture->_y;
+	texture->_x = 0;
+	texture->_y = 0;
+	const bool result = texture->hit((int)localX, (int)localY, _hitAlpha);
+	texture->_x = oldX;
+	texture->_y = oldY;
+	return result;
+}
+
+bool GuiSlider::hit(Common::Point pos) const {
+	return hitScene((float)(pos.x + _scene._x), (float)(pos.y + _scene._y));
+}
+
+// CGuiSlider::Move (100988)
+void GuiSlider::move(float x, float y) {
+	if (!_selected)
+		return;
+	_x = x - _pressOffsetX;
+	_y = y - _pressOffsetY;
+	if (_x < _startX)
+		_x = _startX;
+	else if (_x > _endX)
+		_x = _endX;
+	if (_y < _startY)
+		_y = _startY;
+	else if (_y > _endY)
+		_y = _endY;
+	_scene.onGuiEvent(_id, "slider_move");
+}
+
+// CGuiSlider::OnMouseMove (1030A0)
+bool GuiSlider::onMouseMove(Common::Point pos) {
+	if (!_active)
+		return false;
+	const float x = (float)(pos.x + _scene._x);
+	const float y = (float)(pos.y + _scene._y);
+	if (_pressed)
+		move(x, y);
+	const bool inside = hitScene(x, y);
+	if (inside) {
+		if (!_selected && _selectSound)
+			g_ngi->playSound(_selectSound, 0);
+		_selected = true;
+	} else if (!_pressed) {
+		_selected = false;
+	}
+	return inside;
+}
+
+// CGuiSlider::OnMouseLKeyDown (103004)
+bool GuiSlider::onMouseLKeyDown(Common::Point pos) {
+	if (!_selected)
+		return false;
+	if (_pressSound)
+		g_ngi->playSound(_pressSound, 0);
+	_scene.onGuiEvent(_id, "press");
+	_pressOffsetX = (float)(pos.x + _scene._x) - _x;
+	_pressOffsetY = (float)(pos.y + _scene._y) - _y;
+	_pressed = true;
+	return true;
+}
+
+// CGuiSlider::OnMouseLKeyUp (FFD58)
+bool GuiSlider::onMouseLKeyUp(Common::Point pos) {
+	if (!_pressed)
+		return false;
+	_scene.onGuiEvent(_id, "unpress");
+	_pressOffsetX = 0;
+	_pressOffsetY = 0;
+	_pressed = false;
+	return true;
+}
+
+// CGuiSlider::SetY (FF940)
+void GuiSlider::setY(float y) {
+	_y = y;
+	_startY = y;
+	_endY = y;
+}
+
+// CGuiSlider::SetPos (100A38)
+void GuiSlider::setPos(float pos) {
+	_x = _startX + pos * (_endX - _startX);
+	_y = _startY + pos * (_endY - _startY);
+}
+
+// CGuiSlider::GetPos (100A78)
+float GuiSlider::getPos() const {
+	const float lineX = _endX - _startX;
+	const float lineY = _endY - _startY;
+	const float length = (float)sqrt((double)(lineX * lineX + lineY * lineY));
+	const float knobX = _startX - _x;
+	const float knobY = _startY - _y;
+	const float distance = (float)sqrt((double)(knobX * knobX + knobY * knobY));
+	return distance / length;
+}
+
+// CGuiSlider::GetLogPos (100B30)
+float GuiSlider::getLogPos() const {
+	return (float)(log((double)getPos() + 0.000001) / 13.815510557964274 + 1.0);
+}
+
+// CGuiSlider::GetExpPos (100B78)
+float GuiSlider::getExpPos() const {
+	return (expf(getPos()) - 1.0f) / 1.7182817f;
+}
+
+// CGuiSlider::GetPowPos (100B98)
+float GuiSlider::getPowPos(float a) const {
+	return (powf(a, getPos()) - 1.0f) / (a - 1.0f);
+}
+
+// CGuiSlider::SetPowPos (100BC6)
+float GuiSlider::setPowPos(float a, float value) {
+	setPos(logf(value * (a - 1.0f) + 1.0f) / logf(a));
+	return getPowPos(a);
+}
+
+// CGuiCheckbox::CGuiCheckbox (102AD8)
+GuiCheckbox::GuiCheckbox(Scene &scene, const Common::StringMap &attrs, const ObjectIdList &ids) :
+		GuiButton(scene, attrs, ids) {
+	_checked = guiFlag(attrs, "checked", false);
+	_checkSound = resourceId(attrs, "check", ids);
+	_uncheckSound = _checkSound;
+	if (attrs.contains("uncheck"))
+		_uncheckSound = resourceId(attrs, "uncheck", ids);
+}
+
+// CGuiCheckbox::Render (1016E0): the disabled picture, then the checked or the empty one
+void GuiCheckbox::render(Graphics::ManagedSurface &target, const Vector2 &scroll) const {
+	if (!_visible)
+		return;
+	const Common::Point pos = screenPos(scroll);
+	if (_pictures[kDisabled])
+		_pictures[kDisabled]->_picture->blitTo(target, pos);
+	PictureObject *state = _checked ? _pictures[kPressed] : _picture;
+	if (state)
+		state->_picture->blitTo(target, pos);
+}
+
+// CGuiCheckbox::OnMouseLKeyUp (103110)
+bool GuiCheckbox::onMouseLKeyUp(Common::Point pos) {
+	if (!_selected || !_visible || !_active)
+		return false;
+	const bool wasChecked = _checked;
+	_checked = !_checked;
+	if (!wasChecked && _checkSound)
+		g_ngi->playSound(_checkSound, 0);
+	// the original plays the check sound again, not the uncheck one
+	if (!_checked && _uncheckSound)
+		g_ngi->playSound(_checkSound, 0);
+	_scene.onGuiEvent(_id, "unpress");
+	return true;
+}
+
 GuiElement *GuiManager::createButton(const GuiButtonInit &init) {
 	GuiButton *button = new GuiButton(_scene, init);
 	button->load(*g_ngi->_gameProject);
@@ -480,10 +684,11 @@ void GuiManager::createElement(const Common::String &type, const Common::StringM
 		addGuiElement(new GuiText(_scene, attrs, ids));
 	else if (type == "TEXTBUTTON")
 		addGuiElement(new GuiTextButton(_scene, attrs, ids));
-	else if (type == "SLIDER" || type == "CHECKBOX") {
-		warning("STUB: %s", type.c_str());
-		addGuiElement(new GuiElementStub(_scene, attrs, ids));
-	} else
+	else if (type == "SLIDER")
+		addGuiElement(new GuiSlider(_scene, attrs, ids));
+	else if (type == "CHECKBOX")
+		addGuiElement(new GuiCheckbox(_scene, attrs, ids));
+	else
 		debugC(2, kDebugXML, "GUI element %s (%s) not implemented", type.c_str(), attrs.getValOrDefault("id").c_str());
 }
 
@@ -522,10 +727,11 @@ void GuiManager::sortRenderables() {
 	}
 }
 
-void GuiManager::render(Graphics::ManagedSurface &target) {
+// CGuiManager::Render (1007EE): the scroll of the scene goes to every element
+void GuiManager::render(Graphics::ManagedSurface &target, const Vector2 &scroll) {
 	sortRenderables();
 	for (GuiElement *element : _renderables)
-		element->render(target);
+		element->render(target, scroll);
 }
 
 bool GuiManager::onMouseMove(Common::Point pos) {
@@ -563,12 +769,12 @@ bool GuiManager::onMouseRKeyUp(Common::Point pos) {
 	return dispatchMouse(&GuiElement::onMouseRKeyUp, pos);
 }
 
-void GuiManager::onKeyDown(Common::KeyCode key) {
+void GuiManager::onKeyDown(uint32 key) {
 	for (const auto &entry : _elements)
 		entry.second->onKeyDown(key);
 }
 
-void GuiManager::onKeyUp(Common::KeyCode key) {
+void GuiManager::onKeyUp(uint32 key) {
 	for (const auto &entry : _elements)
 		entry.second->onKeyUp(key);
 }

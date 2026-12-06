@@ -73,6 +73,16 @@ void testmode_update(uint32 elapsed);
 /** the state for the Info window */
 void testmode_getInfo(TestInfo &info);
 
+/** --start-movie=dumpload=DIR: every scene is loaded and written as text into DIR (loaddump.cpp) */
+void runLoadDump(const Common::String &dir);
+
+/** --start-movie=xmlcheck=1: tests of the XmlNode helpers and ObjectIdList::find (xmlcheck.cpp) */
+/** xmlcheck=1; xmlcheck=load:PATH also loads a scene file of synthetic objects */
+void runXmlCheck(const Common::String &what);
+
+/** --start-movie=physics=prog|xml:PATH: the Android physics test (physicstest.cpp) */
+void runPhysicsTest(const Common::String &what);
+
 } // End of namespace NGI
 
 #endif

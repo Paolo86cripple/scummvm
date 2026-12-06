@@ -45,20 +45,6 @@ int findId(const char *name) {
 	return id;
 }
 
-// CScene::GetFirstPictureObject (11F79C): first of the picture map, ordered by id | copy << 16
-PictureObject *firstPictureObject(Scene *scene) {
-	PictureObject *first = nullptr;
-	uint32 firstKey = 0;
-	for (PictureObject *picture : scene->_pictureObjects) {
-		const uint32 key = (uint16)picture->_id | ((uint32)(uint16)picture->_copyId << 16);
-		if (!first || key < firstKey) {
-			first = picture;
-			firstKey = key;
-		}
-	}
-	return first;
-}
-
 } // End of anonymous namespace
 
 // CHelpItem::CHelpItem (1516EC)
@@ -143,7 +129,7 @@ HelpController::HelpController(int sceneId) : ISceneController(sceneId) {
 // the first picture of the scene
 void HelpController::onSceneInit() {
 	_hero = g_ngi->_aniMan;
-	const Common::Point size = firstPictureObject(_scene)->getSize();
+	const Common::Point size = _scene->getFirstPictureObject()->getSize();
 	_width = size.x;
 	_height = size.y;
 }
@@ -184,7 +170,7 @@ void HelpController::onShow() {
 		_sceneInitDone = true;
 		onSceneInit();
 	}
-	const Common::Point center = _hero->getCenter();
+	const Vector2 center = _hero->getCenterF();
 	const Common::Point size = _hero->getSize();
 	Scene *below = g_ngi->getSceneInStack(0);
 	float x;

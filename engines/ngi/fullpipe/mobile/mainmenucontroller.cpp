@@ -20,6 +20,7 @@
  */
 
 #include "ngi/ngi.h"
+#include "ngi/debugger.h"
 #include "ngi/gameloader.h"
 #include "ngi/gfx.h"
 #include "ngi/guimanager.h"
@@ -30,11 +31,14 @@
 #include "ngi/fullpipe/mobile/arcadeinterface.h"
 #include "ngi/fullpipe/mobile/catalog.h"
 #include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/confirmationdlg.h"
 #include "ngi/fullpipe/mobile/achievements.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/controllerhelpers.h"
 #include "ngi/fullpipe/mobile/exitmanager.h"
 #include "ngi/fullpipe/mobile/mainmenucontroller.h"
+#include "ngi/fullpipe/mobile/platformservices.h"
+#include "ngi/fullpipe/mobile/settings.h"
 #include "ngi/fullpipe/mobile/map.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
@@ -53,18 +57,6 @@ bool settingsIsFull() {
 bool settingsIsChapterUnlocked(int chapter) {
 	warnOnce("CSettings::IsChapterUnlocked: the settings are not ported (no chapter is locked)");
 	return true;
-}
-
-// CDebugger::IsCheater: the debug class is not ported
-bool debuggerIsCheater() {
-	warnOnce("CDebugger::IsCheater: the debug class is not ported (the player is not a cheater)");
-	return false;
-}
-
-// the platform services (PP_FB_isConnected, PP_GC_IsAuthorized ...): none, nothing is connected
-bool platformService(const char *name) {
-	warnOnce(Common::String::format("%s: the platform services of the Android application are not ported", name).c_str());
-	return false;
 }
 
 // CGame::SetScene(sceneId, entranceId)
@@ -95,9 +87,19 @@ GameObject *findVisibleObjectAt(Scene *scene, float x, float y) {
 	return found;
 }
 
-// SC_CONFIRMATION (CConfirmationDlg, +40: 1 exits, 2 restarts), options and upsell scenes
+// CGame::PushScene of a dialog; the caller sets the mode first (+40 of CConfirmationDlg)
 void pushDialog(int sceneId, int mode) {
-	warnOnce(Common::String::format("CGame::PushScene(%d) (mode %d): the controller of the scene (CConfirmationDlg, CScOptionsController, CUpsellController) is not ported, the scene is not pushed", sceneId, mode).c_str());
+	if (sceneId == SC_CONFIRMATION) {
+		Scene *dialog = g_ngi->findScene(sceneId);
+		static_cast<ConfirmationDlg *>(dialog->_controller.get())->setMode(mode);
+		g_ngi->pushScene(sceneId);
+		return;
+	}
+	if (sceneId == SC_OPTIONS) {
+		g_ngi->pushScene(sceneId);
+		return;
+	}
+	warnOnce(Common::String::format("CGame::PushScene(%d) (mode %d): the scene has no controller here, it is not pushed", sceneId, mode).c_str());
 }
 
 } // End of anonymous namespace
@@ -166,12 +168,14 @@ void MainMenuController::restartGame() {
 	// CFlurryEventManager::CleanXml: the analytics are not ported
 	g_ngi->arcadeInterface().cleanProgress();
 
-	warnOnce("CGame::AddScenesInLoadList, CSettings::Save, CGame::ClearLoadList: the load list of the scenes and the settings are not ported");
+	warnOnce("CGame::AddScenesInLoadList and ClearLoadList: the load list of the scenes is not ported");
 	setScene(SC_INTRO1, 0);
+	// the two CSettings::Save calls of the original (all scenes, none) are one autosave here
+	g_ngi->saveSettings();
 	warnOnce("CObjHelperManager::SetObjHelperCount(0): not hooked here (ported separately)");
 	if (g_ngi->_inventory && g_ngi->_inventory->_guiManager)
 		g_ngi->_inventory->_guiManager->deselectAll();
-	warnOnce("CSettings::SetIsCompleted(0): the settings are not ported");
+	g_ngi->settings().setIsCompleted(false);
 }
 
 // CMainMenu::EnableDebugMenu (19BCC4)
@@ -220,7 +224,7 @@ void MainMenuController::initButtons() {
 			button->showAndActivate();
 	}
 
-	const bool connected = platformService("PP_FB_isConnected");
+	const bool connected = platformQuery("PP_FB_isConnected");
 	if ((button = guiElement(_scene, "BTN_MNU_FACEBOOK"))) {
 		if (connected)
 			button->deactivate();
@@ -233,7 +237,7 @@ void MainMenuController::initButtons() {
 void MainMenuController::onShow() {
 	FPGuiController::onShow();
 	_field16 = false;
-	if (debuggerIsCheater())
+	if (g_ngi->debugger().isCheater())
 		enableDebugMenu();
 	initButtons();
 	_facebookTimer = 0;
@@ -248,7 +252,7 @@ void MainMenuController::onUpdate(uint32 elapsed) {
 		_facebookTimer += elapsed;
 		if (_facebookTimer > 499) {
 			_facebookTimer = 0;
-			const bool connected = platformService("PP_FB_isConnected");
+			const bool connected = platformQuery("PP_FB_isConnected");
 			if (GuiElement *button = guiElement(_scene, "BTN_MNU_FACEBOOK")) {
 				if (connected)
 					button->deactivate();
@@ -284,7 +288,7 @@ void MainMenuController::onMessage(const Common::String &message, const Common::
 	}
 }
 
-// CMainMenu::OnGuiEvent (19B9E4); the platform services are not ported
+// CMainMenu::OnGuiEvent (19B9E4); the platform buttons say "Not implemented"
 void MainMenuController::onGuiEvent(const Common::String &id, const Common::String &event) {
 	if (event == "unpress") {
 		if (id == "BTN_MNU_DEBUG") {
@@ -301,43 +305,37 @@ void MainMenuController::onGuiEvent(const Common::String &id, const Common::Stri
 		} else if (id == "BTN_MNU_RESTART") {
 			pushDialog(SC_CONFIRMATION, 2);
 		} else if (id == "BTN_MNU_ACHIEVE" || id == "BTN_MNU_GC") {
-						// PP_CheckInternetConnection, PP_GC_IsAuthorized, PP_GC_ShowAchievements / PP_GC_Authenticate
-			if (platformService("PP_CheckInternetConnection")) {
-				if (platformService("PP_GC_IsAuthorized"))
-					platformService("PP_GC_ShowAchievements");
-				else
-					platformService("PP_GC_Authenticate");
-			}
+			// PP_CheckInternetConnection, PP_GC_IsAuthorized, PP_GC_ShowAchievements / PP_GC_Authenticate
+			showNotImplemented("Game Center / achievements");
 		} else if (id == "BTN_MNU_OPTIONS") {
 			pushDialog(SC_OPTIONS, 0);
 		} else if (id == "BTN_MNU_REVIEW") {
-			platformService("PP_OpenLink (CSettings::GetReviewLink)");
+			showNotImplemented("Review link (PP_OpenLink)");
 		} else if (id == "BTN_MNU_MAIL") {
-			platformService("PP_OpenLink (CSettings::GetMailLink)");
+			showNotImplemented("Mail link (PP_OpenLink)");
 		} else if (id == "BTN_MNU_FACEBOOK") {
-			if (!platformService("PP_FB_isConnected")) {
-				platformService("PP_FB_Login");
+			if (!platformQuery("PP_FB_isConnected")) {
+				showNotImplemented("Facebook login (PP_FB_Login)");
 			} else if (GuiElement *button = guiElement(_scene, "BTN_MNU_FACEBOOK")) {
 				button->deactivate();
 			}
 		} else if (id == "BTN_MNU_MORE_GAMES") {
-			if (platformService("PP_CheckInternetConnection"))
-				platformService("PP_UpsightContent");
+			showNotImplemented("More games (PP_UpsightContent)");
 		} else if (id == "BTN_MNU_GET_FULL") {
-			pushDialog(SC_UPSELL, 0);
+			showNotImplemented("Get the full version (the upsell scene)");
 		}
 	}
 
 	if (event == "unpress_unactive") {
 		if (id == "BTN_MNU_FACEBOOK") {
-			if (platformService("PP_FB_isConnected")) {
-				platformService("PP_FB_Logout");
+			if (platformQuery("PP_FB_isConnected")) {
+				platformQuery("PP_FB_Logout");
 			} else if (GuiElement *button = guiElement(_scene, "BTN_MNU_FACEBOOK")) {
 				button->activate();
 			}
 		} else if (id == "BTN_MNU_GC") {
-			if (platformService("PP_GC_IsAuthorized")) {
-				platformService("PP_GC_SignOut");
+			if (platformQuery("PP_GC_IsAuthorized")) {
+				platformQuery("PP_GC_SignOut");
 			} else if (GuiElement *button = guiElement(_scene, "BTN_MNU_GC")) {
 				button->activate();
 			}

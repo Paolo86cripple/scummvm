@@ -31,11 +31,14 @@ namespace NGI {
 class MessageQueue;
 class Scene;
 class SceneTagList;
+class XmlNode;
 
 class ObjectIdList {
 public:
 	bool load(const Common::Path &path);
 	bool findId(const Common::String &symbol, uint32 &id) const;
+	/** CIDList::FindId: the id of the symbol, 0 (and a log line) for an unknown one */
+	uint32 find(const char *symbol) const;
 	Common::String findName(uint32 id) const;
 
 private:
@@ -112,6 +115,8 @@ class GameProject : public CObject {
 	bool _createInventory = true;
 	/** create_waitscreen of the project: the scene SC_LDR of sc_waitscreen.xml (the Android build) */
 	bool _createWaitScreen = true;
+	/** PROJECT dbg_font (CGame::CreateContent): the font of CDebugger */
+	Common::String _debugFont;
 	/** CURSORCONTROLLER of the project (CCursor): the picture shown for a cursor type */
 	struct PointerSpec {
 		int type = 0;
@@ -122,9 +127,16 @@ class GameProject : public CObject {
 		Common::String move;
 	};
 	Common::Array<PointerSpec> _pointers;
+	/** interactions.xml, parsed once (CGame::LoadInteractions FE778) */
+	XmlNode *_interactions = nullptr;
 
  public:
 	GameProject();
+	~GameProject() override;
+	/** CGame::LoadInteractions (FE778): the parse */
+	bool loadInteractions(const Common::Path &path);
+	/** the nodes of the scene: CInteractionController::AddInteract(node, scene) */
+	void addInteractions(Scene *scene) const;
 	bool load(MfcArchive &file) override;
 	Scene *findScene(int sceneId);
 	Scene *findLoadedScene(int sceneId);

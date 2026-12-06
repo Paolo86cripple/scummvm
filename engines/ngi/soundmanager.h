@@ -34,6 +34,8 @@ public:
 	void addSound(Sound *sound);
 	void removeSound(Sound *sound);
 
+	/** CSoundManager::Update (124EA2): CSound::Update of every sound */
+	void update();
 	/** CSoundManager::PauseAll */
 	void pauseAll();
 	/** CSoundManager::PauseAllSounds (124F6E): non-music (flag 2), looped only with includeLooped */
@@ -45,6 +47,10 @@ public:
 	void stopAll();
 	/** CSoundManager::StopAllSoundsByFlag: the sounds whose flags equal `flags` */
 	void stopAllSoundsByFlag(int flags);
+	/** CSoundManager::Attenuate (12513C): the sounds that play get the volume of the settings again */
+	void attenuate();
+	/** CSoundManager::AttenuateByFlag (125116) */
+	void attenuateByFlag(int flags);
 
 private:
 	Common::Array<Sound *> _sounds;

@@ -24,6 +24,7 @@
 
 #include "ngi/ngi.h"
 #include "ngi/sceneobjects.h"
+#include "ngi/xmlnode.h"
 
 namespace NGI {
 
@@ -39,7 +40,8 @@ Selection::Selection() {
 	stub("Selection::Selection");
 }
 
-Selection::Selection(Scene *arg2) {
+// CSelection::CSelection (124508)
+Selection::Selection(Scene *scene) : GameObject(scene) {
 	stub("Selection::Selection");
 }
 
@@ -96,9 +98,15 @@ void Selection::recreateTexture() {
 	stub("Selection::recreateTexture");
 }
 
-float Selection::init(void *arg2) {
+// CSelection::Init (124904)
+void Selection::init(const XmlNode &node) {
 	stub("Selection::init");
-	return 0.0f;
+	initVisible(node);
+	_parent = static_cast<int16>(g_ngi->_gameProject->_objectIds.find(node.attrStr("parent", "")));
+	_color = node.attrColor("color", 0.0f, 0.0f, 0.0f, 0.0f);
+	_radius = node.attrInt("radius", 5);
+	_sigma = node.attrFloat("sigma", 50.0f);
+	_intensity = node.attrFloat("intensity", 1.0f);
 }
 
 int Selection::getXmlData(int *arg2, int arg3) {
@@ -183,12 +191,14 @@ void HitregionObject::renderDbg(float arg2, float arg3) {
 	stub("HitregionObject::renderDbg");
 }
 
-void HitregionObject::init(const Common::StringMap &values) {
-	_right = strtof(values.getValOrDefault("right").c_str(), nullptr);
-	_left = strtof(values.getValOrDefault("left").c_str(), nullptr);
-	_top = strtof(values.getValOrDefault("top").c_str(), nullptr);
-	_bottom = strtof(values.getValOrDefault("bottom").c_str(), nullptr);
-	_rect = values.getValOrDefault("type") == "rect";
+// CHitregionObject::Init (104EDC)
+void HitregionObject::init(const XmlNode &node) {
+	_serializable = node.attrBool("serializable", true); // CGObject::Init (FE930)
+	_right = node.attrFloat("right", 0.0f);
+	_left = node.attrFloat("left", 0.0f);
+	_top = node.attrFloat("top", 0.0f);
+	_bottom = node.attrFloat("bottom", 0.0f);
+	_rect = Common::String(node.attrStr("type", "")) == "rect";
 }
 
 VisComposition::VisComposition() {
@@ -248,7 +258,8 @@ MoveAniObject::MoveAniObject(MoveAniObject *arg2, uint32 arg3) {
 	stub("MoveAniObject::MoveAniObject");
 }
 
-MoveAniObject::MoveAniObject(Scene *arg2) {
+// CMoveAniObject::CMoveAniObject (112148)
+MoveAniObject::MoveAniObject(Scene *scene) : AniObject(scene) {
 	stub("MoveAniObject::MoveAniObject");
 }
 
@@ -276,9 +287,10 @@ int MoveAniObject::move(uint32 arg2) {
 	return 0;
 }
 
-int MoveAniObject::init(void *arg2) {
+// CMoveAniObject::Init (1123F4)
+void MoveAniObject::init(const XmlNode &node) {
 	stub("MoveAniObject::init");
-	return 0;
+	AniObject::init(node);
 }
 
 int MoveAniObject::update() {
@@ -290,7 +302,8 @@ MoveLineAniObject::MoveLineAniObject() {
 	stub("MoveLineAniObject::MoveLineAniObject");
 }
 
-MoveLineAniObject::MoveLineAniObject(Scene *arg2) {
+// CMoveLineAniObject::CMoveLineAniObject (1121F8)
+MoveLineAniObject::MoveLineAniObject(Scene *scene) : MoveAniObject(scene) {
 	stub("MoveLineAniObject::MoveLineAniObject");
 }
 
@@ -308,9 +321,10 @@ int MoveLineAniObject::move(uint32 arg2) {
 	return 0;
 }
 
-int MoveLineAniObject::init(void *arg2) {
+// CMoveLineAniObject::Init (1123FC)
+void MoveLineAniObject::init(const XmlNode &node) {
 	stub("MoveLineAniObject::init");
-	return 0;
+	MoveAniObject::init(node);
 }
 
 MoveCircleAniObject::MoveCircleAniObject() {
@@ -362,8 +376,10 @@ int MoveCircleAniObject::isStopped() {
 	return 0;
 }
 
-void MoveCircleAniObject::init(void *arg2) {
+// CMoveCircleAniObject::Init (112404): no builder makes the class
+void MoveCircleAniObject::init(const XmlNode &node) {
 	stub("MoveCircleAniObject::init");
+	MoveAniObject::init(node);
 }
 
 BezierSpline::BezierSpline() {

@@ -23,6 +23,7 @@
 #include "common/serializer.h"
 
 #include "ngi/ngi.h"
+#include "ngi/debugger.h"
 #include "ngi/font.h"
 #include "ngi/gameloader.h"
 #include "ngi/gfx.h"
@@ -43,11 +44,6 @@ int findId(const char *name) {
 	if (name[0])
 		g_ngi->_gameProject->_objectIds.findId(name, id);
 	return id;
-}
-
-// CDebugger::IsCheater: the debug class is not ported
-bool isCheater() {
-	return false;
 }
 
 } // End of anonymous namespace
@@ -205,7 +201,7 @@ void CatalogManager::addPicture(int id) {
 	if (!picture)
 		return;
 	_scene->addRoamingObject(picture, true);
-	picture->setCenter(Common::Point(255, 304));
+	picture->setCenterF(255.0f, 304.0f);
 	picture->_flags |= 4;
 }
 
@@ -329,7 +325,7 @@ void CatalogManager::sortItem() {
 
 // CCatalogManager::Show (15F3C8); the analytics events of the original are not ported
 void CatalogManager::show() {
-	if (isCheater()) {
+	if (g_ngi->debugger().isCheater()) {
 		for (uint i = 0; i < _items.size(); i++)
 			_items[i]->unlock();
 	}
@@ -369,11 +365,11 @@ void CatalogManager::onRenderCatalogInfo() const {
 			titleFont = g_ngi->getFont("task_dlg_25.fnt");
 		const int titleShift = _current->_title.size() <= 16 ? 20 : 0;
 		if (titleFont)
-			titleFont->print(target, _current->_title, 450.0f, (float)(titleShift + 118), 250.0f, 50.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalTop);
+			titleFont->print(target, _current->_title, 450.0f, (float)(titleShift + 118), 250.0f, 50.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalTop, XmlColor(), 0);
 		if (infoFont)
-			infoFont->print(target, _current->_info, 450.0f, 170.0f, 250.0f, 350.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalCenter);
+			infoFont->print(target, _current->_info, 450.0f, 170.0f, 250.0f, 350.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalCenter, XmlColor(), 0);
 	} else if (_renderMessage && _infoFont) {
-		_infoFont->print(target, g_ngi->getText("STR_CATALOG_MORE"), 450.0f, 170.0f, 250.0f, 350.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalCenter);
+		_infoFont->print(target, g_ngi->getText("STR_CATALOG_MORE"), 450.0f, 170.0f, 250.0f, 350.0f, BitmapFont::kAlignCenter, BitmapFont::kVerticalCenter, XmlColor(), 0);
 	}
 }
 

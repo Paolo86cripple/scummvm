@@ -256,8 +256,17 @@ void PreloadManager::unloadInventory() {
 }
 
 // CPreloadManager::LoadFonts (11A590) and UnloadFonts (11A5AC)
+// CFontController::Load: every font of the language, kept; BitmapFont::load sends the progress
 void PreloadManager::loadFonts() {
-	warning("STUB/untested: CFontController::Load: the fonts are loaded when they are first used and kept");
+	const Common::Path directory = Common::Path("data/res_").appendInPlace(g_ngi->getResourceLocale()).join("Fonts");
+	Common::ArchiveMemberList members;
+	SearchMan.listMatchingMembers(members, directory.join("*.fnt"));
+	Common::StringArray names;
+	for (const Common::ArchiveMemberPtr &member : members)
+		names.push_back(member->getFileName());
+	Common::sort(names.begin(), names.end());
+	for (const Common::String &name : names)
+		g_ngi->getFont(name);
 }
 
 void PreloadManager::unloadFonts() {
@@ -285,7 +294,7 @@ void PreloadManager::render(Graphics::ManagedSurface &target, const BitmapFont &
 	};
 	float y = 130.0f;
 	for (const Common::String &line : lines) {
-		font.print(target, line, 200.0f, y, 400.0f, 20.0f, BitmapFont::kAlignLeft, BitmapFont::kVerticalTop);
+		font.print(target, line, 200.0f, y, 400.0f, 20.0f, BitmapFont::kAlignLeft, BitmapFont::kVerticalTop, XmlColor(), 0);
 		y += y < 270.0f ? 20.0f : 0.0f;
 	}
 }

@@ -78,6 +78,7 @@ class Scene : public Background {
 	uint unloadRoamings(bool all);
 	/** CScene::AddRoamingObject / RemoveRoamingObject: a picture of another scene (CCatalogManager) */
 	void addRoamingObject(PictureObject *picture, bool load);
+	void addRoamingPictures();
 	void removeRoamingObject(int id);
 	uint loadMovement(int aniId, int movementId);
 	uint unloadMovement(int aniId, int movementId);
@@ -92,10 +93,8 @@ class Scene : public Background {
 	/** The widescreen flag of CRender::SetSrcRect (CRender +32): black bars over the margins */
 	bool hasWidescreenBars() const;
 	Common::ScopedPtr<GuiManager> _guiManager;
-	/** XML PHYSICS (+56): the Box2D world, not implemented yet (physics.h) */
+	/** XML PHYSICS (+56): the Box2D world and the physical objects (physics.h) */
 	Common::ScopedPtr<PhysListener> _physListener;
-	/** XML PHYSOBJ / PHYSGROUND, owned (stubs, physics.h) */
-	Common::Array<PhysicalObject *> _physicalObjects;
 	/** XML SELECTION, owned (stubs, sceneobjects.h) */
 	Common::Array<Selection *> _selections;
 	/** XML MOTIONCONTROLLER (CScene+68, stub) */
@@ -132,6 +131,9 @@ class Scene : public Background {
 	virtual bool onMouseRKeyDown(uint32 id, float x, float y);
 	virtual bool onMouseRKeyUp(uint32 id, float x, float y);
 	virtual bool onMouseMove(uint32 id, float x, float y);
+	/** CScene::OnKeyDown (12071A), OnChar (11FD5E), OnKeyUp (11FD80): the controller only */
+	void onKeyDown(uint32 key);
+	void onChar(char ch);
 	void onKeyUp(uint32 key);
 	/** CScene::Message: the controller gets the message by its name */
 	void message(const Common::String &name, const Common::String &param, MessageQueue *queue);
@@ -155,8 +157,10 @@ class Scene : public Background {
 	MessageQueue *nextQueueByKey(bool first, uint key) const;
 	/** CScene +236 (>= 201509): the interaction queues (AddInteractionQueue), owned, polled too */
 	Common::Array<MessageQueue *> _interactionQueues;
+	/** CScene +260: key of the next interaction queue (AddInteractionQueue), 0 after CScene::Init */
+	uint _interactionQueueCounter = 0;
 	/** CScene::AddInteractionQueue(CXmlNode &, CInteract *) (1227AE) */
-	MessageQueue *addInteractionQueue(Interact *interact);
+	MessageQueue *addInteractionQueue(const XmlNode &node, Interact *interact);
 	/** CScene::AddInteractionQueue(CMessageQueue *, CInteract *) (12280A): the scene keeps a copy */
 	MessageQueue *addInteractionQueue(MessageQueue *source, Interact *interact);
 	/** CScene +292: DeleteObjAfter queues, deleted by RemoveObjectSafe at the end of the update */
@@ -246,9 +250,16 @@ class Scene : public Background {
 	void removeCopies();
 	/** takes ownership of the passed obj */
 	void addAni(AniObject *obj, bool addList2);
+	/** CScene::AddGameObject for a CPhysicalObject: the copy id, then the physics listener keeps it */
+	void addPhysicalObject(PhysicalObject *object);
+	/** CScene::FindPhysicalObject (11F896) */
+	PhysicalObject *findPhysicalObject(uint id, int copyId) const;
 
 	void setPictureObjectsFlag4();
 	PictureObject *findPictureObjectById(int objId, int flags);
+	/** CScene::GetFirstPictureObject (11F79C), GetNextPictureObject (11F7B8): in map order */
+	PictureObject *getFirstPictureObject() const;
+	PictureObject *getNextPictureObject(const PictureObject *picture) const;
 	/** CScene::FindVisibleObject: a picture, selection or animation by id and copy id */
 	GameObject *findVisibleObject(int objectId, int copyId);
 	PictureObject *getPictureObjectByName(const Common::String &name, int keyCode);
@@ -259,6 +270,8 @@ class Scene : public Background {
 	void getVisObjsVHitInteract(Common::Array<GameObject *> &result, float x, float y);
 	/** CScene::GetVisObjVHitInteract (11FE6C): the first of them */
 	GameObject *getVisObjVHitInteract(float x, float y);
+	/** CScene::FindAniObject (11F8A8): the hit object of the lowest z, no flag test */
+	GameObject *findAniObjectAt(float x, float y);
 	AniObject *findAniObjectAtPos(int x, int y);
 	PictureObject *findPictureObjectAtPos(int x, int y);
 	int getPictureObjectIdAtPos(int x, int y);
@@ -273,6 +286,9 @@ class Scene : public Background {
 	template<typename T>
 	void sortRenderables(Common::Array<T*> &list, uint startIndex = 0);
 };
+
+/** The test mode (physics): the XML scene file at this path of the file system into the scene */
+bool loadSceneXmlFile(const GameProject &project, Scene &scene, const Common::String &path);
 
 class SceneTag : public CObject {
  public:

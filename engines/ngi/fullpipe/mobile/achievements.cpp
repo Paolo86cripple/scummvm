@@ -182,7 +182,7 @@ void Achievement::onRender(float x, float y) {
 	_icon->render(Common::Point((int)x, (int)y));
 	if (_font)
 		_font->print(g_ngi->_backgroundSurface, _name, _textLeft - x, _textTop - y, _textRight - _textLeft, _textBottom - _textTop, BitmapFont::kAlignCenter,
-			BitmapFont::kVerticalCenter);
+			BitmapFont::kVerticalCenter, XmlColor(), 0);
 }
 
 // CAchievement::OnMouseLKeyUp (1455C8): a tap on a banner that is not sliding out starts to hide it
@@ -348,6 +348,18 @@ void AchievementsManager::setXmlData(const XmlNode &node) {
 void AchievementsManager::cleanXml() {
 	for (Achievement *achievement : _achievements)
 		achievement->cleanXml();
+}
+
+// stands in for achievements.sav: the achievements that ScummVM keeps
+void AchievementsManager::loadFromAchMan() {
+	if (!AchMan.isReady())
+		return;
+	for (Achievement *achievement : _achievements) {
+		if (AchMan.isAchieved(achievement->_id)) {
+			achievement->_state = Achievement::kReached;
+			achievement->_curActivatingCounter = 100;
+		}
+	}
 }
 
 // CAchievementsManager::OnUpdate (145500)

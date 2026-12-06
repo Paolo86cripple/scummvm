@@ -30,18 +30,28 @@
 #include "common/ptr.h"
 #include "graphics/font.h"
 
+#include "ngi/vector2.h"
+#include "ngi/xmlnode.h"
+
 namespace NGI {
 
 class Texture;
 
 class TextContainer {
 public:
+	/** The attributes of every child of a TEXT, in the order of the file */
+	typedef Common::Array<Common::StringMap> NodeList;
+
 	bool load(const Common::Path &directory);
-	Common::String getText(const Common::String &id) const { return _strings.getValOrDefault(id); }
+	/** CTextContainer::GetText (125834): the id itself when the game has no such text */
+	Common::String getText(const Common::String &id) const { return _strings.getValOrDefault(id, id); }
+	/** CTextContainer::GetTextNode (1255D8): the children of the TEXT (the COMMAND of each link) */
+	const NodeList &getTextNode(const Common::String &id) const;
 
 private:
 	class Loader;
 	Common::StringMap _strings;
+	Common::HashMap<Common::String, NodeList> _nodes;
 };
 
 class BitmapFont : public Graphics::Font {
@@ -52,14 +62,19 @@ public:
 
 	bool load(const Common::Path &path);
 	void drawCentered(Graphics::ManagedSurface &target, const Common::Rect &bounds, const Common::String &text) const;
-	/** CFont::Print with the vertical alignment */
-	void print(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float width, float height, int align, int verticalAlign) const;
+	/** CFont::Print with the vertical alignment; color and z as the original (white, 0) */
+	void print(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float width, float height, int align, int verticalAlign, const XmlColor &color = XmlColor(), float z = 0) const;
 	/** CFont::GetTextSize (one line, extra spacing 0) */
 	void getTextSize(const Common::String &text, float &width, float &height) const;
 	/** CFont::PrintRotate: one line, turned by the angle (radians) about (x, y) */
 	void printRotate(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float angle) const;
 	/** CFont::PrintAligned: one line, x is its left, right or center */
-	void printAligned(Graphics::ManagedSurface &target, const Common::String &line, float x, float y, int align, float width) const;
+	void printAligned(Graphics::ManagedSurface &target, const Common::String &line, float x, float y, int align, float width, const XmlColor &color = XmlColor(), float z = 0) const;
+	/** CFont::PrintPart (FB264): the characters start .. end - 1, where the whole text has them */
+	Vector2 printPart(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float width, float height, int align, int verticalAlign, int start, int end,
+		const XmlColor &color = XmlColor(), float z = 0) const;
+	/** CFont::HitPart (FADA4): sets hit when the point is on one of these characters */
+	Vector2 hitPart(const Common::String &text, float x, float y, int pointX, int pointY, uint minAlpha, float width, float height, int align, int verticalAlign, int start, int end, bool &hit) const;
 
 	int getFontHeight() const override { return _lineHeight; }
 	int getMaxCharWidth() const override { return _maxWidth; }
@@ -76,18 +91,30 @@ private:
 	struct Glyph {
 		Common::Rect source;
 		Common::Point offset;
-		int advance = 0;
+		// CharRect +24: the part methods widen the space of a justified line and put it back
+		mutable float advance = 0;
 		int page = 0;
 	};
 	const Glyph &glyph(uint32 chr) const;
+	Vector2 getSize(byte chr) const;
+	Vector2 printChar(Graphics::ManagedSurface &target, const XmlColor &color, float x, float y, float z, byte chr, float kerning) const;
+	Vector2 charHit(float x, float y, int pointX, int pointY, uint minAlpha, byte chr, float kerning, bool &hit) const;
+	Vector2 printPart(Graphics::ManagedSurface &target, const Common::String &line, const XmlColor &color, float x, float y, float z, int start, int end) const;
+	Vector2 printAlignedPart(Graphics::ManagedSurface &target, const Common::String &line, const XmlColor &color, float x, float y, float z, int align, float width, int start, int end) const;
+	Vector2 hitPart(const Common::String &line, float x, float y, int pointX, int pointY, uint minAlpha, int start, int end, bool &hit) const;
+	Vector2 hitAlignedPart(const Common::String &line, float x, float y, int pointX, int pointY, uint minAlpha, int align, float width, int start, int end, bool &hit) const;
 	float lineHeight(const Common::String &line) const;
 	float lineWidth(const Common::String &line) const;
 	Common::Array<Common::String> divideString(const Common::String &text, float width) const;
-	void printLine(Graphics::ManagedSurface &target, const Common::String &line, float x, float top, float spaceExtra) const;
 	Common::HashMap<int, Glyph> _glyphs;
 	Common::HashMap<int, int> _kerning;
 	Common::Array<Common::SharedPtr<Texture>> _pages;
 	Common::Point _spacing;
+	int _size = 0; // +12 (info size)
+	bool _stroke = false; // +100: PrintChar draws the stroke line; nothing sets it
+	int _strokeThickness = 2; // +104
+	XmlColor _strokeColor; // +108
+	float _strokeHeight = 0.3f; // +124
 	float _outline = 0;
 	int _extraLineSpacing = 0;
 	int _lineHeight = 0;

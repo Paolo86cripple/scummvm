@@ -78,7 +78,7 @@ void Sc32Controller::onSpin(MessageQueue *queue) {
 	if (!queue || queue->getCount() == 0)
 		return;
 	if (queue->getCount() > 6) {
-		while (queue->getCount() > 7)
+		while (queue->getCount() > 6)
 			queue->removeCommand(queue->getCurCommandNum() + 1, true);
 	}
 	Command *next = queue->getCommandByIndex(queue->getCurCommandNum() + 1);
@@ -154,7 +154,7 @@ void Sc32Controller::onCloseUpsell() {
 		g_ngi->_inventory->addItem("ANI_INV_MUGFULL", 1);
 	}
 	hero()->setStatic(ST_MAN_RIGHT, true);
-	hero()->setCenter(Common::Point(645, 466));
+	hero()->setCenterF(645.0f, 466.0f);
 	_sitting = false;
 	_cactusCounter = -1;
 	_cactusStarted = false;
@@ -235,7 +235,7 @@ void Sc32Controller::onShow() {
 
 	if (_sitting || _cactusStarted) {
 		hero()->setStatic(ST_MAN_RIGHT, true);
-		hero()->setCenter(Common::Point(645, 466));
+		hero()->setCenterF(645.0f, 466.0f);
 	}
 	_sitting = false;
 	_cactusCounter = -1;

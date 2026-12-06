@@ -122,7 +122,7 @@ void Sc22Controller::onMouseDown() {
 	queue->setIntState(2);
 	if (!_scene->runQueueObject(queue, nullptr, 2)) {
 		// CLogger::WriteLog(1, ...)
-		warning("sc22::OnMouseDown: m_scene->RunQueue returned false!");
+		warning("sc22::OnMouseDown: m_scene->RunQueue() returned false!");
 	}
 }
 
@@ -159,14 +159,14 @@ void Sc22Controller::onClickHandle(bool fromQueue) {
 
 	CursorController *cursor = g_ngi->_inputController;
 	if (cursor->getObjectId() == PIC_INV_STOOL) {
-		const Common::Point center = hero()->getCenter();
-		if (fabsf(841.0f - (float)center.x) <= 3.0f && fabsf(449.0f - (float)hero()->getCenter().y) <= 3.0f &&
+		const Vector2 center = hero()->getCenterF();
+		if (fabsf(841.0f - center.x) <= 3.0f && fabsf(449.0f - hero()->getCenterF().y) <= 3.0f &&
 				hero()->_statics->_staticsId == ST_MAN_RIGHT) {
 			setSaving(false);
 			g_ngi->_inventory->removeItem("ANI_INV_STOOL", -1);
 			if (!_scene->runQueueWithAni(QU_SC22_PUTSTOOL, hero(), 2)) {
 				// CLogger::WriteLog(1, ...)
-				warning("sc22::OnClickHandle: m_scene->RunQueue returned false!");
+				warning("sc22::OnClickHandle: m_scene->RunQueue() returned false!");
 			}
 			_busy = true;
 			return;
@@ -184,8 +184,8 @@ void Sc22Controller::onClickHandle(bool fromQueue) {
 		AniObject *stool = _scene->findAniObjectById(ANI_TABURETTE, 0);
 		if (stool && (stool->_flags & 4))
 			return;
-		const Common::Point center = hero()->getCenter();
-		if (fabsf(841.0f - (float)center.x) <= 3.0f && fabsf(449.0f - (float)hero()->getCenter().y) <= 3.0f &&
+		const Vector2 center = hero()->getCenterF();
+		if (fabsf(841.0f - center.x) <= 3.0f && fabsf(449.0f - hero()->getCenterF().y) <= 3.0f &&
 				hero()->_statics->_staticsId == ST_MAN_UP) {
 			_scene->runQueueWithAni(QU_SC22_TRYBOX, hero(), 2);
 			cursor->setObject(nullptr, 0, 0);
@@ -206,14 +206,14 @@ void Sc22Controller::onClickHandle(bool fromQueue) {
 			return;
 		if (!_scene->runQueueWithAni(QU_SC22_HANDLEDOWN, hero(), 2)) {
 			// CLogger::WriteLog(1, ...)
-			warning("sc22::OnClickHandle: m_scene->RunQueue returned false!");
+			warning("sc22::OnClickHandle: m_scene->RunQueue() returned false!");
 		}
 		_busy = true;
 		return;
 	}
 	if (_stool && (_stool->_flags & 4)) {
-		const Common::Point center = hero()->getCenter();
-		if (fabsf(841.0f - (float)center.x) > 15.0f || fabsf(449.0f - (float)hero()->getCenter().y) > 15.0f ||
+		const Vector2 center = hero()->getCenterF();
+		if (fabsf(841.0f - center.x) > 15.0f || fabsf(449.0f - hero()->getCenterF().y) > 15.0f ||
 				hero()->_statics->_staticsId != ST_MAN_RIGHT) {
 			MessageQueue *queue = mctlStartMove(841, 449, true, ST_MAN_RIGHT, false);
 			if (!queue)
@@ -223,13 +223,13 @@ void Sc22Controller::onClickHandle(bool fromQueue) {
 		}
 		if (!_scene->runQueueWithAni(QU_SC22_TOSTOOL, hero(), 2)) {
 			// CLogger::WriteLog(1, ...)
-			warning("sc22::OnClickHandle: m_scene->RunQueue returned false!");
+			warning("sc22::OnClickHandle: m_scene->RunQueue() returned false!");
 		}
 		_busy = true;
 		return;
 	}
-	const Common::Point center = hero()->getCenter();
-	if (fabsf(1010.0f - (float)center.x) > 15.0f || fabsf(443.0f - (float)hero()->getCenter().y) > 15.0f ||
+	const Vector2 center = hero()->getCenterF();
+	if (fabsf(1010.0f - center.x) > 15.0f || fabsf(443.0f - hero()->getCenterF().y) > 15.0f ||
 			hero()->_statics->_staticsId != ST_MAN_UP) {
 		MessageQueue *queue = mctlStartMove(1010, 443, true, ST_MAN_UP, false);
 		if (!queue)
@@ -239,7 +239,7 @@ void Sc22Controller::onClickHandle(bool fromQueue) {
 	}
 	if (!_scene->runQueueWithAni(QU_SC22_TRYHANDLE, hero(), 2)) {
 		// CLogger::WriteLog(1, ...)
-		warning("sc22::OnClickHandle: m_scene->RunQueue returned false!");
+		warning("sc22::OnClickHandle: m_scene->RunQueue() returned false!");
 	}
 }
 
@@ -289,12 +289,10 @@ void Sc22Controller::onShow() {
 		_musicPlaying = false;
 	} else if (isState(sO_CoinSlot_22, sO_IsFull)) {
 		_scene->_behaviorController->disableAllMusic();
-		if (isSoundPlayed(SND_MUS_SC04_LOOP)) {
-			warnOnce("CSound::Attenuate with the music volume and pan 50 is not ported");
-		} else {
-			warnOnce("CSoundManager::Play with the music volume and pan 50 is not ported (plays at full volume)");
-			g_ngi->playSound(SND_MUS_SC04_START, 0);
-		}
+		if (isSoundPlayed(SND_MUS_SC04_LOOP))
+			attenuateSound(SND_MUS_SC04_LOOP, (float)g_ngi->getMusicSetting() * 0.5f, 50.0f);
+		else
+			g_ngi->playSound(SND_MUS_SC04_START, 0, 0, (float)g_ngi->getMusicSetting() * 0.5f, 50.0f);
 		_musicPlaying = true;
 	} else {
 		_scene->_behaviorController->enableAllMusic();
@@ -358,6 +356,11 @@ void Sc22Controller::onUpdate(uint32 elapsed) {
 	FPController::onUpdate(elapsed);
 }
 
+// CSc22Controller::OnMouseLKeyDown (18261C)
+bool Sc22Controller::onMouseLKeyDown(uint32 id, float x, float y) {
+	return FPController::onMouseLKeyDown(id, x, y);
+}
+
 // CSc22Controller::OnMouseLKeyUp (182624)
 bool Sc22Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	if (!controllerRunsSceneLogic())
@@ -365,7 +368,7 @@ bool Sc22Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	const bool handled = FPController::onMouseLKeyUp(id, x, y);
 	if (!handled) {
 		GameObject *hit = g_ngi->_inputController->getInteractHitObject();
-		if (hit && hit->_id == ANI_HANDLE_L && hit->_copyId == 0) {
+		if (hit && hit->_id == ANI_HANDLE_L) {
 			onClickHandle(false);
 			return true;
 		}
@@ -406,8 +409,7 @@ void Sc22Controller::onMessage(const Common::String &message, const Common::Stri
 		g_ngi->findScene(SC_21)->message(message, param, queue);
 	} else if (message == "MSG_SC22_PLAY_MUSIC") {
 		_scene->_behaviorController->disableAllMusic();
-		warnOnce("CSoundManager::Play with the music volume and pan 50 is not ported (plays at full volume)");
-		g_ngi->playSound(SND_MUS_SC04_START, 0);
+		g_ngi->playSound(SND_MUS_SC04_START, 0, 0, (float)g_ngi->getMusicSetting() * 0.5f, 50.0f);
 		_musicPlaying = true;
 	} else if (message == "MSG_SC22_OPEN_LUK") {
 		enableSound(SND_MUS_19, true);
@@ -416,7 +418,11 @@ void Sc22Controller::onMessage(const Common::String &message, const Common::Stri
 		g_ngi->stopAllSoundInstances(SND_MUS_SC04_START);
 		g_ngi->stopAllSoundInstances(SND_MUS_SC04_LOOP);
 	} else if (message == "MSG_MUSIC_VOL_CHANGED") {
-		warnOnce("CSc22Controller::OnMessage MSG_MUSIC_VOL_CHANGED: CSound::Attenuate with the music volume is not ported");
+		const int sounds[] = { SND_MUS_SC04_START, SND_MUS_SC04_LOOP, SND_MUS_SC04_STOP2 };
+		for (uint i = 0; i < ARRAYSIZE(sounds); i++) {
+			if (isSoundPlayed(sounds[i]))
+				attenuateSound(sounds[i], (float)g_ngi->getMusicSetting() * 0.5f, 50.0f);
+		}
 	} else if (message == "MSG_DISABLESAVES") {
 		setSaving(false);
 	} else if (message == "MSG_ENABLESAVES") {

@@ -31,6 +31,7 @@
 #include "ngi/fullpipe/mobile/catalog.h"
 #include "ngi/fullpipe/mobile/controllerhelpers.h"
 #include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/settings.h"
 
 namespace NGI {
 
@@ -105,6 +106,13 @@ bool isSoundPlayed(int soundId) {
 	return sound && sound->isPlaying();
 }
 
+// CSoundManager::GetSound and CSound::Attenuate (124D40)
+void attenuateSound(int soundId, float volume, float pan) {
+	Sound *sound = g_ngi->findSound(soundId);
+	if (sound)
+		sound->attenuate(volume, pan);
+}
+
 MessageQueue *copyQueue(Scene *scene, int queueId) {
 	MessageQueue *queue = scene->findMessageQueue(queueId);
 	if (!queue)
@@ -155,8 +163,26 @@ void warnOnce(const char *what) {
 	}
 }
 
-void setSaving(bool) {
-	warnOnce("CBaseSettings::SetSaving (the saves are not blocked while the arcade runs)");
+void doSetScene() {
+	GameLoader *loader = g_ngi->_gameLoader.get();
+	if (!loader->_preloadSceneId)
+		return;
+	if (!loader->setScene(loader->_preloadSceneId, loader->_preloadEntranceId))
+		warning("doSetScene: could not enter the scene %d", loader->_preloadSceneId);
+	loader->_preloadSceneId = loader->_preloadEntranceId = 0;
+}
+
+void dimScreen(float opacity) {
+	// drawAlphaRectangle takes the brightness that is left: the opposite of the opacity
+	const Graphics::ManagedSurface &screen = g_ngi->_backgroundSurface;
+	g_ngi->drawAlphaRectangle(0, 0, screen.w, screen.h, (int)(255.0f * (1.0f - opacity) + 0.5f));
+}
+
+// CBaseSettings::SetSaving (ED21E): the save comes first when the saving goes off
+void setSaving(bool allowed) {
+	if (!allowed)
+		g_ngi->saveSettings();
+	g_ngi->settings().setSavingFlag(allowed);
 }
 
 // CCatalogManager::UnlockItem

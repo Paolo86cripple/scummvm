@@ -604,6 +604,22 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
+		if (g_ngi->_gameVersion >= 201509) {
+			// CMessageQueue::ExecuteCmdStartSliding (10D49C): the copy -1 is every copy
+			const int stopFrame = cmd->getParamInt("stopFrame", -1);
+			const Common::String cycled = cmd->_args.getValOrDefault("cycled");
+			const bool isCycled = cycled == "1" || cycled.equalsIgnoreCase("true");
+			const float stepX = cmd->getParamFloat("stepX", 0.0f);
+			const float stepY = cmd->getParamFloat("stepY", 0.0f);
+			if (cmd->_param == -1) {
+				for (int copy = 0; (ani = scene->findAniObjectById(cmd->_parentId, copy)) != nullptr; copy++)
+					ani->startSliding(cmd->_messageNum, isCycled, stopFrame, cmd->_mirror, stepX, stepY);
+			} else if ((ani = scene->findAniObjectById(cmd->_parentId, cmd->_param)) != nullptr) {
+				ani->startSliding(cmd->_messageNum, isCycled, stopFrame, cmd->_mirror, stepX, stepY);
+			}
+			break;
+		}
+
 		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
@@ -744,14 +760,24 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
-		if (cmd->_z >= 0)
-			ani->_z = cmd->_z;
-
 		if (g_ngi->_gameVersion >= 201509) {
+			// CMessageQueue::ExecuteCmdShow (10CE00): x, y and z are floats
+			const float z = cmd->getPositionParam("z", cmd->_z);
+			if (z >= 0)
+				ani->_z = z;
+
 			const bool mirror = cmd->_auxParam < 0 ? (ani->_flags & 8) != 0 : cmd->_auxParam != 0;
-			ani->show1(cmd->_x == -1 ? ani->pivotX() : cmd->_x, cmd->_y == -1 ? ani->pivotY() : cmd->_y, cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId);
+			const float cx = cmd->getPositionParam("x", cmd->_x);
+			const float cy = cmd->getPositionParam("y", cmd->_y);
+			const float x = cx == -1.0f ? ani->pivotXF() : cx;
+			const float y = cy == -1.0f ? ani->pivotYF() : cy;
+			ani->show1(x, y, cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId);
 			ani->_flags = (ani->_flags & ~8) | (mirror ? 8 : 0);
+			ani->setPosF(x, y);
 		} else {
+			if (cmd->_z >= 0)
+				ani->_z = cmd->_z;
+
 			ani->show1(cmd->_x, cmd->_y, cmd->_messageNum, cmd->_parId);
 		}
 		break;

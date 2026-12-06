@@ -48,6 +48,7 @@ Command *setSceneCommand(int sceneId, int entranceId, const char *scene, const c
 bool isState(const char *object, const char *state);
 /** CSoundManager::IsPlayed */
 bool isSoundPlayed(int soundId);
+void attenuateSound(int soundId, float volume, float pan);
 /** FindQueue + CMessageQueue::CMessageQueue(CMessageQueue *): the copy of the queue of the scene */
 MessageQueue *copyQueue(Scene *scene, int queueId);
 
@@ -57,6 +58,11 @@ void hideAction(Scene *scene, int objectId, int copyId);
 Command *createMouseCommand(Scene *scene, float x, float y, int objectId);
 /** the object id in the game project (Android obj.h differs from constants.h, e.g. ST_LBN_*) */
 int projectId(const char *name);
+
+/** CGame::DoSetScene: the scene that SetScene asked for is entered now, not at the frame end */
+void doSetScene();
+/** CRender::DrawQuad: a black quad over the whole screen, the wide margins too */
+void dimScreen(float opacity);
 
 // placeholders of subsystems that are not ported
 void warnOnce(const char *what);
