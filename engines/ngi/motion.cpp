@@ -25,6 +25,7 @@
 #include "ngi/statics.h"
 #include "ngi/gameloader.h"
 #include "ngi/motion.h"
+#include "ngi/xmlnode.h"
 
 namespace NGI {
 
@@ -123,6 +124,48 @@ Common::Point MctlCompound::getNearestWalkPoint(int x, int y) {
 	return best;
 }
 
+// CMctlCompound::CMctlCompound (1A9F18)
+MctlCompound::MctlCompound(const XmlNode &node, Scene *scene) : MctlCompound() {
+	_scene = scene;
+
+	for (uint i = 0; i < node.childCount(); i++) {
+		if (node[i].name() != "MCTL_ITEM")
+			continue;
+
+		const XmlNode &itemNode = node[i];
+		MctlItem *item = new MctlItem();
+
+		for (uint j = 0; j < itemNode.childCount(); j++) {
+			const XmlNode &child = itemNode[j];
+
+			if (child.name() == "MCTL_GRAPH") {
+				item->_motionControllerObj.reset(new MctlGraph(child, _scene));
+			} else if (child.name() == "MOTION_POINT") {
+				warning("STUB/untested: CMctlCompound::CMctlCompound MOTION_POINT (no data)");
+				MctlConnectionPoint *point = new MctlConnectionPoint();
+				point->_x = child.attrFloat("x", 0.0f);
+				point->_y = child.attrFloat("y", 0.0f);
+				point->_flags = child.attrInt("flags", 0);
+				point->_static = child.attrInt("static", 0);
+				point->_mirror = child.attrBool("mirror", false);
+				point->_motionControllerObj = item->_motionControllerObj.get();
+				item->_connectionPoints.push_back(point);
+			} else if (child.name() == "REACT_POLYGONAL") {
+				item->_movGraphReactObj.reset(new ReactPolygonal(child));
+			} else if (child.name() == "REACT_PARALLEL") {
+				item->_movGraphReactObj.reset(new ReactParallel(child));
+			} else if (child.name() == "REACT_ELLIPTIC") {
+				item->_movGraphReactObj.reset(new ReactElliptic(child));
+			}
+		}
+
+		item->_ofsX = itemNode.attrFloat("ofsX", 0.0f);
+		item->_ofsY = itemNode.attrFloat("ofsY", 0.0f);
+		item->_ofsZ = itemNode.attrFloat("ofsZ", 0.0f);
+		_motionControllers.push_back(item);
+	}
+}
+
 MctlCompound::~MctlCompound() {
 	Common::for_each(_motionControllers.begin(), _motionControllers.end(), Common::DefaultDeleter<MctlItem>());
 }
@@ -158,8 +201,8 @@ bool MctlCompound::load(MfcArchive &file) {
 			obj->_connectionPoints.push_back(obj1);
 		}
 
-		obj->_ofsX = file.readUint32LE();
-		obj->_ofsY = file.readUint32LE();
+		obj->_ofsX = file.readSint32LE();
+		obj->_ofsY = file.readSint32LE();
 
 		debugC(6, kDebugLoading, "graphReact");
 		obj->_movGraphReactObj.reset(file.readClass<MovGraphReact>());
@@ -927,6 +970,21 @@ MovGraph::MovGraph() {
 		insertMessageHandler(MovGraph::messageHandler, getMessageHandlersCount() - 1, 129);
 
 	_objtype = kObjTypeMovGraph;
+}
+
+// CMovGraph::CMovGraph (1AF950): the nodes first, the links find their ends by node id
+MovGraph::MovGraph(const XmlNode &node, Scene *scene) : MovGraph() {
+	_scene = scene;
+
+	for (uint i = 0; i < node.childCount(); i++) {
+		if (node[i].name() == "GRAPH_NODE")
+			_nodes.push_back(new MovGraphNode(node[i]));
+	}
+
+	for (uint i = 0; i < node.childCount(); i++) {
+		if (node[i].name() == "GRAPH_LINK")
+			_links.push_back(new MovGraphLink(node[i], this));
+	}
 }
 
 MovGraph::~MovGraph() {
@@ -3374,6 +3432,46 @@ MovGraphLink::MovGraphLink() {
 	_objtype = kObjTypeMovGraphLink;
 }
 
+// CMovGraphLink::CMovGraphLink (1AFEA8)
+MovGraphLink::MovGraphLink(const XmlNode &node, MovGraph *graph) : MovGraphLink() {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+
+	_flags = node.attrInt("flags", 0x10000000);
+	_length = node.attrFloat("length", 0.0f);
+	_angle = node.attrFloat("angle", 0.0f);
+	_title = node.attrStr("title", "");
+
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		MovGraphReact *react = nullptr;
+
+		if (child.name() == "MOVE" || child.name() == "STAT") {
+			const bool move = child.name() == "MOVE";
+			uint32 id;
+			// the original keeps the 0 that CIDList::FindId gives (D86, design 3.7)
+			if (!ids.findId(child.attrStr("id", ""), id))
+				error("Unknown ID on motion graph link: %s", child.attrStr("id", ""));
+			(move ? _movementIds : _staticsIds).push_back(id);
+			(move ? _movementMirrors : _staticsMirrors).push_back(child.attrBool("mirror", false));
+		} else if (child.name() == "GRAPH_SRC") {
+			_graphSrc = graph->getNodeById(child.attrInt("id", 0));
+		} else if (child.name() == "GRAPH_DST") {
+			_graphDst = graph->getNodeById(child.attrInt("id", 0));
+		} else if (child.name() == "REACT_POLYGONAL") {
+			react = new ReactPolygonal(child);
+		} else if (child.name() == "REACT_PARALLEL") {
+			react = new ReactParallel(child);
+		} else if (child.name() == "REACT_ELLIPTIC") {
+			react = new ReactElliptic(child);
+		}
+
+		if (react) {
+			delete _movGraphReact;
+			_movGraphReact = react;
+		}
+	}
+}
+
 MovGraphLink::~MovGraphLink() {
 	delete _movGraphReact;
 
@@ -3416,6 +3514,15 @@ void MovGraphLink::recalcLength() {
 	}
 }
 
+// CMovGraphNode::CMovGraphNode (1AFAF4)
+MovGraphNode::MovGraphNode(const XmlNode &node) : MovGraphNode() {
+	_id = node.attrInt("id", 0);
+	_flags = node.attrInt("flags", 0);
+	_x = node.attrFloat("x", 0.0f);
+	_y = node.attrFloat("y", 0.0f);
+	_z = node.attrFloat("z", 0.0f);
+}
+
 bool MovGraphNode::load(MfcArchive &file) {
 	debugC(5, kDebugLoading, "MovGraphNode::load()");
 
@@ -3436,6 +3543,17 @@ ReactParallel::ReactParallel(int left, int right) {
 	_y2 = 0;
 }
 
+// CReactParallel::CReactParallel (1B07B8)
+ReactParallel::ReactParallel(const XmlNode &node) : ReactParallel() {
+	_x1 = node.attrFloat("x1", 0.0f);
+	_y1 = node.attrFloat("y1", 0.0f);
+	_x2 = node.attrFloat("x2", 0.0f);
+	_y2 = node.attrFloat("y2", 0.0f);
+	_left = node.attrInt("left", 0);
+	_right = node.attrInt("right", 0);
+	create();
+}
+
 bool ReactParallel::load(MfcArchive &file) {
 	debugC(5, kDebugLoading, "ReactParallel::load()");
 
@@ -3454,30 +3572,51 @@ bool ReactParallel::load(MfcArchive &file) {
 void ReactParallel::create() {
 	_points.resize(4);
 
-	const bool revisedGraph = g_ngi->_gameVersion >= 201509;
-	double angle = revisedGraph ? atan2f(_y1 - _y2, _x1 - _x2) : atan2((double)(_y1 - _y2), (double)(_x1 - _x2));
-	double at = angle + 1.570796; // pi/2
-	double sn = sin(at);
-	double cs = cos(at);
-	double lx = _left * cs, ly = _left * sn;
-	double rx = _right * cs, ry = _right * sn;
-	if (revisedGraph) {
-		// The XML engine truncates the offsets before adding them to each endpoint.
-		lx = (int)lx;
-		ly = (int)ly;
-		rx = (int)rx;
-		ry = (int)ry;
+	if (g_ngi->_gameVersion >= 201509) {
+		// CReactParallel::Create (1B0590): the points are floats, the offsets are cut to int
+		const float angle = atan2f(_y1 - _y2, _x1 - _x2);
+		const double at = angle + 1.570796; // pi/2
+		const double sn = sin(at);
+		const double cs = cos(at);
+		const float lx = (int)(_left * cs);
+		const float ly = (int)(_left * sn);
+		const float rx = (int)(_right * cs);
+		const float ry = (int)(_right * sn);
+
+		_points[0].x = _x1 - lx;
+		_points[0].y = _y1 - ly;
+		_points[1].x = _x2 - lx;
+		_points[1].y = _y2 - ly;
+		_points[2].x = _x2 + rx;
+		_points[2].y = _y2 + ry;
+		_points[3].x = _x1 + rx;
+		_points[3].y = _y1 + ry;
+	} else {
+		const double angle = atan2((double)(_y1 - _y2), (double)(_x1 - _x2));
+		const double at = angle + 1.570796; // pi/2
+		const double sn = sin(at);
+		const double cs = cos(at);
+		const double lx = _left * cs;
+		const double ly = _left * sn;
+		const double rx = _right * cs;
+		const double ry = _right * sn;
+
+		// the Windows region has integer points
+		_points[0].x = (int)(_x1 - lx);
+		_points[0].y = (int)(_y1 - ly);
+		_points[1].x = (int)(_x2 - lx);
+		_points[1].y = (int)(_y2 - ly);
+		_points[2].x = (int)(_x2 + rx);
+		_points[2].y = (int)(_y2 + ry);
+		_points[3].x = (int)(_x1 + rx);
+		_points[3].y = (int)(_y1 + ry);
 	}
 
-	_points[0] = Common::Point(_x1 - lx, _y1 - ly);
-	_points[1] = Common::Point(_x2 - lx, _y2 - ly);
-	_points[2] = Common::Point(_x2 + rx, _y2 + ry);
-	_points[3] = Common::Point(_x1 + rx, _y1 + ry);
-
-	// GdiObject::Attach(_rgn, CreatePolygonRgn(_points, 4, 2);
+	_region = Region();
+	_region.createPolygonRgn(_points.data(), 4);
 }
 
-void ReactParallel::setAnchorPoints(int x1, int y1, int x2, int y2) {
+void ReactParallel::setAnchorPoints(float x1, float y1, float x2, float y2) {
 	_x1 = x1;
 	_y1 = y1;
 	_x2 = x2;
@@ -3493,6 +3632,18 @@ ReactPolygonal::ReactPolygonal(int centerX, int centerY) {
 	_centerY = centerY;
 }
 
+// CReactPolygonal::CReactPolygonal (1B086C): every child is a point
+ReactPolygonal::ReactPolygonal(const XmlNode &node) : ReactPolygonal() {
+	_centerX = node.attrFloat("centerX", 0.0f);
+	_centerY = node.attrFloat("centerY", 0.0f);
+	_points.resize(node.childCount());
+	for (uint i = 0; i < _points.size(); i++) {
+		_points[i].x = node[i].attrFloat("x", 0.0f);
+		_points[i].y = node[i].attrFloat("y", 0.0f);
+	}
+	create();
+}
+
 bool ReactPolygonal::load(MfcArchive &file) {
 	debugC(5, kDebugLoading, "ReactPolygonal::load()");
 
@@ -3501,8 +3652,8 @@ bool ReactPolygonal::load(MfcArchive &file) {
 	_points.resize(file.readUint32LE());
 
 	for (uint i = 0; i < _points.size(); ++i) {
-		_points[i].x = file.readUint32LE();
-		_points[i].y = file.readUint32LE();
+		_points[i].x = file.readSint32LE();
+		_points[i].y = file.readSint32LE();
 	}
 
 	create();
@@ -3511,19 +3662,26 @@ bool ReactPolygonal::load(MfcArchive &file) {
 }
 
 void ReactPolygonal::create() {
-	if (_points.size()) {
-
-		// GdiObject::Attach(_rgn, CreatePolygonRgn(_points, _pointCount, 2);
-	}
+	_region = Region();
+	if (!_points.empty())
+		_region.createPolygonRgn(_points.data(), _points.size());
 }
 
-void ReactPolygonal::setAnchorPoints(int x1, int y1, int x2, int y2) {
-	int cX = (x2 + x1) / 2;
-	int cY = (y2 + y1) / 2;
+void ReactPolygonal::setAnchorPoints(float x1, float y1, float x2, float y2) {
+	float cX;
+	float cY;
+	if (g_ngi->_gameVersion >= 201509) {
+		cX = (x1 + x2) * 0.5f;
+		cY = (y1 + y2) * 0.5f;
+	} else {
+		// the Windows centre is an integer division
+		cX = ((int)x2 + (int)x1) / 2;
+		cY = ((int)y2 + (int)y1) / 2;
+	}
 
 	for (uint i = 0; i < _points.size(); ++i) {
-		_points[i].x += cX - _centerX;
-		_points[i].y += cY - _centerY;
+		_points[i].x = (_points[i].x - _centerX) + cX;
+		_points[i].y = (_points[i].y - _centerY) + cY;
 	}
 
 	_centerX = cX;
@@ -3535,23 +3693,23 @@ Common::Rect ReactPolygonal::getBBox() {
 		return Common::Rect();
 
 	if (!_bbox.isValidRect()) {
-		_bbox.left = _points[0].x;
-		_bbox.top = _points[0].y;
-		_bbox.right = _points[0].x;
-		_bbox.bottom = _points[0].y;
+		_bbox.left = static_cast<int>(_points[0].x);
+		_bbox.top = static_cast<int>(_points[0].y);
+		_bbox.right = static_cast<int>(_points[0].x);
+		_bbox.bottom = static_cast<int>(_points[0].y);
 
 		for (uint i = 1; i < _points.size(); ++i) {
 			if (_bbox.left > _points[i].x)
-				_bbox.left = _points[i].x;
+				_bbox.left = static_cast<int>(_points[i].x);
 
 			if (_bbox.top > _points[i].y)
-				_bbox.top = _points[i].y;
+				_bbox.top = static_cast<int>(_points[i].y);
 
 			if (_bbox.right < _points[i].x)
-				_bbox.right = _points[i].x;
+				_bbox.right = static_cast<int>(_points[i].x);
 
 			if (_bbox.bottom < _points[i].y)
-				_bbox.bottom = _points[i].y;
+				_bbox.bottom = static_cast<int>(_points[i].y);
 		}
 	}
 
@@ -3559,22 +3717,30 @@ Common::Rect ReactPolygonal::getBBox() {
 }
 
 
-bool MovGraphReact::hitTest(int x, int y) {
-	if (g_ngi->_gameVersion >= 201509) {
-		if (_points.size() <= 1)
-			return !_points.empty() && _points[0] == Common::Point(x, y);
-		bool inside = false;
-		Common::Point prev = _points.back();
-		for (const Common::Point &cur : _points) {
-			if ((cur.y < y) != (prev.y < y)) {
-				const int64 cross = (int64)(prev.x - x) * (cur.y - prev.y) - (int64)(prev.y - y) * (cur.x - prev.x);
-				if (cur.y < y ? cross > 0 : cross < 0)
-					inside = !inside;
-			}
-			prev = cur;
-		}
-		return inside;
-	}
+// CReactElliptic::CReactElliptic (1B0738): no data uses it, the region is made by a later Create
+ReactElliptic::ReactElliptic(const XmlNode &node) {
+	warning("STUB/untested: CReactElliptic::CReactElliptic");
+	_centerX = node.attrInt("centerX", 0);
+	_centerY = node.attrInt("centerY", 0);
+	_radiusX = node.attrFloat("radiusX", 0.0f);
+	_radiusY = node.attrFloat("radiusY", 0.0f);
+}
+
+// CReactElliptic::SetAnchorPoints (1B02F2): the first point is the centre that Create uses
+void ReactElliptic::setAnchorPoints(float x1, float y1, float x2, float y2) {
+	_radiusX = x1;
+	_radiusY = y1;
+}
+
+// CReactElliptic::Create (1B04D2)
+void ReactElliptic::create() {
+	_region = Region();
+	_region.createEllipticRgn(_radiusX - (float)_centerX, _radiusY - (float)_centerY, _radiusX + (float)_centerX, _radiusY + (float)_centerY);
+}
+
+bool MovGraphReact::hitTest(float x, float y) {
+	if (g_ngi->_gameVersion >= 201509)
+		return _region.ptInRegion(x, y); // CMovGraphReact::HitTest (1B04AE)
 	if (_points.size() < 3) {
 		return false;
 	}
@@ -3583,15 +3749,15 @@ bool MovGraphReact::hitTest(int x, int y) {
 	double xinters;
 	Common::Point p, p1, p2;
 
-	p.x = x;
-	p.y = y;
+	p.x = static_cast<int>(x);
+	p.y = static_cast<int>(y);
 
-	p1.x = _points[0].x;
-	p1.y = _points[0].y;
+	p1.x = static_cast<int>(_points[0].x);
+	p1.y = static_cast<int>(_points[0].y);
 
 	for (uint i = 1; i <= _points.size(); i++) {
-		p2.x = _points[i % _points.size()].x;
-		p2.y = _points[i % _points.size()].y;
+		p2.x = static_cast<int>(_points[i % _points.size()].x);
+		p2.y = static_cast<int>(_points[i % _points.size()].y);
 
 		if (p.y > MIN(p1.y, p2.y)) {
 			if (p.y <= MAX(p1.y, p2.y)) {

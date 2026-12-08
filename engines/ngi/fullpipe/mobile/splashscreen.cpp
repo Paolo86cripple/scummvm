@@ -31,6 +31,7 @@
 #include "ngi/gameloader.h"
 #include "ngi/gfx.h"
 #include "ngi/inventory.h"
+#include "ngi/pathmanager.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/splashscreen.h"
 #include "ngi/debugger/testmode.h"
@@ -59,8 +60,9 @@ void SplashScreen::onHide() {
 	_showing = false;
 }
 
-// CSplashScreen::RenderFromUpdate (1285D0): Clear, Render, Present (CGame +101 unused)
+// CSplashScreen::RenderFromUpdate (1285D0): +101 is set around the render, then cleared
 void SplashScreen::renderFromUpdate() {
+	g_ngi->_renderLock = true;
 	render(true);
 	g_ngi->_system->copyRectToScreen(g_ngi->_backgroundSurface.getPixels(), g_ngi->_backgroundSurface.pitch, 0, 0, g_ngi->_backgroundSurface.w, g_ngi->_backgroundSurface.h);
 	g_ngi->_system->updateScreen();
@@ -68,6 +70,7 @@ void SplashScreen::renderFromUpdate() {
 	Common::Event event;
 	while (g_ngi->getEventManager()->pollEvent(event)) {
 	}
+	g_ngi->_renderLock = false;
 }
 
 // CSplashScreenController::CSplashScreenController (1A6810); +12 is set and never read
@@ -198,17 +201,17 @@ void SplashScreenController::onKeyUp(uint32 key) {
 
 // CSplashScreenController::CreateControllers (1A6B8C): the loader sends its progress units
 void SplashScreenController::createControllers() {
-	_error = g_ngi->_gameLoader->createControllers(_start, this);
+	_error = g_ngi->_gameLoader->createControllers(this);
 	if (_error.getCode() == Common::kNoError)
 		g_ngi->initXmlSettings();
 }
 
-// CSplashScreenController::StartGame (1A7588): SetScene of the start scene, cursors, preloads
+// CSplashScreenController::StartGame (1A7588): SetScene of the start scene, CTaskManager::OnShow
 void SplashScreenController::startGame() {
 	// Dropped: Game Center, notifications, store restore, InitSplit. The CSettings +13 branch (resume)
 	// is not used: a save is loaded from the launcher. SetInvItemsOffset(1.0, 2.0) is for screens of
-	// at most 7 inches, never called. CTaskManager::OnShow runs in createControllers (D64).
-	_error = g_ngi->startXmlGame(_start);
+	// at most 7 inches, never called.
+	_error = g_ngi->startXmlGame();
 	_done = true;
 	debugC(1, kDebugInfo, "INFO t %u SPLASH done, %d units of %d", g_system->getMillis(), _units, _total);
 }
@@ -239,8 +242,9 @@ void SplashScreenController::onUpdate(uint32 elapsed) {
 		break;
 	case 3:
 		onMessage("MSG_INC_LOAD_PERCENT", Common::String(), nullptr);
-		g_ngi->_gameLoader->createContent();
-		createControllers();
+		_error = g_ngi->_gameLoader->createContent();
+		if (_error.getCode() == Common::kNoError)
+			createControllers();
 		_phase = 4;
 		fader.startFade(0, 0, 1000);
 		fader.setAlpha(0.0f);
@@ -299,7 +303,6 @@ bool createSplashScreen() {
 		picture->_objectFlags = atoi(attribute(tag, "flags", "0").c_str());
 		picture->_flags = (picture->_objectFlags & 1) ? 4 : 0;
 		picture->_cnum = index - 1;
-		picture->_picture = new Texture();
 		scene->addPicture(picture.release());
 	}
 	if (index < 4)
@@ -317,8 +320,10 @@ bool createSplashScreen() {
 		resources.join(attribute(splash, "pathProgressBGR", "logoGame.png"))
 	};
 	for (int i = 0; i < 4; i++) {
-		scene->_pictureObjects[i]->_picture->loadPNG(paths[i], Dims());
-		scene->_pictureObjects[i]->setOXY2();
+		PictureObject *picture = scene->_pictureObjects[i];
+		picture->_picture = createTexture(paths[i]); // CPictureObject::SetTexture (119E46), then Load
+		picture->load();
+		picture->setOXY2();
 	}
 	scene->repopulateRenderables(); // CScene::Init
 	g_ngi->_splashScreen.reset(scene.release());
@@ -327,21 +332,21 @@ bool createSplashScreen() {
 }
 
 // CGame::Run for the splash scene: events, the update steps of the main loop, the scene
-Common::Error runSplash(const SceneTag *start) {
+Common::Error runSplash() {
 	if (!createSplashScreen()) {
 		// no splash.xml: CGame::Create goes to CreateContent at once
-		g_ngi->_gameLoader->createContent();
-		Common::Error result = g_ngi->_gameLoader->createControllers(start, nullptr);
+		Common::Error result = g_ngi->_gameLoader->createContent();
+		if (result.getCode() == Common::kNoError)
+			result = g_ngi->_gameLoader->createControllers(nullptr);
 		if (result.getCode() == Common::kNoError) {
 			g_ngi->initXmlSettings();
-			result = g_ngi->startXmlGame(start);
+			result = g_ngi->startXmlGame();
 		}
 		return result;
 	}
 
 	SplashScreen *scene = g_ngi->_splashScreen.get();
 	SplashScreenController &controller = *static_cast<SplashScreenController *>(scene->_controller.get());
-	controller.setStart(start);
 	// the back key is kActionCloseDialog with the dialog keymap (as in pushScene)
 	Common::Keymapper *mapper = g_ngi->_system->getEventManager()->getKeymapper();
 	mapper->setGameKeymapState("ngi-default", false);

@@ -23,6 +23,7 @@
 #define NGI_SCENE_H
 
 #include "common/events.h"
+#include "common/hashmap.h"
 
 #include "common/ptr.h"
 #include "ngi/objects.h"
@@ -36,12 +37,25 @@ class MessageQueue;
 class Interact;
 class GameProject;
 class BehaviorController;
+class DialogPart;
 class MctlCompound;
 class PhysListener;
 class PhysicalObject;
 class Selection;
 class Motion8Controller;
 class ZController;
+class XmlNode;
+class ObjectBuilder;
+class BitmapFont;
+
+/** RoamingObjectParam (0x20): where a roaming object stood, CScene::AddRoamingObjectParam */
+struct RoamingObjectParam {
+	Vector2 _center;
+	float _z = 0.0f; // +8
+	int _staticId = 0; // +12
+	bool _mirror = false; // +24
+	int _flags = 0; // +28
+};
 
 class Scene : public Background {
  public:
@@ -101,9 +115,27 @@ class Scene : public Background {
 	Common::ScopedPtr<Motion8Controller> _motion8Controller;
 	/** XML ZCONTROLLER (CScene+72) */
 	Common::ScopedPtr<ZController> _zController;
+	/** CScene +76: the document the scene was made from, kept for CleanXml; owned */
+	Common::ScopedPtr<XmlNode> _xmlDocument;
+	/** CScene +80: SetObjectBuilder (11F694) replaces the builder, owned */
+	Common::ScopedPtr<ObjectBuilder> _objectBuilder;
+	void setObjectBuilder(ObjectBuilder *builder);
+	/** CScene +364: the parameters of the roaming objects by id; ClearRoamingParams (12172C) */
+	Common::HashMap<uint, RoamingObjectParam> _roamingParams;
+	void clearRoamingParams();
+	/** CScene::SetXmlData (123E10): the scene node with its objects */
+	void setXmlData(const XmlNode &node) override;
+	/** CScene::CleanXml (121770): the design node again */
+	void cleanXml() override;
 	/** CScene +48 (SetController): the logic of the scene, owned here */
 	Common::ScopedPtr<class ISceneController> _controller;
 	void setController(ISceneController *controller);
+	/** CScene +344 "align", +324 PrintTextOnCursor, +328 FontTextOnCursor, +332/+336 ofs X/Y */
+	Common::String _align;
+	bool _printTextOnCursor = false;
+	const BitmapFont *_cursorFont = nullptr;
+	float _textOnCursorOfsX = 0.0f;
+	float _textOnCursorOfsY = 0.0f;
 	/** CScene +392 (GetCurrentEntranceId): the entrance the scene was shown through, 0 if none */
 	int _currentEntranceId = 0;
 	/** CScene +308 (IsSoundPaused): PopScene does not resume the sounds of a scene with this set */
@@ -119,8 +151,7 @@ class Scene : public Background {
 	void onStopQueue();
 	/** CScene::IsEntranceQueue (11FFCC): the queue is the one of an entrance of the scene */
 	bool isEntranceQueue(uint32 queueId) const;
-	/** CScene +5: a queue started and none stopped since; +340: id of the last started queue */
-	bool _queueStarted = false;
+	/** CScene +340: id of the last started queue; +5 is GObject::_snapshotTaken */
 	int _runningQueueId = -1;
 	/** CScene::OnShow / OnHide: the parts that the controllers, the behaviors and the GUI need */
 	virtual void onShow();
@@ -139,6 +170,16 @@ class Scene : public Background {
 	void message(const Common::String &name, const Common::String &param, MessageQueue *queue);
 	bool isInventoryRendered() const;
 	bool isInventoryEnabled() const;
+	/** CScene::CreateCustomGui (11F6C6): the controller makes the element, null without one */
+	GuiElement *createCustomGui(const XmlNode &node);
+	/** CScene::DialogStop (1206DE): stops the part of the dialog (0 = the current one) */
+	void dialogStop(uint partId);
+	/** CScene::DialogSay (1206CC), IsTalked (1206FA), GetCurTalkId (1206EE),
+	 * FindDialogPart (12070A) */
+	void dialogSay(uint partId);
+	bool isTalked(uint partId) const;
+	uint getCurTalkId() const;
+	DialogPart *findDialogPart(uint partId) const;
 	void (*_guiEventHandler)(Scene &, const Common::String &, const Common::String &) = nullptr;
 	void onGuiEvent(const Common::String &id, const Common::String &event);
 	// CScene +212: the XML queues, owned. From >= 201509 they run in place and Update polls them;
@@ -149,7 +190,7 @@ class Scene : public Background {
 	Common::Array<MessageQueue *> _madeQueues;
 	/** Made queues whose key was taken: the original's map did not take them, they are never polled */
 	Common::Array<MessageQueue *> _unmappedQueues;
-	/** CScene +264: key of the next made queue; the original never sets it, 0 breaks the tutorial */
+	/** CScene +264: key of the next made queue; initFromDocument sets 0, the SAX load keeps 0x10000 */
 	uint _queueCounter = 0x10000;
 	/** CScene +38: set by OnShow, the objects and queues are updated only after it */
 	bool _shown = false;
@@ -179,6 +220,8 @@ class Scene : public Background {
 
   public:
 	Scene();
+	/** CScene::CScene (12137C): the project's scene holds its document and has no object yet; owned */
+	Scene(int sceneId, XmlNode *document);
 	~Scene() override;
 
 	bool load(MfcArchive &file) override;
@@ -254,6 +297,16 @@ class Scene : public Background {
 	void addPhysicalObject(PhysicalObject *object);
 	/** CScene::FindPhysicalObject (11F896) */
 	PhysicalObject *findPhysicalObject(uint id, int copyId) const;
+	/** CScene::GetObjectsAmount (1224D8): the copy number of the next object with the id */
+	int getObjectsAmount(int id);
+	/** CScene::AddGameObject (123398): the copy number first, then the list; the XML load also
+	 * counts the creation order (_objectOrder) for the z sort of equal z */
+	void addGameObject(PictureObject *picture);
+	void addGameObject(AniObject *ani);
+	void addGameObject(Selection *selection);
+	void addGameObject(MessageQueue *queue);
+	void addGameObject(Entrance &entrance);
+	uint _objectOrder = 0;
 
 	void setPictureObjectsFlag4();
 	PictureObject *findPictureObjectById(int objId, int flags);
@@ -280,6 +333,31 @@ class Scene : public Background {
 
 	void initObjectCursors(const char *name);
 
+	/** CScene::Init (123748): the objects of _xmlDocument, in two passes and the children loop */
+	void initFromDocument();
+	/** CScene::CreateObjects (11F6AC): the builder's base objects, then its own */
+	void createObjects(const XmlNode &node);
+
+	/** Made from the XML node (IObjectBuilder::CreateBaseObjects 112F7C); the caller adds them */
+	PictureObject *createPicture(const XmlNode &node);
+	GridObject *createGrid(const XmlNode &node);
+	Selection *createSelection(const XmlNode &node);
+	/** The animation of the tag, not initialised (addAni clears the flags, so it comes first) */
+	AniObject *createAni(const Common::String &tag);
+	/** CScene::Init QUEUE and ENTRANCE (123748) */
+	MessageQueue *createQueue(const XmlNode &node);
+	Entrance createEntrance(const XmlNode &node);
+	/** CScene::Init SOUND, BEHAVIORCONTROLLER, DIALOGCONTROLLER, PRELOAD: the scene keeps them */
+	void createSound(const XmlNode &node);
+	void createBehavior(const XmlNode &node);
+	void createDialogController(const XmlNode &node);
+	void createPreload(const XmlNode &node);
+	/** CScene::Init GUIMNGR, ZCONTROLLER, MOTIONCONTROLLER, MCTL_COMPOUND (CFPController::InitMctl) */
+	void createGuiManager(const XmlNode &node);
+	void createZController(const XmlNode &node);
+	void createMotion8Controller(const XmlNode &node);
+	void createMctl(const XmlNode &node);
+
 	void stopAllSounds();
 
   protected:
@@ -296,6 +374,8 @@ class SceneTag : public CObject {
 	/** owned, but cannot use ScopedPtr because this object must be copyable */
 	Scene *_scene;
 	int16 _sceneId;
+	/** the content is made (CScene::Init ran, loadScene); a shell of CreateContent has none */
+	bool _initialized;
 
  public:
 	SceneTag();
@@ -303,7 +383,10 @@ class SceneTag : public CObject {
 
 	bool load(MfcArchive &file) override;
 	void loadScene();
-	void loadSceneXML(const GameProject &project);
+	/** CGame::CreateContent (FD88C): the file is parsed, CScene::CScene (12137C) */
+	void createScene();
+	/** CScene::Init (123748) of the shell: one step of the loop of CGame::OnShow */
+	void initScene(const GameProject &project);
 };
 
 class SceneTagList : public Common::List<SceneTag>, public CObject {

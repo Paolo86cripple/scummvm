@@ -24,20 +24,70 @@
 #include "common/ptr.h"
 
 #include "ngi/ngi.h"
+#include "ngi/basesettings.h"
+#include "ngi/dialogcontroller.h"
+#include "ngi/font.h"
+#include "ngi/gameloader.h"
+#include "ngi/gobject.h"
+#include "ngi/guitextfield.h"
+#include "ngi/input.h"
+#include "ngi/interaction.h"
+#include "ngi/inventory.h"
 #include "ngi/messages.h"
+#include "ngi/movieplayer.h"
+#include "ngi/motion.h"
 #include "ngi/objects.h"
+#include "ngi/pathmanager.h"
+#include "ngi/preloadmanager.h"
+#include "ngi/savefiles.h"
 #include "ngi/scene.h"
 #include "ngi/sceneobjects.h"
 #include "ngi/sound.h"
+#include "ngi/zcontroller.h"
 #include "ngi/statics.h"
+#include "ngi/fullpipe/constants.h"
+#include "ngi/fullpipe/mobile/achievementcontroller.h"
+#include "ngi/fullpipe/mobile/achievements.h"
+#include "ngi/fullpipe/mobile/achievementscontroller.h"
+#include "ngi/fullpipe/mobile/achievementspage.h"
+#include "ngi/fullpipe/mobile/exitmanager.h"
+#include "ngi/fullpipe/mobile/finalflic.h"
+#include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/settings.h"
+#include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/xmlnode.h"
+#include "ngi/xmlwriter.h"
 #include "ngi/debugger/testmode.h"
 
 namespace NGI {
 
+/** the friend of the classes whose fields the checks read */
+struct XmlCheck {
+	static void checkMotion8(Scene &scene);
+	static void checkTextField(Scene &scene);
+	static void checkGui(Scene &scene);
+	static void checkSlider(Scene &scene);
+	static void checkRenderResources(Scene &scene);
+	static void checkPhaseTextures(Scene &scene);
+	static void checkButton(Scene &scene);
+	static void checkGuiText(Scene &scene);
+	static void checkGuiTextButton(Scene &scene);
+	static void checkGuiDestructors(Scene &scene);
+	static void checkDialog(Scene &scene);
+	static void checkProjectFile(const Common::String &path);
+	static void checkAchievementController();
+	static void checkAchievementsPage();
+	static void checkAchievementsController();
+};
+
 namespace {
 
 uint g_failed = 0;
+Common::String *g_guiEvents = nullptr;
+
+void recordGuiEvent(Scene &, const Common::String &id, const Common::String &event) {
+	*g_guiEvents += id + ":" + event + " ";
+}
 
 void check(bool ok, const char *name) {
 	if (!ok)
@@ -209,7 +259,7 @@ void checkAnis(Scene &scene) {
 	check(second->_soundId == idOf("SND_1_002") && second->_loopSound && second->_delayMs == 2 && second->_delayRelative == 1 && second->_flags == 3 && second->_x == 4 && second->_y == -6, "PHASE: sound, cycled, delay, flags, x y");
 	check(second->_command && second->_command->_cmd == kCmdSetLogic && second->_command->_messageNum == 7, "PHASE: the COMMAND child");
 	check(!sigh->_phases[2]->_loopSound && sigh->_phases[2]->_soundId == 0, "PHASE: cycled without a sound is not read");
-	check(sigh->_phases[2]->getFileName().toString('/').hasSuffix(".003.png"), "PHASE: the index of the file is the index among the children (a foreign child counts)");
+	check(sigh->_phases[2]->getTexture()->getFileName().toString('/').hasSuffix(".003.png"), "PHASE: the index of the file is the index among the children (a foreign child counts)");
 }
 
 void checkSounds(Scene &scene) {
@@ -219,7 +269,169 @@ void checkSounds(Scene &scene) {
 	}
 }
 
+void checkMotion(Scene &scene) {
+	check(scene._motionController && scene._motionController->_scene == &scene && scene._motionController->_motionControllers.size() == 2, "MCTL_COMPOUND: two items, the scene is kept");
+	if (!scene._motionController || scene._motionController->_motionControllers.size() != 2)
+		return;
+	const MctlItem &item = *scene._motionController->_motionControllers[0];
+	check(item._ofsX == 1.5f && item._ofsY == -2.0f && item._ofsZ == 3.0f, "MCTL_ITEM: ofs are floats");
+	check(item._connectionPoints.size() == 2, "MCTL_ITEM: two MOTION_POINTs");
+	MovGraph *graph = dynamic_cast<MovGraph *>(item._motionControllerObj.get());
+	check(graph != nullptr && graph->_scene == &scene, "MCTL_GRAPH: the graph has the scene");
+	if (item._connectionPoints.size() == 2) {
+		const MctlConnectionPoint &first = *item._connectionPoints[0];
+		check(first._x == 10.5f && first._y == 20.0f && first._flags == 5 && first._static == 3345 && first._mirror && first._motionControllerObj == nullptr && !first._messageQueueObj,
+			"MOTION_POINT before the graph: x y flags static (a number, AttrInt) mirror, no controller yet");
+		check(item._connectionPoints[1]->_motionControllerObj == graph && item._connectionPoints[1]->_x == 1 && !item._connectionPoints[1]->_mirror, "MOTION_POINT after the graph: the controller of the item");
+	}
+	if (graph && graph->_nodes.size() == 2 && graph->_links.size() == 2) {
+		const MovGraphNode *one = graph->getNodeById(1);
+		const MovGraphNode *two = graph->getNodeById(2);
+		check(one && two && one->_x == 10.9f && one->_y == 20.0f && one->_z == 3.0f && one->_flags == 2 && two->_x == 50.0f && two->_y == 60.0f && two->_z == 0.0f && two->_flags == 0, "GRAPH_NODE: id flags, x y z as floats");
+		const MovGraphLink *link = graph->_links.front();
+		check(link->_flags == 268435457u && link->_length == 12.5 && link->_angle == 0.25 && link->_title == "lnk", "GRAPH_LINK: flags, length, angle, title");
+		check(link->_graphSrc == two && link->_graphDst == one, "GRAPH_LINK: the ends come from the nodes that follow the link");
+		check(link->_movementIds.size() == 1 && link->_movementIds[0] == idOf("MV_EGBR_SIGH") && link->_movementMirrors[0] && link->_staticsIds.size() == 1
+			&& link->_staticsIds[0] == idOf("ST_BOY_STAND") && !link->_staticsMirrors[0], "GRAPH_LINK: MOVE and STAT with the mirror");
+		MovGraphReact *parallel = link->_movGraphReact;
+		check(parallel && parallel->_points.size() == 4 && parallel->_points[0].x == 0.0f && parallel->_points[0].y == 4.0f && parallel->_points[1].x == 100.5f && parallel->_points[2].x == 100.5f
+			&& parallel->_points[2].y == -6.0f, "GRAPH_LINK: REACT_PARALLEL makes its four float points");
+		check(parallel && parallel->hitTest(100.4f, 0.0f) && !parallel->hitTest(100.6f, 0.0f) && !parallel->hitTest(50.0f, 4.5f) && parallel->hitTest(50.0f, 3.5f), "REACT_PARALLEL: PtInRegion of the float region");
+		const MovGraphLink *bare = graph->_links.back();
+		check(bare->_flags == 0x10000000u && bare->_graphSrc == one && bare->_graphDst == nullptr && bare->_movGraphReact == nullptr, "GRAPH_LINK: the default flags, an unknown end stays null, no react");
+	} else {
+		check(false, "GRAPH: two nodes and two links");
+	}
+	MovGraphReact *polygon = item._movGraphReactObj.get();
+	check(polygon && polygon->_points.size() == 3 && polygon->_points[1].x == 30.0f && polygon->_points[1].y == 2.5f && polygon->_points[2].x == 30.0f && polygon->_points[2].y == 40.0f,
+		"REACT_POLYGONAL: every child is a float point");
+	check(polygon && !polygon->hitTest(15.0f, 2.2f) && polygon->hitTest(15.0f, 2.3f) && polygon->hitTest(15.0f, 10.0f) && !polygon->hitTest(15.0f, 30.0f), "REACT_POLYGONAL: PtInRegion, the fraction of a point counts");
+	if (polygon) {
+		// the points move, the region stays until Create (CReactPolygonal::SetAnchorPoints 1B031A)
+		polygon->setAnchorPoints(2.0f, 3.0f, 12.0f, 16.0f);
+		check(polygon->_points[1].x == 32.0f && polygon->_points[1].y == 5.5f && polygon->hitTest(1.5f, 2.3f), "REACT_POLYGONAL: SetAnchorPoints moves the points by the new centre, the region stays");
+		polygon->create();
+		check(!polygon->hitTest(1.5f, 2.3f) && polygon->hitTest(15.0f, 10.0f), "REACT_POLYGONAL: Create takes the moved points");
+	}
+	const MctlItem &second = *scene._motionController->_motionControllers[1];
+	check(!second._motionControllerObj && second._connectionPoints.empty() && second._movGraphReactObj && second._movGraphReactObj->_region._points.empty(), "MCTL_ITEM without a graph: accepted, REACT_ELLIPTIC has no region before Create");
+	second._movGraphReactObj->create();
+	const Common::Array<Vector2> &ellipse = second._movGraphReactObj->_region._points;
+	check(ellipse.size() == 19 && ellipse[0].x == 50.5f && ellipse[0].y == 30.0f && second._movGraphReactObj->hitTest(40.5f, 30.0f) && !second._movGraphReactObj->hitTest(60.0f, 30.0f),
+		"REACT_ELLIPTIC: Create makes the 19 float points of the region around the anchor");
+	// SetAnchorPoints keeps the first point as the radii (CReactElliptic::SetAnchorPoints 1B02F2)
+	second._movGraphReactObj->setAnchorPoints(41.5f, 31.0f, 0.0f, 0.0f);
+	second._movGraphReactObj->create();
+	check(second._movGraphReactObj->_region._points.size() == 19 && second._movGraphReactObj->_region._points[0].x == 51.5f && second._movGraphReactObj->_region._points[0].y == 31.0f,
+		"REACT_ELLIPTIC: SetAnchorPoints sets the radii, Create makes the region again");
+}
+
+void checkZController(Scene &scene) {
+	check(scene._zController && scene._zController->getItems().size() == 4, "ZCONTROLLER: four items, the one without an object is skipped");
+	if (!scene._zController || scene._zController->getItems().size() != 4)
+		return;
+	const Common::Array<ZController::Item> &items = scene._zController->getItems();
+	PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	check(items[0].object == ladder && items[0].changeZ && !items[0].changeY && items[0].startY == ladder->pivotY() + ladder->getSize().y && items[0].startY > ladder->pivotY(),
+		"ZITEM: no startY and no changeY: the bottom edge of the object at the constructor");
+	check(items[1].object == scene.findAniObjectById(idOf("ANI_EGGBREAKER"), 0) && items[1].changeY && !items[1].changeZ && items[1].startY == 300.5f, "ZITEM: startY as a float, changeY keeps it for Update");
+	check(items[2].object == scene.findPictureObjectById(idOf("PIC_SC1_RTRUBA"), 0) && items[2].startY == 50.5f && !items[2].changeZ && !items[2].changeY, "ZITEM: startY of 50.5 is kept as a float");
+	Scene *other = g_ngi->findScene(idOf("SC_2"));
+	check(other && items[3].object == other->findVisibleObject(idOf("PIC_SC2_HOLE"), 0) && items[3].object != nullptr && items[3].changeZ, "ZITEM: IdScene finds the object in the other scene");
+	check(ladder->getSize().y > 0 && !ladder->_picture->isTextureLoaded(), "ZITEM: the texture of the size is unloaded again");
+	scene._zController->update();
+	const Common::Array<ZController::Item> &sorted = scene._zController->getItems();
+	check(sorted[0].startY >= sorted[1].startY && sorted[1].startY >= sorted[2].startY && sorted[2].startY >= sorted[3].startY, "ZCONTROLLER::update sorts the items by the bottom edge, lowest first");
+}
+
+void checkPreload(Scene &scene) {
+	const PreloadManager &preload = *g_ngi->_preloadManager;
+	check(preload.needInScene(idOf("MV_EGBR_SIGH"), scene._sceneId), "PRELOAD: an ITEM adds its movement to the scene");
+	check(preload.needInScene(0, scene._sceneId), "PRELOAD: an unknown movement is the id 0, as CIDList::FindId");
+}
+
+// CFinalFlic::OnRender (198394) and OnUpdate (198408): the alpha steps and the fade out flag
+void checkFinalFlic() {
+	FinalFlic fade;
+	check(fade._alpha == 255 && fade._flags == 0 && !fade._playing, "FinalFlic: constructor (alpha 255, no flags)");
+	fade.onRender();
+	check(fade._alpha == 255, "FinalFlic: no flag, no fade");
+	fade.onUpdate(0);
+	check((fade._flags & FinalFlic::kFadeOut) != 0, "FinalFlic: update with alpha above 0 starts the fade out");
+	int steps = 0;
+	while ((fade._flags & FinalFlic::kFadeOut) && steps < 100) {
+		fade.onRender();
+		steps++;
+	}
+	check(fade._alpha == 0 && fade._flags == 0 && steps == 26, "FinalFlic: fade out in 26 steps of 10 to 0");
+	fade._flags = FinalFlic::kFadeIn;
+	steps = 0;
+	while ((fade._flags & FinalFlic::kFadeIn) && steps < 100) {
+		fade.onRender();
+		steps++;
+	}
+	check(fade._alpha == 255 && fade._flags == 0 && steps == 26, "FinalFlic: fade in in 26 steps of 10 to 255");
+	fade._playing = true;
+	fade.onUpdate(0);
+	check(fade._flags == 0, "FinalFlic: update does nothing while it is on");
+}
+
+// CMoviePlayer::PlayMovie (12627C), Update (126382), Stop (1262BC): the platform join fails
+void checkMoviePlayer() {
+	if (!g_ngi->getCurrentScene()) {
+		warning("XMLCHECK SKIP MoviePlayer: no current scene");
+		return;
+	}
+	MoviePlayer player;
+	check(!player.isPlaying(), "MoviePlayer: constructor does not play");
+	check(!player.update(), "MoviePlayer: update without a movie stops nothing and answers false");
+	check(player.playMovie("missing.avi", true) && player.isPlaying(), "MoviePlayer: PlayMovie starts");
+	check(!player.playMovie("other.avi", false), "MoviePlayer: PlayMovie while one plays answers false");
+	player.onMouseLKeyDown(0, 0, 0);
+	player.onKeyUp(0);
+	check(player.isPlaying(), "MoviePlayer: the key up and the mouse down do nothing (and the stop waits for InitPlaying)");
+	player.onKeyDown(0);
+	check(player.isPlaying(), "MoviePlayer: the stop of a movie that has not started does nothing");
+	check(!player.update() && !player.isPlaying(), "MoviePlayer: update: InitPlaying fails for a missing file, the movie is off");
+	g_ngi->_soundManager.resumeInScene(g_ngi->getCurrentScene()->_sceneId);
+}
+
+// CWaitScreen::Update (128448), Render (128568), CGame::CallWaitScreen (FC1F0)
+void checkWaitScreen() {
+	WaitScreen *screen = g_ngi->_waitScreen;
+	check(screen != nullptr && screen->_controller != nullptr && g_ngi->findScene(1) == screen, "WaitScreen: the game made the scene 1 with its controller");
+	if (!screen || !screen->_controller || !g_ngi->_preloadManager)
+		return;
+	WaitScreen bare;
+	check(!bare.update(500), "WaitScreen: update without a controller does nothing and answers false");
+
+	// the same steps as DoSetScene: load, show, the percent comes in, unload
+	g_ngi->_preloadManager->loadScene(1);
+	screen->onShow();
+	AniObject *bar = screen->findAniObjectById(ANI_PBAR, 0);
+	const Movement *run = bar ? bar->getMovement(MV_PBAR_RUN) : nullptr;
+	check(bar != nullptr && run != nullptr && bar->getCurFrame() == 0, "WaitScreen: the bar runs and stands at the frame 0");
+	if (bar && run) {
+		const int last = static_cast<int>(run->_phases.size()) - 1;
+		check(!screen->update(0) && bar->getCurFrame() == 0, "WaitScreen: update(0) leaves the bar at the first frame");
+		check(!screen->update(500) && bar->getCurFrame() == last * 500 / 1000 && last > 1, "WaitScreen: update(500) moves the bar to half of its frames");
+		callWaitScreen(1000);
+		check(bar->getCurFrame() == last, "CallWaitScreen: the percent goes to the controller, the bar stands at the last frame");
+	}
+	screen->render();
+	bool drawn = false;
+	for (int y = 0; y < g_ngi->_backgroundSurface.h && !drawn; y++) {
+		const uint32 *row = static_cast<const uint32 *>(g_ngi->_backgroundSurface.getBasePtr(0, y));
+		for (int x = 0; x < g_ngi->_backgroundSurface.w && !drawn; x++)
+			drawn = (row[x] & 0xffffff) != 0;
+	}
+	check(drawn, "WaitScreen: render draws the scene into the game surface");
+	g_ngi->_preloadManager->unloadScene(1);
+}
+
 void checkSceneFile(const Common::String &path) {
+	// the pictures have the paths of the loaded scene 1: start with no load
+	g_ngi->_renderResources->unloadAll();
 	Scene scene;
 	scene._sceneId = idOf("SC_1");
 	const bool loaded = loadSceneXmlFile(*g_ngi->_gameProject, scene, path);
@@ -230,17 +442,1900 @@ void checkSceneFile(const Common::String &path) {
 	checkSelections(scene);
 	checkAnis(scene);
 	checkSounds(scene);
+	checkMotion(scene);
+	checkZController(scene);
+	checkPreload(scene);
+	XmlCheck::checkMotion8(scene);
+	XmlCheck::checkTextField(scene);
+	XmlCheck::checkGui(scene);
+	XmlCheck::checkSlider(scene);
+	XmlCheck::checkRenderResources(scene);
+	XmlCheck::checkPhaseTextures(scene);
+	XmlCheck::checkDialog(scene);
+	XmlCheck::checkButton(scene);
+	XmlCheck::checkGuiText(scene);
+	XmlCheck::checkGuiTextButton(scene);
+	XmlCheck::checkGuiDestructors(scene);
 }
 
 } // End of anonymous namespace
+
+void XmlCheck::checkMotion8(Scene &scene) {
+	check(scene._motion8Controller && scene._motion8Controller->_scene == &scene && scene._motion8Controller->_grid, "MOTIONCONTROLLER: the controller has the scene and the GRID");
+	if (!scene._motion8Controller || !scene._motion8Controller->_grid)
+		return;
+	const Motion8Grid &grid = *scene._motion8Controller->_grid;
+	check(grid._sizeX == 10.5f && grid._sizeY == 20.0f && grid._startX == 1.5f && grid._startY == 2.0f && grid._width == 40 && grid._hero == "ANI_BOY" && grid._scene == &scene, "GRID: sizeX sizeY startX startY width hero");
+	check(grid._cells.size() == 2 && grid._cells[0]._pass == 1 && grid._cells[1]._pass == 2 && grid._cells[0]._field0 == -1 && !grid._cells[0]._flag, "GRID: a CELL has the pass (default 2)");
+	check(grid._moveItems.size() == 1 && grid._moveItems.contains(3), "GRID: MOVEITEMs by dir, the first of a dir stays, an unknown statics is skipped");
+	if (grid._moveItems.contains(3)) {
+		const Move8Item &item = grid._moveItems[3];
+		check(item._id == "MV_EGBR_SIGH" && item._static == "ST_BOY_STAND" && item._stepX == 12.5f && item._stepY == -4.0f && item._stepXName == "12.5", "MOVEITEM: id, static, stepX and stepY as text and as floats");
+		const Statics *statics = scene.findAniObjectById(idOf("ANI_BOY"), 0)->getStatic(idOf("ST_BOY_STAND"));
+		check(statics && item._halfWidth == statics->getDimensions().x * 0.5f && item._height == statics->getDimensions().y && !statics->getTexture()->isTextureLoaded(), "MOVEITEM: half width and height of the texture of the statics, unloaded again");
+	}
+}
+
+// CGuiManager (1042C0) and the element constructors (101C44 .. 103B3C), synthetic GUIMNGR
+void XmlCheck::checkGui(Scene &scene) {
+	check(scene._guiManager != nullptr, "GUIMNGR: the manager is made from the node");
+	if (!scene._guiManager)
+		return;
+	GuiManager &gui = *scene._guiManager;
+	const float wide = static_cast<float>(g_ngi->_wideOfs);
+	const PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	const PictureObject *tube = scene.findPictureObjectById(idOf("PIC_SC1_RTRUBA"), 0);
+	const BitmapFont *font = g_ngi->getFont("dlg.xml");
+
+	check(gui._elements.size() == 16 && gui._renderables.size() == 16, "GUIMNGR: 16 elements, the second BTN_B is dropped, the unknown tag makes none");
+	bool sorted = true;
+	for (uint i = 1; i < gui._renderables.size(); i++)
+		sorted = sorted && gui._renderables[i - 1]->_id < gui._renderables[i]->_id;
+	check(sorted, "GUIMNGR: the list is in the order of the ids (the map), not of the file");
+	check(gui.getElement("NOPE") == nullptr, "GUIMNGR: an unknown tag without a controller makes no element");
+
+	GuiButton *buttonB = dynamic_cast<GuiButton *>(gui.getElement("BTN_B"));
+	check(buttonB != nullptr && buttonB->_cursor == 3, "GUIMNGR: the first element of an id stays");
+	if (buttonB) {
+		const float x = ladder->_x - wide;
+		check(buttonB->_texture == ladder->_picture && buttonB->_textures[GuiButton::kPressed] == tube->_picture && !buttonB->_textures[GuiButton::kSelected] && !buttonB->_textures[GuiButton::kDisabled], "BUTTON: the textures are those of the paths of the pictures (D131)");
+		check(buttonB->_pos == Common::Point(static_cast<int>(x), static_cast<int>(ladder->_y)), "BUTTON: the position of the first picture, fitTo left moves it by the margin");
+		check(buttonB->_z == 5 && buttonB->_size == Common::Point(7, 9) && buttonB->_hitAlpha == 64 && buttonB->_cursor == 3 && !buttonB->_active && buttonB->_visible && buttonB->_filter == 2 && buttonB->_scrolling,
+			"ELEMENT: z (float cut to int), w, h, hitAlpha, cursor, active, visible, filter, scrolling");
+		check(buttonB->_pressSound == idOf("SND_1_001") && buttonB->_selectSound == idOf("SND_1_002") && buttonB->_inactiveSound == idOf("SND_1_001") && buttonB->_helpPart == idOf("SND_1_002") && buttonB->_helpDelay == 300 &&
+			buttonB->_talkPressed == idOf("SND_1_001") && buttonB->_talkSelected == idOf("SND_1_002") && buttonB->_talkSelectedDelay == 77, "BUTTON: press, select, deactive_press, help, delay, tk_pressed, tk_selected, tk_selected_delay");
+		check(buttonB->_offsets[GuiButton::kPressed] == Common::Point(static_cast<int>(tube->_x - x), static_cast<int>(tube->_y - ladder->_y)) && buttonB->_offsets[GuiButton::kSelected] == Common::Point(),
+			"BUTTON: the offset of the pressed picture from the element");
+	}
+
+	GuiButton *buttonA = dynamic_cast<GuiButton *>(gui.getElement("BTN_A"));
+	check(buttonA && !buttonA->_texture && buttonA->_textures[GuiButton::kSelected] == tube->_picture && buttonA->_textures[GuiButton::kPressed] == ladder->_picture && !buttonA->_textures[GuiButton::kDisabled], "BUTTON: the state textures come from the cache (D131)");
+	check(buttonA && buttonA->_pos == Common::Point(12, -3) && buttonA->_offsets[GuiButton::kPressed] == Common::Point() && buttonA->_offsets[GuiButton::kSelected] == Common::Point(), "BUTTON: x and y of the node (cut to int), offset=0 clears the offsets");
+
+	GuiButton *buttonC = dynamic_cast<GuiButton *>(gui.getElement("BTN_C"));
+	check(buttonC && buttonC->_pos == Common::Point(static_cast<int>(ladder->_x), static_cast<int>(ladder->_y)), "BUTTON: without x and y the position is the one of the first picture with an id (tex_pressed)");
+	check(buttonC && buttonC->_offsets[GuiButton::kSelected] == Common::Point(static_cast<int>(tube->_x - ladder->_x), static_cast<int>(tube->_y - ladder->_y)) && buttonC->_offsets[GuiButton::kPressed] == Common::Point(), "BUTTON: the offset of the selected picture");
+	check(buttonC && buttonC->_cursor == 1 && buttonC->_hitAlpha == 128 && buttonC->_active && !buttonC->_visible && !buttonC->_scrolling && buttonC->_filter == 0 && buttonC->_z == 0 && buttonC->_size == Common::Point() &&
+		buttonC->_helpDelay == 1500 && buttonC->_talkSelectedDelay == 1000 && buttonC->_pressSound == 0 && buttonC->_helpPart == 0, "ELEMENT, BUTTON: the defaults");
+
+	GuiButton *buttonCommon = dynamic_cast<GuiButton *>(gui.getElement("BTN_COMMON"));
+	Scene *common = g_ngi->findScene(SC_COMMON);
+	const PictureObject *oldEgg = common ? common->findPictureObjectById(idOf("PIC_INV_OLDEGG"), 0) : nullptr;
+	check(buttonCommon && oldEgg && buttonCommon->_texture == oldEgg->_picture, "BUTTON: scene= finds the picture in another scene");
+
+	GuiPicture *picture = dynamic_cast<GuiPicture *>(gui.getElement("PIC_A"));
+	check(picture && picture->_texture == tube->_picture && picture->_pos == Common::Point(5, static_cast<int>(tube->_y)), "PICTURE: scene=, x with fitTo right and left, y of the picture");
+	GuiPicture *anonymous = dynamic_cast<GuiPicture *>(gui.getElement("error"));
+	check(anonymous && !anonymous->_texture && anonymous->_pos == Common::Point(), "PICTURE: no id gives \"error\", an unknown texture gives no picture and the position 0,0");
+
+	GuiCheckbox *check1 = dynamic_cast<GuiCheckbox *>(gui.getElement("CHK"));
+	check(check1 && check1->_checked && check1->_checkSound == idOf("SND_1_001") && check1->_uncheckSound == idOf("SND_1_002") && check1->_textures[GuiButton::kPressed] == nullptr && check1->_texture == tube->_picture, "CHECKBOX: checked, check, uncheck, the button part");
+	GuiCheckbox *check2 = dynamic_cast<GuiCheckbox *>(gui.getElement("CHK2"));
+	check(check2 && !check2->_checked && check2->_checkSound == idOf("SND_1_001") && check2->_uncheckSound == idOf("SND_1_001"), "CHECKBOX: uncheck is the check sound by default");
+	if (check1 && ladder && tube && check1->_texture) {
+		// CGuiCheckbox::Render (1016E0): the disabled texture, then the pressed or the plain one
+		const Graphics::PixelFormat format = g_ngi->_backgroundSurface.format;
+		Graphics::ManagedSurface drawn(1066, 600, format);
+		Graphics::ManagedSurface expected(1066, 600, format);
+		const bool visible = check1->_visible;
+		const bool checked = check1->_checked;
+		Texture *plain = check1->_texture;
+		Texture *disabled = check1->_textures[GuiButton::kDisabled];
+		Texture *pressed = check1->_textures[GuiButton::kPressed];
+		check1->_visible = true;
+		check1->_textures[GuiButton::kDisabled] = tube->_picture;
+		check1->_textures[GuiButton::kPressed] = ladder->_picture;
+		check1->loadTexture();
+		tube->_picture->loadTexture();
+		ladder->_picture->loadTexture();
+		const Vector2 scroll{10.0f, 20.0f};
+		const Common::Point pos = check1->screenPos(scroll);
+		bool same = true;
+		bool anyDrawn = false;
+		for (int state = 0; state < 2; state++) {
+			check1->_checked = state != 0;
+			drawn.clear(0);
+			expected.clear(0);
+			tube->_picture->blitTo(expected, pos);
+			(state ? ladder->_picture : plain)->blitTo(expected, pos);
+			check1->render(drawn, scroll);
+			for (int y = 0; y < drawn.h; y++) {
+				same = same && !memcmp(drawn.getBasePtr(0, y), expected.getBasePtr(0, y), drawn.w * format.bytesPerPixel);
+				for (int x = 0; x < drawn.w && !anyDrawn; x++)
+					anyDrawn = drawn.getPixel(x, y) != 0;
+			}
+		}
+		check(same && anyDrawn, "CHECKBOX: Render draws the disabled texture, then the pressed one when checked, else the plain one");
+		check1->_textures[GuiButton::kDisabled] = nullptr;
+		check1->_textures[GuiButton::kPressed] = nullptr;
+		check1->_checked = true;
+		drawn.clear(0);
+		check1->render(drawn, scroll);
+		bool empty = true;
+		for (int y = 0; y < drawn.h && empty; y++) {
+			for (int x = 0; x < drawn.w; x++) {
+				if (drawn.getPixel(x, y) != 0) {
+					empty = false;
+					break;
+				}
+			}
+		}
+		check(empty, "CHECKBOX: checked without a pressed texture and without a disabled one draws nothing");
+		ladder->_picture->unloadTexture();
+		tube->_picture->unloadTexture();
+		check1->unloadTexture();
+		check1->_textures[GuiButton::kDisabled] = disabled;
+		check1->_textures[GuiButton::kPressed] = pressed;
+		check1->_checked = checked;
+		check1->_visible = visible;
+	}
+
+	GuiSlider *slider = dynamic_cast<GuiSlider *>(gui.getElement("SLD"));
+	check(slider && slider->_texture && slider->_x == 260.0f && slider->_y == 258.0f && slider->_startX == 260.0f && slider->_endX == 440.5f && slider->_startY == 258.0f && slider->_endY == 259.0f, "SLIDER: texture, x, y, startX, endX, startY, endY");
+	check(slider && slider->_pressSound == idOf("SND_1_001") && slider->_selectSound == 0 && slider->_cursor == 2 && slider->_pressOffsetX == 0.0f && slider->_pressOffsetY == 0.0f, "SLIDER: press, no select, cursor");
+
+	GuiProgressBar *bar = dynamic_cast<GuiProgressBar *>(gui.getElement("PRG"));
+	check(bar && bar->_vis == ladder && bar->_fraction == 0.25f && bar->_center == 1.0f && !bar->_horizontal && !bar->_lowBegin && bar->_pos == Common::Point(static_cast<int>(ladder->_x), static_cast<int>(ladder->_y)), "PROGRESSBAR: vis, perc, cent, horiz, lb, the position of the picture");
+	GuiProgressBar *bar2 = dynamic_cast<GuiProgressBar *>(gui.getElement("PRG2"));
+	check(bar2 && bar2->_vis == ladder && bar2->_fraction == 1.0f && bar2->_center == 0.5f && bar2->_horizontal && bar2->_lowBegin && bar2->_pos == Common::Point(3, 4), "PROGRESSBAR: the defaults, x and y of the node");
+
+	GuiText *text = dynamic_cast<GuiText *>(gui.getElement("TXT"));
+	check(text && text->_font == font && text->_text == g_ngi->getText("STR_BONUSES") && !text->_text.empty() && text->_shownText == text->_text, "TEXT: font, the text of the id");
+	check(text && text->_width == 400.5f && text->_height == 12.0f && text->_size == Common::Point(400, 12) && text->_separate && text->_align == BitmapFont::kAlignCenter && text->_verticalAlign == BitmapFont::kVerticalBottom, "TEXT: w, h, separate, align, vertical_align");
+	check(text && text->_color.r == 1.0f && text->_color.g == 127 / 255.0f && text->_color.b == 0.0f && text->_color.a == 51 / 255.0f, "TEXT: color_r, color_g, color_b, color_a");
+	GuiText *text2 = dynamic_cast<GuiText *>(gui.getElement("TXT2"));
+	check(text2 && text2->_text == "no such text id" && !text2->_separate && text2->_align == BitmapFont::kAlignLeft && text2->_verticalAlign == BitmapFont::kVerticalTop && text2->_font == font, "TEXT: a text that is no id is shown as it is, the defaults");
+	check(text2 && text2->_color.a == 0.5f && text2->_color.r == 0.25f && text2->_color.g == 0.125f && text2->_color.b == 0.0625f, "TEXT: color is a r g b");
+
+	GuiTextButton *textButton = dynamic_cast<GuiTextButton *>(gui.getElement("TXB"));
+	check(textButton && textButton->_texture == tube->_picture && textButton->_lines.size() == 2 && textButton->_lines[0].text == g_ngi->getText("STR_BONUSES") && textButton->_lines[0].y == -1 &&
+		textButton->_lines[1].text == "abc" && textButton->_lines[1].y == 30, "TEXTBUTTON: the button part, text0 and text1 with txt1_y");
+	check(textButton && textButton->_font == font && textButton->_align == BitmapFont::kAlignRight && textButton->_color.a == 0.5f && textButton->_color.r == 1.0f && textButton->_color.g == 0.25f && textButton->_color.b == 0.125f, "TEXTBUTTON: font, align, color");
+
+	GuiTextField *field = dynamic_cast<GuiTextField *>(gui.getElement("FLD"));
+	check(field && field->_limit == 12 && field->_blinkPeriod == 321 && field->_spacing == 3 && field->_text == "abcdefghijkl" && field->_shownText == "abcdefghijkl" && field->_activeChar == 12 && field->_pos == Common::Point(20, 30),
+		"TEXTFIELD: limit, cursor_time, spacing, the text is cut to the limit, the cursor is after it");
+	float width = 0.0f;
+	float height = 0.0f;
+	font->getTextSize("abcdefghijkl", width, height, 3.0f);
+	check(field && field->_width == width && width > 0.0f && field->_cursorColor.a == 102 / 255.0f && field->_cursorColor.r == 1.0f && field->_cursorColor.g == 0.0f && field->_cursorColor.b == 51 / 255.0f && !field->_numeric && !field->_editing && field->_cursorVisible,
+		"TEXTFIELD: the width is the one of the text, cursor_color_r g b a");
+	GuiTextField *field2 = dynamic_cast<GuiTextField *>(gui.getElement("FLD2"));
+	check(field2 && field2->_width == 77.0f && field2->_text == "x" && field2->_cursorColor.a == 0.25f && field2->_cursorColor.r == 0.125f && field2->_cursorColor.g == 0.0625f && field2->_cursorColor.b == 0.5f,
+		"TEXTFIELD: w is kept, cursor_color gives the four numbers in the order of AttrColor");
+}
+
+// CGuiSlider (101EC4): Load 10149E, Unload 1014C4, Render 101512, Hit FFDC4
+void XmlCheck::checkSlider(Scene &scene) {
+	GuiSlider *slider = dynamic_cast<GuiSlider *>(scene._guiManager->getElement("SLD"));
+	const PictureObject *tube = scene.findPictureObjectById(idOf("PIC_SC1_RTRUBA"), 0);
+	check(slider && tube, "SLIDER: the element and the picture are there");
+	if (!slider || !tube)
+		return;
+	const Common::Path path = PathManager::makePicturePath(scene._sceneId, idOf("PIC_SC1_RTRUBA"), false);
+	if (!slider->_texture)
+		return;
+	// the texture is shared with every user of the path: start from no load
+	while (slider->_texture->isTextureLoaded())
+		slider->_texture->unloadTexture();
+	check(slider->_texture->isCached() && slider->_texture->getFileName() == path && g_ngi->_renderResources->createTexture(path) == slider->_texture, "SLIDER: the texture of MakePicturePath(scene, texture) comes from the cache (D129)");
+	const Dims dims = slider->_texture->getDimensions();
+	check(dims.x > 0 && dims.y > 0, "SLIDER: the size is known before the load");
+	check(dims == g_ngi->_gameProject->_textureSizes.getValOrDefault(path), "SLIDER: the size is the one of the file in the texture sizes");
+	check(!slider->_texture->isTextureLoaded(), "SLIDER: the pixels are not there before the load");
+
+	const uint memory = slider->_texture->getSizeInMemory();
+	check(slider->loadTexture() == memory && slider->_texture->isTextureLoaded() && slider->_size == Common::Point(dims.x, dims.y), "SLIDER: Load loads the own texture and takes its size");
+	check(slider->loadTexture() == 0 && slider->unloadTexture() == 0 && slider->_texture->isTextureLoaded(), "SLIDER: the load count is the one of the texture (2 loads, 1 unload)");
+
+	// an opaque and a transparent pixel (the point must be right of and below the top left)
+	int opaqueX = -1;
+	int opaqueY = -1;
+	int clearX = -1;
+	int clearY = -1;
+	for (int y = 1; y < dims.y; y++) {
+		for (int x = 1; x < dims.x; x++) {
+			if (slider->_texture->hitAlpha(static_cast<float>(x), static_cast<float>(y), 1)) {
+				if (opaqueX < 0) {
+					opaqueX = x;
+					opaqueY = y;
+				}
+			} else if (clearX < 0) {
+				clearX = x;
+				clearY = y;
+			}
+		}
+	}
+	check(opaqueX > 0, "SLIDER: the texture has an opaque pixel");
+	slider->_visible = true;
+	slider->_active = true;
+	slider->_scrolling = false;
+	const float sceneX = static_cast<float>(scene._x);
+	const float sceneY = static_cast<float>(scene._y);
+	const float left = slider->_x + sceneX;
+	const float top = slider->_y + sceneY;
+	slider->_hitAlpha = 1;
+	check(slider->hitScene(left + opaqueX, top + opaqueY), "SLIDER: Hit on an opaque pixel");
+	if (clearX > 0)
+		check(!slider->hitScene(left + clearX, top + clearY), "SLIDER: no hit on a transparent pixel");
+	check(slider->hitScene(left + opaqueX + 0.4f, top + opaqueY + 0.4f) && !slider->hitScene(left, top + opaqueY) && !slider->hitScene(left + opaqueX, top) && !slider->hitScene(left + dims.x + 3, top + opaqueY),
+		"SLIDER: the point is rounded, at or left of the top left and outside the texture do not hit");
+	slider->_visible = false;
+	check(!slider->hitScene(left + opaqueX, top + opaqueY), "SLIDER: an invisible slider is not hit");
+	slider->_visible = true;
+	slider->_hitAlpha = 255;
+	if (clearX > 0)
+		check(!slider->hitScene(left + clearX, top + clearY), "SLIDER: hitAlpha is the threshold of the alpha");
+
+	// Render: the rounded position, a scrolling element is drawn minus the scroll
+	const Graphics::PixelFormat format = g_ngi->_backgroundSurface.format;
+	Graphics::ManagedSurface target(640, 480, format);
+	target.clear(0);
+	slider->render(target, Vector2{10.0f, 20.0f});
+	const int drawX = static_cast<int>(slider->_x);
+	const int drawY = static_cast<int>(slider->_y);
+	check(target.getPixel(drawX + opaqueX, drawY + opaqueY) != 0 && target.getPixel(drawX + opaqueX - 1, drawY + opaqueY - 1) != target.getPixel(drawX + opaqueX, drawY + opaqueY), "SLIDER: Render draws the texture at x, y");
+	target.clear(0);
+	slider->_scrolling = true;
+	slider->render(target, Vector2{10.0f, 20.0f});
+	check(target.getPixel(drawX - 10 + opaqueX, drawY - 20 + opaqueY) != 0, "SLIDER: a scrolling slider is drawn minus the scroll");
+	target.clear(0);
+	slider->_visible = false;
+	slider->render(target, Vector2{0.0f, 0.0f});
+	bool empty = true;
+	for (int y = 0; y < target.h && empty; y++) {
+		for (int x = 0; x < target.w; x++) {
+			if (target.getPixel(x, y) != 0) {
+				empty = false;
+				break;
+			}
+		}
+	}
+	check(empty, "SLIDER: an invisible slider draws nothing");
+	slider->_visible = true;
+	slider->_scrolling = false;
+
+	check(slider->unloadTexture() == memory && !slider->_texture->isTextureLoaded() && slider->unloadTexture() == 0, "SLIDER: Unload frees the pixels at count 0 and answers the size");
+	check(!slider->hitScene(left + opaqueX, top + opaqueY), "SLIDER: an unloaded texture is not hit");
+	slider->_hitAlpha = 0;
+	check(slider->hitScene(left + opaqueX, top + opaqueY), "SLIDER: with hitAlpha 0 the unloaded texture is hit (CTexture::Hit compares the alpha 0 with 0)");
+	slider->_hitAlpha = 128;
+
+	// a slider without texture: nothing to load, draw or hit; unknown texture id
+	XmlNode node("SLIDER");
+	node.appendAttr("id", "NO_TEXTURE");
+	node.appendAttr("x", "5");
+	node.appendAttr("y", "6");
+	node.appendAttr("visible", "1");
+	GuiSlider bare(scene, node);
+	check(!bare._texture && bare.loadTexture() == 0 && bare.unloadTexture() == 0 && !bare.hitScene(100.0f, 100.0f), "SLIDER: without a texture id there is no texture");
+
+	// a slider and a picture of one path are one CTexture, the load count is shared
+	PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	XmlNode sameNode("SLIDER");
+	sameNode.appendAttr("id", "SAME");
+	sameNode.appendAttr("texture", "PIC_SC1_LADDER");
+	GuiSlider same(scene, sameNode);
+	check(ladder && same._texture == ladder->_picture && ladder->_picture->isCached(), "SLIDER: the texture of the path is the texture of the picture (D129)");
+	if (ladder && same._texture == ladder->_picture) {
+		while (ladder->_picture->isTextureLoaded())
+			ladder->unload();
+		check(same.loadTexture() == ladder->_picture->getSizeInMemory() && ladder->_picture->isTextureLoaded() && ladder->_picture->_loadCount == 1, "SLIDER: Load of the slider loads the picture");
+		check(ladder->load() == 0 && ladder->_picture->_loadCount == 2 && same.unloadTexture() == 0 && ladder->unload() > 0 && !ladder->_picture->isTextureLoaded(), "SLIDER: the load count is shared with the picture");
+	}
+}
+
+// CRenderResources::CreateTexture (11DA38), CRender::CreateTexture (11BE80), CTexture +24
+void XmlCheck::checkRenderResources(Scene &scene) {
+	RenderResources &resources = *g_ngi->_renderResources;
+	PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	check(ladder != nullptr, "TEXTURECACHE: the picture is there");
+	if (!ladder)
+		return;
+	const Common::Path path = PathManager::makePicturePath(scene._sceneId, idOf("PIC_SC1_LADDER"), false);
+	Texture *shared = ladder->_picture;
+	while (shared->isTextureLoaded())
+		shared->unloadTexture();
+	check(shared->isCached() && resources.createTexture(path) == shared && createTexture(path) == shared, "TEXTURECACHE: one texture per path, the picture and every other user get it");
+	check(shared->_loadCount == 0, "TEXTURECACHE: an unloaded texture keeps its count at the new user");
+	shared->loadTexture();
+	const uint count = resources.getResourcesCount();
+	const uint size = resources.getResourcesSize();
+	check(resources.createTexture(path) == shared && shared->_loadCount == 2, "TEXTURECACHE: a loaded texture counts one more at a new user");
+	check(count > 0 && size >= shared->getSizeInMemory(), "TEXTURECACHE: the resources count and size cover the loaded texture");
+	check(shared->unloadTexture() == 0 && shared->unloadTexture() == shared->getSizeInMemory() && !shared->isTextureLoaded(), "TEXTURECACHE: Unload frees at count 0");
+	check(resources.getResourcesCount() == count - 1 && resources.getResourcesSize() == size - shared->getSizeInMemory(), "TEXTURECACHE: the freed texture is not counted any more");
+	shared->loadTexture();
+	shared->loadTexture();
+	resources.unloadAll();
+	check(!shared->isTextureLoaded() && shared->_loadCount == 0 && resources.getResourcesCount() == 0, "TEXTURECACHE: UnloadAll frees every texture and resets the counts");
+
+	// a file that tex_data does not list gets its size by a load and an unload
+	const Common::Path missing("data/res/no_such_scene/no_such_picture.png");
+	Texture *unknown = resources.createTexture(missing);
+	check(unknown && unknown != shared && unknown->isCached() && unknown->getFileName() == missing && !unknown->isTextureLoaded() && resources.createTexture(missing) == unknown, "TEXTURECACHE: a path without a size is made, loaded and unloaded once");
+
+	// CTexture +24: a texture of CRender::CreateTexture (w, h) over 2048 x 590 does not answer a hit
+	const struct {
+		int width;
+		int height;
+		bool flag;
+	} sizes[] = { { 2048, 590, true }, { 2049, 590, false }, { 2048, 591, false }, { 100, 100, true }, { 4096, 1024, false } };
+	for (uint i = 0; i < ARRAYSIZE(sizes); i++) {
+		Texture *big = Texture::createSized(sizes[i].width, sizes[i].height);
+		big->_bitmap->_surface->fillRect(Common::Rect(10, 10, 20, 20), big->_bitmap->_surface->format.ARGBToColor(255, 255, 255, 255));
+		const Common::String name = Common::String::format("TEXTURE %dx%d", sizes[i].width, sizes[i].height);
+		check(big->getDimensions() == Dims(sizes[i].width, sizes[i].height) && big->isTextureLoaded() && big->_loadCount == 0 && !big->isCached(), (name + ": the empty texture has the size").c_str());
+		check(big->hitAlpha(15.0f, 15.0f, 1) == sizes[i].flag, (name + ": the opaque pixel is a hit only with the flag on").c_str());
+		check(big->hitAlpha(5.0f, 5.0f, 0) == sizes[i].flag, (name + ": alpha 0 on an empty pixel is a hit only with the flag on").c_str());
+		check(!big->hitAlpha(5.0f, 5.0f, 1), (name + ": an empty pixel is no hit from alpha 1").c_str());
+		delete big;
+	}
+}
+
+// CPhase::CPhase (EF508, EF3B4), CStatics::Init (EF69C): the textures of the cache by path
+void XmlCheck::checkPhaseTextures(Scene &scene) {
+	AniObject *egg = scene.findAniObjectById(idOf("ANI_EGGBREAKER"), 0);
+	Movement *sigh = egg ? egg->getMovement(idOf("MV_EGBR_SIGH")) : nullptr;
+	Statics *lower = egg ? egg->getStatic(idOf("ST_EGBR_HEADLOWER")) : nullptr;
+	if (!sigh || sigh->_phases.size() != 4 || !lower) {
+		check(false, "PHASE textures: the synthetic animation is there");
+		return;
+	}
+	Phase *phase = sigh->_phases[1];
+	Texture *texture = phase->getTexture();
+	check(texture->isCached() && texture == createTexture(texture->getFileName()) && lower->getTexture()->isCached() && lower->getTexture() == createTexture(lower->getTexture()->getFileName()) && lower->getTexture() != texture,
+		"PHASE, STATICS: the texture is the one of the cache by its path");
+	check(phase->getDimensions() == texture->getDimensions() && lower->getDimensions() == lower->getTexture()->getDimensions(), "PHASE, STATICS: the size is the one of the texture");
+	// a copy makes the texture of the path of its source: a loaded one counts one more
+	texture->_loadCount = 0;
+	phase->loadTexture();
+	const bool pixels = texture->isTextureLoaded();
+	const int loaded = texture->_loadCount;
+	phase->unloadTexture();
+	check(loaded == 1 && texture->_loadCount == (pixels ? 0 : 1), "PHASE: Load and Unload are the ones of the texture (a texture without pixels is not unloaded)");
+	texture->_loadCount = 1;
+	Phase copy(phase, false);
+	check(copy.getTexture() == texture && texture->_loadCount == 2 && copy._x == phase->_x && copy._y == phase->_y && copy._flags == phase->_flags && copy._delayMs == phase->_delayMs && copy._someX == phase->_someX &&
+		copy._command && copy._command.get() != phase->_command.get(), "PHASE: the copy has the texture of the path of its source and the fields of EF3B4");
+	Texture *statics = lower->getTexture();
+	statics->_loadCount = 0;
+	Statics statics2(lower, false);
+	check(statics2.getTexture() == statics && statics->_loadCount == 0 && statics2._staticsId == lower->_staticsId, "STATICS: the copy has the texture of its source, an unloaded one keeps its count");
+	texture->_loadCount = 0;
+
+	// CPhase::IsTextureLoaded EEAE0, CPictureObject 119BE6: the pointer is set, the pixels may be gone
+	while (texture->isTextureLoaded())
+		texture->unloadTexture();
+	PictureObject *picture = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	Texture *pictureTexture = picture ? picture->_picture : nullptr;
+	while (pictureTexture && pictureTexture->isTextureLoaded())
+		pictureTexture->unloadTexture();
+	check(!texture->isTextureLoaded() && phase->isTextureLoaded() && lower->isTextureLoaded(), "PHASE, STATICS: IsTextureLoaded answers the texture pointer, not the pixels");
+	check(picture && pictureTexture && !pictureTexture->isTextureLoaded() && picture->isTextureLoaded(), "PICTUREOBJECT: IsTextureLoaded answers the texture pointer, not the pixels");
+	PictureObject without;
+	check(!without.isTextureLoaded(), "PICTUREOBJECT: no texture pointer, not loaded");
+	if (sigh->_curPhase)
+		check(sigh->isTextureLoaded(), "MOVEMENT: IsTextureLoaded asks the current phase (EEAEE)");
+}
+
+// CGuiTextField (FFA04 .. 103362): the editing, the limit, the cursor, the hit test
+void XmlCheck::checkTextField(Scene &scene) {
+	const BitmapFont *font = g_ngi->getFont("dlg.xml");
+	check(font != nullptr, "GuiTextField: the font dlg.xml loads");
+	if (!font)
+		return;
+
+	// CFont::Load (FAA08): a second load of the font gets the loaded textures of the same paths
+	BitmapFont again;
+	check(again.load(Common::Path(Common::String("data/res_") + g_ngi->getResourceLocale()).join("Fonts").join("dlg.xml")), "FONT: the font loads again");
+	bool pagesCached = !again._pages.empty() && again._pages.size() == font->_pages.size();
+	for (uint i = 0; pagesCached && i < again._pages.size(); i++)
+		pagesCached = again._pages[i] == font->_pages[i] && again._pages[i]->isCached() && again._pages[i]->isTextureLoaded() && again._pages[i]->_loadCount >= 1;
+	check(pagesCached, "FONT: the pages are loaded textures of the cache");
+
+	// CFont::Print (FB0D2) cuts the width to whole pixels for DivideString, as PrintPart does
+	const Common::String wrapped("the quick brown fox jumps over the lazy dog and runs away from the farmer who owns the field");
+	uint cutDiffers = 0;
+	for (int width = 60; width <= 300; width++) {
+		Graphics::ManagedSurface whole;
+		Graphics::ManagedSurface fractional;
+		whole.create(320, 400, g_ngi->_backgroundSurface.format);
+		fractional.create(320, 400, g_ngi->_backgroundSurface.format);
+		whole.clear(0);
+		fractional.clear(0);
+		font->print(whole, wrapped, 0.0f, 0.0f, static_cast<float>(width), 400.0f, BitmapFont::kAlignLeft, BitmapFont::kVerticalTop);
+		font->print(fractional, wrapped, 0.0f, 0.0f, width + 0.9f, 400.0f, BitmapFont::kAlignLeft, BitmapFont::kVerticalTop);
+		cutDiffers += memcmp(whole.getPixels(), fractional.getPixels(), whole.pitch * whole.h) != 0;
+	}
+	check(cutDiffers == 0, "BitmapFont::print: the width 100.9 wraps like 100 (cut to uint)");
+
+	XmlNode fieldNode("TEXTFIELD");
+	fieldNode.appendAttr("id", "FIELD");
+	fieldNode.appendAttr("x", "100");
+	fieldNode.appendAttr("y", "100");
+	fieldNode.appendAttr("w", "200");
+	fieldNode.appendAttr("h", "30");
+	GuiTextField field(scene, fieldNode);
+	check(field._limit == 10 && field._blinkPeriod == 500 && field._spacing == 2 && field._text.empty() && field._width == 200.0f && field._cursorColor.r == 1.0f && field._cursorColor.a == 1.0f && !field._numeric,
+		"GuiTextField: the defaults of the node (limit 10, cursor_time 500, spacing 2, white cursor)");
+	field.showAndActivate();
+	field.setFont(font);
+	check(field._activeChar == 0, "GuiTextField: the constructor puts the cursor after the empty text, SetFont keeps it");
+	field.setText("abc");
+	check(field._text == "abc" && field._shownText == "abc" && field._activeChar == 3, "GuiTextField: SetText puts the cursor after the text");
+	check(field._cursorWidth > 0 && field._cursorHeight > 0 && field._cursorX > 100.0f, "GuiTextField: SetActiveChar measures the cursor");
+
+	check(field.hit(Common::Point(150, 110)) && !field.hit(Common::Point(50, 110)) && !field.hit(Common::Point(150, 140)), "GuiTextField: Hit for the left aligned box");
+	check(field.onMouseMove(Common::Point(150, 110)) && field._selected && !field.onMouseMove(Common::Point(50, 110)) && !field._selected, "GuiTextField: OnMouseMove selects");
+
+	field.onChar('Z');
+	check(field._text == "abc", "GuiTextField: no editing before the field is pressed");
+	field._selected = true;
+	check(!field.onMouseLKeyDown(Common::Point(0, 110)) && field._editing && field._pressed && field._activeChar == 0, "GuiTextField: a press left of the text edits at 0");
+	field.onChar('X');
+	field.onChar('Y');
+	check(field._text == "XYabc" && field._activeChar == 2, "GuiTextField: OnChar inserts at the cursor");
+	field.onKeyDown(67);
+	check(field._text == "Xabc" && field._activeChar == 1, "GuiTextField: DEL (67) removes the character before the cursor");
+	field.onKeyDown(0);
+	check(field._activeChar == 0, "GuiTextField: key 0 moves the cursor left");
+	field.onKeyDown(67);
+	check(field._text == "Xabc" && field._activeChar == 0, "GuiTextField: DEL at the start changes nothing");
+	field.setText("0123456789ABC");
+	check(field._text == "0123456789" && field._activeChar == 10, "GuiTextField: SetText cuts the text at the limit");
+	field.onChar('Q');
+	check(field._text == "0123456789", "GuiTextField: a full field takes no character");
+	field.addText("Z");
+	check(field._text == "0123456789Z" && field._shownText == "0123456789Z", "GuiTextField: AddText appends (no limit)");
+	field.setText("ab");
+	field._numeric = true;
+	field.onChar('c');
+	field.onChar('7');
+	field.onChar('.');
+	check(field._text == "ab7.", "GuiTextField: the numeric field takes digits and the dot");
+	field._numeric = false;
+
+	field._blinkTime = 0;
+	check(!field.update(499) && field._cursorVisible && field.update(1) && !field._cursorVisible && field._blinkTime == 0, "GuiTextField: Update blinks the cursor every 500 ms");
+
+	Graphics::ManagedSurface surface(400, 300, Graphics::PixelFormat::createFormatARGB32());
+	surface.fillRect(Common::Rect(400, 300), 0);
+	field._cursorVisible = true;
+	field.render(surface, Vector2{0, 0});
+	uint painted = 0;
+	for (int y = 0; y < 300; y++) {
+		for (int x = 0; x < 400; x++)
+			painted += surface.getPixel(x, y) != 0;
+	}
+	check(painted > 0, "GuiTextField: Render draws the text and the cursor");
+
+	check(!field.onMouseLKeyUp(Common::Point(0, 0)) && !field.onMouseRKeyDown(Common::Point(0, 0)) && !field.onMouseRKeyUp(Common::Point(0, 0)), "GuiTextField: the other mouse handlers do nothing");
+	field._selected = false;
+	field.onMouseLKeyDown(Common::Point(0, 110));
+	check(!field._editing && !field._pressed, "GuiTextField: a press of the unselected field ends the editing");
+}
+
+// CDialogPart (F700C), DialogControllerParams (F66EC .. F6B28), CDialogController (F685A .. F7670)
+void XmlCheck::checkDialog(Scene &scene) {
+	DialogController &dialogs = g_ngi->dialogController();
+	const uint sceneId = scene._sceneId;
+	const uint partId = idOf("SND_1_001");
+	const uint otherId = idOf("SND_1_002");
+
+	DialogPart *part = dialogs.getPart(partId);
+	check(part && dialogs.getAllParts().size() == 1 && part->_id == partId && part->_aniId == static_cast<uint>(idOf("ANI_BOY")) && part->_copyId == 0
+		&& part->_movementId == static_cast<uint>(idOf("MV_EGBR_SIGH")), "DIALOGPART: id, ani, copy and mov of the scene node");
+	check(part && part->getAllItems().size() == 1 && part->getAllItems()[0]->_text == g_ngi->getText("TXT_NONE") && part->getAllItems()[0]->_soundId == otherId
+		&& part->getCurItem() == nullptr, "DIALOGPART: one ITEM with its text and sound, no current item yet");
+
+	Common::ScopedPtr<XmlNode> parts(parseText("<?xml version=\"1.0\"?><DIALOGCONTROLLER><DIALOGPART id=\"SND_1_001\"><ITEM text=\"X\"/></DIALOGPART>"
+		"<DIALOGPART id=\"SND_1_002\" ani=\"ANI_BOY\" mov=\"MV_EGBR_SIGH\" sequence=\"1\"><ITEM text=\"A\"/><NOTITEM text=\"Z\"/><ITEM text=\"B\"/><ITEM text=\"C\"/></DIALOGPART>"
+		"<NOTPART id=\"SND_1_000\"/></DIALOGCONTROLLER>"));
+	if (!parts) {
+		check(false, "DIALOGPART: the test document");
+		return;
+	}
+	dialogs.addDialogParts(parts->first());
+	DialogPart *cycled = dialogs.getPart(otherId);
+	check(dialogs.getAllParts().size() == 2 && dialogs.getPart(partId) == part && part->getAllItems().size() == 1, "AddDialogParts: only DIALOGPART nodes, an id that is known stays");
+	check(cycled && cycled->getAllItems().size() == 3 && !dialogs.getPart(0), "DIALOGPART: only ITEM children count");
+
+	// GetNextItem: 1 cycles, 2 stops at the last, 3 plays the sound once, 0 draws
+	Common::ScopedPtr<XmlNode> sequences(parseText("<?xml version=\"1.0\"?><S><P sequence=\"1\"><ITEM text=\"A\"/><ITEM text=\"B\"/></P><P sequence=\"2\"><ITEM text=\"A\"/><ITEM text=\"B\"/></P>"
+		"<P sequence=\"3\"><ITEM text=\"A\" snd=\"SND_1_002\"/><ITEM text=\"B\"/></P><P sequence=\"0\"><ITEM text=\"A\"/></P><P sequence=\"9\"><ITEM text=\"A\"/></P><P/></S>"));
+	if (sequences) {
+		const XmlNode &list = sequences->first();
+		const uint kCycled = 0;
+		const uint kUpTo = 1;
+		const uint kOnce = 2;
+		const uint kDrawn = 3;
+		const uint kUnknown = 4;
+		const uint kEmpty = 5;
+		DialogPart cycle(list[kCycled]);
+		check(cycle.getNextItem()->_text == "A" && cycle.getNextItem()->_text == "B" && cycle.getNextItem()->_text == "A" && cycle.getCurItem()->_text == "A", "GetNextItem 1: A B A");
+		cycle.resetCurItem();
+		check(cycle.getCurItem() == nullptr && cycle.getNextItem()->_text == "A", "ResetCurItem: the next is the first again");
+		DialogPart upTo(list[kUpTo]);
+		check(upTo.getNextItem()->_text == "A" && upTo.getNextItem()->_text == "B" && upTo.getNextItem()->_text == "B", "GetNextItem 2: A B B");
+		DialogPart once(list[kOnce]);
+		const DialogItem *first = once.getNextItem();
+		check(first->_text == "A" && first->_soundId == otherId, "GetNextItem 3: the first line has its sound");
+		const DialogItem *second = once.getNextItem();
+		check(second == first && second->_soundId == 0, "GetNextItem 3: the second call gives the same line without its sound");
+		DialogPart drawn(list[kDrawn]);
+		check(drawn.getNextItem()->_text == "A" && drawn.getCurItem() == drawn.getAllItems()[0], "GetNextItem 0: a random line (one here)");
+		DialogPart unknown(list[kUnknown]);
+		check(unknown.getNextItem() == nullptr, "GetNextItem: an unknown sequence gives nothing");
+		DialogPart empty(list[kEmpty]);
+		check(empty.getNextItem() == nullptr && empty.getCurItem() == nullptr && empty._id == 0, "GetNextItem: a part without lines gives nothing");
+	}
+
+	// the parameters of the scene node (InitForScene) and of the project node (Init)
+	DialogControllerParams defaults;
+	check(!defaults._render && !defaults._font && defaults._x == 20 && defaults._y == 650 && defaults._width == 900 && defaults._height == 200
+		&& defaults._color.r == 1 && defaults._color.a == 1 && defaults._spaceEnabled && defaults._stopIfSoundStopped && defaults._playSound
+		&& defaults._sceneId == 0 && !defaults._bgr, "DialogControllerParams: the defaults");
+	check(dialogs._sceneParams.contains(sceneId) && dialogs._sceneParams.size() == 1, "InitForScene: the scene has its parameters");
+	if (!dialogs._sceneParams.contains(sceneId))
+		return;
+	DialogControllerParams &params = dialogs._sceneParams[sceneId];
+	check(params._render && params._font != nullptr && params._x == 10 && params._y == 20 && params._width == 900 && params._height == 200 && params._sceneId == sceneId
+		&& params._spaceEnabled && params._bgrSceneId == 0, "InitForScene: render, font and the position of the node, the rest of the defaults");
+	Common::ScopedPtr<XmlNode> again(parseText("<?xml version=\"1.0\"?><DIALOGCONTROLLER x=\"99\" space_enabled=\"0\" play_sound=\"0\" w=\"40\"/>"));
+	if (again) {
+		dialogs.initForScene(again->first(), sceneId);
+		check(dialogs._sceneParams.size() == 1 && params._x == 10, "InitForScene: a second node for the scene changes nothing");
+		const uint other = idOf("SC_2");
+		dialogs.initForScene(again->first(), other);
+		check(dialogs._sceneParams.size() == 2 && dialogs._sceneParams[other]._x == 99 && !dialogs._sceneParams[other]._spaceEnabled && !dialogs._sceneParams[other]._playSound
+			&& dialogs._sceneParams[other]._y == 650 && dialogs._sceneParams[other]._render && dialogs._sceneParams[other]._width == 40, "InitForScene: another scene, defaults from the project");
+		dialogs.onSetScene(other);
+		check(dialogs._params == &dialogs._sceneParams[other], "OnSetScene: the parameters of the scene");
+		dialogs.onSetScene(0);
+		check(dialogs._params == &dialogs._defaultParams, "OnSetScene: a scene without parameters uses the defaults");
+		dialogs.onSetScene(sceneId);
+		check(dialogs._params == &params, "OnSetScene: back to the scene");
+	}
+	Common::ScopedPtr<XmlNode> project(parseText("<?xml version=\"1.0\"?><DIALOGCONTROLLER x=\"5\" font=\"dlg.xml\" color=\"1 0.5 0.25 0.75\" bgr_scene=\"SC_COMMON\" bgr_pic=\"PIC_DIALOGS_BGR\"/>"));
+	if (project) {
+		DialogController local;
+		local.init(project->first());
+		const DialogControllerParams &set = local._defaultParams;
+		check(!set._render && set._font != nullptr && set._x == 5 && set._y == 650 && set._color.a == 1 && set._color.r == 0.5f && set._color.g == 0.25f && set._color.b == 0.75f
+			&& set._bgrSceneId == static_cast<uint>(idOf("SC_COMMON")) && set._bgrPictureId == static_cast<uint>(idOf("PIC_DIALOGS_BGR")), "Init: the project node, render off by default");
+		check(local.isSpaceEnabled() && (local.setSpaceEnabled(false), !local.isSpaceEnabled()) && !local._defaultParams._render && (local.setRender(true), local._defaultParams._render),
+			"SetSpaceEnabled, IsSpaceEnabled and SetRender work on the defaults");
+		check(!local.isTalked(0) && !local.isTalked(1) && local.getCurTalkId() == 0 && local.getCurTalkText().empty(), "a new controller talks about nothing");
+	}
+	if (params._font) {
+		const Vector2 one = params.getTextSize("a");
+		DialogControllerParams narrow = params;
+		narrow._width = 30;
+		const Vector2 wrapped = narrow.getTextSize("aaaa bbbb cccc dddd");
+		check(one.x > 0 && one.y > 0 && wrapped.y > one.y && wrapped.x >= one.x, "GetTextSize: the text is divided to the width, the heights add up");
+	}
+
+	// Say, Stop, Pause, Resume: the sound files are missing, so nothing plays
+	dialogs.onSetScene(sceneId);
+	check(!dialogs.isTalked(0) && dialogs.getCurTalkId() == 0, "before Say nobody talks");
+	dialogs.say(0, &scene);
+	check(!dialogs.isTalked(0), "Say: an unknown part stops the talk and starts nothing");
+	dialogs.say(otherId, &scene);
+	check(dialogs.isTalked(0) && dialogs.isTalked(otherId) && !dialogs.isTalked(partId) && dialogs.getCurTalkId() == otherId && dialogs.getCurTalkText() == "A" && cycled->_sceneId == sceneId,
+		"Say: the part talks with its first line (cycled), the scene is kept");
+	dialogs.update(40);
+	check(!dialogs.isTalked(0), "Update: the sound does not play, the talk ends (stop_if_sound_stopped)");
+	params._stopIfSoundStopped = false;
+	dialogs.say(otherId, &scene);
+	dialogs.update(40);
+	check(dialogs.isTalked(otherId) && dialogs.getCurTalkText() == "B", "Update: with stop_if_sound_stopped off the talk goes on; the second Say gives the next line");
+	params._stopIfSoundStopped = true;
+	dialogs.onKeyDown(131);
+	check(dialogs.isTalked(otherId), "OnKeyDown: another key does nothing");
+	params._spaceEnabled = false;
+	dialogs.onKeyDown(132);
+	check(dialogs.isTalked(otherId), "OnKeyDown: key 132 does nothing without space_enabled");
+	params._spaceEnabled = true;
+	dialogs.onKeyDown(132);
+	check(!dialogs.isTalked(0), "OnKeyDown: key 132 stops the talk");
+	dialogs.say(otherId, &scene);
+	dialogs.stop(partId);
+	check(dialogs.isTalked(otherId), "Stop: the id of another part leaves the talk");
+	dialogs.stop(otherId);
+	check(dialogs.isTalked(otherId), "Stop: the id of the talking part stops its sound only (the part stays current)");
+	dialogs.pause(partId);
+	check(dialogs.isTalked(otherId), "Pause: another part does not touch the talk");
+	dialogs.pause(0);
+	check(!dialogs.isTalked(0), "Pause: the current part is paused and no longer current");
+	dialogs.resume(0);
+	check(!dialogs.isTalked(0), "Resume: without a current part nothing starts");
+	dialogs.say(otherId, &scene);
+	dialogs.resume(otherId);
+	check(dialogs.isTalked(otherId), "Resume: a part whose sound does not play changes nothing");
+	dialogs.stop(0);
+	check(!dialogs.isTalked(0), "Stop 0: the current talk ends");
+
+	dialogs.resetTalkId(otherId);
+	check(cycled->getCurItem() == nullptr, "ResetTalkId: no current line");
+	dialogs.incrementCycledTalkId(otherId);
+	dialogs.incrementCycledTalkId(otherId);
+	check(cycled->getCurItem() && cycled->getCurItem()->_text == "B", "IncrementCycledTalkId: the next line");
+	dialogs.setAniAndMovement(otherId, 12, 34, 5);
+	check(cycled->_aniId == 12 && cycled->_movementId == 34 && cycled->_copyId == 5, "SetAniAndMovement");
+	dialogs.setAniAndMovement(0, 1, 2, 3);
+	dialogs.resetTalkId(0);
+
+	// Render: the strip under the text gets its height at the bottom of the screen, the text is drawn
+	PictureObject *bgr = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	if (bgr && params._font) {
+		const float savedX = bgr->_x;
+		const float savedY = bgr->_y;
+		dialogs.setRender(true);
+		dialogs.render(0, 0);
+		dialogs.say(otherId, &scene);
+		params._bgr = bgr;
+		bgr->_scaleY = 0.0f;
+		Graphics::ManagedSurface before;
+		before.copyFrom(g_ngi->_backgroundSurface);
+		dialogs.render(0, 0);
+		const float height = params.getTextSize(dialogs.getCurTalkText()).y + 5.0f;
+		check(bgr->_scaleY == height && bgr->_scaleX == 1.0f && params._y == static_cast<float>(g_ngi->_backgroundSurface.h) - height && bgr->_x == 0 && bgr->_y == params._y && bgr->_z == 0,
+			"Render: a strip of one pixel gets the height of the text + 5 at the bottom (RecalcBgr)");
+		dialogs.render(0, 0);
+		uint changed = 0;
+		for (int y = 0; y < before.h; y++) {
+			for (int x = 0; x < before.w; x++)
+				changed += before.getPixel(x, y) != g_ngi->_backgroundSurface.getPixel(x, y);
+		}
+		check(changed > 0, "Render: the picture and the text are drawn");
+		dialogs.stopCurrent();
+		check(!dialogs.isTalked(0) && bgr->_scaleX == 1.0f && bgr->_scaleY == 1.0f, "StopCurrent: the strip is one pixel again");
+		g_ngi->_backgroundSurface.copyFrom(before);
+		params._bgr = nullptr;
+		dialogs.setRender(false);
+		bgr->_x = savedX;
+		bgr->_y = savedY;
+	}
+	dialogs.onMouseLKeyDown(0);
+	dialogs.onMouseRKeyDown(0);
+	dialogs.onMouseLKeyUp(0);
+	dialogs.onMouseRKeyUp(0);
+	check(!dialogs.isTalked(0), "the mouse handlers do nothing");
+	// CScene::OnMouseRKeyDown (1207D8), OnMouseRKeyUp (120868)
+	check(!scene.onMouseRKeyDown(0, 5.0f, 5.0f) && !scene.onMouseRKeyUp(0, 5.0f, 5.0f), "CScene::OnMouseRKeyDown and OnMouseRKeyUp return 0 after the dialog controller");
+}
+
+// CGuiButton Update 102BC0, OnMouseMove 102D04, OnMouseLKeyDown 102EAC: help and talk keys, timers
+void XmlCheck::checkButton(Scene &scene) {
+	DialogController &dialogs = g_ngi->dialogController();
+	const uint partId = idOf("SND_1_001");
+	const uint otherId = idOf("SND_1_002");
+	if (!dialogs.getPart(partId) || !dialogs.getPart(otherId) || !g_ngi->getCurrentScene()) {
+		warning("XMLCHECK SKIP button: no dialog parts or no current scene");
+		return;
+	}
+	dialogs.stop(0);
+	dialogs._params->_stopIfSoundStopped = true;
+	Common::String events;
+	g_guiEvents = &events;
+	scene._guiEventHandler = recordGuiEvent;
+
+	XmlNode node("BUTTON");
+	node.appendAttr("id", "TB");
+	node.appendAttr("texture", "PIC_SC1_LADDER");
+	node.appendAttr("x", "10");
+	node.appendAttr("y", "10");
+	node.appendAttr("visible", "1");
+	node.appendAttr("help", "SND_1_002");
+	node.appendAttr("delay", "100");
+	node.appendAttr("tk_pressed", "SND_1_001");
+	node.appendAttr("tk_selected", "SND_1_002");
+	node.appendAttr("tk_selected_delay", "50");
+	GuiButton button(scene, node);
+	check(button._helpTimer == 0 && !button._helpShown && button._talkTimer == -1 && button._helpPart == static_cast<int>(otherId) && button._talkSelectedDelay == 50, "CGuiButton: the timers start off");
+	button.loadTexture();
+	const Common::Point inside(14, 14);
+	const Common::Point outside(1, 1);
+
+	check(!button.update(500) && button._helpTimer == 0 && button._talkTimer == -1, "Update: a button that is not selected counts nothing");
+	check(button.onMouseMove(inside) && button._selected && events == "TB:select " && button._talkTimer == 50, "OnMouseMove: the cursor comes in: select, the talk timer starts");
+	events.clear();
+	check(button.onMouseMove(inside) && events.empty() && button._talkTimer == 50, "OnMouseMove: a second move inside sends nothing");
+
+	// a running queue holds the help timer; the talk timer runs anyway
+	MessageQueue queue;
+	queue._state = 1;
+	scene._interactionQueues.push_back(&queue);
+	button.update(10);
+	check(button._helpTimer == 0 && button._talkTimer == 40, "Update: while a queue runs the help timer waits, the talk timer counts down");
+	scene._interactionQueues.pop_back();
+
+	button.update(60);
+	check(button._helpTimer == 60 && !button._helpShown && button._talkTimer == -1 && dialogs.isTalked(otherId), "Update: the help timer adds the time; the talk timer ran out and tk_selected is said");
+	dialogs.stop(0);
+	button.update(30);
+	check(button._helpTimer == 90 && !button._helpShown && !dialogs.isTalked(0), "Update: the help is not due yet (90 of 100)");
+	button.update(11);
+	check(button._helpTimer == 0 && button._helpShown && dialogs.isTalked(otherId), "Update: after the delay the help part is said once");
+	button.update(500);
+	check(button._helpTimer == 0, "Update: nothing is added while the help part talks or has been said");
+
+	// a press resets the timers and the flag, stops the help, says tk_pressed (tk_selected talks)
+	events.clear();
+	check(button.onMouseLKeyDown(inside) && events == "TB:press " && button._pressed && button._helpTimer == 0 && !button._helpShown, "OnMouseLKeyDown: press, the help flag is reset");
+	check(dialogs.isTalked(partId), "OnMouseLKeyDown: tk_pressed is said when tk_selected talks (the help part is stopped before)");
+	button.onMouseLKeyUp(inside);
+
+	// a leave: deselect, the help flag is reset
+	button.onMouseMove(inside);
+	events.clear();
+	button._helpShown = true;
+	check(!button.onMouseMove(outside) && events == "TB:deselect " && !button._selected && !button._helpShown, "OnMouseMove: the cursor leaves: deselect, the help flag is reset");
+	events.clear();
+	check(!button.onMouseMove(outside) && events.empty(), "OnMouseMove: a second move outside sends nothing");
+
+	// tk_pressed waits while another part talks, it is said when nobody talks or tk_selected is 0
+	button._talkPressed = static_cast<int>(otherId);
+	dialogs.stop(0);
+	dialogs.say(partId, &scene);
+	button.onMouseMove(inside);
+	button.onMouseLKeyDown(inside);
+	check(dialogs.isTalked(partId), "OnMouseLKeyDown: another part talks (not tk_selected): tk_pressed waits");
+	button.onMouseLKeyUp(inside);
+	dialogs.stop(0);
+	button.onMouseMove(inside);
+	button.onMouseLKeyDown(inside);
+	check(dialogs.isTalked(otherId), "OnMouseLKeyDown: nobody talks: tk_pressed is said");
+	button.onMouseLKeyUp(inside);
+	button._talkSelected = 0;
+	dialogs.stop(0);
+	dialogs.say(partId, &scene);
+	button.onMouseMove(inside);
+	button.onMouseLKeyDown(inside);
+	check(dialogs.isTalked(otherId), "OnMouseLKeyDown: without tk_selected tk_pressed is said at once");
+	button.onMouseLKeyUp(inside);
+	button.onMouseMove(outside);
+	button._talkPressed = static_cast<int>(partId);
+	button._talkSelected = static_cast<int>(otherId);
+
+	// an inactive button: select_unactive and the talk timer, press_unactive, no talk
+	dialogs.stop(0);
+	button._active = false;
+	events.clear();
+	check(!button.onMouseMove(inside) && events == "TB:select_unactive " && button._talkTimer == 50, "OnMouseMove: inactive: select_unactive, the talk timer starts, answers 0");
+	events.clear();
+	check(!button.onMouseLKeyDown(inside) && events == "TB:press_unactive " && !button._pressed, "OnMouseLKeyDown: inactive: press_unactive");
+	events.clear();
+	button.onMouseMove(outside);
+	check(events == "TB:deselect_unactive " && !button._selected, "OnMouseMove: inactive: deselect_unactive");
+	button._active = true;
+
+	// the talk timer alone: tk_selected is said by the current scene when nobody talks
+	button._helpPart = 0;
+	dialogs.stop(0);
+	button.onMouseMove(inside);
+	button.update(49);
+	check(button._talkTimer == 1 && !dialogs.isTalked(0), "Update: the talk timer counts down");
+	button.update(1);
+	check(button._talkTimer == -1 && dialogs.isTalked(otherId), "Update: the talk timer ran out: tk_selected is said");
+	button.onMouseMove(outside);
+	dialogs.stop(0);
+
+	// BUTTON_INIT carries the same keys
+	GuiButtonInit init;
+	check(init._helpDelay == 1500 && init._talkSelectedDelay == 1000 && !init._helpPart && !init._talkPressed && !init._talkSelected, "BUTTON_INIT: the defaults of the catalog (1500, 1000)");
+	init._texture = idOf("PIC_SC1_LADDER");
+	init._talkPressed = static_cast<int>(partId);
+	init._talkSelected = static_cast<int>(otherId);
+	init._helpPart = static_cast<int>(otherId);
+	init._helpDelay = 7;
+	init._talkSelectedDelay = 9;
+	GuiButton made(scene, init);
+	check(made._talkPressed == static_cast<int>(partId) && made._talkSelected == static_cast<int>(otherId) && made._helpPart == static_cast<int>(otherId) && made._helpDelay == 7 && made._talkSelectedDelay == 9 && made._talkTimer == -1 && made._helpTimer == 0 && !made._helpShown,
+		"BUTTON_INIT: tk_pressed, tk_selected, help, delay, tk_selected_delay (a7, a8, a12, a13, a21), the timers off");
+
+	button.unloadTexture();
+	scene._guiEventHandler = nullptr;
+	g_guiEvents = nullptr;
+	dialogs.stop(0);
+}
+
+// CGuiText: SetText(int) FFE30, SetText(float, int) FFE6C, GetTextSize 101BEC
+void XmlCheck::checkGuiText(Scene &scene) {
+	GuiManager &gui = *scene._guiManager;
+	const BitmapFont *font = g_ngi->getFont("dlg.xml");
+	GuiText *text = dynamic_cast<GuiText *>(gui.getElement("TXT2"));
+	GuiText *wrapped = dynamic_cast<GuiText *>(gui.getElement("TXT"));
+	if (!font || !text || !wrapped) {
+		check(false, "CGuiText: the elements of the synthetic scene are there");
+		return;
+	}
+
+	text->setText(42);
+	check(text->_text == "42" && text->_shownText == "42", "CGuiText::SetText(int): the number as text");
+	text->setText(3.14159f, 2);
+	check(text->_text == "3.14" && text->_shownText == "3.14", "CGuiText::SetText(float, int): the digits after the point");
+	text->setText(2.5f, 0);
+	check(text->_text == "2" || text->_text == "3", "CGuiText::SetText(float, 0): no digits");
+	text->setText(1.0f, 1);
+	float width = 0.0f;
+	float height = 0.0f;
+	font->getTextSize("1.0", width, height);
+	const Vector2 plain = text->getTextSize();
+	check(plain.x == width && plain.y == height && width > 0.0f, "CGuiText::GetTextSize: the size of the text when it is not wrapped");
+	const Vector2 box = wrapped->getTextSize();
+	const Vector2 expected = font->getWrappedTextSize(wrapped->_text, wrapped->_width);
+	check(box.x == expected.x && box.y == expected.y && box.y > 0.0f, "CGuiText::GetTextSize: a separate text is wrapped to the width");
+	text->_text.clear();
+	check(text->getTextSize().x == 0.0f && text->getTextSize().y == 0.0f, "CGuiText::GetTextSize: no text, no size");
+}
+
+// CGuiTextButton: Load 101170, Unload 1011DA, SetBgr 102C5C, AddText 103F44, SetText 103FAC
+void XmlCheck::checkGuiTextButton(Scene &scene) {
+	GuiManager &gui = *scene._guiManager;
+	PictureObject *tube = scene.findPictureObjectById(idOf("PIC_SC1_RTRUBA"), 0);
+	PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	GuiTextButton *textButton = dynamic_cast<GuiTextButton *>(gui.getElement("TXB"));
+	if (!tube || !ladder || !textButton) {
+		check(false, "CGuiTextButton: the elements of the synthetic scene are there");
+		return;
+	}
+
+	// CGuiTextButton::Load rebinds the texture and does not unload it again (the flag +180 is off)
+	check(textButton->_textureId == idOf("PIC_SC1_RTRUBA") && textButton->_texture == tube->_picture && !textButton->_unloads, "TEXTBUTTON: the texture id is kept");
+	const int counts = tube->_picture->_loadCount;
+	textButton->loadTexture();
+	check(tube->_picture->_loadCount == counts + 1 && textButton->_texture == tube->_picture && textButton->_size == Common::Point(tube->getFullSize().x, tube->getFullSize().y),
+		"CGuiTextButton::Load: SetBgr of the texture, CGuiButton::Load loads it");
+	check(textButton->unloadTexture() == 0 && tube->_picture->_loadCount == counts + 1, "CGuiTextButton::Unload: nothing is unloaded while the flag is off");
+	check(textButton->setBgr(idOf("PIC_SC1_RTRUBA")) == 0, "CGuiTextButton::SetBgr: the same picture does nothing");
+	const uint bgrSize = textButton->setBgr(idOf("PIC_SC1_LADDER"));
+	check(textButton->_texture == ladder->_picture && textButton->_textureId == idOf("PIC_SC1_LADDER") && bgrSize == ladder->_picture->getSizeInMemory() && !textButton->_unloads && textButton->_size == Common::Point(ladder->getFullSize().x, ladder->getFullSize().y),
+		"CGuiTextButton::SetBgr: another picture of the scene, the size of its texture");
+	textButton->setBgr(idOf("NO_SUCH_PICTURE"));
+	check(textButton->_textureId == 0 && textButton->_texture == ladder->_picture, "CGuiTextButton::SetBgr: an unknown picture keeps the old one");
+	// the ladder is not localized: its file loads, so the count goes up and down
+	textButton->setBgr(idOf("PIC_SC1_LADDER"));
+	const int ladderCounts = ladder->_picture->_loadCount;
+	textButton->loadTexture();
+	check(ladder->_picture->isTextureLoaded() && ladder->_picture->_loadCount == ladderCounts + 1, "CGuiTextButton::Load: the texture of the ladder is loaded");
+	textButton->_unloads = true;
+	textButton->unloadTexture();
+	textButton->_unloads = false;
+	check(ladder->_picture->_loadCount == ladderCounts, "CGuiTextButton::Unload: with the flag on it unloads like CGuiButton");
+	textButton->setBgr(idOf("PIC_SC1_RTRUBA"));
+	check(textButton->_texture == tube->_picture, "CGuiTextButton::SetBgr: back to the first picture");
+
+	const uint lines = textButton->_lines.size();
+	textButton->addText("abc", 7.9f);
+	check(textButton->_lines.size() == lines + 1 && textButton->_lines.back().text == "abc" && textButton->_lines.back().y == 7, "CGuiTextButton::AddText: the text of the id and the y");
+	textButton->setText("xyz", 1.0f);
+	check(textButton->_lines.size() == 1 && textButton->_lines[0].text == "xyz" && textButton->_lines[0].y == 1, "CGuiTextButton::SetText: one line");
+}
+
+// Destructors CGuiPicture 101034 and CGuiButton 1011F4: Unload of what the element loaded
+void XmlCheck::checkGuiDestructors(Scene &scene) {
+	PictureObject *ladder = scene.findPictureObjectById(idOf("PIC_SC1_LADDER"), 0);
+	if (!ladder) {
+		check(false, "GUI destructors: the picture of the synthetic scene is there");
+		return;
+	}
+
+	XmlNode buttonNode("BUTTON");
+	buttonNode.appendAttr("id", "TMP");
+	buttonNode.appendAttr("texture", "PIC_SC1_LADDER");
+	buttonNode.appendAttr("tex_pressed", "PIC_SC1_LADDER");
+	XmlNode pictureNode("PICTURE");
+	pictureNode.appendAttr("id", "TMPP");
+	pictureNode.appendAttr("texture", "PIC_SC1_LADDER");
+	// an element made while its texture is loaded counts one more (below): start with no load
+	const int startCount = ladder->_picture->_loadCount;
+	while (ladder->_picture->isTextureLoaded())
+		ladder->unload();
+	const int before = ladder->_picture->_loadCount;
+	int buttonCount = 0;
+	int pictureCount = 0;
+	{
+		GuiButton button(scene, buttonNode);
+		button.loadTexture();
+		buttonCount = ladder->_picture->_loadCount;
+	}
+	const int afterButton = ladder->_picture->_loadCount;
+	{
+		GuiPicture picture(scene, pictureNode);
+		picture.loadTexture();
+		pictureCount = ladder->_picture->_loadCount;
+	}
+	check(buttonCount == before + 2 && pictureCount == before + 1 && afterButton == before && ladder->_picture->_loadCount == before, "CGuiButton and CGuiPicture destructors: Unload of their textures");
+
+	// a new element counts one more on each of its loaded textures (CRenderResources::CreateTexture)
+	ladder->load();
+	const int loaded = ladder->_picture->_loadCount;
+	int buttonRaised = 0;
+	int pictureRaised = 0;
+	{
+		GuiButton button(scene, buttonNode);
+		buttonRaised = ladder->_picture->_loadCount;
+	}
+	const int afterRaisedButton = ladder->_picture->_loadCount;
+	{
+		GuiPicture picture(scene, pictureNode);
+		pictureRaised = ladder->_picture->_loadCount;
+	}
+	check(buttonRaised == loaded + 2 && pictureRaised == loaded + 1 && afterRaisedButton == loaded && ladder->_picture->_loadCount == loaded, "GUI elements: a loaded texture counts one more per texture of the element, the destructor takes it back");
+	ladder->unload();
+	for (int i = 0; i < startCount; i++)
+		ladder->load();
+}
+
+// CGame::Create (FDD50), CreateContent (FD88C) on a synthetic project (live controllers kept)
+void XmlCheck::checkProjectFile(const Common::String &path) {
+	Common::FSNode file(Common::Path(path, '/'));
+	Common::ScopedPtr<XmlNode> document(loadXmlDocument(file.createReadStream(), path));
+	check(document && document->childCount() == 3, "project: the synthetic file has three roots");
+	if (!document || document->childCount() != 3)
+		return;
+
+	CursorController &cursors = *g_ngi->_inputController;
+	InteractionController &interactions = *getGameLoaderInteractionController();
+	DialogController &dialogs = g_ngi->dialogController();
+	Common::Array<CursorController::Pointer> savedPointers;
+	savedPointers.swap(cursors._pointers);
+	const DialogControllerParams savedParams = dialogs._defaultParams;
+	const int savedCursor = interactions._cursor;
+	Common::Array<Common::String> savedFiles;
+	savedFiles.swap(interactions._files);
+
+	GameProject project;
+	project._objectIds.load("data/obj.h");
+	project.initFromDocument((*document)[0u]);
+	check(project._width == 640 && project._height == 480 && project._screenWidth == 1024 && project._screenHeight == 768 && project._fullscreen && project._trueFullscreen
+		&& project._adjust == 1 && project._maxKoef == 3.5f && project._minKoef == 0.25f && project._title == "Synthetic", "CGame::Create: the window attributes");
+	project.createContent((*document)[0u]);
+	check(project._sceneTagList->size() == 3 && project._sceneTagList->front()._sceneId == idOf("SC_3") && project._sceneTagList->front()._tag == "sc_3.xml"
+		&& project._sceneTagList->back()._sceneId == 0 && project._sceneTagList->back()._tag == "x.xml", "CreateContent: SCENE id and file in order, an unknown id reads 0");
+	check(project._startSceneId == idOf("SC_3") && project._startEntranceId == idOf("SC_2"), "CreateContent: start and entrance are ids");
+	check(cursors._pointers.size() == 2 && cursors._pointers[0].type == 7 && cursors._pointers[0].offsetX == 1.5f && cursors._pointers[0].offsetY == 0.0f
+		&& cursors._pointers[0].sceneName == "SC_INV" && cursors._pointers[0].pictureName == "PIC_CSR_DEFAULT" && cursors._pointers[0].move == "MV_X"
+		&& cursors._pointers[0].frame == -1 && cursors._pointers[0].picture == nullptr, "CCursorController::Create: only CURSOR children, the fields of CCursor");
+	check(cursors._pointers.size() == 2 && cursors._pointers[1].type == 8 && cursors._pointers[1].sceneName.empty() && cursors._pointers[1].move.empty(), "CCursor: missing attributes are 0 and empty");
+	check(!dialogs._defaultParams._render && dialogs._defaultParams._x == 1.0f && dialogs._defaultParams._y == 2.0f && dialogs._defaultParams._width == 3.0f
+		&& dialogs._defaultParams._height == 4.0f && !dialogs._defaultParams._spaceEnabled && !dialogs._defaultParams._playSound, "CDialogController::Init: the attributes of DIALOGCONTROLLER");
+	check(interactions._cursor == 5 && interactions._files.size() == 2 && interactions._files[0] == "quest1.xml" && interactions._files[1] == "quest2.xml",
+		"CInteractionController::Create: cursor and FILE children");
+
+	GameProject second;
+	second._objectIds.load("data/obj.h");
+	second.initFromDocument((*document)[1u]);
+	second.createContent((*document)[1u]);
+	check(second._width == 800 && second._height == 600 && second._screenWidth == 0 && !second._fullscreen && second._adjust == 2 && second._maxKoef == 2.0f
+		&& second._minKoef == 0.0f && second._title.empty(), "CGame::Create: the defaults");
+	check(second._startSceneId == idOf("SC_2") && second._startEntranceId == 0, "CreateContent: without start the lowest scene id");
+	check(interactions._cursor == 1 && interactions._files.size() == 2, "CInteractionController::Create: the cursor defaults to 1, no FILE adds nothing");
+
+	GameProject third;
+	third._objectIds.load("data/obj.h");
+	third.initFromDocument((*document)[2u]);
+	third.createContent((*document)[2u]);
+	check(third._startSceneId == idOf("SC_4") && third._startEntranceId == 0, "CreateContent: start without scenes, an empty entrance is 0");
+
+	// CInteract::Init: the current values become the originals
+	Interact interact;
+	interact._weight = 7;
+	interact._activity = 0.5f;
+	interact._importance = 3.0f;
+	interact._weightOriginal = 1;
+	interact._activityOriginal = 1.0f;
+	interact._importanceOriginal = 0.0f;
+	interact.init();
+	check(interact._weightOriginal == 7 && interact._activityOriginal == 0.5f && interact._importanceOriginal == 3.0f && interact._weight == 7, "CInteract::Init: the current values become the originals");
+
+	cursors._pointers.swap(savedPointers);
+	dialogs._defaultParams = savedParams;
+	interactions._cursor = savedCursor;
+	interactions._files.swap(savedFiles);
+}
+
+// CAchievementController (196E3C .. 1976D8): the card of one achievement
+void XmlCheck::checkAchievementController() {
+	Scene *scene = g_ngi->findScene(SC_ACHIEVEMENT);
+	Scene *common = g_ngi->findScene(SC_COMMON);
+	AchievementController *card = scene ? static_cast<AchievementController *>(scene->_controller.get()) : nullptr;
+	check(card != nullptr && common != nullptr, "AchievementController: made with its scene");
+	if (!card || !common)
+		return;
+	check(card->_nameFont != nullptr && card->_descriptionFont != nullptr && !card->_icon && !card->_fbIcon && !card->_achievement, "AchievementController: two fonts, no achievement yet");
+
+	PictureObject *grey = common->findPictureObjectById(PIC_ACHIEVEMENT_0, 0);
+	Achievement achievement;
+	achievement._id = "TEST";
+	achievement._name = "Name";
+	achievement._description = "Reached text";
+	achievement._descriptionNoReach = "Hint";
+	achievement._icon = common->findPictureObjectById(PIC_ACHIEVEMENTS_BGR, 0);
+	achievement._state = Achievement::kNotReached;
+	card->setAchievement(&achievement);
+	check(grey && card->_achievement == &achievement && card->_icon == grey && card->_name == "Name" && card->_description == "Hint", "SetAchievement: an achievement that is not reached has the grey icon and the hint");
+	achievement._state = Achievement::kReached;
+	card->setAchievement(&achievement);
+	check(card->_icon == achievement._icon && card->_description == "Reached text", "SetAchievement: a reached one has its icon and its text");
+
+	GuiManager *gui = scene->_guiManager.get();
+	GuiElement *close = gui->getElement("BTN_SC_ACHIEVEMENT_CLOSE");
+	GuiElement *fb = gui->getElement("BTN_SC_ACHIEVEMENT_FB");
+	check(close && fb, "AchievementController: the scene has the buttons");
+	if (!close || !fb)
+		return;
+	card->onShow();
+	check(card->_fbIcon != nullptr && card->_fbIcon == scene->findPictureObjectById(PIC_SC_ACHIEVEMENT_FB_ICON, 0), "OnShow: the picture of the FB icon");
+	check(close->_pos == Common::Point(430, 374) && fb->_visible && fb->_active, "OnShow: a reached achievement shows the FB button and the close button at 430");
+	achievement._isFB = true;
+	card->onShow();
+	check(close->_pos == Common::Point(345, 374) && !fb->_visible && !fb->_active, "OnShow: a reached achievement that is on FB has the close button at 345 only");
+	achievement._isFB = false;
+	achievement._state = Achievement::kNotReached;
+	card->setAchievement(&achievement);
+	card->onShow();
+	check(close->_pos == Common::Point(345, 374) && !fb->_visible && !fb->_active, "OnShow: an achievement that is not reached has the close button at 345 only");
+	check(card->onMouseLKeyUp(0, 10.0f, 10.0f), "OnMouseLKeyUp answers true");
+
+	// OnRender, OnRenderBottom: the screen is white, the dim and the text change it
+	Graphics::ManagedSurface &screen = g_ngi->_backgroundSurface;
+	const uint32 white = screen.format.RGBToColor(255, 255, 255);
+	screen.fillRect(Common::Rect(screen.w, screen.h), white);
+	card->onRenderBottom(Common::Point());
+	check(screen.getPixel(5, 5) != white, "OnRenderBottom: dims the screen");
+	screen.fillRect(Common::Rect(screen.w, screen.h), white);
+	card->onRender(Common::Point());
+	uint painted = 0;
+	for (int y = 190; y < 360; y++) {
+		for (int x = 230; x < 600; x++)
+			painted += screen.getPixel(x, y) != white;
+	}
+	check(painted > 0, "OnRender: draws the icon, the name and the text");
+
+	// OnGuiEvent: the buttons close the card (PopScene), FB publishes a reached achievement first
+	const Scene *before = g_ngi->getCurrentScene();
+	const uint depth = g_ngi->_sceneStack.size();
+	g_ngi->pushScene(SC_ACHIEVEMENT);
+	check(g_ngi->getCurrentScene() == scene && g_ngi->_sceneStack.size() > depth, "PushScene shows the card");
+	card->onGuiEvent("BTN_SC_ACHIEVEMENT_CLOSE", "press");
+	card->onGuiEvent("BTN_SC_ACHIEVEMENT_FB", "unpress");
+	check(g_ngi->getCurrentScene() == scene, "OnGuiEvent: a press and the FB button of an achievement that is not reached do nothing");
+	card->onGuiEvent("BTN_SC_ACHIEVEMENT_CLOSE", "unpress");
+	check(g_ngi->getCurrentScene() == before, "OnGuiEvent: BTN_SC_ACHIEVEMENT_CLOSE closes the card");
+	achievement._state = Achievement::kReached;
+	card->setAchievement(&achievement);
+	g_ngi->pushScene(SC_ACHIEVEMENT);
+	card->onGuiEvent("BTN_SC_ACHIEVEMENT_FB", "unpress");
+	check(g_ngi->getCurrentScene() == before, "OnGuiEvent: BTN_SC_ACHIEVEMENT_FB publishes (STUB) and closes the card");
+	g_ngi->pushScene(SC_ACHIEVEMENT);
+	card->onGuiEvent("BTN_SC_ACHIEVEMENT_CLOSE_1", "unpress");
+	check(g_ngi->getCurrentScene() == before && g_ngi->_sceneStack.size() == depth, "OnGuiEvent: BTN_SC_ACHIEVEMENT_CLOSE_1 closes the card");
+	card->onHide();
+	check(!card->_icon && !card->_achievement && card->_description.empty() && card->_name == "Name", "OnHide: the icon, the achievement and the text go, the name stays");
+}
+
+// CAchievementsPage (196948 .. 197340): the icons of one page of the list, laid out in two columns
+void XmlCheck::checkAchievementsPage() {
+	Scene *list = g_ngi->findScene(SC_ACHIEVEMENTS);
+	Scene *common = g_ngi->findScene(SC_COMMON);
+	check(list != nullptr && common != nullptr, "AchievementsPage: the scenes of the list and of the icons");
+	if (!list || !common)
+		return;
+	PictureObject *grey = common->findPictureObjectById(PIC_ACHIEVEMENT_0, 0);
+	PictureObject *marker = list->findPictureObjectById(PIC_SC_ACHIEVEMENTS_FB_ICON, 0);
+	check(grey && marker, "AchievementsPage: the pictures of the grey icon and of the FB icon");
+	if (!grey || !marker)
+		return;
+
+	Achievement reached;
+	Achievement open;
+	Achievement shared;
+	reached._id = "R";
+	reached._name = "Reached";
+	reached._state = Achievement::kReached;
+	reached._icon = common->findPictureObjectById(PIC_ACHIEVEMENTS_BGR, 0);
+	open._id = "O";
+	open._name = "Open";
+	open._state = Achievement::kNotReached;
+	shared._id = "S";
+	shared._name = "Shared";
+	shared._state = Achievement::kReached;
+	shared._icon = reached._icon;
+	shared._isFB = true;
+
+	AchievementsPage page(list);
+	check(page._scene == list && !page._font && page._drawables.empty() && page.size() == 0, "AchievementsPage: constructor, an empty page");
+	page.addAchievement(&reached);
+	page.addAchievement(&open);
+	page.addAchievement(&shared);
+	check(page._drawables.size() == 3 && page.size() == 96 && page._drawables[1]._achievement == &open && !page._drawables[1]._icon && page._drawables[1]._name.empty(),
+		"AddAchievement: the entries keep their order, 32 bytes each");
+
+	const uint pictures = list->_pictureObjects.size();
+	page.onShow();
+	check(page._font != nullptr && list->_pictureObjects.size() == pictures + 6, "OnShow: the font, and two copies per achievement are in the scene");
+	const AchievementsPage::Drawable &first = page._drawables[0];
+	const AchievementsPage::Drawable &second = page._drawables[1];
+	const AchievementsPage::Drawable &third = page._drawables[2];
+	check(first._icon && first._icon->_scaleX == 0.7f && first._icon->_scaleY == 0.7f && first._name == "Reached" && third._name == "Shared" && second._name == "Open",
+		"OnShow: the icon is scaled by 0.7, the name is copied");
+	check(first._icon->_picture == reached._icon->_picture && second._icon->_picture == grey->_picture && first._fbIcon->_picture == marker->_picture,
+		"OnShow: the icon of a reached achievement, else the grey one, and the FB icon");
+	check(first._icon->_x == 120 && first._icon->_y == 40 && second._icon->_y == 135 && third._icon->_y == 230 && second._fbIcon->_x == 120 && second._fbIcon->_y == 136,
+		"OnShow: the first column at x 120, a row every 95, the FB icon one lower");
+	check(first._textTop == 40 && first._textRight == 410 && first._textBottom == 135 && first._textLeft == 130.0f + first._icon->getSizeF().x && third._textTop == 230,
+		"OnShow: the box of the name is right of the icon, 290 wide and 95 high");
+
+	// ten icons: the second column starts at x 410 with the sixth
+	AchievementsPage full(list);
+	Achievement many[10];
+	for (uint i = 0; i < 10; i++) {
+		many[i]._state = Achievement::kReached;
+		many[i]._icon = reached._icon;
+		full.addAchievement(&many[i]);
+	}
+	full.onShow();
+	check(full._drawables[4]._icon->_x == 120 && full._drawables[4]._icon->_y == 420 && full._drawables[5]._icon->_x == 410 && full._drawables[5]._icon->_y == 40
+		&& full._drawables[9]._icon->_y == 420 && full._drawables[9]._textRight == 700, "OnShow: the sixth icon starts the second column at x 410");
+	full.onHide();
+
+	// OnRender: the icons and the names
+	Graphics::ManagedSurface &screen = g_ngi->_backgroundSurface;
+	const uint32 white = screen.format.RGBToColor(255, 255, 255);
+	screen.fillRect(Common::Rect(screen.w, screen.h), white);
+	page.onRender();
+	uint painted = 0;
+	for (int y = 0; y < 330; y++) {
+		for (int x = 100; x < 500; x++)
+			painted += screen.getPixel(x, y) != white;
+	}
+	check(painted > 0, "OnRender: draws the icons and the names");
+
+	// OnMouseLKeyUp: a tap beside the icons does nothing, a tap on the second icon opens its card
+	const Scene *before = g_ngi->getCurrentScene();
+	page.onMouseLKeyUp(5.0f, 5.0f);
+	check(g_ngi->getCurrentScene() == before, "OnMouseLKeyUp: no icon under the finger, nothing happens");
+	const Common::Point middle = second._icon->getCenter();
+	page.onMouseLKeyUp(static_cast<float>(middle.x), static_cast<float>(middle.y));
+	Scene *card = g_ngi->findScene(SC_ACHIEVEMENT);
+	check(g_ngi->getCurrentScene() == card, "OnMouseLKeyUp: the tap on an icon pushes the card");
+	const AchievementController *controller = static_cast<AchievementController *>(card->_controller.get());
+	check(controller->_achievement == &open && controller->_icon == grey && controller->_name == "Open", "OnMouseLKeyUp: the card shows that achievement");
+	g_ngi->popScene();
+	check(g_ngi->getCurrentScene() == before, "the card closes");
+
+	page.onHide();
+	check(!page._font && list->_pictureObjects.size() == pictures, "OnHide: the copies leave the scene, the font is dropped");
+}
+
+// CAchievementsController (196B30 .. 1977C8): the list, its pages and buttons
+void XmlCheck::checkAchievementsController() {
+	Scene *list = g_ngi->findScene(SC_ACHIEVEMENTS);
+	Scene *common = g_ngi->findScene(SC_COMMON);
+	AchievementsController *screen = list ? static_cast<AchievementsController *>(list->_controller.get()) : nullptr;
+	check(screen != nullptr && common != nullptr, "AchievementsController: made with its scene");
+	if (!screen || !common || !g_ngi->_achievementsManager)
+		return;
+	Common::Array<Achievement *> &all = g_ngi->_achievementsManager->_achievements;
+	check(all.size() == 42 && screen->_pages.empty() && screen->_curPage == -1 && !screen->_showAll, "AchievementsController: 42 achievements, no pages yet");
+	GuiManager *gui = list->_guiManager.get();
+	GuiElement *left = gui->getElement("BTN_SC_ACHIEVEMENTS_LEFT");
+	GuiElement *right = gui->getElement("BTN_SC_ACHIEVEMENTS_RIGHT");
+	GuiElement *menu = gui->getElement("BTN_SC_ACHIEVEMENTS_MENU");
+	GuiElement *showAll = gui->getElement("BTN_SC_ACHIEVEMENTS_SHOW_ALL");
+	GuiElement *showReached = gui->getElement("BTN_SC_ACHIEVEMENTS_SHOW_REACHED");
+	check(left && right && menu && showAll && showReached, "AchievementsController: the scene has the five buttons");
+	if (!left || !right || !menu || !showAll || !showReached)
+		return;
+
+	Common::Array<int> states;
+	Common::Array<int> banners;
+	for (uint i = 0; i < all.size(); i++) {
+		states.push_back(all[i]->_state);
+		banners.push_back(all[i]->_bannerState);
+	}
+
+	// IsAchievementVisible: reached only, a parent that is not reached, a child that is
+	Achievement *chapter1 = g_ngi->_achievementsManager->findAchievement("ACHIEVEMENT_CHAPTER_1");
+	Achievement *chapter2 = g_ngi->_achievementsManager->findAchievement("ACHIEVEMENT_CHAPTER_2");
+	if (chapter1 && chapter2) {
+		chapter1->_state = Achievement::kNotReached;
+		chapter2->_state = Achievement::kNotReached;
+		check(screen->isAchievementVisible(chapter1, false) && !screen->isAchievementVisible(chapter1, true) && !screen->isAchievementVisible(chapter2, false),
+			"IsAchievementVisible: a first of a chain that is not reached is in the full list only, a child that is not reached is hidden");
+		chapter1->_state = Achievement::kReached;
+		check(screen->isAchievementVisible(chapter1, true) && screen->isAchievementVisible(chapter1, false) && !screen->isAchievementVisible(chapter2, false),
+			"IsAchievementVisible: a child that is not reached stays hidden, its reached parent is listed");
+		chapter2->_state = Achievement::kReached;
+		check(!screen->isAchievementVisible(chapter1, false) && !screen->isAchievementVisible(chapter1, true) && screen->isAchievementVisible(chapter2, true),
+			"IsAchievementVisible: an achievement with a reached child is not listed");
+	}
+	for (uint i = 0; i < all.size(); i++)
+		all[i]->_state = Achievement::kNotReached;
+
+	// OnShow with nothing reached: the list of the reached ones is empty
+	screen->onShow();
+	check(screen->_pages.empty() && screen->_curPage == -1 && !screen->_showAll, "OnShow: nothing is reached, no page, the current page is -1");
+	check(!left->_visible && !left->_active && !right->_visible && !right->_active, "CheckButtons: without pages both arrows are off");
+	const float wide = static_cast<float>(g_ngi->_wideOfs);
+	check(left->_pos == Common::Point(static_cast<int>(25.0f - wide * 0.5f), 270) && right->_pos == Common::Point(static_cast<int>(wide * 0.5f + 725.0f), 270)
+		&& menu->_pos == Common::Point(static_cast<int>(-wide * 0.5f), 500) && showAll->_pos == Common::Point(static_cast<int>(wide * 0.5f + 630.0f), 30)
+		&& showReached->_pos == showAll->_pos, "OnShow: the buttons stand at the margins of the screen");
+
+	// five reached: one page; all: up to the last reached one, 12 of 14 are listed, two pages
+	const uint reached[] = {0, 2, 5, 6, 13};
+	for (uint i = 0; i < ARRAYSIZE(reached); i++)
+		all[reached[i]]->_state = Achievement::kReached;
+	const uint pictures = list->_pictureObjects.size();
+	screen->onShow();
+	check(screen->_pages.size() == 1 && screen->_pages[0]->_drawables.size() == 5 && screen->_curPage == 0 && list->_pictureObjects.size() == pictures + 10,
+		"OnShow: the reached achievements are on one page, the icons are in the scene");
+	check(!left->_visible && !right->_visible, "CheckButtons: the only page has no arrows");
+	check(screen->_pages[0]->_drawables[1]._achievement == all[2] && screen->_pages[0]->_drawables[4]._achievement == all[13], "RepopulatePages: the order of the achievements");
+
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_SHOW_ALL", "press");
+	check(!screen->_showAll && screen->_pages.size() == 1, "OnGuiEvent: a press does nothing");
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_SHOW_ALL", "unpress");
+	check(screen->_showAll && screen->_pages.size() == 2 && screen->_pages[0]->size() == 320 && screen->_pages[1]->size() == 64 && screen->_curPage == 0,
+		"SHOW_ALL: the full list up to the last reached one is two pages, ten and two");
+	check(!showAll->_visible && !showAll->_active && showReached->_visible && showReached->_active && !left->_visible && right->_visible && right->_active,
+		"SHOW_ALL: the buttons swap, the first page has the right arrow only");
+	check(list->_pictureObjects.size() == pictures + 24, "RepopulatePages: the old copies left the scene, the new ones are in");
+
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_RIGHT", "unpress");
+	check(screen->_curPage == 1 && left->_visible && left->_active && !right->_visible && !right->_active, "RIGHT: the last page has the left arrow only");
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_RIGHT", "unpress");
+	check(screen->_curPage == 1, "RIGHT: not beyond the last page");
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_LEFT", "unpress");
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_LEFT", "unpress");
+	check(screen->_curPage == 0 && !left->_visible && right->_visible, "LEFT: back to the first page, not before it");
+
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_RIGHT", "unpress");
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_SHOW_REACHED", "unpress");
+	check(!screen->_showAll && screen->_pages.size() == 1 && screen->_curPage == 0 && showAll->_visible && !showReached->_visible && !left->_visible && !right->_visible,
+		"SHOW_REACHED: back to the reached ones, the current page is cut to the last page");
+
+	// OnRender and the tap on an icon
+	Graphics::ManagedSurface &surface = g_ngi->_backgroundSurface;
+	const uint32 white = surface.format.RGBToColor(255, 255, 255);
+	surface.fillRect(Common::Rect(surface.w, surface.h), white);
+	screen->onRender(Common::Point());
+	uint painted = 0;
+	for (int y = 0; y < 330; y++) {
+		for (int x = 100; x < 500; x++)
+			painted += surface.getPixel(x, y) != white;
+	}
+	check(painted > 0, "OnRender: draws the current page");
+	const Scene *before = g_ngi->getCurrentScene();
+	check(screen->onMouseLKeyUp(0, 5.0f, 5.0f) && g_ngi->getCurrentScene() == before, "OnMouseLKeyUp: answers true, a tap beside the icons does nothing");
+	const Common::Point middle = screen->_pages[0]->_drawables[2]._icon->getCenter();
+	check(screen->onMouseLKeyUp(0, static_cast<float>(middle.x), static_cast<float>(middle.y)) && g_ngi->getCurrentScene() == g_ngi->findScene(SC_ACHIEVEMENT),
+		"OnMouseLKeyUp: the tap on an icon shows the card");
+	g_ngi->popScene();
+
+	// PushScene runs OnShow, BTN_SC_ACHIEVEMENTS_MENU pops the scene, OnHide cleans the pages
+	g_ngi->pushScene(SC_ACHIEVEMENTS);
+	check(g_ngi->getCurrentScene() == list && screen->_pages.size() == 1 && list->_pictureObjects.size() == pictures + 10, "PushScene: OnShow fills the pages");
+	screen->onGuiEvent("BTN_SC_ACHIEVEMENTS_MENU", "unpress");
+	check(g_ngi->getCurrentScene() == before && screen->_pages.empty() && list->_pictureObjects.size() == pictures, "MENU: closes the list, OnHide cleans the pages and the scene");
+	screen->onUpdate(10);
+
+	for (uint i = 0; i < all.size(); i++) {
+		all[i]->_state = states[i];
+		all[i]->_bannerState = banners[i];
+	}
+}
+
+// SaveFiles and the paths of CPathManager
+void checkSaveFiles() {
+	SaveFiles files;
+	Common::String text;
+
+	check(!files.exist("Saves/settings.sav") && !files.read("Saves/settings.sav", text), "SaveFiles: an empty folder has no file");
+	files.write("Saves/settings.sav", "a");
+	files.write("Player/game.sav", "b");
+	files.write("Player/states.sav", "c");
+	files.write("Playerx/other.sav", "d");
+	check(files.exist("Saves/settings.sav") && files.read("Player/game.sav", text) && text == "b" && files.size() == 4, "SaveFiles: write and read");
+	files.write("Player/game.sav", "e");
+	check(files.read("Player/game.sav", text) && text == "e" && files.size() == 4, "SaveFiles: write replaces the file");
+	files.deleteDirectory("Player");
+	check(!files.exist("Player/game.sav") && !files.exist("Player/states.sav") && files.exist("Playerx/other.sav") && files.exist("Saves/settings.sav"),
+		"SaveFiles::deleteDirectory: the files below the folder, not the ones of a longer name");
+	check(PathManager::globalSavePath() == "Saves" && PathManager::projectPathInMyDoc("", "temp") == "temp" && PathManager::projectPathInMyDoc("Saves", "") == "Saves"
+		&& PathManager::projectPathInMyDoc("a\\b", "") == "a/b" && PathManager::projectPathInMyDoc("a", "b") == "b", "CPathManager::GetProgectPathInMyDoc: the subdirectory wins, slashes");
+}
+
+// a CGObject that saves two values
+class TestObject : public GObject {
+public:
+	int _number = 0;
+	Common::String _text;
+
+	Common::String getSavePath(bool temp) override {
+		return PathManager::projectPathInMyDoc("", temp ? "temp" : "Player") + "/test.sav";
+	}
+
+	void getXmlData(Common::String &text) override {
+		xmlOpenNodeWithAttr(text, "TEST");
+		xmlSerializeInt(text, "number", _number);
+		xmlSerializeString(text, "text", _text);
+		xmlCloseNodeWithAttr(text);
+	}
+
+	void setXmlData(const XmlNode &node) override {
+		_number = node.attrInt("number", -1);
+		_text = node.attrStr("text", "none");
+	}
+};
+
+// CGObject: Init, SaveXml/LoadXml, SaveXmlToPath with the snapshot of a queue start, LoadXmlToPath
+void checkGObject() {
+	SaveFiles &files = g_ngi->saveFiles();
+	files.clear();
+
+	Common::ScopedPtr<XmlNode> document(parseText("<?xml version=\"1.0\"?><OBJ serializable=\"false\"/>"));
+	GObject plain;
+	check(plain._serializable && !plain._snapshotTaken, "CGObject: a new object is serializable, no snapshot");
+	plain._snapshotTaken = true;
+	check(document && !plain.init(document->first()) && !plain._serializable && !plain._snapshotTaken, "CGObject::Init: serializable=false, the snapshot flag is cleared");
+	GObject copy(&plain);
+	GObject fromNothing(nullptr);
+	check(!copy._serializable && fromNothing._serializable, "CGObject copy: takes the serializable flag, a null source keeps the default");
+	plain.saveXml(false);
+	check(files.size() == 0 && plain.getSavePath(false).empty(), "CGObject::GetSavePath: no path, SaveXml writes nothing");
+
+	TestObject object;
+	object._number = 7;
+	object._text = "first";
+	object.saveXml(false);
+	Common::String text;
+	check(files.read("Player/test.sav", text) && text == "<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n<TEST number=\"7\" text=\"first\" />",
+		"CGObject::SaveXml: the file has the header and the XML of GetXmlData");
+
+	TestObject loaded;
+	loaded._snapshotTaken = true;
+	loaded.loadXml(false);
+	check(loaded._number == 7 && loaded._text == "first" && !loaded._snapshotTaken, "CGObject::LoadXml: SetXmlData of the first node, the snapshot flag is cleared");
+
+	// a queue starts: the snapshot goes to the temp folder; the next save commits it
+	object._number = 8;
+	object._text = "snapshot";
+	object.saveXml(true);
+	object._snapshotTaken = true;
+	object._number = 9;
+	object._text = "later";
+	check(files.read("temp/test.sav", text) && text.contains("number=\"8\""), "snapshot: SaveXml(true) writes the temp file");
+	object.saveXml(false);
+	TestObject committed;
+	committed.loadXml(false);
+	check(committed._number == 8 && committed._text == "snapshot", "SaveXmlToPath with the snapshot: the temp file is copied over the file, not the live state");
+	object.saveXmlToPath("Player/other.sav");
+	check(!files.exist("Player/other.sav"), "SaveXmlToPath with the snapshot: the temp file has the name of the file of the path, none here");
+	object.saveXmlToPath("Elsewhere/test.sav");
+	check(files.exist("Elsewhere/test.sav"), "SaveXmlToPath with the snapshot: the temp file of that name is copied to the path");
+	files.deleteDirectory("Elsewhere");
+	object._snapshotTaken = false;
+	object.saveXml(false);
+	committed.loadXml(false);
+	check(committed._number == 9 && committed._text == "later", "SaveXmlToPath without the snapshot: the live state");
+
+	// an empty path does nothing; a missing file clears the flag, SetXmlData is not called
+	const uint count = files.size();
+	object.saveXmlToPath("");
+	check(files.size() == count, "SaveXmlToPath: an empty path writes nothing");
+	TestObject untouched;
+	untouched._number = 3;
+	untouched._snapshotTaken = true;
+	untouched.loadXmlToPath("");
+	check(untouched._snapshotTaken && untouched._number == 3, "LoadXmlToPath: an empty path does nothing");
+	untouched.loadXmlToPath("Player/missing.sav");
+	check(!untouched._snapshotTaken && untouched._number == 3, "LoadXmlToPath: a missing file clears the flag, SetXmlData is not called");
+	files.deleteDirectory("Player");
+	files.deleteDirectory("temp");
+	check(files.size() == 0, "SaveFiles::deleteDirectory: the files below the path are gone");
+	files.clear();
+}
+
+// a profile with a file
+class TestPlayer : public BasePlayer {
+public:
+	explicit TestPlayer(int index) : BasePlayer(index) {}
+
+	int _cleaned = 0;
+	Common::String _text = "none";
+
+	Common::String getSavePath(bool temp) override {
+		return Common::String::format("Saves/player%d.sav", _index);
+	}
+
+	void cleanXml() override {
+		_cleaned++;
+	}
+
+	void getXmlData(Common::String &text) override {
+		xmlOpenNodeWithAttr(text, "PLAYER");
+		xmlSerializeString(text, "text", _text);
+		xmlCloseNodeWithAttr(text);
+	}
+
+	void setXmlData(const XmlNode &node) override {
+		_text = node.attrStr("text", "?");
+	}
+};
+
+// the settings that count the saves
+class CountingSettings : public BaseSettings {
+public:
+	CountingSettings() : BaseSettings(0) {}
+
+	int _saves = 0;
+	bool _savingAtSave = false;
+
+	void save() override {
+		_saves++;
+		_savingAtSave = _saving;
+	}
+};
+
+// CBaseSettings: paths, XML of the settings, the profiles, the saving flag
+void checkBaseSettings() {
+	SaveFiles &files = g_ngi->saveFiles();
+	files.clear();
+	const int sound = g_ngi->getSoundSetting();
+	const int music = g_ngi->getMusicSetting();
+
+	BaseSettings settings(1);
+	check(settings.getSaving() && settings._firstRun && settings._players.empty() && settings._player == 0 && settings._localization == g_ngi->getResourceLocale(),
+		"CBaseSettings::CBaseSettings: saving on, no settings file, no profile, the language");
+	check(settings.getSavePath(false) == "Saves/settings.sav" && settings.getCurSavePath(false) == "Saves/00" && settings.getPlayerSavePath(7) == "Saves/07",
+		"CBaseSettings: the paths of the settings and the profiles");
+
+	// the XML text and its reader
+	settings.setCurPlayer(3);
+	g_ngi->setSoundSetting(33);
+	g_ngi->setMusicSetting(77);
+	settings._localization = "de";
+	Common::String text;
+	xmlCreateHeader(text);
+	settings.getXmlData(text);
+	Common::ScopedPtr<XmlNode> document(parseText(text.c_str()));
+	check(document && document->first().name() == "SETTINGS" && document->first().attrInt("player", 0) == 3 && document->first().attrInt("sound", 0) == 33
+		&& document->first().attrInt("music", 0) == 77 && Common::String(document->first().attrStr("localization", "")) == "de" && document->first().attrCount() == 5,
+		"CBaseSettings::GetXmlData: player, sound, music, subtitles, localization");
+	check(files.exist("Saves/settings.sav"), "CBaseSettings::SetCurPlayer: the settings are saved");
+	if (document) {
+		BaseSettings other(1);
+		g_ngi->setSoundSetting(5);
+		g_ngi->setMusicSetting(6);
+		other.setXmlData(document->first());
+		check(other._player == 3 && other._localization == "de" && g_ngi->getSoundSetting() == 33 && g_ngi->getMusicSetting() == 77, "CBaseSettings::SetXmlData: the values come back");
+		Common::ScopedPtr<XmlNode> empty(parseText("<?xml version=\"1.0\"?><SETTINGS/>"));
+		other.setXmlData(empty->first());
+		check(other._player == 0 && other._localization == "de" && g_ngi->getSoundSetting() == 60 && g_ngi->getMusicSetting() == 30, "CBaseSettings::SetXmlData: defaults 0, 60, 30, the language stays");
+	}
+
+	// the recursion over the profiles
+	TestPlayer *player = new TestPlayer(0);
+	settings._players.push_back(player);
+	player->_text = "saved";
+	settings.saveXml(false);
+	Common::String file;
+	check(files.read("Saves/player0.sav", file) && file.contains("text=\"saved\"") && files.exist("Saves/settings.sav"), "CBaseSettings::SaveXml: the settings and every profile");
+	player->_text = "changed";
+	player->_snapshotTaken = true;
+	settings.loadXml(false);
+	check(player->_text == "saved" && !player->_snapshotTaken, "CBaseSettings::LoadXml: every profile loads");
+	settings.cleanXml();
+	check(player->_cleaned == 1, "CBaseSettings::CleanXml: every profile is cleaned");
+
+	// DeletePlayer: the folder of the profile (its path) goes, the profile is cleaned
+	settings.deletePlayer(0);
+	check(!files.exist("Saves/00/x") && player->_cleaned == 2, "CBaseSettings::DeletePlayer: the profile is cleaned");
+	files.write("Saves/00/x", "1");
+	settings.deletePlayer(0);
+	check(!files.exist("Saves/00/x") && files.exist("Saves/player0.sav") && player->_cleaned == 3, "CBaseSettings::DeletePlayer: the folder of the profile goes");
+
+	// SetSaving saves before the flag goes off
+	CountingSettings counter;
+	counter.setSaving(false);
+	check(counter._saves == 1 && counter._savingAtSave && !counter.getSaving(), "CBaseSettings::SetSaving(0): saves first, then the flag goes off");
+	counter.setSaving(true);
+	check(counter._saves == 1 && counter.getSaving(), "CBaseSettings::SetSaving(1): no save");
+
+	g_ngi->setSoundSetting(sound);
+	g_ngi->setMusicSetting(music);
+	files.clear();
+}
+
+// the settings of the game that count the saves
+class CountingFullSettings : public Settings {
+public:
+	int _saves = 0;
+	bool _savingAtSave = false;
+
+	void save() override {
+		_saves++;
+		_savingAtSave = _saving;
+	}
+};
+
+// CBaseSettings and CSettings: paths, XML of the settings, profiles, the saving flag
+void checkSettings() {
+	SaveFiles &files = g_ngi->saveFiles();
+	files.clear();
+	const int sound = g_ngi->getSoundSetting();
+	const int music = g_ngi->getMusicSetting();
+
+	Settings settings;
+	BaseSettings base(1);
+	check(settings.getSaving() && settings.getIsFull() && !settings.getIsCompleted() && settings.getSendNotif() && !settings.getReviewState() && !settings.isDebugPurchase(),
+		"CSettings::CSettings: the flags of the constructor");
+	check(settings._firstRun && settings._players.size() == 1 && settings._player == 0 && settings._localization == g_ngi->getResourceLocale(),
+		"CBaseSettings::CBaseSettings: no settings file, one profile, the language");
+	check(settings.getSavePath(false) == "Saves/settings.sav" && settings.getCurSavePath(false) == "Player" && settings.getCurSavePath(true) == "temp"
+		&& base.getCurSavePath(false) == "Saves/00" && base.getPlayerSavePath(7) == "Saves/07", "the paths of the settings and the profiles");
+	check(settings.getPlayerSavePath(0).empty() && settings.getTimeForSave(0).empty() && settings.getTimeForSave(3).empty(), "CSettings::GetPlayerSavePath: a profile without time has no folder");
+	static_cast<Player *>(settings._players[0])->_time = "2015_01\\01";
+	check(settings.getPlayerSavePath(0) == "2015_01/01" && settings.getTimeForSave(0) == "2015_01\\01", "CSettings::GetPlayerSavePath: the time names the folder");
+
+	// the XML text and its reader
+	settings.setIsCompleted(true);
+	settings.setReviewState(true);
+	settings.setSendNotif(false);
+	settings.setReviewedOnScene(30);
+	settings.setReviewedOnScene(10);
+	settings.setReviewedOnScene(30);
+	g_ngi->setSoundSetting(33);
+	g_ngi->setMusicSetting(77);
+	Common::String text;
+	xmlCreateHeader(text);
+	settings.getXmlData(text);
+	Common::ScopedPtr<XmlNode> document(parseText(text.c_str()));
+	check(document && document->first().name() == "SETTINGS" && document->first().childCount() == 3, "CSettings::GetXmlData: SETTINGS with the profile, FB_FRIENDS, REVIEW_SCENES");
+	if (document) {
+		const XmlNode &node = document->first();
+		check(node.attrInt("sound", 0) == 33 && node.attrInt("music", 0) == 77 && node.attrInt("completed", 0) == 1 && node.attrInt("reviewstate", 0) == 1
+			&& node.attrInt("sendNotif", 1) == 0 && node.attrInt("player", 9) == 0 && node.attrInt("debug", 9) == 0 && node.attrInt("split", 9) == 0, "CSettings::GetXmlData: the values");
+		check((node.attrInt("time_code", 0) & 0xF0F00) == 0x10100 && node.child("REVIEW_SCENES").childCount() == 2 && node.child("REVIEW_SCENES")[0u].attrInt("id", 0) == 10
+			&& node.child("REVIEW_SCENES")[1u].attrInt("id", 0) == 30, "CSettings::GetXmlData: time_code of the full version, the reviewed scenes ascending and once");
+		check(node.child("PLAYER").attrStr("time", "") == Common::String("2015_01\\01"), "CPlayer::GetXmlData: the time");
+
+		Settings other;
+		g_ngi->setSoundSetting(5);
+		g_ngi->setMusicSetting(6);
+		other.setIsFull(false);
+		other.setXmlData(node);
+		check(other.getIsCompleted() && other.getReviewState() && !other.getSendNotif() && other.getIsFull() && g_ngi->getSoundSetting() == 33 && g_ngi->getMusicSetting() == 77
+			&& other.isReviewedOnScene(10) && other.isReviewedOnScene(30) && !other.isReviewedOnScene(20) && other.getTimeForSave(0) == "2015_01\\01",
+			"CSettings::SetXmlData: the values come back");
+		other.cleanXml();
+		check(!other.getIsCompleted() && !other.isReviewedOnScene(10) && other.getTimeForSave(0).empty() && other.getReviewState(), "CSettings::CleanXml: completed, profiles and reviews are reset");
+	}
+
+	// the code of a game that is not full
+	Settings small;
+	small.setIsFull(false);
+	xmlCreateHeader(text);
+	small.getXmlData(text);
+	document.reset(parseText(text.c_str()));
+	if (document) {
+		Settings other;
+		check((document->first().attrInt("time_code", 0) & 0xF0F00) == 0 && (other.setXmlData(document->first()), !other.getIsFull()), "time_code: the game that is not full");
+	}
+	Settings first;
+	Common::ScopedPtr<XmlNode> splitDocument(parseText("<?xml version=\"1.0\"?><SETTINGS split=\"1\"/>"));
+	first.setXmlData(splitDocument->first());
+	check(first.isChapterUnlocked(0) && !first.isChapterUnlocked(1) && first.getFirstLockedChapter() == 1 && !first.getIsFull() && first.isGCCanceled() == false, "CSettings::SetXmlData: split unlocks the first chapter, no time_code is not full");
+	check(settings.getFirstLockedChapter() == 0 && !settings.isChapterUnlocked(9), "CSettings::GetFirstLockedChapter: the first one");
+
+	// the file of the settings through CGObject
+	g_ngi->setSoundSetting(33);
+	settings.saveXml(false);
+	Common::String file;
+	check(files.read("Saves/settings.sav", file) && file.hasPrefix("<?xml") && file.contains("<SETTINGS player=\"0\" sound=\"33\""), "CBaseSettings::SaveXml: Saves/settings.sav has the settings");
+	Settings later;
+	check(!later._firstRun, "CBaseSettings::CBaseSettings: the settings file is there");
+	later.loadXml(false);
+	check(later.getIsCompleted() && later.getTimeForSave(0) == "2015_01\\01" && later.isReviewedOnScene(30), "CBaseSettings::LoadXml: the settings and the profile come back");
+
+	// the profile folder goes with DeletePlayer
+	files.write("2015_01/01/game.sav", "x");
+	files.write("2015_01/other.sav", "y");
+	settings.deletePlayer(0);
+	check(!files.exist("2015_01/01/game.sav") && files.exist("2015_01/other.sav") && settings.getTimeForSave(0).empty(), "CBaseSettings::DeletePlayer: the folder of the profile goes, the profile is cleaned");
+	settings.deletePlayer(5);
+	settings.setCurPlayer(2);
+	check(settings._player == 2, "CBaseSettings::SetCurPlayer: the profile changes");
+
+	// SetSaving saves before the flag goes off
+	CountingFullSettings counter;
+	counter.setSaving(false);
+	check(counter._saves == 1 && counter._savingAtSave && !counter.getSaving(), "CBaseSettings::SetSaving(0): saves first, then the flag goes off");
+	counter.setSaving(true);
+	check(counter._saves == 1 && counter.getSaving(), "CBaseSettings::SetSaving(1): no save");
+
+	g_ngi->setSoundSetting(sound);
+	g_ngi->setMusicSetting(music);
+	files.clear();
+}
+
+// CGame::OnShow (FCE28), CExitManager::Init (144DBC): the start of the game
+void checkOnShow() {
+	uint scenes = 0;
+	uint made = 0;
+	for (const SceneTag &tag : *g_ngi->_gameProject->_sceneTagList) {
+		if (!tag._scene)
+			continue;
+		scenes++;
+		if (tag._initialized)
+			made++;
+	}
+	check(scenes >= 68 && made == scenes, "CGame::OnShow: the content of every scene exists at the start, findScene makes none");
+	uint heroes = 0;
+	uint found = 0;
+	for (const SceneInteractions &sceneInteractions : getGameLoaderInteractionController()->_scenes) {
+		for (const ObjectInteractions &object : sceneInteractions._objects) {
+			for (const Interact *interact : object._interacts) {
+				if (!interact->_heroId)
+					continue;
+				heroes++;
+				if (interact->_hero && interact->_hero->_id == interact->_heroId)
+					found++;
+			}
+		}
+	}
+	check(heroes > 0 && found == heroes, "CInteract::CInteract (106010): the constructor finds the hero of every interaction");
+	check(g_ngi->_exitManager && g_ngi->_exitManager->getNumExits() >= 80, "CExitManager::Init: the exits of all scenes are made once");
+}
+
+// CScene::CleanXml (121770) and its readers, the CleanXml of interactions, inventory and game
+void checkCleanXml() {
+	Scene *scene = g_ngi->findScene(SC_4);
+	check(scene && scene->_xmlDocument && scene->_xmlDocument->child("SCENE").name() == "SCENE" && g_ngi->_inventory->_xmlDocument, "CScene +76: the scene keeps its document");
+	if (!scene)
+		return;
+	ensureSceneController(*scene); // the builder of the scene comes with the controller
+
+	// the objects of the design node (the game adds others, CleanXml does not reset them)
+	const XmlNode &design = scene->_xmlDocument->child("SCENE");
+	struct PictureState {
+		PictureObject *object;
+		float x;
+		float y;
+		float z;
+		bool visible;
+		int flags;
+		float rotation;
+	};
+	struct AniState {
+		AniObject *object;
+		float x;
+		float y;
+		int staticId;
+		bool mirror;
+	};
+	Common::Array<PictureState> pictures;
+	Common::Array<AniState> anis;
+	for (uint i = 0; i < design.childCount(); i++) {
+		const int id = static_cast<int16>(g_ngi->_gameProject->_objectIds.find(design[i].attrStr("id", "")));
+		if (design[i].name() == "PICTURE") {
+			if (PictureObject *picture = scene->findPictureObjectById(id, design[i].attrInt("copy", 0)))
+				pictures.push_back(PictureState{ picture, picture->_x, picture->_y, picture->_z, (picture->_flags & 4) != 0, picture->_objectFlags & ~1, picture->_rotation });
+		} else if (design[i].name() == "OLDANI" || design[i].name() == "ANI") {
+			if (AniObject *ani = scene->findAniObjectById(id, design[i].attrInt("copy", 0)))
+				anis.push_back(AniState{ ani, ani->topLeftXF(), ani->topLeftYF(), ani->_statics->_staticsId, (ani->_flags & 8) != 0 });
+		}
+	}
+
+	// the game changes things
+	for (const PictureState &state : pictures) {
+		PictureObject *picture = state.object;
+		picture->_x += 40.0f;
+		picture->_y -= 7.0f;
+		picture->_z += 1.0f;
+		picture->_flags ^= 4;
+		picture->_rotation = 1.0f;
+		picture->_scaleX = 2.0f;
+	}
+	for (const AniState &state : anis) {
+		AniObject *ani = state.object;
+		if (ani->_staticsList.size() > 1)
+			ani->setStatic(ani->_staticsList.back()->_staticsId, true);
+		ani->setTopLeftF(ani->topLeftXF() + 15.0f, ani->topLeftYF());
+		ani->_characterSent = true;
+	}
+	scene->_x = 123.0f;
+	scene->_y = 45.0f;
+	scene->_currentEntranceId = 5;
+	scene->_runningQueueId = 9;
+	scene->_roamingParams.setVal(7, RoamingObjectParam());
+	g_ngi->settings().setIsCompleted(true);
+
+	scene->cleanXml();
+	bool samePictures = true;
+	for (const PictureState &state : pictures) {
+		const PictureObject *picture = state.object;
+		samePictures = samePictures && picture->_x == state.x && picture->_y == state.y && picture->_z == state.z && ((picture->_flags & 4) != 0) == state.visible
+			&& (picture->_objectFlags & ~1) == state.flags && picture->_rotation == state.rotation && picture->_scaleX == 1.0f;
+	}
+	check(pictures.size() > 10 && samePictures, "CScene::CleanXml: the pictures stand as the design has them (position, z, flags, rotation, scale)");
+	bool sameAnis = true;
+	for (const AniState &state : anis) {
+		const AniObject *ani = state.object;
+		sameAnis = sameAnis && ani->topLeftXF() == state.x && ani->topLeftYF() == state.y && ani->_statics->_staticsId == state.staticId && ((ani->_flags & 8) != 0) == state.mirror
+			&& !ani->_characterSent;
+	}
+	check(anis.size() > 5 && sameAnis, "CScene::CleanXml: the animations stand in the static of the design (SetStatic of the original), OLDANI isUnlock is gone");
+	check(scene->_x == 0.0f && scene->_y == 0.0f && scene->_currentEntranceId == 0 && scene->_runningQueueId == -1 && scene->_roamingParams.empty(),
+		"CScene::CleanXml: scroll, entrance, queue and the roaming parameters are reset");
+
+	// SetXmlData of the scene node: the scene attributes and a roaming parameter of the hero (ADDANI)
+	Scene *shown = g_ngi->getCurrentScene();
+	Common::ScopedPtr<XmlNode> saved(parseText("<?xml version=\"1.0\"?><SCENE entrance=\"ENT_SC4_FROM_3\" interruptQueue=\"4\" scroll=\"10.5 20\">"
+		"<ADDANI id=\"ANI_MAN\" scene=\"SC_COMMON\"><ROAMING_PARAMS id=\"2\" flags=\"3\" static=\"6\" center=\"1.5 2.5\" z=\"7\" mirror=\"1\"/>"
+		"<ROAMING_PARAMS id=\"2\" flags=\"9\"/></ADDANI></SCENE>"));
+	check(shown && shown->findAniObjectById(ANI_MAN, 0), "the scene that is shown has the hero");
+	if (shown && shown->findAniObjectById(ANI_MAN, 0)) {
+		const float scrollX = shown->_x;
+		const float scrollY = shown->_y;
+		shown->setXmlData(saved->first());
+		check(shown->_x == 10.5f && shown->_y == 20.0f && shown->_runningQueueId == 4, "CScene::SetXmlData: scroll and interruptQueue");
+		const Common::HashMap<uint, RoamingObjectParam>::const_iterator param = shown->_roamingParams.find(2);
+		check(param != shown->_roamingParams.end() && param->_value._flags == 3 && param->_value._staticId == 6 && param->_value._center.x == 1.5f && param->_value._center.y == 2.5f
+			&& param->_value._z == 7.0f && param->_value._mirror, "CScene::SetXmlData: ROAMING_PARAMS of an ADDANI (the first of an id stays)");
+		shown->clearRoamingParams();
+		check(shown->_roamingParams.empty(), "CScene::ClearRoamingParams");
+		shown->_x = scrollX;
+		shown->_y = scrollY;
+	}
+
+	// the interactions go back to the design
+	Scene *first = g_ngi->findScene(SC_1);
+	Interact *interact = first ? g_ngi->_gameLoader->_interactionController->findInteraction(first, PIC_SC1_LADDER, -1) : nullptr;
+	check(interact != nullptr, "CInteractionController: the interaction of the ladder of scene 1");
+	if (interact) {
+		const int weight = interact->_weightOriginal;
+		interact->_weight = weight + 3;
+		interact->_activity = 0.0f;
+		interact->_importance = 9.0f;
+		interact->_runnableTime = 77;
+		g_ngi->_gameLoader->_interactionController->disable();
+		g_ngi->_gameLoader->_interactionController->cleanXml();
+		check(interact->_weight == weight && interact->_activity == interact->_activityOriginal && interact->_importance == interact->_importanceOriginal
+			&& interact->_runnableTime == 0 && g_ngi->_gameLoader->_interactionController->_enabled, "CInteractionController::CleanXml: the design values, enabled");
+	}
+
+	// the inventory: counters, visible items; CGame::CleanXml cleans settings, interactions, scenes
+	g_ngi->_inventory->addItem("ANI_INV_EGG", 2);
+	InventoryItem *egg = g_ngi->_inventory->getItemByName("ANI_INV_EGG");
+	check(egg && egg->_counter == 2 && !g_ngi->_inventory->_visibleItems.empty(), "the inventory holds the egg");
+	g_ngi->_inventory->_y = 33.0f;
+	g_ngi->cleanXml(true);
+	check(egg && egg->_counter == 0 && g_ngi->_inventory->_visibleItems.empty(), "CInventory::CleanXml: the counters are 0, no visible items");
+	check(!g_ngi->settings().getIsCompleted() && scene->_x == 0.0f, "CGame::CleanXml: the settings and the scenes are clean");
+	g_ngi->_inventory->_y = 0.0f;
+
+	// CInventory +5 (OnStartQueue 108E1C): the assembly waits while a queue runs (Update 10BCE8)
+	Inventory &inventory = *g_ngi->_inventory;
+	const bool queueRunning = inventory._snapshotTaken; // the entrance queue of the scene may be running
+	inventory.onStopQueue();
+	check(!inventory._snapshotTaken, "CInventory::OnStopQueue clears byte +5");
+	inventory.onStartQueue();
+	check(inventory._snapshotTaken, "CInventory::OnStartQueue sets byte +5");
+	if (egg) {
+		inventory._assemblies.push_back(egg);
+		inventory._assemblyShowTime = 1;
+		inventory._assemblyFlashes = 0;
+		inventory._assemblyFlashCounter = 0;
+		inventory._assemblyFlashTime = 0;
+		inventory._assemblyTimer = 0;
+		inventory.update(10);
+		check(inventory._assemblies.size() == 1 && inventory._assemblyFlashTime != -1 && egg->_counter == 0, "CInventory::Update: the assembly waits while the snapshot flag is set");
+		inventory.onStopQueue();
+		inventory.update(10);
+		check(inventory._assemblies.empty() && inventory._assemblyFlashTime == -1 && egg->_counter == 1, "CInventory::Update: the item of the assembly is added after the queue");
+		inventory.cleanXml();
+	}
+	inventory._snapshotTaken = queueRunning;
+}
+
+// XmlWriter: the text of the original (FE94C..FF4E8) and its reader
+void checkXmlWriter() {
+	Common::String text;
+	xmlCreateHeader(text);
+	check(text == "<?xml version=\"1.0\" encoding=\"windows-1251\"?>", "XmlCreateHeader: the declaration");
+
+	xmlOpenNodeWithAttr(text, "SCENE");
+	xmlSerializeString(text, "id", "SC_1");
+	xmlSerializeU32(text, "copy", 3);
+	xmlSerializeInt(text, "flags", -2);
+	xmlSerializeFloat(text, "x", 12.3456f);
+	xmlSerializeVector2(text, "scroll", Vector2{ 1.5f, -2.25f });
+	xmlSerializeVector3(text, "pos", Vector3{ 1.0f, 2.0f, 3.5f });
+	xmlSerializeVector4(text, "partial", Vector4{ 0.0f, 0.0f, 1.0f, 0.5f });
+	xmlSerializeInt64(text, "big", 5000000000LL);
+	xmlStartChildren(text);
+	xmlOpenNodeWithAttr(text, "PICTURE");
+	xmlSerializeString(text, "id", "PIC_X");
+	xmlCloseNodeWithAttr(text);
+	xmlOpenNode(text, "EMPTY");
+	xmlCloseNode(text, "EMPTY");
+	xmlCloseNode(text, "SCENE");
+
+	check(text == "<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n<SCENE id=\"SC_1\" copy=\"3\" flags=\"-2\" x=\"12.346\" scroll=\"1.500 -2.250\" pos=\"1.000 2.000 3.500\" "
+		"partial=\"0.000 0.000 1.000 0.500\" big=\"5000000000\" >\n<PICTURE id=\"PIC_X\" />\n<EMPTY>\n</EMPTY>\n</SCENE>", "XmlWriter: nodes, attributes, separators");
+
+	Common::ScopedPtr<XmlNode> document(parseText(text.c_str()));
+	check(document != nullptr, "XmlWriter: the text parses");
+	if (!document)
+		return;
+	const XmlNode &root = document->first();
+	const XmlVector2 scroll = root.attrVector2("scroll", 0, 0);
+	const XmlVector4 partial = root.attrVector4("partial", 9, 9, 9, 9);
+	check(root.name() == "SCENE" && Common::String(root.attrStr("id", "")) == "SC_1" && root.attrInt("copy", 0) == 3 && root.attrInt("flags", 0) == -2,
+		"XmlWriter: the string and the integers read back");
+	check(root.attrFloat("x", 0) == 12.346f && scroll.x == 1.5f && scroll.y == -2.25f && partial.w == 0.5f && partial.z == 1.0f,
+		"XmlWriter: the floats read back, quantised to 0.001");
+	check(root.childCount() == 2 && root[0u].name() == "PICTURE" && Common::String(root[0u].attrStr("id", "")) == "PIC_X" && root[1].name() == "EMPTY", "XmlWriter: the children read back");
+
+	Common::String line;
+	xmlOpenNodeWithAttr(line, "A");
+	xmlSerializeString(line, "s", "v");
+	check(line == "<A s=\"v\"", "XmlWriter: the first node of a text has no newline, the attribute a space");
+	Common::String pairs;
+	Common::Array<Vector2> points;
+	points.push_back(Vector2{ 1.0f, 2.0f });
+	points.push_back(Vector2{ 3.0f, 4.0f });
+	xmlSerializeArrVector2(pairs, "p", points);
+	check(pairs == "p=\"3.000 4.000\"", "XmlSerializeArrVector2: only the last pair, as the original");
+}
 
 void runXmlCheck(const Common::String &what) {
 	g_failed = 0;
 	checkDocument();
 	checkCapture();
 	checkIds();
+	checkFinalFlic();
+	checkMoviePlayer();
+	checkWaitScreen();
+	checkXmlWriter();
+	checkSaveFiles();
+	checkGObject();
+	checkBaseSettings();
+	checkSettings();
+	checkOnShow();
+	checkCleanXml();
+	XmlCheck::checkAchievementController();
+	XmlCheck::checkAchievementsPage();
+	XmlCheck::checkAchievementsController();
 	if (what.hasPrefix("load:"))
 		checkSceneFile(what.substr(5));
+	if (what.hasPrefix("load:"))
+		XmlCheck::checkProjectFile(what.substr(5, what.findLastOf('/') - 5) + "/synthetic_project.xml");
 	if (g_failed)
 		warning("XMLCHECK FAILED %u", g_failed);
 	else

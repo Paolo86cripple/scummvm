@@ -20,6 +20,7 @@
  */
 
 #include "ngi/ngi.h"
+#include "ngi/dialogcontroller.h"
 #include "ngi/preloadmanager.h"
 
 #include "ngi/utils.h"
@@ -39,6 +40,7 @@
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/scenes.h"
 #include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/font.h"
 #include "ngi/fullpipe/mobile/tremble.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
@@ -691,6 +693,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		// CGame::DoSetScene: the stack holds the scene only
 		_sceneStack.clear();
 		_sceneStack.push_back(scene);
+		dialogController().onSetScene(scene->_sceneId);
 		scene->_currentEntranceId = entrance._id;
 		ISceneController &controller = ensureSceneController(*scene);
 		scene->_shown = true; // CScene::OnShow

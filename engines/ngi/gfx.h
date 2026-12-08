@@ -22,8 +22,11 @@
 #ifndef NGI_GFX_H
 #define NGI_GFX_H
 
+#include "common/hashmap.h"
+#include "common/path.h"
 #include "common/ptr.h"
 
+#include "ngi/gobject.h"
 #include "ngi/vector2.h"
 
 namespace Graphics {
@@ -102,6 +105,9 @@ struct RenderParams {
 };
 
 class Texture : public MemoryObject {
+	friend struct XmlCheck;
+	friend class RenderResources;
+
 public:
 	Texture();
 	~Texture() override;
@@ -119,7 +125,7 @@ public:
 	uint unloadTexture();
 	/** CTexture::GetSizeInMemory: 4 bytes of every pixel */
 	uint getSizeInMemory() const { return 4 * _width * _height; }
-	/** The pixels are there (CPhase::IsTextureLoaded / CPictureObject::IsTextureLoaded) */
+	/** The pixels are there (engine helper; CPhase and CPictureObject answer the pointer) */
 	bool isTextureLoaded() const { return _bitmap != nullptr; }
 	/** CVisibleObject::Render: a texture that is not loaded is loaded before it is drawn */
 	void loadIfNeeded();
@@ -143,6 +149,8 @@ public:
 	bool isPointInside(int x, int y);
 	/** minAlpha: XML projects (CTexture::Hit) hit a pixel from this alpha on, 0 = any visible */
 	bool hit(int x, int y, int minAlpha = 0);
+	/** CTexture::Hit (11B480): the alpha at the rounded point is minAlpha or more */
+	bool hitAlpha(float x, float y, uint minAlpha) const;
 	int getColor(int x, int y);
 	int getPixelAtPosEx(int x, int y);
 
@@ -151,6 +159,11 @@ public:
 	void setPaletteData(const Palette &pal);
 
 	void copyMemoryObject2(Texture &src);
+
+	/** CRender::CreateTexture (11BE80): an empty texture, the hit flag is off above 2048 x 590 */
+	static Texture *createSized(int width, int height);
+	/** The texture is in the cache of the render resources, which owns it */
+	bool isCached() const { return _cached; }
 
 	int _x, _y;
 
@@ -162,6 +175,8 @@ protected:
 	int _height;
 	Common::ScopedPtr<Bitmap> _bitmap;
 	int _loadCount = 0; // CTexture +28
+	bool _hitFlag = true; // CTexture +24: CTexture::Hit and GetColor answer nothing when it is off
+	bool _cached = false; // made by RenderResources::createTexture
 	bool _fileMissing = false; // the file of an XML texture is not there: it is not asked for again
 	int _hasMirroredBitmap;
 	Common::ScopedPtr<MemoryObject2> _memoryObject2;
@@ -169,6 +184,26 @@ protected:
 	Palette _paletteData;
 
 	void displayPicture();
+};
+
+/** CRenderResources: one texture per path for every user */
+class RenderResources {
+public:
+	~RenderResources();
+
+	/** CRenderResources::CreateTexture (11DA38): a loaded texture gets one more count */
+	Texture *createTexture(const Common::Path &path);
+	/** CRenderResources::GetResourcesCount (11D878): the textures with pixels */
+	uint getResourcesCount() const;
+	/** CRenderResources::GetResourcesSize (11D8AA): 4 bytes of every pixel of those */
+	uint getResourcesSize() const;
+	/** CRenderResources::UnloadAll (11D8E4): every texture loses its pixels and its load count */
+	void unloadAll();
+	/** CRenderResources::Clear (11D91C): deletes the textures */
+	void clear();
+
+private:
+	Common::HashMap<Common::Path, Texture *, Common::Path::Hash> _textures;
 };
 
 class BigPicture : public Texture {
@@ -183,7 +218,7 @@ class BigPicture : public Texture {
 class HitregionObject;
 class MoveToInfo;
 
-class GameObject : public CObject {
+class GameObject : public GObject {
   public:
 	int16 _copyId;
 	int _objectFlags;
@@ -196,8 +231,6 @@ class GameObject : public CObject {
 	int _field_20;
 	/** CGameObject +20 (the XML objects): the scene that made the object */
 	Scene *_scene = nullptr;
-	/** CGObject +4, XML "serializable" */
-	bool _serializable = true;
 	/** CGameObject +36, XML "locale": the resources are in res_<language> */
 	bool _locale = false;
 
@@ -225,6 +258,10 @@ class GameObject : public CObject {
 	virtual void init(const XmlNode &node);
 	/** CVisibleObject::Init (127218) */
 	void initVisible(const XmlNode &node);
+	/** CGameObject::SetXmlData (EEB3C): the flags */
+	void setXmlData(const XmlNode &node) override;
+	/** CVisibleObject::SetXmlData (126B48), the slot of the pictures, animations and selections */
+	void setXmlDataVisible(const XmlNode &node);
 
 	virtual Common::String toXML();
 	bool load(MfcArchive &file) override;
@@ -285,17 +322,20 @@ public:
 
 	/** CPictureObject::Init (11A0E4) */
 	void init(const XmlNode &node) override;
+	/** CVisibleObject::SetXmlData (126B48) */
+	void setXmlData(const XmlNode &node) override { setXmlDataVisible(node); }
 
 	virtual bool load(MfcArchive &file, bool bigPicture);
 	bool load(MfcArchive &file) override { assert(0); return false; } // Disable base class
 	/** CPictureObject::Load / Unload (Android): the result is the size loaded / freed */
 	uint load();
 	uint unload();
-	bool isTextureLoaded() const { return _picture && _picture->isTextureLoaded(); }
+	bool isTextureLoaded() const;
 
 	Dims getFullSize() const { return _picture->getDimensions(); }
 	void render(Common::Point scroll = Common::Point());
-	void renderAtPos(int x, int y);
+	/** CVisibleObject::RenderAtPos (1270B8): unscaled is the scale 1, not the scale of the object */
+	void renderAtPos(int x, int y, bool unscaled = false);
 
 	bool setPicAniInfo(const PicAniInfo &picAniInfo);
 	Common::Rect _hitRegion; // XML region in picture coordinates.
@@ -322,7 +362,7 @@ public:
 	void init(const XmlNode &node) override;
 };
 
-class Background : public CObject {
+class Background : public GObject {
 public:
 	/** list items are owned */
 	Common::Array<PictureObject *> _pictureObjects;

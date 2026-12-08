@@ -30,6 +30,7 @@ namespace NGI {
 
 class MessageQueue;
 class Scene;
+class SceneTag;
 class SceneTagList;
 class XmlNode;
 
@@ -115,31 +116,41 @@ class GameProject : public CObject {
 	bool _createInventory = true;
 	/** create_waitscreen of the project: the scene SC_LDR of sc_waitscreen.xml (the Android build) */
 	bool _createWaitScreen = true;
+	/** the window attributes of CGame::Create (FDD50) */
+	int _width = 800;
+	int _height = 600;
+	int _screenWidth = 0;
+	int _screenHeight = 0;
+	bool _fullscreen = false;
+	bool _trueFullscreen = false;
+	/** 1 for adjust "width", else 2 */
+	int _adjust = 2;
+	float _maxKoef = 2.0f;
+	float _minKoef = 0.0f;
+	Common::String _title;
+	/** PROJECT start (CGame +84) and entrance (+88): where the game starts */
+	int _startSceneId = 0;
+	int _startEntranceId = 0;
 	/** PROJECT dbg_font (CGame::CreateContent): the font of CDebugger */
 	Common::String _debugFont;
-	/** CURSORCONTROLLER of the project (CCursor): the picture shown for a cursor type */
-	struct PointerSpec {
-		int type = 0;
-		float offsetX = 0;
-		float offsetY = 0;
-		Common::String scene;
-		Common::String picture;
-		Common::String move;
-	};
-	Common::Array<PointerSpec> _pointers;
-	/** interactions.xml, parsed once (CGame::LoadInteractions FE778) */
-	XmlNode *_interactions = nullptr;
+	/** FullPipe.xml (CGame +128), kept for CGame::CreateContent */
+	XmlNode *_document = nullptr;
 
  public:
 	GameProject();
 	~GameProject() override;
-	/** CGame::LoadInteractions (FE778): the parse */
+	/** CGame::Create (FDD50): the window attributes, read only */
+	void initFromDocument(const XmlNode &project);
+	/** CGame::CreateContent (FD88C): the children of PROJECT, then start and entrance */
+	void createContent(const XmlNode &project);
+	/** CGame::LoadInteractions (FE778): interactions.xml, the INTERACTION nodes go to their scenes */
 	bool loadInteractions(const Common::Path &path);
-	/** the nodes of the scene: CInteractionController::AddInteract(node, scene) */
-	void addInteractions(Scene *scene) const;
 	bool load(MfcArchive &file) override;
+	/** CGame::FindScene (FD030): the scene of the tag, a shell until CGame::OnShow made its content */
 	Scene *findScene(int sceneId);
+	/** The scene if its content is initialised */
 	Scene *findLoadedScene(int sceneId);
+	SceneTag *findSceneTag(int sceneId);
 };
 
 } // End of namespace NGI

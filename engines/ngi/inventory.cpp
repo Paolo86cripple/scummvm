@@ -1112,19 +1112,13 @@ void Inventory::setXmlData(const XmlNode &node) {
 	}
 }
 
-// CInventory::CleanXml (10BC40): CScene::CleanXml (reread the document) is not ported
+// CInventory::CleanXml (10BC40)
 void Inventory::cleanXml() {
-	warning("STUB/untested: CScene::CleanXml of the inventory (the pictures and the GUI are not read again)");
-	// the items of the document that is read again have no counter; stands in for it
-	for (uint i = 0; i < _items.size(); i++) {
-		_items[i]->_counter = 0;
-		_items[i]->_presentDelay = 0;
-		_items[i]->_state = 0;
-	}
+	Scene::cleanXml();
+
+	for (uint i = 0; i < _items.size(); i++)
+		_items[i]->cleanXml();
 	_visibleItems.clear();
-	_assemblies.clear();
-	_assemblyShown = false;
-	_assemblyFlashTime = -1;
 }
 
 // CInventory::GetXmlData (108304), SetXmlData, CInventoryItem::GetXmlData: id, counter, delay
@@ -1210,7 +1204,7 @@ bool Inventory::update(int elapsed) {
 			_assemblyTimer = 0;
 			_assemblyFlashOn = !_assemblyFlashOn;
 			if (_assemblyFlashCounter > _assemblyFlashes) {
-				if (!_queueRunning) {
+				if (!_snapshotTaken) {
 					_assemblyFlashTime = -1;
 					_assemblyFlashCounter = 0;
 					_assemblyShown = false;
@@ -1325,9 +1319,9 @@ void Inventory::onHide() {
 
 // CInventory::OnStartQueue (108E1C)
 void Inventory::onStartQueue() {
-	if (!_queueRunning)
+	if (!_snapshotTaken)
 		saveXml(true);
-	_queueRunning = true;
+	_snapshotTaken = true;
 }
 
 // CInventory::OnMouseLKeyDown (10AB4A)

@@ -25,8 +25,11 @@
 
 #include "ngi/ngi.h"
 #include "ngi/behavior.h"
+#include "ngi/dialogcontroller.h"
+#include "ngi/font.h"
 #include "ngi/gameloader.h"
 #include "ngi/guimanager.h"
+#include "ngi/input.h"
 #include "ngi/interaction.h"
 #include "ngi/inventory.h"
 #include "ngi/messages.h"
@@ -38,6 +41,8 @@
 #include "ngi/sound.h"
 #include "ngi/statics.h"
 #include "ngi/zcontroller.h"
+#include "ngi/fullpipe/mobile/splashscreen.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 #include "ngi/debugger/testmode.h"
 
 namespace NGI {
@@ -48,6 +53,7 @@ struct LoadDump {
 	Common::String _text;
 
 	static Common::String fl(double value);
+	static Common::String num(double value);
 	static Common::String idName(int id);
 	static Common::String quoted(const Common::String &text);
 	static Common::String rectText(const Common::Rect &rect);
@@ -71,6 +77,7 @@ struct LoadDump {
 	void dumpGui(const GuiManager *gui);
 	void dumpScene(Scene &scene, const Common::String &tag);
 	void dumpInventory(Inventory &inventory);
+	void dumpProject(const GameProject &project);
 	bool write(const Common::String &dir, const Common::String &name);
 };
 
@@ -78,6 +85,13 @@ Common::String LoadDump::fl(double value) {
 	if (value == 0.0)
 		value = 0.0; // no negative zero
 	return Common::String::format("%.3f", value);
+}
+
+Common::String LoadDump::num(double value) {
+	// a whole number as an integer (the lines of the int members read the same), else three decimals
+	if (value == floor(value) && fabs(value) < 1.0e10)
+		return Common::String::format("%.0f", value == 0.0 ? 0.0 : value);
+	return fl(value);
 }
 
 Common::String LoadDump::idName(int id) {
@@ -164,7 +178,7 @@ void LoadDump::dumpPhase(const Phase *phase, int index, const Movement *movement
 	else if (phase == movement->_nextStatic)
 		shared = " next-statics";
 	line(Common::String::format("\t\tPHASE %d xy %d,%d some %d,%d delay %d relative %d sound %u loop %d flags %d rect %s tex %s delayTicks %d msg %d%s", index, phase->_x, phase->_y, phase->_someX,
-		phase->_someY, phase->_delayMs, phase->_delayRelative, (uint)phase->_soundId, phase->_loopSound, phase->_flags, rectText(phase->_rect).c_str(), textureText(*phase).c_str(), phase->_delay,
+		phase->_someY, phase->_delayMs, phase->_delayRelative, (uint)phase->_soundId, phase->_loopSound, phase->_flags, rectText(phase->_rect).c_str(), textureText(*phase->getTexture()).c_str(), phase->_delay,
 		phase->_messageNum, shared));
 	if (phase->_command)
 		dumpCommand(phase->_command.get(), index);
@@ -173,7 +187,7 @@ void LoadDump::dumpPhase(const Phase *phase, int index, const Movement *movement
 void LoadDump::dumpStatics(const Statics *statics) {
 	line(Common::String::format("\tSTATICS %s name %s xy %d,%d some %d,%d delay %d relative %d sound %u loop %d flags %d rect %s tex %s picture %s",
 		idName(statics->_staticsId).c_str(), quoted(statics->_staticsName).c_str(), statics->_x, statics->_y, statics->_someX, statics->_someY, statics->_delayMs, statics->_delayRelative,
-		(uint)statics->_soundId, statics->_loopSound, statics->_flags, rectText(statics->_rect).c_str(), textureText(*statics).c_str(), textureText(statics->_picture).c_str()));
+		(uint)statics->_soundId, statics->_loopSound, statics->_flags, rectText(statics->_rect).c_str(), textureText(*statics->getTexture()).c_str(), textureText(statics->_picture).c_str()));
 }
 
 void LoadDump::dumpMovement(const Movement *movement) {
@@ -223,6 +237,19 @@ void LoadDump::dumpBehavior(const BehaviorController *controller) {
 	}
 }
 
+// scene of the hero of an interaction: 0 its own, -1 none found
+static int heroSceneOf(const Interact &interact) {
+	if (!interact._heroId)
+		return 0;
+	if (!interact._hero)
+		return -1;
+	for (const SceneTag &tag : *g_ngi->_gameProject->_sceneTagList) {
+		if (tag._scene && tag._sceneId != interact._sceneId && tag._scene->findAniObjectById(interact._heroId, 0) == interact._hero)
+			return tag._sceneId;
+	}
+	return 0;
+}
+
 void LoadDump::dumpInteractions(const Scene &scene) {
 	InteractionController *controller = getGameLoaderInteractionController();
 	if (!controller)
@@ -233,7 +260,7 @@ void LoadDump::dumpInteractions(const Scene &scene) {
 		for (const ObjectInteractions &object : interactions._objects) {
 			for (const Interact *interact : object._interacts) {
 				line(Common::String::format("INTERACT object %s key %d hero %s heroScene %d cursorObj %d objStatic %s heroStatic %s state %d,%d heroOfs %d,%d heroMirror %d scene %d weight %d flags %u name %s act %s description %s cursor %d copy %d weightOrig %d actOrig %s importance %s importanceOrig %s queue %s",
-					idName(interact->_objectId).c_str(), object._key, idName(interact->_heroId).c_str(), interact->_heroSceneId, interact->_cursorObjectId, idName(interact->_objectStaticId).c_str(),
+					idName(interact->_objectId).c_str(), object._key, idName(interact->_heroId).c_str(), heroSceneOf(*interact), interact->_cursorObjectId, idName(interact->_objectStaticId).c_str(),
 					idName(interact->_heroStaticId).c_str(), interact->_objectState1, interact->_objectState2, interact->_heroOffsetX, interact->_heroOffsetY, interact->_heroMirror,
 					interact->_sceneId, interact->_weight, interact->_flags, quoted(interact->_actionName).c_str(), fl(interact->_activity).c_str(), quoted(interact->_description).c_str(),
 					interact->_cursor, interact->_copy, interact->_weightOriginal, fl(interact->_activityOriginal).c_str(), fl(interact->_importance).c_str(), fl(interact->_importanceOriginal).c_str(),
@@ -248,14 +275,19 @@ void LoadDump::dumpReact(const MovGraphReact *react, const char *indent) {
 		line(Common::String(indent) + "react -");
 		return;
 	}
+	// the elliptic react keeps its points only in the region
+	const Common::Array<Vector2> &regionPoints = dynamic_cast<const ReactElliptic *>(react) ? react->_region._points : react->_points;
 	Common::String points;
-	for (const Common::Point &point : react->_points)
-		points += Common::String::format(" %d,%d", point.x, point.y);
+	for (const Vector2 &point : regionPoints)
+		points += Common::String::format(" %s,%s", num(point.x).c_str(), num(point.y).c_str());
 	if (const ReactParallel *parallel = dynamic_cast<const ReactParallel *>(react)) {
-		line(Common::String::format("%sreact parallel p1 %d,%d p2 %d,%d left %d right %d points%s", indent, parallel->_x1, parallel->_y1, parallel->_x2, parallel->_y2, parallel->_left,
-			parallel->_right, points.c_str()));
+		line(Common::String::format("%sreact parallel p1 %s,%s p2 %s,%s left %d right %d points%s", indent, num(parallel->_x1).c_str(), num(parallel->_y1).c_str(), num(parallel->_x2).c_str(),
+			num(parallel->_y2).c_str(), parallel->_left, parallel->_right, points.c_str()));
+	} else if (const ReactElliptic *elliptic = dynamic_cast<const ReactElliptic *>(react)) {
+		line(Common::String::format("%sreact elliptic center %d,%d radius %s,%s points%s", indent, elliptic->_centerX, elliptic->_centerY, fl(elliptic->_radiusX).c_str(), fl(elliptic->_radiusY).c_str(), points.c_str()));
 	} else if (const ReactPolygonal *polygonal = dynamic_cast<const ReactPolygonal *>(react)) {
-		line(Common::String::format("%sreact polygonal center %d,%d bbox %s points%s", indent, polygonal->_centerX, polygonal->_centerY, rectText(polygonal->_bbox).c_str(), points.c_str()));
+		line(Common::String::format("%sreact polygonal center %s,%s bbox %s points%s", indent, num(polygonal->_centerX).c_str(), num(polygonal->_centerY).c_str(), rectText(polygonal->_bbox).c_str(),
+			points.c_str()));
 	} else {
 		line(Common::String::format("%sreact other points%s", indent, points.c_str()));
 	}
@@ -266,7 +298,8 @@ void LoadDump::dumpMotionController(const MotionController *controller, const ch
 	if (const MovGraph *graph = dynamic_cast<const MovGraph *>(controller)) {
 		line(Common::String::format("%sGRAPH nodes %u links %u", indent, (uint)graph->_nodes.size(), (uint)graph->_links.size()));
 		for (const MovGraphNode *node : graph->_nodes)
-			line(Common::String::format("%sNODE id %d xyz %d,%d,%d f10 %d flags %d", more.c_str(), node->_id, node->_x, node->_y, node->_z, node->_field_10, node->_flags));
+			line(Common::String::format("%sNODE id %d xyz %s,%s,%s f10 %d flags %d", more.c_str(), node->_id, num(node->_x).c_str(), num(node->_y).c_str(), num(node->_z).c_str(), node->_field_10,
+				node->_flags));
 		for (const MovGraphLink *link : graph->_links) {
 			Common::String movements;
 			for (uint i = 0; i < link->_movementIds.size(); i++)
@@ -304,9 +337,9 @@ void LoadDump::dumpGui(const GuiManager *gui) {
 			type = "GuiProgressBar";
 		else if (dynamic_cast<const GuiText *>(element))
 			type = "GuiText";
-		line(Common::String::format("\t%s id %s pos %d,%d size %d,%d z %d cursor %d hitAlpha %d active %d visible %d scrolling %d hasXY %d,%d fit %d,%d", type, quoted(element->_id).c_str(),
+		line(Common::String::format("\t%s id %s pos %d,%d size %d,%d z %d cursor %d hitAlpha %d active %d visible %d scrolling %d filter %d", type, quoted(element->_id).c_str(),
 			element->_pos.x, element->_pos.y, element->_size.x, element->_size.y, element->_z, element->_cursor, element->_hitAlpha, element->_active, element->_visible, element->_scrolling,
-			element->_hasX, element->_hasY, element->_fitShift.x, element->_fitShift.y));
+			element->_filter));
 	}
 }
 
@@ -315,6 +348,8 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 	line(Common::String::format("scene name %s bg %s xy %s,%s dims %d,%d putPrev %d picNotLoad %d waitscreen %d drawOffset %d entrance %d hero %s loadingTotal %u",
 		quoted(scene._sceneName).c_str(), quoted(scene._bgname).c_str(), fl(scene._x).c_str(), fl(scene._y).c_str(), scene._dims.x, scene._dims.y, scene._putPrev, scene._picNotLoad,
 		scene._waitscreen, scene._drawOffset, scene._currentEntranceId, idName(scene._heroId).c_str(), scene._loadingTotal));
+	line(Common::String::format("scene2 serializable %d align %s printTextOnCursor %d cursorFont %d textOnCursorOfs %s,%s",
+		scene._serializable, quoted(scene._align).c_str(), scene._printTextOnCursor, scene._cursorFont != nullptr, fl(scene._textOnCursorOfsX).c_str(), fl(scene._textOnCursorOfsY).c_str()));
 	line(Common::String::format("counts pictures %u anis %u renderables %u roamingPictures %u roamingAnis %u roamingObjects %u queues %u made %u interactionQueues %u entrances %u selections %u",
 		scene._pictureObjects.size(), scene._aniObjects.size(), scene._renderables.size(), scene._roamingPictures.size(), scene._roamingAnis.size(), scene._roamingObjects.size(),
 		scene._messageQueues.size(), scene._madeQueues.size(), scene._interactionQueues.size(), scene._entrances.size(), scene._selections.size()));
@@ -344,7 +379,7 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 	dumpInteractions(scene);
 
 	for (const Entrance &entrance : scene._entrances)
-		line(Common::String::format("ENTRANCE scene %d id %s queue %s hero %s", entrance._sceneId, idName(entrance._id).c_str(), idName(entrance._queueId).c_str(), idName(entrance._heroId).c_str()));
+		line(Common::String::format("ENTRANCE scene %d id %s queue %s hero %s copy %d", entrance._sceneId, idName(entrance._id).c_str(), idName(entrance._queueId).c_str(), idName(entrance._heroId).c_str(), entrance._copyId));
 
 	if (scene._soundList) {
 		for (int i = 0; i < scene._soundList->getCount(); i++) {
@@ -359,7 +394,10 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 	if (scene._motionController) {
 		line(Common::String::format("MCTL_COMPOUND items %u", scene._motionController->_motionControllers.size()));
 		for (const MctlItem *item : scene._motionController->_motionControllers) {
-			line(Common::String::format("\tMCTL_ITEM ofs %d,%d,%d points %u", item->_ofsX, item->_ofsY, item->_ofsZ, item->_connectionPoints.size()));
+			line(Common::String::format("\tMCTL_ITEM ofs %s,%s,%s points %u", num(item->_ofsX).c_str(), num(item->_ofsY).c_str(), num(item->_ofsZ).c_str(), item->_connectionPoints.size()));
+			for (const MctlConnectionPoint *point : item->_connectionPoints)
+				line(Common::String::format("\t\tPOINT xy %s,%s flags %d static %d mirror %d graph %d", num(point->_x).c_str(), num(point->_y).c_str(), point->_flags, point->_static, point->_mirror,
+					point->_motionControllerObj != nullptr && point->_motionControllerObj == item->_motionControllerObj.get()));
 			dumpMotionController(item->_motionControllerObj.get(), "\t\t");
 			dumpReact(item->_movGraphReactObj.get(), "\t\t");
 		}
@@ -367,8 +405,7 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 
 	if (scene._zController) {
 		for (const ZController::Item &item : scene._zController->_items)
-			line(Common::String::format("ZITEM object %s startY %d changeZ %d changeY %d pending %d", item.object ? idName(item.object->_id).c_str() : "-", item.startY, item.changeZ, item.changeY,
-				item.pending));
+			line(Common::String::format("ZITEM object %s startY %s changeZ %d changeY %d", item.object ? idName(item.object->_id).c_str() : "-", num(item.startY).c_str(), item.changeZ, item.changeY));
 	}
 
 	if (g_ngi->_preloadManager) {
@@ -422,6 +459,37 @@ void LoadDump::dumpInventory(Inventory &inventory) {
 	line("VISIBLE" + visible);
 }
 
+void LoadDump::dumpProject(const GameProject &project) {
+	// the window size is what the project gave to initScreen, without the margins of the wide screen
+	line(Common::String::format("PROJECT size %d,%d create_inv %d create_waitscreen %d dbg_font %s start %s", g_ngi->gameWidth(), g_ngi->_backgroundSurface.h,
+		project._createInventory, project._createWaitScreen, quoted(project._debugFont).c_str(), idName(project._startSceneId).c_str()));
+	line(Common::String::format("WINDOW screen %d,%d fullscreen %d trueFullscreen %d adjust %d koef %s,%s title %s", project._screenWidth, project._screenHeight, project._fullscreen,
+		project._trueFullscreen, project._adjust, fl(project._minKoef).c_str(), fl(project._maxKoef).c_str(), quoted(project._title).c_str()));
+	line(Common::String::format("START entrance %d", project._startEntranceId));
+	for (const SceneTag &tag : *project._sceneTagList) {
+		if (!tag._tag.empty())
+			line(Common::String::format("SCENE id %s file %s", idName(tag._sceneId).c_str(), quoted(tag._tag).c_str()));
+	}
+	if (g_ngi->_inputController) {
+		const Common::Array<CursorController::Pointer> &pointers = g_ngi->_inputController->_pointers;
+		for (uint i = 0; i < pointers.size(); i++) {
+			const CursorController::Pointer &spec = pointers[i];
+			line(Common::String::format("CURSOR %u type %d ofs %s,%s scene %s id %s move %s", i, spec.type, fl(spec.offsetX).c_str(), fl(spec.offsetY).c_str(), quoted(spec.sceneName).c_str(),
+				quoted(spec.pictureName).c_str(), quoted(spec.move).c_str()));
+		}
+		for (uint i = 0; i < pointers.size(); i++)
+			line(Common::String::format("POINTER %u type %d picture %s copy %d ofs %s,%s frame %d", i, pointers[i].type, pointers[i].picture ? idName(pointers[i].picture->_id).c_str() : "-",
+				pointers[i].picture ? pointers[i].picture->_copyId : 0, fl(pointers[i].offsetX).c_str(), fl(pointers[i].offsetY).c_str(), pointers[i].frame));
+	}
+	const DialogControllerParams &dialog = g_ngi->dialogController()._defaultParams;
+	line(Common::String::format("DIALOG render %d font %s color %s,%s,%s,%s xywh %s,%s,%s,%s space %d stopIfSoundStopped %d playSound %d scene %u bgrScene %u bgrPicture %u", dialog._render,
+		dialog._font ? Common::String::format("%d/%d", dialog._font->getFontHeight(), dialog._font->getMaxCharWidth()).c_str() : "-", fl(dialog._color.r).c_str(), fl(dialog._color.g).c_str(),
+		fl(dialog._color.b).c_str(), fl(dialog._color.a).c_str(), fl(dialog._x).c_str(), fl(dialog._y).c_str(), fl(dialog._width).c_str(), fl(dialog._height).c_str(), dialog._spaceEnabled,
+		dialog._stopIfSoundStopped, dialog._playSound, dialog._sceneId, dialog._bgrSceneId, dialog._bgrPictureId));
+	if (InteractionController *interaction = getGameLoaderInteractionController())
+		line(Common::String::format("INTERACTION cursor %d", interaction->_cursor));
+}
+
 bool LoadDump::write(const Common::String &dir, const Common::String &name) {
 	Common::DumpFile file;
 	if (!file.open(Common::Path(dir + "/" + name, '/'), true)) {
@@ -434,7 +502,7 @@ bool LoadDump::write(const Common::String &dir, const Common::String &name) {
 	return true;
 }
 
-void runLoadDump(const Common::String &dirArg) {
+void runLoadDump(const Common::String &dirArg, bool clean) {
 	Common::String dir = dirArg;
 	if (dir.empty() || dir == "1")
 		dir = ConfMan.hasKey("screenshotpath") ? ConfMan.get("screenshotpath") : Common::String("dumpload");
@@ -446,10 +514,11 @@ void runLoadDump(const Common::String &dirArg) {
 	GameProject &project = *g_ngi->_gameProject;
 	LoadDump dump;
 	uint written = 0;
-	// all the scenes are loaded first (the order of FullPipe.xml), then written
-	for (SceneTag &tag : *project._sceneTagList) {
-		if (!tag._scene && !tag._tag.empty())
-			project.findScene(tag._sceneId);
+	if (clean) {
+		// the order of CMainMenu::RestartGame: CGame::CleanXml, then the managers (SetStartStates)
+		g_ngi->cleanXml(true);
+		if (g_ngi->_stateManager)
+			g_ngi->_stateManager->cleanXml();
 	}
 	for (SceneTag &tag : *project._sceneTagList) {
 		if (!tag._scene) {
@@ -468,6 +537,20 @@ void runLoadDump(const Common::String &dirArg) {
 		if (dump.write(dir, "inventory.txt"))
 			written++;
 	}
+	// the splash scene of the start (CGame::CreateSplashScreen), made here when the run skipped it
+	const bool madeSplash = !g_ngi->_splashScreen && createSplashScreen();
+	if (g_ngi->_splashScreen) {
+		dump.line("dumpload 1");
+		dump.dumpScene(*g_ngi->_splashScreen, "splash.xml");
+		if (dump.write(dir, "splash.txt"))
+			written++;
+		if (madeSplash)
+			g_ngi->_splashScreen.reset();
+	}
+	dump.line("dumpload 1");
+	dump.dumpProject(project);
+	if (dump.write(dir, "project.txt"))
+		written++;
 	warning("LOADDUMP: %u files written to %s", written, dir.c_str());
 	g_ngi->quitGame();
 }

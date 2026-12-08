@@ -57,6 +57,29 @@ Common::Path PathManager::makeSoundPath(int sceneId, const Common::String &file,
 	return path;
 }
 
+// CPathManager::GetProgectPathInMyDoc (113494), without the platform folder (D120)
+Common::String PathManager::projectPathInMyDoc(const Common::String &directory, const Common::String &subdirectory) {
+	if (!subdirectory.empty())
+		return subdirectory;
+
+	// PP_ReplaceSlashes
+	Common::String path = directory;
+	for (uint i = 0; i < path.size(); i++) {
+		if (path[i] == '\\')
+			path.setChar('/', i);
+	}
+	return path;
+}
+
+// CPathManager::GetGlobalSavePath (1136A4)
+Common::String PathManager::globalSavePath() {
+	return projectPathInMyDoc("Saves", "");
+}
+
+Common::Path PathManager::makeVideoPath(const Common::String &file, bool locale) {
+	return resFilePath("Video/" + file, locale);
+}
+
 Dims textureSize(const Common::Path &path) {
 	return g_ngi->_gameProject->_textureSizes.getValOrDefault(path);
 }
@@ -66,6 +89,14 @@ void createTexture(Texture &texture, const Common::Path &path) {
 		texture.setPNG(path, textureSize(path));
 	else
 		texture.loadPNG(path, textureSize(path));
+}
+
+Texture *createTexture(const Common::Path &path) {
+	if (g_ngi->_gameVersion >= 201509)
+		return g_ngi->_renderResources->createTexture(path);
+	Texture *texture = new Texture();
+	createTexture(*texture, path);
+	return texture;
 }
 
 } // End of namespace NGI

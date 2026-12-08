@@ -63,6 +63,9 @@ namespace NGI {
 #define PIC_ARROW_RED 23237
 #define PIC_ARROW_CHAPTER_PRESS 23404
 #define PIC_ACHIEVEMENTS_BGR 23408 // Android: the banner of an achievement
+#define PIC_ACHIEVEMENT_0 23451 // Android: the icon of an achievement that is not reached
+#define PIC_SC_ACHIEVEMENTS_FB_ICON 23470 // Android
+#define PIC_SC_ACHIEVEMENT_FB_ICON 23473 // Android
 #define MOV_ARROW_UP 23236
 #define MOV_ARROW_CHAPTER 23403
 #define SND_CMN_080 23238
@@ -290,10 +293,18 @@ namespace NGI {
 #define SC_36 2070
 #define SC_37 2071
 #define SC_38 2072
+#define SC_ACHIEVEMENTS 23452 // Android
+#define SC_ACHIEVEMENT 23460 // Android
 #define SC_HELP 10002 // Android
 #define SC_LIFT 10003 // Android
 #define SC_NOTEBOOK 10005 // Android
 #define SC_CATALOG 10008 // Android
+#define SC_SAVELOAD 10000 // Android
+#define SC_YESNO 10001 // Android
+#define SC_TEST 903 // Android
+#define SC_REVIEW 10007 // Android
+#define SC_FB_FRIENDS 10010 // Android
+#define SC_INFO 10011 // Android
 #define SC_CHAPTER 10006 // Android
 #define SC_TUTORIAL 11000 // Android
 #define SC_COMMON 321

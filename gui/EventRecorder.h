@@ -178,6 +178,10 @@ public:
 		return _recordMode;
 	}
 
+	bool isWarpingMouse() const {
+		return _inWarpMouse;
+	}
+
 	Common::StringArray listSaveFiles(const Common::String &pattern);
 	Common::String generateRecordFileName(const Common::String &target);
 
@@ -203,6 +207,7 @@ public:
 private:
 
 	bool isImGuiRecorderEnabled() const;
+	bool shouldShowControlPanel() const;
 
 	bool pollEvent(Common::Event &ev) override;
 	bool notifyEvent(const Common::Event &event) override;
@@ -214,6 +219,7 @@ private:
 	int _acquireCount;
 	bool _recordModalDialog;
 	bool _needcontinueGame;
+	bool _inWarpMouse;
 	int _temporarySlot;
 	Common::String _author;
 	Common::String _desc;
@@ -254,6 +260,7 @@ private:
 	bool allowMapping() const override { return false; }
 
 	volatile uint32 _lastMillis;
+	uint32 _lastMixerTime;
 	uint32 _lastScreenshotTime;
 	uint32 _screenshotPeriod;
 	Common::PlaybackFile *_playbackFile;

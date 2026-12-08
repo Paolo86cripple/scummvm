@@ -22,10 +22,12 @@
 #include "math/utils.h"
 
 #include "ngi/ngi.h"
+#include "ngi/dialogcontroller.h"
 #include "ngi/fullpipe/mobile/splashscreen.h"
 #include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/preloadmanager.h"
 #include "ngi/scenecontroller.h"
+#include "ngi/fullpipe/mobile/controllerhelpers.h"
 #include "ngi/fullpipe/mobile/fpcontroller.h"
 
 #include "ngi/objects.h"
@@ -43,6 +45,8 @@
 #include "ngi/guimanager.h"
 #include "ngi/debugger.h"
 #include "ngi/inventory.h"
+#include "ngi/objectbuilder.h"
+#include "ngi/xmlnode.h"
 #include "backends/keymapper/keymapper.h"
 
 #include "ngi/fullpipe/constants.h"
@@ -53,10 +57,12 @@
 
 namespace NGI {
 
-// CGame::FindScene: the scene 0 is the inventory
+// CGame::FindScene (FD030): the scenes 0, 1 and 2 are the inventory, the wait screen and the splash
 Scene *NGIEngine::findScene(int sceneId) {
 	if (sceneId == 0 && _inventory)
 		return _inventory;
+	if (sceneId == 1 && _waitScreen)
+		return _waitScreen;
 	// the splash scene is the scene 2 of the original's scene map, but the project does not list it
 	if (sceneId == SC_SPLASH && _splashScreen)
 		return _splashScreen.get();
@@ -366,30 +372,27 @@ bool NGIEngine::inventoryHitByMouseEvent(const Common::Event &event) {
 	return hit;
 }
 
-Scene *GameProject::findScene(int sceneId) {
+// CGame::FindScene (FD030): the map lookup, the first tag of the id
+SceneTag *GameProject::findSceneTag(int sceneId) {
 	for (SceneTag &tag : *_sceneTagList) {
-		if (tag._sceneId != sceneId)
-			continue;
-		if (!tag._scene) {
-			if (g_ngi->usesXMLProject()) {
-				tag.loadSceneXML(*this);
-				if (tag._scene && tag._scene->_guiManager)
-					tag._scene->_guiManager->load(*this);
-			} else {
-				tag.loadScene();
-			}
-		}
-		return tag._scene;
+		if (tag._sceneId == sceneId)
+			return &tag;
 	}
 	return nullptr;
 }
 
+Scene *GameProject::findScene(int sceneId) {
+	SceneTag *tag = findSceneTag(sceneId);
+	if (!tag)
+		return nullptr;
+	if (!g_ngi->usesXMLProject() && !tag->_scene)
+		tag->loadScene();
+	return tag->_scene;
+}
+
 Scene *GameProject::findLoadedScene(int sceneId) {
-	for (SceneTag &tag : *_sceneTagList) {
-		if (tag._sceneId == sceneId)
-			return tag._scene;
-	}
-	return nullptr;
+	SceneTag *tag = findSceneTag(sceneId);
+	return tag && tag->_initialized ? tag->_scene : nullptr;
 }
 
 bool SceneTagList::load(MfcArchive &file) {
@@ -407,7 +410,8 @@ bool SceneTagList::load(MfcArchive &file) {
 
 SceneTag::SceneTag() :
 	_scene(nullptr),
-	_sceneId(0) {}
+	_sceneId(0),
+	_initialized(false) {}
 
 SceneTag::~SceneTag() {
 	delete _scene;
@@ -445,9 +449,15 @@ void SceneTag::loadScene() {
 		_scene->_shadows->init();
 
 	g_ngi->_currArchive = nullptr;
+	_initialized = true;
 }
 
 Scene::Scene() : _sceneId(0), _field_BC(0) {}
+
+// CScene::CScene (12137C)
+Scene::Scene(int sceneId, XmlNode *document) : _sceneId(sceneId), _field_BC(0) {
+	_xmlDocument.reset(document);
+}
 
 void Scene::onGuiEvent(const Common::String &id, const Common::String &event) {
 	if (_controller)
@@ -730,6 +740,49 @@ void Scene::addPhysicalObject(PhysicalObject *object) {
 		amount++;
 	object->_copyId = amount;
 	_physListener->addObject(object);
+}
+
+// CScene::GetObjectsAmount (1224D8)
+int Scene::getObjectsAmount(int id) {
+	int amount = 0;
+	while (findVisibleObject(static_cast<int16>(id), amount))
+		amount++;
+	return amount;
+}
+
+// CScene::AddGameObject (123398) for a CPictureObject (AddPicture 122F5C) and a CGridObject
+void Scene::addGameObject(PictureObject *picture) {
+	picture->_copyId = static_cast<int16>(getObjectsAmount(picture->_id));
+	picture->_cnum = _objectOrder++;
+	addPicture(picture);
+}
+
+// CScene::AddGameObject (123398) for a CAniObject (AddAni 122E60, which does not clear the flags)
+void Scene::addGameObject(AniObject *ani) {
+	ani->_copyId = static_cast<int16>(getObjectsAmount(ani->_id));
+	ani->_cnum = _objectOrder++;
+	_aniObjects.push_back(ani);
+	renderableAdded(ani);
+	_renderableAnis.push_back(ani);
+}
+
+// CScene::AddGameObject (123398) for a CSelection (AddSelection 1232DE)
+void Scene::addGameObject(Selection *selection) {
+	selection->_copyId = static_cast<int16>(getObjectsAmount(selection->_id));
+	selection->_cnum = _objectOrder++;
+	_selections.push_back(selection);
+}
+
+// CScene::AddGameObject (123398) for a CMessageQueue: the key of the map is id | amount << 16
+void Scene::addGameObject(MessageQueue *queue) {
+	queue->_sceneKey = static_cast<uint16>(queue->_queueId) | (static_cast<uint>(getObjectsAmount(queue->_queueId)) << 16);
+	_messageQueues.push_back(queue);
+}
+
+// CScene::AddGameObject (123398) for a CEntrance (map +268); the lookups stay by the plain id
+void Scene::addGameObject(Entrance &entrance) {
+	entrance._copyId = getObjectsAmount(entrance._id);
+	_entrances.push_back(entrance);
 }
 
 PhysicalObject *Scene::findPhysicalObject(uint id, int copyId) const {
@@ -1561,7 +1614,7 @@ bool Scene::onMouseLKeyDown(uint32 id, float x, float y) {
 				_controller->onMouseLKeyDown(id, sceneX, sceneY);
 		}
 	}
-	// CDialogController::OnMouseLKeyDown is not ported
+	g_ngi->dialogController().onMouseLKeyDown(id);
 	if (_physListener) {
 		Vector2 pos;
 		pos.x = sceneX;
@@ -1572,8 +1625,7 @@ bool Scene::onMouseLKeyDown(uint32 id, float x, float y) {
 }
 
 // CScene::OnMouseLKeyUp (120980): controller (Top), GUI, controller; if none handles it the
-// interaction at the point starts (FindInteraction(x, y), TryStartInteract).
-// CDialogController::OnMouseLKeyUp is not ported
+// interaction at the point starts (FindInteraction(x, y), TryStartInteract), then the dialogs.
 bool Scene::onMouseLKeyUp(uint32 id, float x, float y) {
 	const float sceneX = x + _x;
 	const float sceneY = y + _y;
@@ -1591,6 +1643,7 @@ bool Scene::onMouseLKeyUp(uint32 id, float x, float y) {
 			}
 		}
 	}
+	g_ngi->dialogController().onMouseLKeyUp(id);
 	// the original also needs a non-empty render list
 	if (_physListener && !_renderables.empty()) {
 		Vector2 pos;
@@ -1610,6 +1663,7 @@ bool Scene::onMouseRKeyDown(uint32 id, float x, float y) {
 				_controller->onMouseRKeyDown(id, sceneX, sceneY);
 		}
 	}
+	g_ngi->dialogController().onMouseRKeyDown(id);
 	return false;
 }
 
@@ -1622,6 +1676,7 @@ bool Scene::onMouseRKeyUp(uint32 id, float x, float y) {
 				_controller->onMouseRKeyUp(id, sceneX, sceneY);
 		}
 	}
+	g_ngi->dialogController().onMouseRKeyUp(id);
 	return false;
 }
 
@@ -1649,7 +1704,7 @@ void Scene::onStartQueue(uint32 queueId, uint32 sceneId) {
 			_behaviorController->onStartQueue();
 		_runningQueueId = queueId;
 	}
-	_queueStarted = true;
+	_snapshotTaken = true;
 }
 
 // CScene::OnStopQueue (11FFF8): an entrance queue that started last ends the "just entered" state
@@ -1659,7 +1714,7 @@ void Scene::onStopQueue() {
 	if (_runningQueueId != -1 && isEntranceQueue(_runningQueueId))
 		_currentEntranceId = 0;
 	_runningQueueId = -1;
-	_queueStarted = false;
+	_snapshotTaken = false;
 }
 
 bool Scene::isEntranceQueue(uint32 queueId) const {
@@ -1672,7 +1727,10 @@ bool Scene::isEntranceQueue(uint32 queueId) const {
 
 // CScene::Message (120BA4): the controller's OnMessage (slot +112), then INTERACT_ENDED clears
 // the flag (+104) of the interaction found by FindInteraction(param, 0, 0)
-void Scene::message(const Common::String &name, const Common::String &param, MessageQueue *queue) {
+void Scene::message(const Common::String &nameRef, const Common::String &paramRef, MessageQueue *queue) {
+	// the handler can free the command that owns these strings
+	const Common::String name(nameRef);
+	const Common::String param(paramRef);
 	if (_controller)
 		_controller->onMessage(name, param, queue);
 	if (name == "INTERACT_ENDED" && g_ngi->_gameVersion >= 201509) {
@@ -1681,8 +1739,9 @@ void Scene::message(const Common::String &name, const Common::String &param, Mes
 	}
 }
 
-// CScene::OnKeyDown: the controller (CDialogController::OnKeyDown is not ported)
+// CScene::OnKeyDown (12071A): the dialogs, then the controller
 void Scene::onKeyDown(uint32 key) {
+	g_ngi->dialogController().onKeyDown(key);
 	if (_controller)
 		_controller->onKeyDown(key);
 }
@@ -1708,10 +1767,343 @@ bool Scene::isInventoryEnabled() const {
 	return _controller && _controller->isInventoryEnabled();
 }
 
+// CScene::CreateCustomGui (11F6C6)
+GuiElement *Scene::createCustomGui(const XmlNode &node) {
+	if (_controller)
+		return _controller->createCustomGui(node);
+
+	return nullptr;
+}
+
+// CScene::DialogStop (1206DE)
+void Scene::dialogStop(uint partId) {
+	g_ngi->dialogController().stop(partId);
+}
+
+// CScene::DialogSay (1206CC)
+void Scene::dialogSay(uint partId) {
+	g_ngi->dialogController().say(partId, nullptr);
+}
+
+// CScene::IsTalked (1206FA)
+bool Scene::isTalked(uint partId) const {
+	return g_ngi->dialogController().isTalked(partId);
+}
+
+// CScene::GetCurTalkId (1206EE)
+uint Scene::getCurTalkId() const {
+	return g_ngi->dialogController().getCurTalkId();
+}
+
+// CScene::FindDialogPart (12070A)
+DialogPart *Scene::findDialogPart(uint partId) const {
+	return g_ngi->dialogController().getPart(partId);
+}
+
 // CScene::SetController: the scene keeps the controller, the controller its scene
 void Scene::setController(ISceneController *controller) {
 	_controller.reset(controller);
 	controller->_scene = this;
+}
+
+// CScene::SetObjectBuilder (11F694)
+void Scene::setObjectBuilder(ObjectBuilder *builder) {
+	_objectBuilder.reset(builder);
+}
+
+// IObjectBuilder::CreateBaseObjects PICTURE (112F7C): CPictureObject(scene), Init
+PictureObject *Scene::createPicture(const XmlNode &node) {
+	Common::ScopedPtr<PictureObject> picture(new PictureObject(this));
+	picture->init(node);
+	picture->setOXY2();
+	return picture.release();
+}
+
+// IObjectBuilder::CreateBaseObjects GRIDOBJECT (112F7C): CGridObject(scene), Init
+GridObject *Scene::createGrid(const XmlNode &node) {
+	Common::ScopedPtr<GridObject> grid(new GridObject(this));
+	grid->init(node);
+	grid->setOXY2();
+	return grid.release();
+}
+
+// IObjectBuilder::CreateBaseObjects SELECTION (112F7C): CSelection(scene), Init
+Selection *Scene::createSelection(const XmlNode &node) {
+	Common::ScopedPtr<Selection> selection(new Selection(this));
+	selection->init(node);
+	return selection.release();
+}
+
+// CreateBaseObjects ANI, MOVEANI, MOVELINEANI (112F7C), CFPObjectBuilder OLDANI (1495D4)
+AniObject *Scene::createAni(const Common::String &tag) {
+	if (tag == "MOVEANI")
+		return new MoveAniObject(this);
+	if (tag == "MOVELINEANI")
+		return new MoveLineAniObject(this);
+	AniObject *ani = new AniObject(this);
+	ani->_oldAni = tag == "OLDANI";
+	return ani;
+}
+
+// CScene::Init QUEUE (123748): CMessageQueue(scene, 0, 1), Init
+MessageQueue *Scene::createQueue(const XmlNode &node) {
+	Common::ScopedPtr<MessageQueue> queue(new MessageQueue(this, false, 1));
+	queue->init(node);
+	return queue.release();
+}
+
+// CScene::Init ENTRANCE (123748): CEntrance(scene), Init
+Entrance Scene::createEntrance(const XmlNode &node) {
+	Entrance entrance(this);
+	entrance.init(node);
+	return entrance;
+}
+
+// CScene::Init SOUND (123748): an unknown id is skipped, CSound(node, scene id) makes the rest
+void Scene::createSound(const XmlNode &node) {
+	if (g_ngi->_gameProject->_objectIds.find(node.attrStr("id", "")) == 0)
+		return;
+	if (!_soundList)
+		_soundList.reset(new SoundList());
+	_soundList->addSound(new Sound(node, _sceneId));
+}
+
+// CScene::Init BEHAVIORCONTROLLER (123748): CBehaviorController(scene, node)
+void Scene::createBehavior(const XmlNode &node) {
+	_behaviorController.reset(new BehaviorController(this, node));
+}
+
+// CScene::Init DIALOGCONTROLLER (123748): InitForScene with attributes, then AddDialogParts
+void Scene::createDialogController(const XmlNode &node) {
+	DialogController &dialogs = g_ngi->dialogController();
+	if (node.attrCount())
+		dialogs.initForScene(node, _sceneId);
+	dialogs.addDialogParts(node);
+}
+
+// CScene::Init PRELOAD (123748): CPreloadManager::AddItems (11AB0C)
+void Scene::createPreload(const XmlNode &node) {
+	if (g_ngi->_preloadManager)
+		g_ngi->_preloadManager->addItems(this, node);
+}
+
+// CScene::Init GUIMNGR (123748): CGuiManager(scene, node)
+void Scene::createGuiManager(const XmlNode &node) {
+	_guiManager.reset(new GuiManager(*this, node));
+}
+
+// CScene::Init ZCONTROLLER (123748): CZController(scene, node)
+void Scene::createZController(const XmlNode &node) {
+	_zController.reset(new ZController(this, node));
+}
+
+// CScene::Init MOTIONCONTROLLER (123748): CMotion8Controller(scene, node)
+void Scene::createMotion8Controller(const XmlNode &node) {
+	_motion8Controller.reset(new Motion8Controller(this, node));
+}
+
+// CFPController::InitMctl (149570): CMctlCompound(node, scene)
+void Scene::createMctl(const XmlNode &node) {
+	_motionController.reset(new MctlCompound(node, this));
+}
+
+// CScene::CreateObjects (11F6AC)
+void Scene::createObjects(const XmlNode &node) {
+	_objectBuilder->createBaseObjects(node);
+	_objectBuilder->createObjects(node);
+}
+
+// CScene::Init (123748): the ADDANI and ADDPIC nodes become the entries of the roaming list
+static void addRoamingInfo(Scene &scene, const XmlNode &node, bool picture) {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	PicAniInfo ref;
+	ref.type = picture ? 2 : 0;
+	ref.objectId = static_cast<int16>(ids.find(node.attrStr("id", "")));
+	ref.sceneId = static_cast<int16>(ids.find(node.attrStr("scene", "")));
+	ref.copyId = node.attrInt("copy", 0);
+	ref.ox = node.attrInt("x", -1);
+	ref.oy = node.attrInt("y", -1);
+	ref.priority = node.attrInt("z", -1);
+	ref.objectFlags = node.attrInt("flags", -1);
+	if (!picture) {
+		ref.flags = node.checkAttr("mirror") ? node.attrBool("mirror", false) : -1;
+		if (node.checkAttr("static"))
+			ref.staticsId = static_cast<int16>(ids.find(node.attrStr("static", "")));
+	}
+	scene._roamingObjects.push_back(ref);
+}
+
+// CScene::Init (123748)
+void Scene::initFromDocument() {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	const XmlNode &node = _xmlDocument->first();
+
+	// CGameObject::Init: id, flags and locale of a scene are not kept (D143)
+	GObject::init(node);
+	_sceneName = node.attrStr("title", "empty");
+	if (node.checkAttr("entrance"))
+		_currentEntranceId = ids.find(node.attrStr("entrance", ""));
+	_x = node.attrFloat("scrollX", 0.0f);
+	_y = node.attrFloat("scrollY", 0.0f);
+	_putPrev = node.attrBool("putPrev", false);
+	_align = node.attrStr("align", "");
+	_picNotLoad = node.attrBool("picNotLoad", false);
+	_dims = Dims(node.attrInt("width", g_ngi->gameWidth()), node.attrInt("height", g_ngi->_backgroundSurface.h));
+	_printTextOnCursor = node.attrInt("PrintTextOnCursor", 0) != 0;
+	_cursorFont = g_ngi->getFont(node.attrStr("FontTextOnCursor", "dlg.xml"));
+	_textOnCursorOfsX = node.attrFloat("TextOnCursorOfsX", 0.0f);
+	_textOnCursorOfsY = node.attrFloat("TextOnCursorOfsY", -20.0f);
+	_waitscreen = node.attrBool("waitscreen", true);
+	_drawOffset = node.attrInt("drawOffset", _drawOffset);
+	for (const char *name : { "align", "PrintTextOnCursor", "FontTextOnCursor", "TextOnCursorOfsX", "TextOnCursorOfsY" }) {
+		if (node.checkAttr(name))
+			warning("STUB/untested: CScene::Init attribute %s is read, nothing uses it", name);
+	}
+
+	if (!_objectBuilder)
+		_objectBuilder.reset(new ObjectBuilder(this));
+	_objectOrder = 0;
+	createObjects(node);
+
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		const Common::String &name = child.name();
+
+		if (name == "SOUND") {
+			createSound(child);
+		} else if (name == "QUEUE") {
+			addGameObject(createQueue(child));
+		} else if (name == "ENTRANCE") {
+			Entrance entrance = createEntrance(child);
+			addGameObject(entrance);
+		} else if (name == "DIALOGCONTROLLER") {
+			createDialogController(child);
+		} else if (name == "BEHAVIORCONTROLLER") {
+			createBehavior(child);
+		} else if (name == "PHYSICS") {
+			if (!_physListener)
+				_physListener.reset(new PhysListener(this));
+			_physListener->init(child);
+			_physListener->createObjects(child);
+		} else if (name == "GUIMNGR") {
+			createGuiManager(child);
+		} else if (name == "MOTIONCONTROLLER") {
+			createMotion8Controller(child);
+		} else if (name == "ZCONTROLLER") {
+			createZController(child);
+		} else if (name == "PRELOAD") {
+			createPreload(child);
+		}
+	}
+
+	// AddRoamingObjects (12300C): the pictures are resolved here, the animations at doSetScene (D147)
+	for (uint i = 0; i < node.childCount(); i++) {
+		if (node[i].name() == "ADDANI")
+			addRoamingInfo(*this, node[i], false);
+		else if (node[i].name() == "ADDPIC")
+			addRoamingInfo(*this, node[i], true);
+	}
+	addRoamingPictures();
+	repopulateRenderables();
+	_interactionQueueCounter = 0;
+	_queueCounter = 0; // +264: the keys of the made queues start at 0, before the ids of the XML queues
+	for (uint i = 0; i < node.childCount(); i++) {
+		if (node[i].name() == "INTERACTION")
+			getGameLoaderInteractionController()->addInteract(node[i], this);
+	}
+	_soundPaused = false;
+	updateLoadingTotal();
+	_heroId = static_cast<int16>(ids.find(node.attrStr("hero", "")));
+}
+
+// CScene::ClearRoamingParams (12172C)
+void Scene::clearRoamingParams() {
+	_roamingParams.clear();
+}
+
+// CScene::SetXmlData (123E10); ADDANI and ADDPIC of a missing object are STUBs
+void Scene::setXmlData(const XmlNode &node) {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+
+	_currentEntranceId = ids.find(node.attrStr("entrance", ""));
+	_runningQueueId = node.attrInt("interruptQueue", -1);
+	const XmlVector2 scroll = node.attrVector2("scroll", 0.0f, 0.0f);
+	_x = scroll.x;
+	_y = scroll.y;
+
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		const Common::String &name = child.name();
+		GameObject *object = nullptr;
+
+		if (name == "PICTURE") {
+			object = findPictureObjectById(static_cast<int16>(ids.find(child.attrStr("id", ""))), child.attrInt("copy", 0));
+		} else if (name == "SELECTION") {
+			const int id = static_cast<int16>(ids.find(child.attrStr("id", "")));
+			const int copy = child.attrInt("copy", 0);
+
+			for (Selection *selection : _selections) {
+				if (selection->_id == id && selection->_copyId == copy)
+					object = selection;
+			}
+		} else if (name == "ANI") {
+			object = findAniObjectById(static_cast<int16>(ids.find(child.attrStr("id", ""))), child.attrInt("copy", 0));
+		} else if (name == "ADDANI") {
+			object = findVisibleObject(static_cast<int16>(ids.find(child.attrStr("id", ""))), child.attrInt("copy", 0));
+			if (!object) {
+				warnOnce("CScene::SetXmlData ADDANI of an object that the scene does not have (the owner scene, AddRoamingObject)");
+				continue;
+			}
+			object->setXmlData(child);
+
+			for (uint j = 0; j < child.childCount(); j++) {
+				if (child[j].name() != "ROAMING_PARAMS")
+					continue;
+
+				RoamingObjectParam param;
+				const uint id = child[j].attrInt("id", 0);
+				param._flags = child[j].attrInt("flags", 0);
+				param._staticId = child[j].attrInt("static", 0);
+				const XmlVector2 center = child[j].attrVector2("center", 0.0f, 0.0f);
+				param._center = Vector2{ center.x, center.y };
+				param._z = child[j].attrFloat("z", 0.0f);
+				param._mirror = child[j].attrBool("mirror", false);
+				if (!_roamingParams.contains(id))
+					_roamingParams.setVal(id, param);
+			}
+			continue;
+		} else if (name == "ADDPIC") {
+			object = findPictureObjectById(static_cast<int16>(ids.find(child.attrStr("id", ""))), child.attrInt("copy", 0));
+			if (!object) {
+				warnOnce("CScene::SetXmlData ADDPIC of a picture that the scene does not have (the owner scene, AddRoamingObject)");
+				continue;
+			}
+		} else if (name == "BEHAVIORCONTROLLER") {
+			warnOnce("CBehaviorController::SetXmlData is not ported (the moves of the animations are a flat list here, D66)");
+			continue;
+		}
+
+		if (object)
+			object->setXmlData(child);
+	}
+}
+
+// CScene::CleanXml (121770)
+void Scene::cleanXml() {
+	if (!_xmlDocument) {
+		warnOnce("CScene::CleanXml: the scene has no document");
+		return;
+	}
+
+	const XmlNode &design = _xmlDocument->child("SCENE");
+
+	clearRoamingParams();
+	setXmlData(design);
+	if (_objectBuilder)
+		_objectBuilder->cleanXml(design);
+	_runningQueueId = -1;
+	if (_controller)
+		_controller->cleanXml();
 }
 
 void Scene::renderMiddleLayer() {
@@ -1932,6 +2324,7 @@ bool Scene::update(int counterdiff) {
 			if (_controller)
 				_controller->onUpdateTop(counterdiff);
 		}
+		g_ngi->dialogController().update(counterdiff);
 		getGameLoaderInteractionController()->onUpdate(counterdiff);
 		removeObjectSafe();
 		return changed;

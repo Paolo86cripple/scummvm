@@ -545,7 +545,10 @@ Interact::Interact(Scene *scene, const XmlNode &node, int cursor) {
 	ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
 	if (*node.attrStr("hero", "")) {
 		_heroId = static_cast<int16>(ids.find(node.attrStr("hero", "")));
-		_heroSceneId = static_cast<int16>(ids.find(node.attrStr("heroScene", "")));
+		// the scenes exist: CGame::OnShow made them before CGame::LoadInteractions
+		const int heroSceneId = ids.find(node.attrStr("heroScene", ""));
+		Scene *heroScene = heroSceneId ? g_ngi->findScene(heroSceneId) : scene;
+		_hero = heroScene ? heroScene->findAniObjectById(_heroId, 0) : nullptr;
 		_heroOffsetX = static_cast<int>(node.attrFloat("x", 0.0f));
 		_heroOffsetY = static_cast<int>(node.attrFloat("y", 0.0f));
 		_heroStaticId = static_cast<int16>(ids.find(node.attrStr("heroStatic", "")));
@@ -729,18 +732,10 @@ bool Entrance::load(MfcArchive &file) {
 }
 
 GameObject *Interact::getObject() const {
-	// findScene would load a scene that is not loaded
 	Scene *scene = g_ngi->findLoadedScene(_sceneId);
 	if (!scene)
 		return nullptr;
 	return scene->findVisibleObject(_objectId, _copy);
-}
-
-AniObject *Interact::getHero() const {
-	if (!_heroId)
-		return nullptr;
-	Scene *scene = g_ngi->findLoadedScene(_heroSceneId ? _heroSceneId : _sceneId);
-	return scene ? scene->findAniObjectById(_heroId, 0) : nullptr;
 }
 
 bool Interact::canBeRunNow(bool checkItem) const {
@@ -1005,9 +1000,17 @@ void Interact::stop() {
 
 // CInteract::Init (105A4C)
 void Interact::init() {
+	_weightOriginal = _weight;
+	_activityOriginal = _activity;
+	_importanceOriginal = _importance;
+}
+
+// CInteract::CleanXml (105534)
+void Interact::cleanXml() {
 	_weight = _weightOriginal;
 	_activity = _activityOriginal;
 	_importance = _importanceOriginal;
+	_runnableTime = 0;
 }
 
 // CInteract::OnUpdate (105D00)
@@ -1259,10 +1262,41 @@ void InteractionController::stoppedAllInteractions(Scene *scene) {
 	}
 }
 
-// CInteractionController::Init (108054): the quest files (InitFromFile) are not in the game data
+// CInteractionController::Create (105D6C)
+void InteractionController::create(const XmlNode &node) {
+	_cursor = node.attrInt("cursor", 1);
+	for (uint i = 0; i < node.childCount(); i++) {
+		if (node[i].name() == "FILE")
+			_files.push_back(node[i].attrStr("name", ""));
+	}
+}
+
+// CInteractionController::InitFromFile (107CB0)
+void InteractionController::initFromFile(const Common::String &name) {
+	warning("STUB/untested: CInteractionController::InitFromFile %s (the quest files are not in the game data)", name.c_str());
+}
+
+// CInteractionController::Init (108054)
 void InteractionController::init() {
-	for (Interact *interact : _interactions)
-		interact->init();
+	for (const Common::String &name : _files)
+		initFromFile(name);
+	for (SceneInteractions &scene : _scenes) {
+		for (ObjectInteractions &object : scene._objects) {
+			for (Interact *interact : object._interacts)
+				interact->init();
+		}
+	}
+}
+
+// CInteractionController::CleanXml (1056E4)
+void InteractionController::cleanXml() {
+	for (SceneInteractions &scene : _scenes) {
+		for (ObjectInteractions &object : scene._objects) {
+			for (Interact *interact : object._interacts)
+				interact->cleanXml();
+		}
+	}
+	_enabled = true;
 }
 
 // CInteractionController::SetVes (106DC8): the first interaction with the name

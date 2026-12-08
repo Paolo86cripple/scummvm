@@ -41,10 +41,19 @@ public:
 	static Common::Path makePhasePath(int sceneId, int aniId, int movementId, int index, bool locale);
 	/** CPathManager::MakeSoundPath (113B64): Sounds/scene/[Talks/]file */
 	static Common::Path makeSoundPath(int sceneId, const Common::String &file, bool speech);
+	/** CPathManager::GetVideoPath (113888): Video/file */
+	static Common::Path makeVideoPath(const Common::String &file, bool locale);
+	/** CPathManager::GetProgectPathInMyDoc (113494): no platform folder, the subdirectory wins */
+	static Common::String projectPathInMyDoc(const Common::String &directory, const Common::String &subdirectory);
+	/** CPathManager::GetGlobalSavePath (1136A4) */
+	static Common::String globalSavePath();
 };
 
-/** CRender::CreateTexture: the file and the size, CPreloadManager loads the pixels */
+/** CRender::CreateTexture: the file and the size of a texture of its own (statics, phases) */
 void createTexture(Texture &texture, const Common::Path &path);
+/** CRender::CreateTexture (11DAEA): the shared texture of the file (NGIEngine::_renderResources);
+ * before 201509 a texture of its own that the caller owns */
+Texture *createTexture(const Common::Path &path);
 /** The size that tex_data_*.xml gives for the file */
 Dims textureSize(const Common::Path &path);
 

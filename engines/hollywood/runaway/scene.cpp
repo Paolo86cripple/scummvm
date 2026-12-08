@@ -73,6 +73,7 @@ const RunawayItemAction kRestoredItemActions[] = {
 	{kMuseumLaboratory, 6, 7, 25, 0}, // Discard the battery in the wastepaper basket.
 	{kMuseumLaboratory, 9, 7, 12, 0}, // Discard the varnish in the wastepaper basket.
 	{kMuseumLaboratory, 9, 12, 26, 0}, // Return the varnish to the briefcase.
+	{kMuseumHall, 13, 10, 325}, // Use Willy's business card with the telephone.
 	{6190, 20, 4, 27, 0}, // Return the ancient stapler to the bank shelves.
 	{8220, 22, 9, 324}, // Offer tobacco leaves to Oscar outside the sheriff's office.
 };
@@ -1011,8 +1012,9 @@ int RunawayRoomScene::sceneViewportYOffset() const {
 void RunawayRoomScene::update(uint32 now, int scrollDirection, bool inventoryOpen) {
 	_now = now;
 	if (inventoryOpen || _inventoryOpen) {
-		_idleHead.pause(now - _lastUpdate);
-		_idleBody.pause(now - _lastUpdate);
+		// Native 0x412740 restarts the idle timer on leaving the inventory.
+		_idleHead.reset(now);
+		_idleBody.reset(now);
 		_headMovement.pause(now - _lastUpdate);
 	}
 	_inventoryOpen = inventoryOpen;

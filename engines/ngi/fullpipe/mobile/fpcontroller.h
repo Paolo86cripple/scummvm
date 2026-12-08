@@ -75,10 +75,12 @@ public:
 	virtual void checkTutorial() {}
 	/** While false the ported controller methods only call the base (sceneHandlerNN runs it, D02) */
 	virtual bool controllerRunsSceneLogic() const { return false; }
-	/** CGObject::CleanXml (slot 5): resets the state; not called yet, CGame::CleanXml is not ported */
-	virtual void cleanXml() {}
+	/** CGObject::CleanXml (slot 5): resets the state; CScene::CleanXml calls it */
+	void cleanXml() override {}
 	/** CFPController::GetCursorType (14EAC0) */
 	int getCursorType(float x, float y) override;
+	/** CFPController::InitMctl (149570): the MCTL_COMPOUND node; the scene keeps the controller */
+	void initMctl(const XmlNode &node);
 	/** CFPController::OnSceneInit (14F9C8) */
 	void onSceneInit() override;
 	/** CFPController::CopyCommonQeueus (14F584): the queues of SC_COMMON become queues of the scene */

@@ -85,12 +85,14 @@ EventRecorder::EventRecorder() {
 	_realMixerManager = nullptr;
 	_controlPanel = nullptr;
 	_lastMillis = 0;
+	_lastMixerTime = 0;
 	_lastScreenshotTime = 0;
 	_screenshotPeriod = 0;
 	_playbackFile = nullptr;
 	_recordFile = nullptr;
 	_playbackQuitPosted = false;
 	_playbackQuitPending = false;
+	_inWarpMouse = false;
 }
 
 EventRecorder::~EventRecorder() {
@@ -210,8 +212,8 @@ void EventRecorder::processMillis(uint32 &millis, bool skipRecord) {
 	Common::RecorderEvent timerEvent;
 	switch (_recordMode) {
 	case kRecorderRecord:
-		updateSubsystems();
 		updateFakeTimer(millis);
+		updateSubsystems();
 		// Engines that quantize absolute time need the same clock origin during
 		// recording and playback, not just the same elapsed intervals.
 		millis = _fakeTimer;
@@ -264,7 +266,7 @@ void EventRecorder::processMillis(uint32 &millis, bool skipRecord) {
 }
 
 bool EventRecorder::processDelayMillis() {
-	return !_fastPlayback;
+	return !_initialized || !_fastPlayback;
 }
 
 bool EventRecorder::processAutosave() {
@@ -370,7 +372,9 @@ bool EventRecorder::pollEvent(Common::Event &ev) {
 	case Common::EVENT_RBUTTONUP:
 	case Common::EVENT_WHEELUP:
 	case Common::EVENT_WHEELDOWN:
+		_inWarpMouse = true;
 		g_system->warpMouse(ev.mouse.x, ev.mouse.y);
+		_inWarpMouse = false;
 		break;
 	default:
 		break;
@@ -455,6 +459,7 @@ void EventRecorder::init(const Common::String &recordFileName, RecordMode mode) 
 	_fakeMixerManager->init();
 	_fakeMixerManager->suspendAudio();
 	_fakeTimer = 0;
+	_lastMixerTime = 0;
 	_playbackQuitPosted = false;
 	_playbackQuitPending = false;
 	_lastMillis = g_system->getMillis();
@@ -484,7 +489,7 @@ void EventRecorder::init(const Common::String &recordFileName, RecordMode mode) 
 		return;
 	}
 
-	if (!isImGuiRecorderEnabled()) {
+	if (shouldShowControlPanel()) {
 		if (_recordMode != kPassthrough) {
 			_controlPanel = new GUI::OnScreenDialog(_recordMode == kRecorderRecord);
 			_controlPanel->reflowLayout();
@@ -496,6 +501,10 @@ void EventRecorder::init(const Common::String &recordFileName, RecordMode mode) 
 	}
 	if ((_recordMode == kRecorderRecord) || (_recordMode == kRecorderUpdate)) {
 		getConfig();
+	}
+	if (_recordMode == kRecorderRecord) {
+		// Match playback behavior: startup warning confirmations are not recorded.
+		ConfMan.setBool("enable_unsupported_game_warning", false, ConfMan.kTransientDomain);
 	}
 
 	switchMixer();
@@ -649,9 +658,16 @@ void EventRecorder::updateSubsystems() {
 	if (_recordMode == kPassthrough) {
 		return;
 	}
+	// The fake mixer follows the recorded time: a sound ends at the same time
+	// in every run, however often the engine asks for its state.
+	const int32 elapsed = (int32)(_fakeTimer - _lastMixerTime);
+	if (elapsed <= 0) {
+		return;
+	}
+	_lastMixerTime = _fakeTimer;
 	RecordMode oldRecordMode = _recordMode;
 	_recordMode = kPassthrough;
-	_fakeMixerManager->update();
+	_fakeMixerManager->advance(elapsed);
 	_recordMode = oldRecordMode;
 }
 
@@ -896,7 +912,7 @@ Common::SaveFileManager *EventRecorder::getSaveManager(Common::SaveFileManager *
 }
 
 void EventRecorder::preDrawOverlayGui() {
-	if (isImGuiRecorderEnabled())
+	if (!_controlPanel)
 		return;
 
 	// GUI dialogs own the overlay while recording is suspended.
@@ -922,7 +938,7 @@ void EventRecorder::preDrawOverlayGui() {
 }
 
 void EventRecorder::postDrawOverlayGui() {
-	if (isImGuiRecorderEnabled())
+	if (!_controlPanel)
 		return;
 
 	if (_acquireCount > 0)
@@ -1038,6 +1054,14 @@ bool EventRecorder::isImGuiRecorderEnabled() const {
 #else
 	return false;
 #endif
+}
+
+bool EventRecorder::shouldShowControlPanel() const {
+	if (isImGuiRecorderEnabled())
+		return false;
+	if (ConfMan.getBool("disable_display"))
+		return false;
+	return true;
 }
 
 #ifdef USE_IMGUI

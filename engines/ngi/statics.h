@@ -49,7 +49,7 @@ class StepArray : public CObject {
 	void insertPoints(const PointList &points);
 };
 
-class StaticPhase : public Texture {
+class StaticPhase : protected Texture {
  public:
 	int16 _delay;     // Extra animation ticks in binary projects.
 	int16 _countdown;
@@ -60,11 +60,41 @@ class StaticPhase : public Texture {
   public:
 	StaticPhase();
 
+	using Texture::_x;
+	using Texture::_y;
+	// the archive projects: the phase is the texture, these work on its own pixels and palette
+	using Texture::getAlpha;
+	using Texture::getConvertedBitmap;
+	using Texture::getPaletteData;
+	using Texture::getPixelData;
+	using Texture::hit;
+	using Texture::render;
+	using Texture::setAlpha;
+	/** Windows: frees the pixels and the data; a texture of the cache is not the phase's to free */
+	void unload() {
+		if (!_texture)
+			Texture::unload();
+	}
+	/** CPhase::GetTexture (EED26): the texture of the cache, the phase itself for the archives */
+	Texture *getTexture() { return _texture ? _texture : this; }
+	const Texture *getTexture() const { return _texture ? _texture : this; }
+	/** CPhase::Load and Unload (EF438, EF4A0) */
+	uint loadTexture() { return getTexture()->loadTexture(); }
+	uint unloadTexture() { return getTexture()->unloadTexture(); }
+	/** CPhase::IsTextureLoaded (EEAE0): the pointer is set, not the pixels (archives: the phase) */
+	bool isTextureLoaded() const { return _texture ? true : Texture::isTextureLoaded(); }
+	/** CPhase::GetSize (EED2A) */
+	Dims getDimensions() const { return getTexture()->getDimensions(); }
+
 	bool load(MfcArchive &file) override;
 
 	virtual Common::String toXML();
 
 	Command *getCommand() { return _command.get(); }
+
+protected:
+	/** CPhase +24 and CStatics +64 (XML projects): the texture of the cache, not owned */
+	Texture *_texture = nullptr;
 };
 
 class Phase : public StaticPhase {
@@ -212,10 +242,8 @@ class Movement : public GameObject {
 	bool gotoPrevFrame(bool mirror = false);
 	/** CMovement::SetFrame (EF8B8): moves the top left x, y by the offset of the frame */
 	void setFrame(int frame, float &x, float &y, float scaleX, float scaleY, float rotation, bool mirror);
-	/** CMovement::Start (EFC96): moves the top left by the previous step (reverse: the next, back) */
+	/** CMovement::Start (EFC96), Slide (F00B2) after SetNext: the top left by the step */
 	void start(float &x, float &y, float oldWidth, float oldHeight, float scaleX, float scaleY, float rotation, bool mirror, bool reverse);
-	/** CMovement::Slide (F00B2): Start with the slide vector */
-	void slide(float &x, float &y, float oldWidth, float oldHeight, float scaleX, float scaleY, float rotation, bool mirror, float stepX, float stepY);
 	void gotoFirstFrame();
 	void setLast();
 	/** CMovement::Stop (EEE70); width and height: the size of the end statics */
@@ -272,6 +300,8 @@ public:
 
 	/** CAniObject::Init (F29FC) */
 	void init(const XmlNode &node) override;
+	/** CAniObject::SetXmlData (F2CC8) and COldAniObject::SetXmlData (161DD0): isUnlock */
+	void setXmlData(const XmlNode &node) override;
 
 	/** the Windows view of the position, the pivot (_x/_y hold the top left from 201509) */
 	int pivotX() const override;
@@ -355,7 +385,11 @@ public:
 	bool startMovement(int movementId, int messageQueueId, int dynPhaseIdx, bool mirror = false, bool cycled = false, bool reverse = false, int startFrame = -1,
 		bool silent = false);
 	void startMovementWithoutPhases(Movement *movement, bool mirror, bool reverse, int startFrame);
-	bool startMovementTimed(Movement *mov, int messageQueueId, int dynPhaseIdx, bool mirror, bool cycled, bool reverse, int startFrame, bool silent, const Vector2 *slide = nullptr);
+	/** CAniObject::StartMovement (F0D46) and StartSliding (F0E3C) from 201509 */
+	bool startMovementTimed(Movement *mov, int dynPhaseIdx, bool mirror, bool cycled, bool reverse, int startFrame, bool silent, const Vector2 *slide = nullptr);
+	/** CMovement::Start (EFC96), Slide (F00B2); SetNext, SetFrame: setNextFrame, setMovementFrame */
+	bool movementStart(Movement *mov, const Vector2 &oldSize, int dynPhaseIdx, bool mirror, bool cycled, bool reverse, bool silent);
+	void movementSlide(Movement *mov, const Vector2 &oldSize, int dynPhaseIdx, bool mirror, bool cycled, const Vector2 &slide);
 	bool startAnimEx(int movid, int parId, int flag1, int flag2);
 	void startSliding(int movementId, int messageQueueId, int x, int y, const PointList &points, int someDynamicPhaseIndex, bool mirror, bool cycled = false);
 	/** CAniObject::StartSliding (F0E3C), >= 201509: one slide vector for the whole movement */
@@ -385,6 +419,8 @@ public:
 	void stopMovement(bool keepSounds = false);
 	/** CAniObject::StopMovement (F0F28), run by stopMovement from the 2015 build on */
 	void stopMovementAndroid(bool keepSounds);
+	/** CAniObject::StopMovement(uint) (EEB6A): stops the running movement if it is this one */
+	void stopMovementById(uint movementId);
 	/** CMovement +92: the last frame that the running movement shows */
 	int movementStopFrame() const;
 	/** CAniObject::IsSlidingEnd (F0EEE); the end point test for cycled movements is not ported */

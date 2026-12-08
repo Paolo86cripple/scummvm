@@ -23,6 +23,7 @@
 #include "ngi/font.h"
 #include "ngi/objects.h"
 #include "ngi/gfx.h"
+#include "ngi/pathmanager.h"
 #include "common/file.h"
 #include "common/formats/xmlparser.h"
 
@@ -133,6 +134,13 @@ private:
 	BitmapFont &_font;
 	Common::Path _directory;
 
+	// CFont::Load (FAA08): the page of the cache; it stays loaded, the glyphs are blitted from it
+	static Texture *loadPage(const Common::Path &path) {
+		Texture *page = createTexture(path);
+		page->loadTexture();
+		return page;
+	}
+
 	CUSTOM_XML_PARSER(Loader) {
 		XML_KEY(font)
 			// older CFont::CFont format (dlg.xml, dbg.xml, root Font): one texture, glyphs by rectangles
@@ -214,8 +222,7 @@ private:
 	bool parserCallback_font(ParserNode *node) {
 		if (!node->values.contains("texture"))
 			return true;
-		Common::SharedPtr<Texture> page(new Texture());
-		page->loadPNG(_directory.join(node->values["texture"]), Dims());
+		Texture *page = loadPage(_directory.join(node->values["texture"]));
 		if (page->getDimensions().x == 0)
 			return parserError("Missing bitmap font page");
 		_font._pages.push_back(page);
@@ -272,8 +279,7 @@ private:
 	bool parserCallback_page(ParserNode *node) {
 		if (atoi(node->values["id"].c_str()) != (int)_font._pages.size())
 			return parserError("Invalid bitmap font page index");
-		Common::SharedPtr<Texture> page(new Texture());
-		page->loadPNG(_directory.join(node->values["file"]), Dims());
+		Texture *page = loadPage(_directory.join(node->values["file"]));
 		if (page->getDimensions().x == 0)
 			return parserError("Missing bitmap font page");
 		_font._pages.push_back(page);
@@ -407,13 +413,30 @@ Common::Array<Common::String> BitmapFont::divideString(const Common::String &tex
 }
 
 // CFont::GetTextSize (F9CCC): width = advances + kerning to the next letter, height = tallest
-void BitmapFont::getTextSize(const Common::String &text, float &width, float &height) const {
+void BitmapFont::getTextSize(const Common::String &text, float &width, float &height, float spacing) const {
 	width = 0;
 	height = 0;
 	for (uint i = 0; i < text.size(); i++) {
-		width += getCharAdvance((byte)text[i]) + (i + 1 < text.size() ? getKerningOffset((byte)text[i], (byte)text[i + 1]) : 0);
+		width += getCharAdvance((byte)text[i]) + (i + 1 < text.size() ? getKerningOffset((byte)text[i], (byte)text[i + 1]) : 0) + spacing;
 		height = MAX<float>(height, getBoundingBox((byte)text[i]).bottom + 2 * _outline + _spacing.y);
 	}
+}
+
+// CFont::GetTextSize (FACE2): the width is cut to whole pixels for DivideString
+Vector2 BitmapFont::getWrappedTextSize(const Common::String &text, float width, float spacing) const {
+	const Common::Array<Common::String> lines = divideString(text, static_cast<float>(static_cast<uint>(width)));
+	Vector2 size;
+	size.x = 0;
+	size.y = 0;
+	for (const Common::String &line : lines) {
+		float lineWidth;
+		float lineHeight;
+		getTextSize(line, lineWidth, lineHeight, spacing);
+		size.y += lineHeight;
+		if (size.x < lineWidth)
+			size.x = lineWidth;
+	}
+	return size;
 }
 
 static int roundAwayFromZero(float value) {
@@ -498,6 +521,11 @@ void BitmapFont::printRotate(Graphics::ManagedSurface &target, const Common::Str
 	}
 }
 
+// CFont::Print (F9E40): the line without alignment, every character
+Vector2 BitmapFont::print(Graphics::ManagedSurface &target, const Common::String &line, const XmlColor &color, float x, float y, float z) const {
+	return printPart(target, line, color, x, y, z, 0, 0x7FFFFFFF);
+}
+
 // CFont::PrintAligned (F9EC8): the same as PrintAlignedPart with every character
 void BitmapFont::printAligned(Graphics::ManagedSurface &target, const Common::String &line, float x, float y, int align, float width, const XmlColor &color, float z) const {
 	printAlignedPart(target, line, color, x, y, z, align, width, 0, 0x7FFFFFFF);
@@ -505,7 +533,7 @@ void BitmapFont::printAligned(Graphics::ManagedSurface &target, const Common::St
 
 // CFont::Print (FB0D2)
 void BitmapFont::print(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float width, float height, int align, int verticalAlign, const XmlColor &color, float z) const {
-	const Common::Array<Common::String> lines = divideString(text, width);
+	const Common::Array<Common::String> lines = divideString(text, static_cast<float>(static_cast<uint>(width)));
 	if (align == kAlignRight)
 		x += width;
 	else if (align == kAlignCenter)
@@ -638,6 +666,64 @@ Vector2 BitmapFont::printAlignedPart(Graphics::ManagedSurface &target, const Com
 	Vector2 size = printPart(target, line, color, left, y, z, start, end);
 	space.advance = spaceAdvance;
 	size.x += left - x;
+	return size;
+}
+
+// CFont::IsChar (F95AA)
+bool BitmapFont::isChar(char chr) const {
+	return _glyphs.contains((byte)chr);
+}
+
+// CFont::PrintSpacing (FA1B8): every character is followed by the extra spacing
+Vector2 BitmapFont::printSpacing(Graphics::ManagedSurface &target, const Common::String &line, const XmlColor &color, float x, float y, float z, float spacing) const {
+	Vector2 size;
+	size.x = 0;
+	size.y = 0;
+	float kerning = 0;
+	for (uint i = 0; i < line.size(); i++) {
+		const byte chr = line[i];
+		const Vector2 step = printChar(target, color, x + size.x, y, z, chr, kerning);
+		size.x = (spacing + step.x) + size.x;
+		if (size.y < step.y)
+			size.y = step.y;
+		kerning = getKerningOffset(chr, (byte)line.c_str()[i + 1]);
+	}
+	return size;
+}
+
+// CFont::PrintAlignedSpacing (FA24C): the justified space is widened as PrintAlignedPart does
+Vector2 BitmapFont::printAlignedSpacing(Graphics::ManagedSurface &target, const Common::String &line, float x, float y, int align, float width, float spacing, const XmlColor &color, float z) const {
+	const Glyph &space = glyph(' ');
+	const float spaceAdvance = space.advance;
+	float textWidth;
+	float textHeight;
+	getTextSize(line, textWidth, textHeight, spacing);
+	float wideAdvance = spaceAdvance;
+	switch (align) {
+	case kAlignRight:
+		x = x - textWidth;
+		break;
+	case kAlignCenter:
+		x = x - textWidth * 0.5f;
+		y = y - textHeight * 0.5f;
+		break;
+	case kAlignJustify: {
+		uint spaces = 0;
+		for (uint i = 0; i < line.size(); i++)
+			spaces += line[i] == ' ';
+		if (spaces) {
+			wideAdvance = spaceAdvance + (width - textWidth) / spaces;
+			if (wideAdvance > spaceAdvance * 5.0f)
+				wideAdvance = spaceAdvance;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+	space.advance = wideAdvance;
+	const Vector2 size = printSpacing(target, line, color, x, y, z, spacing);
+	space.advance = spaceAdvance;
 	return size;
 }
 

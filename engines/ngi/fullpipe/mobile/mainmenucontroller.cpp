@@ -40,6 +40,7 @@
 #include "ngi/fullpipe/mobile/platformservices.h"
 #include "ngi/fullpipe/mobile/settings.h"
 #include "ngi/fullpipe/mobile/map.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
 
@@ -147,8 +148,9 @@ void MainMenuController::restartGame() {
 	}
 
 	setSaving(true); // CBaseSettings::SetSaving(1) when the saving flag (CSettings +28) is 0
-	warnOnce("CGame::CleanXml(0): not ported (the load list of the scenes, CInventory::CleanXml, CInteractionController::CleanXml and the CleanXml of the scenes)");
-	warnOnce("CStateManager::CleanXml (CStateManager::SetStartStates): not ported");
+	g_ngi->cleanXml(false);
+	if (g_ngi->_stateManager)
+		g_ngi->_stateManager->cleanXml(); // SetStartStates
 	if (g_ngi->_exitManager)
 		g_ngi->_exitManager->cleanXml();
 	if (g_ngi->_taskManager)
@@ -171,7 +173,7 @@ void MainMenuController::restartGame() {
 	warnOnce("CGame::AddScenesInLoadList and ClearLoadList: the load list of the scenes is not ported");
 	setScene(SC_INTRO1, 0);
 	// the two CSettings::Save calls of the original (all scenes, none) are one autosave here
-	g_ngi->saveSettings();
+	g_ngi->settings().save();
 	warnOnce("CObjHelperManager::SetObjHelperCount(0): not hooked here (ported separately)");
 	if (g_ngi->_inventory && g_ngi->_inventory->_guiManager)
 		g_ngi->_inventory->_guiManager->deselectAll();
@@ -306,7 +308,8 @@ void MainMenuController::onGuiEvent(const Common::String &id, const Common::Stri
 			pushDialog(SC_CONFIRMATION, 2);
 		} else if (id == "BTN_MNU_ACHIEVE" || id == "BTN_MNU_GC") {
 			// PP_CheckInternetConnection, PP_GC_IsAuthorized, PP_GC_ShowAchievements / PP_GC_Authenticate
-			showNotImplemented("Game Center / achievements");
+			// D126: our own list instead of the Google Play Games overlay
+			g_ngi->pushScene(SC_ACHIEVEMENTS);
 		} else if (id == "BTN_MNU_OPTIONS") {
 			pushDialog(SC_OPTIONS, 0);
 		} else if (id == "BTN_MNU_REVIEW") {
