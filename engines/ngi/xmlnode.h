@@ -70,8 +70,8 @@ public:
 	bool checkChild(const char *name) const;
 	/** CXmlNode::Child and operator[] with a name: first child with the name, else an empty node */
 	const XmlNode &child(const char *name) const;
-	/** CXmlNode::operator[] with an index */
-	const XmlNode &operator[](uint index) const { return *_children[index]; }
+	/** CXmlNode::operator[] with an index (129B3C): the node itself when it has no such child */
+	const XmlNode &operator[](uint index) const;
 	const XmlNode &operator[](const char *name) const { return child(name); }
 	/** CXmlNode::ChildCount, AttrCount */
 	uint childCount() const { return _children.size(); }
@@ -107,27 +107,6 @@ private:
 
 	const Common::String *findAttr(const char *name) const;
 	bool attrSlot(uint index, uint &slot) const;
-};
-
-/** The subtree of a node while a SAX parser walks it (D14, design 3.2): the first node is the
-    root, deeper ones go below their parent, the owner reads root() when the root closes */
-class XmlCapture {
-public:
-	/** The node at this depth opens and starts the capture (the capture before it is dropped) */
-	void start(const Common::String &name, int depth, const Common::StringMap &values);
-	/** A node opens: false when no capture runs or the node is not below its root */
-	bool add(const Common::String &name, int depth, const Common::StringMap &values);
-	bool active() const { return _document != nullptr; }
-	/** The node that closes at this depth is the root of the capture */
-	bool isRootClosing(int depth) const { return active() && depth == _rootDepth; }
-	/** The captured root node (an empty node without a capture) */
-	const XmlNode &root() const;
-	void clear();
-
-private:
-	Common::ScopedPtr<XmlNode> _document;
-	Common::Array<XmlNode *> _stack;
-	int _rootDepth = 0;
 };
 
 /** CXmlDocument::ParseFile: the file as a tree, the document node has the root as its only child */

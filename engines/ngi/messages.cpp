@@ -154,10 +154,11 @@ bool Command::load(MfcArchive &file) {
 	return true;
 }
 
+// CCommand::GetParamFloat (10CA86): strtod stored as a float
 float Command::getParamFloat(const char *name, float defaultValue) const {
 	if (!_args.contains(name))
 		return defaultValue;
-	return (float)atof(_args.getVal(name).c_str());
+	return static_cast<float>(strtod(_args.getVal(name).c_str(), nullptr));
 }
 
 void Command::setParamFloat(const char *name, float value) {
@@ -583,8 +584,8 @@ bool MessageQueue::run(AniObject *ani) {
 		if (!scene && ani) {
 			for (int i = (int)g_ngi->_sceneStack.size() - 1; i >= 0 && !scene; i--) {
 				const Scene *candidate = g_ngi->_sceneStack[i];
-				if (Common::find(candidate->_renderableAnis.begin(), candidate->_renderableAnis.end(), ani) != candidate->_renderableAnis.end() ||
-						Common::find(candidate->_aniObjects.begin(), candidate->_aniObjects.end(), ani) != candidate->_aniObjects.end())
+				if (Common::find(candidate->_aniObjects.begin(), candidate->_aniObjects.end(), ani) != candidate->_aniObjects.end() ||
+						candidate->findRoamingObject(ani->getKey()) == ani)
 					scene = g_ngi->_sceneStack[i];
 			}
 		}

@@ -60,11 +60,9 @@ static void setPos(AniObject *ani, float x, float y, int z) {
 	ani->setOldAniPos((int)x, (int)y, z);
 }
 
-// CScene::AddAni(ani, 0); Scene::addAni(true) would clear the state of a copy 0
+// CScene::AddAni(ani, 0)
 static void addAniKeepState(Scene *scene, AniObject *ani) {
-	ani->assignCopyId(&scene->_aniObjects);
 	scene->addAni(ani, false);
-	scene->_renderableAnis.push_back(ani);
 }
 
 // CSc18Controller::CSc18Controller (17D710)
@@ -755,7 +753,7 @@ void Sc18Controller::onHide() {
 	_girl = nullptr;
 	_wheel = nullptr;
 	_chair = nullptr;
-	_scene->_behaviorController->enableAllQueuesForAni(hero(), true);
+	_scene->_behaviorController->enableAllQueuesForAni(hero()->getKey(), true);
 }
 
 // CSc18Controller::GetCursorType (17F6C4)
@@ -813,7 +811,7 @@ void Sc18Controller::onUpdate(uint32 elapsed) {
 		_manReady = false;
 	if (!_manReady && getManDist() < 17.0f)
 		_manReady = true;
-	_scene->_behaviorController->enableAllQueuesForAni(hero(), !_manReady);
+	_scene->_behaviorController->enableAllQueuesForAni(hero()->getKey(), !_manReady);
 	if ((_cells[0].kind & 1) && _manReady && _cells[0].ani->isOnScreen(_scene))
 		_scene->_motionController->deactivate();
 	else

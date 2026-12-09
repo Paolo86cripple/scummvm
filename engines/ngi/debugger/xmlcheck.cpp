@@ -20,8 +20,10 @@
  */
 
 #include "common/algorithm.h"
+#include "common/archive.h"
 #include "common/memstream.h"
 #include "common/ptr.h"
+#include "common/serializer.h"
 
 #include "ngi/ngi.h"
 #include "ngi/basesettings.h"
@@ -46,6 +48,7 @@
 #include "ngi/zcontroller.h"
 #include "ngi/statics.h"
 #include "ngi/fullpipe/constants.h"
+#include "ngi/fullpipe/scenes.h"
 #include "ngi/fullpipe/mobile/achievementcontroller.h"
 #include "ngi/fullpipe/mobile/achievements.h"
 #include "ngi/fullpipe/mobile/achievementscontroller.h"
@@ -53,7 +56,20 @@
 #include "ngi/fullpipe/mobile/exitmanager.h"
 #include "ngi/fullpipe/mobile/finalflic.h"
 #include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/arcadeinterface.h"
+#include "ngi/fullpipe/mobile/chaptercontroller.h"
+#include "ngi/fullpipe/mobile/chaptermanager.h"
+#include "ngi/fullpipe/mobile/sc04controller.h"
+#include "ngi/fullpipe/mobile/sc06controller.h"
+#include "ngi/fullpipe/mobile/sc09controller.h"
+#include "ngi/fullpipe/mobile/sc11controller.h"
+#include "ngi/fullpipe/mobile/sc14controller.h"
+#include "ngi/fullpipe/mobile/sc27controller.h"
+#include "ngi/fullpipe/mobile/notebook.h"
+#include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/tremble.h"
 #include "ngi/fullpipe/mobile/settings.h"
+#include "ngi/fullpipe/mobile/splashscreen.h"
 #include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/xmlnode.h"
 #include "ngi/xmlwriter.h"
@@ -75,6 +91,23 @@ struct XmlCheck {
 	static void checkGuiDestructors(Scene &scene);
 	static void checkDialog(Scene &scene);
 	static void checkProjectFile(const Common::String &path);
+	static void checkSplashScreen();
+	static void checkSc04Settings();
+	static void checkScene04Settings();
+	static void checkSc06Settings();
+	static void checkSc09Settings();
+	static void checkSc11Settings();
+	static void checkSc14Settings();
+	static void checkSc27Settings();
+	static void checkChapterSettings();
+	static void checkChapterManager();
+	static void checkSkipLimits();
+	static void checkTremble();
+	static void checkTasks();
+	static void checkTextureSizes();
+	static void checkTexts();
+	static void checkFonts();
+	static bool rect(const BitmapFont::GlyphRect &r, float left, float top, float w, float h);
 	static void checkAchievementController();
 	static void checkAchievementsPage();
 	static void checkAchievementsController();
@@ -95,6 +128,62 @@ void check(bool ok, const char *name) {
 	warning("XMLCHECK %s %s", ok ? "PASS" : "FAIL", name);
 }
 
+// a second header is an early parse error (a truncated file hangs XMLParser::parserError)
+// a controller registers itself with its scene: a test one gets no scene
+const int kNoScene = 0x7ffe;
+
+Common::String withSecondHeader(const char *body) {
+	return Common::String("<?xml version=\"1.0\"?>") + body;
+}
+
+// files that are found before the game files: a reader of a fixed name gets the test document
+class TestFiles : public Common::Archive {
+public:
+	TestFiles() {
+		SearchMan.add("xmlcheck-files", this, 1000, false);
+	}
+
+	~TestFiles() override {
+		SearchMan.remove("xmlcheck-files");
+	}
+
+	void set(const char *path, const Common::String &body) {
+		_files[path] = Common::String("<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n") + body;
+	}
+
+	// the bytes of a file as they are (texts.xml is UTF-16)
+	void setRaw(const char *path, const Common::String &bytes) {
+		_files[path] = bytes;
+	}
+
+	bool hasFile(const Common::Path &path) const override {
+		return _files.contains(path.toString('/'));
+	}
+
+	int listMembers(Common::ArchiveMemberList &) const override {
+		return 0;
+	}
+
+	const Common::ArchiveMemberPtr getMember(const Common::Path &path) const override {
+		if (!hasFile(path))
+			return Common::ArchiveMemberPtr();
+		return Common::ArchiveMemberPtr(new Common::GenericArchiveMember(path, *this));
+	}
+
+	Common::SeekableReadStream *createReadStreamForMember(const Common::Path &path) const override {
+		const Common::String key = path.toString('/');
+		if (!_files.contains(key))
+			return nullptr;
+		const Common::String &text = _files[key];
+		byte *copy = static_cast<byte *>(malloc(text.size()));
+		memcpy(copy, text.c_str(), text.size());
+		return new Common::MemoryReadStream(copy, text.size(), DisposeAfterUse::YES);
+	}
+
+private:
+	Common::HashMap<Common::String, Common::String> _files;
+};
+
 XmlNode *parseText(const char *text) {
 	const uint size = strlen(text);
 	byte *copy = static_cast<byte *>(malloc(size));
@@ -110,6 +199,8 @@ void checkDocument() {
 	const XmlNode &root = document->first();
 	check(root.name() == "ROOT" && root.childCount() == 3 && root.attrCount() == 4, "document: root, children and attributes");
 	check(root.child("TWO").first().name() == "THREE" && root[2].attrInt("n", 0) == 3, "document: tree shape");
+	check(&root.child("TWO")[7u] == &root.child("TWO") && &root.child("TWO")[0u] == &root.child("TWO").first() && &root.child("TWO").first()[0u] == &root.child("TWO").first(),
+		"CXmlNode::operator[] with an index: past the children, or without children, the node itself");
 
 	// the order of the attributes is the order of the parser, so they are compared as a set
 	Common::Array<Common::String> pairs;
@@ -125,7 +216,7 @@ void checkDocument() {
 	check(Common::String(root.child("TWO").first().attrName(0)).empty() && Common::String(root.child("TWO").first().attrValue(3)).empty(), "attrName/attrValue without attributes: empty");
 	check(Common::String(root.child("NOPE").attrName(0)).empty(), "attrName of a node that was not found: empty");
 
-	Common::ScopedPtr<XmlNode> vectors(parseText("<?xml version=\"1.0\"?><V col=\"1.0 0.646 0.592 0.529\" col2=\"0.5\" v4=\"1 2 3 4\" v3=\"5 6 7\" v1=\"0.5\" f=\"0.5 -1.25 2e1 3\" bad=\"a b\"/>"));
+	Common::ScopedPtr<XmlNode> vectors(parseText("<?xml version=\"1.0\"?><V col=\"1.0 0.646 0.592 0.529\" col2=\"0.5\" v4=\"1 2 3 4\" v3=\"5 6 7\" v1=\"0.5\" f=\"0.5 -1.25 2e1 3\" bad=\"a b\" dbl=\"1  3 4\" lead=\" 5 6\" dr=\"1.0000000596046447753906251\" drn=\"-1.0000000596046447753906251\" drv=\"1.0000000596046447753906251 1.0000000596046447753906251\"/>"));
 	if (!vectors) {
 		check(false, "attrVector4: the test document");
 		return;
@@ -145,6 +236,14 @@ void checkDocument() {
 	check(defaults.x == 7 && defaults.y == 8 && defaults.z == 9 && defaults.w == 10, "attrVector4: the defaults of a missing attribute");
 	const XmlVector2 pair = node.attrVector2("v4", 0, 0);
 	check(pair.x == 1 && pair.y == 2, "attrVector2 is as it was");
+	const XmlVector4 doubled = node.attrVector4("dbl", 9, 9, 9, 9);
+	check(doubled.x == 1 && doubled.y == 0 && doubled.z == 3 && doubled.w == 4, "attrVector4: PP_Split keeps the empty part of a double space (an empty number is 0)");
+	const XmlVector2 doubled2 = node.attrVector2("dbl", 9, 9);
+	check(doubled2.x == 1 && doubled2.y == 0, "attrVector2: the empty part of a double space is the second number");
+	const XmlVector2 lead = node.attrVector2("lead", 9, 9);
+	check(lead.x == 0 && lead.y == 5, "attrVector2: a leading space is an empty first part");
+	const XmlColor doubledColor = node.attrColor("dbl", 9, 9, 9, 9);
+	check(doubledColor.a == 1 && doubledColor.r == 0 && doubledColor.g == 3 && doubledColor.b == 4, "attrColor: the same split (alpha, r, g, b)");
 
 	const XmlColor color = node.attrColor("col", 0, 0, 0, 0);
 	check(color.a == 1.0f && color.r == 0.646f && color.g == 0.592f && color.b == 0.529f, "attrColor: the first number is the alpha");
@@ -153,29 +252,15 @@ void checkDocument() {
 	const XmlColor colorDefaults = node.attrColor("missing", 0.1f, 0.2f, 0.3f, 0.4f);
 	check(colorDefaults.r == 0.1f && colorDefaults.g == 0.2f && colorDefaults.b == 0.3f && colorDefaults.a == 0.4f, "attrColor: the defaults of a missing attribute");
 
+	// a hair above the middle of 1.0f and the next float: strtof gives 3F800001, the original 1.0f
+	check(node.attrFloat("dr", 0) == 1.0f && node.attrFloat("drn", 0) == -1.0f, "attrFloat: strtod stored as a float (a double-rounding decimal is 1.0f, not 1.0000001f)");
+	const XmlVector2 doubleRounded = node.attrVector2("drv", 0, 0);
+	check(doubleRounded.x == 1.0f && doubleRounded.y == 1.0f, "attrVector2: the same decimals");
+	Command rounded;
+	rounded._args["dr"] = "1.0000000596046447753906251";
+	check(rounded.getParamFloat("dr", 0) == 1.0f, "Command::getParamFloat: strtod stored as a float (CCommand::GetParamFloat 10CA86)");
+
 	check(loadXmlDocument(static_cast<Common::SeekableReadStream *>(nullptr), "none") == nullptr, "loadXmlDocument(null stream) fails");
-}
-
-void checkCapture() {
-	XmlCapture capture;
-	Common::StringMap none;
-	Common::StringMap rootValues;
-	rootValues["a"] = "1";
-	Common::StringMap itemValues;
-	itemValues["id"] = "7";
-
-	check(!capture.active() && capture.root().empty() && !capture.add("X", 4, none) && !capture.isRootClosing(3), "capture: nothing before start");
-	capture.start("PHYSICS", 3, rootValues);
-	check(capture.active() && capture.root().name() == "PHYSICS" && capture.root().attrInt("a", 0) == 1, "capture: start");
-	check(capture.isRootClosing(3) && !capture.isRootClosing(4), "capture: the closing node of the root");
-	check(capture.add("MAT", 4, itemValues) && capture.add("X", 5, none) && capture.add("Y", 4, none), "capture: nodes below the root");
-	check(!capture.add("Z", 6, none) && !capture.add("W", 3, none) && !capture.add("V", 2, none), "capture: nodes too deep or not below the root");
-	const XmlNode &root = capture.root();
-	check(root.childCount() == 2 && root[0u].name() == "MAT" && root[0u].attrInt("id", 0) == 7 && root[0u].first().name() == "X" && root[1u].name() == "Y", "capture: tree shape");
-	capture.start("PHYSOBJ", 5, none);
-	check(capture.root().name() == "PHYSOBJ" && capture.root().childCount() == 0 && capture.isRootClosing(5), "capture: a new start drops the old one");
-	capture.clear();
-	check(!capture.active() && capture.root().empty(), "capture: clear");
 }
 
 void checkIds() {
@@ -398,11 +483,11 @@ void checkMoviePlayer() {
 
 // CWaitScreen::Update (128448), Render (128568), CGame::CallWaitScreen (FC1F0)
 void checkWaitScreen() {
-	WaitScreen *screen = g_ngi->_waitScreen;
+	WaitScreen *screen = g_ngi->_waitScreen.get();
 	check(screen != nullptr && screen->_controller != nullptr && g_ngi->findScene(1) == screen, "WaitScreen: the game made the scene 1 with its controller");
 	if (!screen || !screen->_controller || !g_ngi->_preloadManager)
 		return;
-	WaitScreen bare;
+	WaitScreen bare(nullptr);
 	check(!bare.update(500), "WaitScreen: update without a controller does nothing and answers false");
 
 	// the same steps as DoSetScene: load, show, the percent comes in, unload
@@ -434,7 +519,7 @@ void checkSceneFile(const Common::String &path) {
 	g_ngi->_renderResources->unloadAll();
 	Scene scene;
 	scene._sceneId = idOf("SC_1");
-	const bool loaded = loadSceneXmlFile(*g_ngi->_gameProject, scene, path);
+	const bool loaded = loadSceneXmlFile(scene, path);
 	check(loaded, "the scene file loads");
 	if (!loaded)
 		return;
@@ -1389,6 +1474,105 @@ void XmlCheck::checkGuiDestructors(Scene &scene) {
 		ladder->load();
 }
 
+static Common::String texturePaths(Scene &scene) {
+	Common::String result;
+	for (PictureObject *picture = scene.getFirstPictureObject(); picture; picture = scene.getNextPictureObject(picture))
+		result += picture->_picture->getFileName().toString('/') + ";";
+	return result;
+}
+
+// CGame::CreateSplashScreen (FD580) on splash documents, CPictureObject::SetTexture (119E46)
+void XmlCheck::checkSplashScreen() {
+	if (g_ngi->_splashScreen) {
+		warning("XMLCHECK SKIP SplashScreen: the splash is running");
+		return;
+	}
+	const Common::Path none = PathManager::makePicturePath(0, 0, false);
+	const Common::Path logo("data/logo.png");
+	const Common::Path publisher("data/logoPublish.png");
+	const Common::Path progress("data/progress.png");
+	const Common::Path game = Common::Path("data/res_").appendInPlace(g_ngi->getResourceLocale()).join("logoGame.png");
+	const char *head = "<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n"
+		"<SCENE id=\"SC_SPLASH\" title=\"Splash\" width=\"640\" height=\"480\" waitscreen=\"false\" serializable=\"false\">\n";
+	Common::String pictures;
+	pictures += "<PICTURE id=\"PIC_A\" x=\"0\" y=\"0\" z=\"0\" flags=\"0\"/>\n";
+	pictures += "<PICTURE id=\"PIC_B\" x=\"-159\" y=\"0\" z=\"0\" flags=\"0\"/>\n";
+	pictures += "<PICTURE id=\"PIC_C\" x=\"121\" y=\"562\" z=\"0\" flags=\"0\"/>\n";
+	pictures += "<PICTURE id=\"PIC_D\" x=\"-159\" y=\"0\" z=\"1000\" flags=\"0\"/>\n";
+
+	// the file of the game: four pictures without ids, then the SPLASH node
+	check(createSplashScreen() && g_ngi->_splashScreen != nullptr, "SplashScreen: the game's splash.xml makes the scene");
+	if (g_ngi->_splashScreen) {
+		SplashScreen &scene = *g_ngi->_splashScreen;
+		check(scene._pictureObjects.size() == 4 && scene._controller != nullptr && g_ngi->findScene(SC_SPLASH) == &scene,
+			"SplashScreen: four pictures, the controller, the scene of the id 2");
+		check(scene._sceneId == 0 && scene._dims.x == 800 && scene._dims.y == 600 && !scene._waitscreen && !scene._serializable,
+			"SplashScreen: the scene attributes come from the document (id not in obj.h is 0, waitscreen=false)");
+		check(texturePaths(scene) == logo.toString('/') + ";" + publisher.toString('/') + ";" + progress.toString('/') + ";" + game.toString('/') + ";",
+			"SplashScreen: the four SPLASH paths, in the key order of the pictures");
+		scene._controller->onShow();
+		PictureObject *first = scene.getFirstPictureObject();
+		PictureObject *second = scene.getNextPictureObject(first);
+		PictureObject *third = scene.getNextPictureObject(second);
+		PictureObject *fourth = scene.getNextPictureObject(third);
+		check(!(first->_flags & 4) && (second->_flags & 4) && !(third->_flags & 4) && !(fourth->_flags & 4),
+			"SplashScreen: OnShow takes the pictures in key order and shows the publisher logo (the second) only");
+		const bool barWindow = third->_windowRight == 0.0f && third->_windowBottom == 1.0f;
+		check(barWindow && fourth->_z == 1000.0f && fourth->_picture->getFileName() == game,
+			"SplashScreen: the progress bar (third) has its window, the fourth (z 1000) has the progress background");
+		check(scene.getNextPictureObject(nullptr) == nullptr && scene.getNextPictureObject(fourth) == nullptr,
+			"Scene::getNextPictureObject: no picture and the last picture have no next one");
+		check(scene._pictureObjects[0]->_picture->isTextureLoaded() && scene._pictureObjects[0]->_picture->_loadCount == 1,
+			"SplashScreen: every picture was loaded once");
+		g_ngi->_splashScreen.reset();
+	}
+
+	// a SPLASH node with one path: the others have their defaults
+	Common::String text = Common::String(head) + pictures + "</SCENE>\n<SPLASH pathProgress=\"logoPublish.png\"/>\n";
+	check(createSplashScreen(parseText(text.c_str())) && g_ngi->_splashScreen != nullptr, "SplashScreen: a synthetic document makes the scene");
+	if (g_ngi->_splashScreen) {
+		SplashScreen &scene = *g_ngi->_splashScreen;
+		check(scene._dims.x == 640 && scene._dims.y == 480 && scene._sceneName == "Splash", "SplashScreen: width, height and title of the document");
+		check(texturePaths(scene) == logo.toString('/') + ";" + publisher.toString('/') + ";" + publisher.toString('/') + ";" + game.toString('/') + ";",
+			"SplashScreen: the path that is missing has its default (logo.png, logoPublish.png, progress.png, logoGame.png)");
+		g_ngi->_splashScreen.reset();
+	}
+
+	// no SPLASH node: the pictures keep the textures of CPictureObject::Init and none is loaded
+	text = Common::String(head) + pictures + "</SCENE>\n";
+	check(createSplashScreen(parseText(text.c_str())) && g_ngi->_splashScreen != nullptr, "SplashScreen: a document without SPLASH makes the scene");
+	if (g_ngi->_splashScreen) {
+		SplashScreen &scene = *g_ngi->_splashScreen;
+		check(texturePaths(scene) == none.toString('/') + ";" + none.toString('/') + ";" + none.toString('/') + ";" + none.toString('/') + ";"
+			&& scene._pictureObjects[0]->_picture->_loadCount == 0, "SplashScreen: without SPLASH the textures stay as they are, nothing is loaded");
+		g_ngi->_splashScreen.reset();
+	}
+
+	// fewer than four pictures: the scene is not kept (the original would use a null picture)
+	text = Common::String(head) + "<PICTURE id=\"PIC_A\" x=\"0\" y=\"0\" z=\"0\" flags=\"0\"/>\n</SCENE>\n";
+	check(!createSplashScreen(parseText(text.c_str())) && !g_ngi->_splashScreen, "SplashScreen: a document with fewer than four pictures makes no scene");
+
+	// CPictureObject::SetTexture: the old texture is unloaded first
+	Texture *first = createTexture(logo);
+	Texture *second = createTexture(progress);
+	first->loadTexture();
+	{
+		PictureObject picture;
+		picture._picture = first;
+		check(first->isTextureLoaded(), "PictureObject::setTexture: the old texture is loaded before");
+		picture.setTexture(second, false);
+		check(picture._picture == second && first->isTextureLoaded(), "PictureObject::setTexture: the flag 0 keeps the old texture loaded");
+		picture._picture = first;
+		picture.setTexture(second, true);
+		check(picture._picture == second && !first->isTextureLoaded(), "PictureObject::setTexture: the flag 1 unloads the old texture");
+		PictureObject empty;
+		empty.setTexture(first, true);
+		check(empty._picture == first && !first->isTextureLoaded(), "PictureObject::setTexture: no old texture, nothing to unload");
+		empty._picture = nullptr; // the destructor of a picture unloads a cached texture
+		picture._picture = nullptr;
+	}
+}
+
 // CGame::Create (FDD50), CreateContent (FD88C) on a synthetic project (live controllers kept)
 void XmlCheck::checkProjectFile(const Common::String &path) {
 	Common::FSNode file(Common::Path(path, '/'));
@@ -2113,6 +2297,94 @@ void checkOnShow() {
 }
 
 // CScene::CleanXml (121770) and its readers, the CleanXml of interactions, inventory and game
+// D14 13f-1: the roaming list, CScene::AddAni numbering, RemoveCopies, the owner branch
+void checkRoamingList() {
+	// every scene: the entries are in key order and unique
+	bool ordered = true;
+	uint total = 0;
+	for (SceneTagList::iterator tag = g_ngi->_gameProject->_sceneTagList->begin(); tag != g_ngi->_gameProject->_sceneTagList->end(); ++tag) {
+		if (!tag->_scene || !tag->_initialized)
+			continue;
+		const Scene *scene = tag->_scene;
+		total += scene->_roamingObjects.size();
+		for (uint i = 1; i < scene->_roamingObjects.size(); i++)
+			ordered &= scene->_roamingObjects[i - 1]->getKey() < scene->_roamingObjects[i]->getKey();
+	}
+	check(ordered && total > 200, "CScene +156: the roaming entries of every scene are in key order, unique, and exist since CScene::Init (AddRoamingObjects)");
+
+	Scene *scene = g_ngi->findScene(SC_26);
+	Scene *common = g_ngi->findScene(SC_COMMON);
+	if (!scene || !common)
+		return;
+	const int vent = static_cast<int16>(g_ngi->_gameProject->_objectIds.find("ANI_VENT"));
+	check(scene->findAniObjectById(vent, 0) && scene->findAniObjectById(vent, 4) && !scene->findAniObjectById(vent, 5),
+		"CScene::AddRoamingObjects: the scene made the copies 1 to 4 of ANI_VENT in itself (the source of its own ADDANI)");
+	AniObject *hero = scene->findAniObjectById(ANI_MAN, 0);
+	check(hero && hero == scene->_hero && Common::find(scene->_aniObjects.begin(), scene->_aniObjects.end(), hero) == scene->_aniObjects.end()
+		&& scene->findRoamingObject(hero->getKey()) == hero, "CScene +388: the hero is found at Init in the roaming map (FindAniObject 121F54: own animations first)");
+
+	// addRoamingObject: nothing when the key is visible already; insert and remove by key and by id
+	const uint count = scene->_roamingObjects.size();
+	scene->addRoamingObject(hero, false);
+	scene->insertRoamingObject(hero);
+	check(scene->_roamingObjects.size() == count, "CScene::AddRoamingObject: nothing when the object is visible, _M_insert_unique skips a key that is taken");
+	PictureObject *picture = common->_pictureObjects.empty() ? nullptr : common->_pictureObjects[0];
+	if (picture) {
+		const uint key = picture->getKey();
+		scene->addRoamingObject(picture, false);
+		check(scene->_roamingObjects.size() == count + 1 && scene->findRoamingObject(key) == picture && scene->findVisibleObject(picture->_id, picture->_copyId) == picture
+			&& scene->findPictureObjectById(picture->_id, picture->_copyId) == picture, "CScene::AddRoamingObject: a new key is inserted in order and found by the lookups");
+		bool sorted = true;
+		for (uint i = 1; i < scene->_roamingObjects.size(); i++)
+			sorted &= scene->_roamingObjects[i - 1]->getKey() < scene->_roamingObjects[i]->getKey();
+		scene->removeRoamingObject(key);
+		check(sorted && scene->_roamingObjects.size() == count && !scene->findRoamingObject(key), "CScene::RemoveRoamingObject (121E8A): by key");
+	}
+	scene->removeRoamingObjectAnyCopies(static_cast<uint16>(ANI_MAN));
+	check(scene->_roamingObjects.size() == count - 1 && !scene->findRoamingObject(hero->getKey()), "CScene::RemoveRoamingObjectAnyCopes (121EBC): the first entry with the id");
+	scene->insertRoamingObject(hero);
+
+	// CScene::AddAni (122E60): 0 numbers, 1 keeps the number, a taken one stays out of the map
+	const uint owned = scene->_aniObjects.size();
+	const uint renderables = scene->_renderables.size();
+	AniObject *source = scene->findAniObjectById(vent, 0);
+	AniObject *numbered = new AniObject(source);
+	scene->addAni(numbered, false);
+	check(numbered->_copyId == 5 && numbered->_scene == scene && scene->_aniObjects.size() == owned + 1 && scene->findAniObjectById(vent, 5) == numbered && scene->_renderables.size() == renderables + 1,
+		"CScene::AddAni 0: the next free copy number, the scene, the map and the render list");
+	AniObject *kept = new AniObject(source);
+	check(kept->_copyId == 6, "CGameObject::CGameObject (F2604): the copy takes the next free number of the scene of the source");
+	scene->addAni(kept, true);
+	AniObject *taken = new AniObject(source);
+	taken->_copyId = 6;
+	scene->addAni(taken, true);
+	check(kept->_copyId == 6 && scene->findAniObjectById(vent, 6) == kept && scene->_aniObjects.size() == owned + 2 && scene->_renderables.size() == renderables + 3
+		&& Common::find(scene->_aniObjects.begin(), scene->_aniObjects.end(), taken) == scene->_aniObjects.end(), "CScene::AddAni 1: the number is kept; a number that is taken is not entered into the map (only the render list)");
+	scene->removeAni(taken);
+	delete taken;
+	scene->removeAni(kept);
+	delete kept;
+	scene->removeAni(numbered);
+	delete numbered;
+	check(scene->_aniObjects.size() == owned && scene->_renderables.size() == renderables, "CScene::RemoveAni: the map and the render list");
+
+	// CScene::RemoveCopies (124344), then the owner branch of CScene::SetXmlData through CleanXml
+	const uint ventCopies = 4;
+	scene->removeCopies();
+	uint left = 0;
+	for (const AniObject *ani : scene->_aniObjects)
+		left += ani->_copyId != 0;
+	bool roamingVent = false;
+	for (const GameObject *object : scene->_roamingObjects)
+		roamingVent |= object->_id == vent;
+	check(left == 0 && !roamingVent && scene->_aniObjects.size() == owned - ventCopies && scene->_roamingObjects.size() == count - ventCopies,
+		"CScene::RemoveCopies: the own copies and their roaming entries (the first entry with the id) are gone");
+	scene->cleanXml();
+	check(scene->findAniObjectById(vent, 4) && scene->_aniObjects.size() == owned && scene->_roamingObjects.size() == count - ventCopies,
+		"CScene::SetXmlData: the owner branch makes the copies again; AddRoamingObject finds them visible, so the roaming map stays without them");
+	check(!scene->findRoamingObject(scene->findAniObjectById(vent, 1)->getKey()), "CScene::AddRoamingObject: nothing for an object that the scene owns");
+}
+
 void checkCleanXml() {
 	Scene *scene = g_ngi->findScene(SC_4);
 	check(scene && scene->_xmlDocument && scene->_xmlDocument->child("SCENE").name() == "SCENE" && g_ngi->_inventory->_xmlDocument, "CScene +76: the scene keeps its document");
@@ -2314,14 +2586,657 @@ void checkXmlWriter() {
 	check(pairs == "p=\"3.000 4.000\"", "XmlSerializeArrVector2: only the last pair, as the original");
 }
 
+// CSc04Controller::ReadSettingsXml (167ECC)
+void XmlCheck::checkSc04Settings() {
+	const char *path = "data/sc_4_settings.xml";
+	Sc04Controller controller(kNoScene);
+	controller.readSettingsXml();
+	check(controller._kozawDelayK == 1.0f && controller._kozawStartDelay == 0.0f && controller._clockDelayK == 1.0f,
+		"CSc04Controller::ReadSettingsXml: the values of the game's sc_4_settings.xml");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><KOZAWKA frameDelayK=\"2.5\" startDelay=\"0.75\"/><CLOCK frameDelayK=\"0.25\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._kozawDelayK == 2.5f && controller._kozawStartDelay == 0.75f && controller._clockDelayK == 0.25f,
+		"CSc04Controller::ReadSettingsXml: every attribute is read as a float");
+
+	files.set(path, "<SETTINGS><KOZAWKA/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._kozawDelayK == 1.0f && controller._kozawStartDelay == 0.0f && controller._clockDelayK == 1.0f,
+		"CSc04Controller::ReadSettingsXml: a missing attribute or node gives the default (1.0, 0.0, 1.0)");
+
+	files.set(path, "<OTHER/>");
+	controller._kozawDelayK = 7.0f;
+	controller.readSettingsXml();
+	check(controller._kozawDelayK == 1.0f, "CSc04Controller::ReadSettingsXml: a document without SETTINGS gives the defaults");
+
+	files.set(path, withSecondHeader("<SETTINGS><KOZAWKA frameDelayK=\"3\"/></SETTINGS>"));
+	controller._kozawDelayK = 7.0f;
+	controller.readSettingsXml();
+	check(controller._kozawDelayK == 7.0f, "CSc04Controller::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// the Windows-layout scene 4 reads the same file (CSc04Controller::ReadSettingsXml 167ECC)
+void XmlCheck::checkScene04Settings() {
+	const char *path = "data/sc_4_settings.xml";
+	check(g_vars != nullptr, "scene04_readSettingsXml: the game has its variables");
+	if (!g_vars)
+		return;
+	g_vars->scene04_kozawStartDelay = 5.0f;
+	scene04_readSettingsXml();
+	check(g_vars->scene04_kozawDelayK == 1.0f && g_vars->scene04_kozawStartDelay == 0.0f && g_vars->scene04_clockDelayK == 1.0f,
+		"scene04_readSettingsXml: the values of the game's sc_4_settings.xml");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><KOZAWKA frameDelayK=\"2.5\" startDelay=\"0.75\"/><CLOCK frameDelayK=\"0.25\"/></SETTINGS>");
+	scene04_readSettingsXml();
+	check(g_vars->scene04_kozawDelayK == 2.5f && g_vars->scene04_kozawStartDelay == 0.75f && g_vars->scene04_clockDelayK == 0.25f,
+		"scene04_readSettingsXml: every attribute is read as a float");
+
+	files.set(path, "<SETTINGS><KOZAWKA/></SETTINGS>");
+	scene04_readSettingsXml();
+	check(g_vars->scene04_kozawDelayK == 1.0f && g_vars->scene04_kozawStartDelay == 0.0f && g_vars->scene04_clockDelayK == 1.0f,
+		"scene04_readSettingsXml: a missing attribute or node gives the default (1.0, 0.0, 1.0)");
+
+	files.set(path, withSecondHeader("<SETTINGS><KOZAWKA frameDelayK=\"3\"/></SETTINGS>"));
+	g_vars->scene04_kozawDelayK = 7.0f;
+	scene04_readSettingsXml();
+	check(g_vars->scene04_kozawDelayK == 7.0f, "scene04_readSettingsXml: a file that does not parse leaves the values");
+	g_vars->scene04_kozawDelayK = 1.0f;
+}
+
+// CSc06Controller::ReadSettingsXml (16D17C)
+void XmlCheck::checkSc06Settings() {
+	const char *path = "data/sc_6_settings.xml";
+	Sc06Controller controller(kNoScene);
+	controller.readSettingsXml();
+	check(controller._numDrops == 10 && controller._numDropsToWin == 5 && controller._momJumpN1 == -2 && controller._momJumpN2 == 1 && controller._momJumpDelay == 2.0f,
+		"CSc06Controller::ReadSettingsXml: the values of the game's sc_6_settings.xml");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><DROPS numDrops=\"3\" numDropsToWin=\"2\"/><MOM momJumpN1=\"-7\" momJumpN2=\"9\" momJumpDelay=\"0.5\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._numDrops == 3 && controller._numDropsToWin == 2 && controller._momJumpN1 == -7 && controller._momJumpN2 == 9 && controller._momJumpDelay == 0.5f,
+		"CSc06Controller::ReadSettingsXml: DROPS and MOM, the integers as integers and the delay as a float");
+
+	files.set(path, "<SETTINGS><DROPS numDrops=\"4\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._numDrops == 4 && controller._numDropsToWin == 5 && controller._momJumpN1 == -3 && controller._momJumpN2 == 4 && controller._momJumpDelay == 2.0f,
+		"CSc06Controller::ReadSettingsXml: a missing attribute or node gives the defaults (15, 5, -3, 4, 2.0)");
+
+	files.set(path, "<OTHER/>");
+	controller._numDrops = 1;
+	controller.readSettingsXml();
+	check(controller._numDrops == 15, "CSc06Controller::ReadSettingsXml: a document without SETTINGS gives the defaults");
+
+	files.set(path, withSecondHeader("<SETTINGS><DROPS numDrops=\"8\"/></SETTINGS>"));
+	controller._numDrops = 1;
+	controller.readSettingsXml();
+	check(controller._numDrops == 1, "CSc06Controller::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// CSc09Controller::ReadSettingsXml (172B1C)
+void XmlCheck::checkSc09Settings() {
+	const char *path = "data/sc_9_settings.xml";
+	Sc09Controller controller(kNoScene);
+	controller.readSettingsXml();
+	check(controller._numToWin == 3 && controller._ballSpeed == 0.18f && controller._hangerCount == 4 && controller._hangerStep == 75 && controller._hangerSpeedK == 0.05f,
+		"CSc09Controller::ReadSettingsXml: the values of the game's sc_9_settings.xml");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><BALLS numToWin=\"6\" speed=\"0.75\"/><VISUNCHIK count=\"2\" dX=\"-10\" speedK=\"0.5\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._numToWin == 6 && controller._ballSpeed == 0.75f && controller._hangerCount == 2 && controller._hangerStep == -10 && controller._hangerSpeedK == 0.5f,
+		"CSc09Controller::ReadSettingsXml: BALLS and VISUNCHIK, the integers as integers and the speeds as floats");
+
+	files.set(path, "<SETTINGS><VISUNCHIK count=\"7\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._numToWin == 3 && controller._ballSpeed == 0.12f && controller._hangerCount == 7 && controller._hangerStep == 75 && controller._hangerSpeedK == 0.05f,
+		"CSc09Controller::ReadSettingsXml: a missing attribute or node gives the defaults (3, 0.12, 4, 75, 0.05)");
+
+	files.set(path, "<OTHER/>");
+	controller._numToWin = 1;
+	controller.readSettingsXml();
+	check(controller._numToWin == 3, "CSc09Controller::ReadSettingsXml: a document without SETTINGS gives the defaults");
+
+	files.set(path, withSecondHeader("<SETTINGS><BALLS numToWin=\"8\"/></SETTINGS>"));
+	controller._numToWin = 1;
+	controller.readSettingsXml();
+	check(controller._numToWin == 1, "CSc09Controller::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// CSc11Controller::ReadSettingsXml (1762B0)
+void XmlCheck::checkSc11Settings() {
+	const char *path = "data/sc_11_settings.xml";
+	const double pi = 3.14159265358979;
+	Sc11Controller controller(kNoScene);
+	controller.readSettingsXml();
+	check(controller._swingK == 3.0f && controller._minAngle == (float)(30.0 * pi / 180.0) && controller._maxAngle == (float)(50.0 * pi / 180.0) && controller._minSpeed == 16.0f,
+		"CSc11Controller::ReadSettingsXml: the values of the game's sc_11_settings.xml (the angles in radians)");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><SWING swingK=\"1.5\"/><WIN minAngle=\"10\" maxAngle=\"20.5\" minSpeed=\"3.25\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._swingK == 1.5f && controller._minAngle == (float)(10.0 * pi / 180.0) && controller._maxAngle == (float)(20.5 * pi / 180.0) && controller._minSpeed == 3.25f,
+		"CSc11Controller::ReadSettingsXml: SWING and WIN are read as floats, the angles go from degrees to radians in double");
+
+	files.set(path, "<SETTINGS><WIN minSpeed=\"5\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._swingK == 3.0f && controller._minAngle == (float)(70.0 * pi / 180.0) && controller._maxAngle == (float)(80.0 * pi / 180.0) && controller._minSpeed == 5.0f,
+		"CSc11Controller::ReadSettingsXml: a missing attribute or node gives the defaults (3.0, 70 and 80 degrees, 16.0)");
+
+	files.set(path, "<OTHER/>");
+	controller._swingK = 1.0f;
+	controller.readSettingsXml();
+	check(controller._swingK == 3.0f && controller._minSpeed == 16.0f, "CSc11Controller::ReadSettingsXml: a document without SETTINGS gives the defaults");
+
+	files.set(path, withSecondHeader("<SETTINGS><SWING swingK=\"8\"/></SETTINGS>"));
+	controller._swingK = 1.0f;
+	controller.readSettingsXml();
+	check(controller._swingK == 1.0f, "CSc11Controller::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// CSc14Controller::ReadSettingsXml (17A29C)
+void XmlCheck::checkSc14Settings() {
+	const char *path = "data/sc_14_settings.xml";
+	Sc14Controller controller(kNoScene);
+	controller._kickMaxDx = 5.0f;
+	controller.readSettingsXml();
+	check(controller._grandmaFrameDelayK == 1.0f && controller._manFrameDelayK == 1.0f && controller._ballSpeedK == 1.0f && controller._kickMaxDx == 180.0f,
+		"CSc14Controller::ReadSettingsXml: the values of the game's sc_14_settings.xml");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><GRANDMA frameDelayK=\"0.5\"/><MAN frameDelayK=\"1.5\" kickMaxDx=\"99.5\"/><BALL speedK=\"2.25\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._grandmaFrameDelayK == 0.5f && controller._manFrameDelayK == 1.5f && controller._kickMaxDx == 99.5f && controller._ballSpeedK == 2.25f,
+		"CSc14Controller::ReadSettingsXml: GRANDMA, MAN and BALL are read as floats");
+
+	files.set(path, "<SETTINGS><MAN/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._grandmaFrameDelayK == 1.0f && controller._manFrameDelayK == 1.0f && controller._kickMaxDx == 180.0f && controller._ballSpeedK == 1.0f,
+		"CSc14Controller::ReadSettingsXml: a missing attribute or node gives the defaults (1.0, 1.0, 180.0, 1.0)");
+
+	files.set(path, withSecondHeader("<SETTINGS><MAN kickMaxDx=\"1\"/></SETTINGS>"));
+	controller._kickMaxDx = 7.0f;
+	controller.readSettingsXml();
+	check(controller._kickMaxDx == 7.0f, "CSc14Controller::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// CSc27Controller::ReadSettingsXml (18A6A0)
+void XmlCheck::checkSc27Settings() {
+	const char *path = "data/sc_27_settings.xml";
+	Sc27Controller controller(kNoScene);
+	controller._numBets = 9;
+	controller.readSettingsXml();
+	check(controller._shootParamMult == 2.5f && controller._shootParamAdd == 8.0f && controller._friction == 0.035f && controller._friction2 == 0.4f
+		&& controller._minVelocity == 0.5f && controller._numBets == 5 && controller._numBetsToWin == 3 && controller._frameDelayK == 1.0f,
+		"CSc27Controller::ReadSettingsXml: the values of the game's sc_27_settings.xml");
+
+	TestFiles files;
+	files.set(path, "<SETTINGS><BETS shootParamMult=\"3.5\" shootParamAdd=\"9.25\" frict=\"0.5\" frict2=\"0.75\" minVel=\"1.5\" numBets=\"7\" numBetsToWin=\"2\"/>"
+		"<MAN frameDelayK=\"0.5\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._shootParamMult == 3.5f && controller._shootParamAdd == 9.25f && controller._friction == 0.5f && controller._friction2 == 0.75f
+		&& controller._minVelocity == 1.5f && controller._numBets == 7 && controller._numBetsToWin == 2 && controller._frameDelayK == 0.5f,
+		"CSc27Controller::ReadSettingsXml: BETS and MAN are read, the integers as integers");
+
+	files.set(path, "<SETTINGS><BETS numBets=\"4\"/></SETTINGS>");
+	controller.readSettingsXml();
+	check(controller._shootParamMult == 2.5f && controller._shootParamAdd == 8.0f && controller._friction == 0.035f && controller._friction2 == 0.4f
+		&& controller._minVelocity == 0.5f && controller._numBets == 4 && controller._numBetsToWin == 3 && controller._frameDelayK == 1.0f,
+		"CSc27Controller::ReadSettingsXml: a missing attribute or node gives the defaults (2.5, 8.0, 0.035, 0.4, 0.5, 5, 3, 1.0)");
+
+	files.set(path, withSecondHeader("<SETTINGS><BETS numBets=\"4\"/></SETTINGS>"));
+	controller._numBets = 9;
+	controller.readSettingsXml();
+	check(controller._numBets == 9, "CSc27Controller::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// CChapterController::ReadSettingsXml (148828)
+void XmlCheck::checkChapterSettings() {
+	const char *path = "data/chapter.xml";
+	ChapterController controller(kNoScene);
+	controller.readSettingsXml();
+	check(!controller._textAppearance && controller._charDelay == 120 && controller._fadeIn == 1000 && controller._fadeOut == 1000 && controller._soundDelay == 4300,
+		"CChapterController::ReadSettingsXml: the CHAPTER_CONTROLLER node of the game's chapter.xml (a second root)");
+
+	TestFiles files;
+	files.set(path, "<CHAPTERS/>\n<CHAPTER_CONTROLLER text_appearance=\"true\" char_delay=\"-5\" fadein_delay=\"10\" fadeout_delay=\"20\" sound_delay=\"30\"/>");
+	controller.readSettingsXml();
+	check(controller._textAppearance && controller._charDelay == -5 && controller._fadeIn == 10 && controller._fadeOut == 20 && controller._soundDelay == 30,
+		"CChapterController::ReadSettingsXml: AttrBool and AttrInt as they are (no clamp)");
+
+	files.set(path, "<CHAPTERS/>\n<CHAPTER_CONTROLLER/>");
+	controller.readSettingsXml();
+	check(!controller._textAppearance && controller._charDelay == 123 && controller._fadeIn == 1025 && controller._fadeOut == 1025 && controller._soundDelay == 4500,
+		"CChapterController::ReadSettingsXml: missing attributes give the defaults (false, 123, 1025, 1025, 4500)");
+
+	files.set(path, "<CHAPTERS/>");
+	controller._charDelay = 7;
+	controller.readSettingsXml();
+	check(controller._charDelay == 123, "CChapterController::ReadSettingsXml: a document without CHAPTER_CONTROLLER gives the defaults");
+
+	files.set(path, withSecondHeader("<CHAPTERS/><CHAPTER_CONTROLLER char_delay=\"1\"/>"));
+	controller._charDelay = 7;
+	controller.readSettingsXml();
+	check(controller._charDelay == 7, "CChapterController::ReadSettingsXml: a file that does not parse leaves the values");
+}
+
+// CChapterManager::Init (148AF8), CChapter::Init (1480BC), CChapter::LoadParam (147878)
+void XmlCheck::checkChapterManager() {
+	const char *path = "data/chapter.xml";
+	ChapterManager game;
+	check(game.init(path) && game._chapters.size() == 12, "CChapterManager::Init: the 12 chapters of the game's chapter.xml");
+	if (game._chapters.size() == 12) {
+		const Chapter &first = *game._chapters[0];
+		const Chapter &last = *game._chapters[11];
+		check(first._id == "CHAPTER_1" && first._number == 1 && first._startTextId == "STR_CHAPTER1_START" && first._finishTextId == "STR_CHAPTER_FINISH"
+			&& first._characters.size() == 13 && first._characters[0] == "ANI_MAN" && first._countShow == 0,
+			"CChapter::Init: id, START, FINISH and the CHARACTER ids of the first chapter");
+		check(last._id == "CHAPTER_FINAL" && last._number == 12 && last.isFinal(), "CChapterManager::Init: the chapters are numbered in the order of the file");
+	}
+
+	TestFiles files;
+	files.set(path, "<CHAPTERS>\n<CHAPTER id=\"A\" m_countShow=\"2\" countShow=\"8\"><START text_id=\"S_A\"/><FINISH text_id=\"F_A\"/>"
+		"<CHARACTERS><CHARACTER id=\"C1\"/><OTHER id=\"X\"/><CHARACTER id=\"C2\"/><CHARACTER/></CHARACTERS><UNKNOWN/></CHAPTER>\n"
+		"<OTHER id=\"Z\"/><CHAPTER/><CHAPTER id=\"B\" countShow=\"9\"><START/></CHAPTER></CHAPTERS>");
+	ChapterManager manager;
+	check(manager.init(path) && manager._chapters.size() == 3, "CChapterManager::Init: only CHAPTER children make chapters");
+	if (manager._chapters.size() == 3) {
+		const Chapter &a = *manager._chapters[0];
+		check(a._id == "A" && a._number == 1 && a._countShow == 2 && a._startTextId == "S_A" && a._finishTextId == "F_A"
+			&& a._characters.size() == 3 && a._characters[0] == "C1" && a._characters[1] == "C2" && a._characters[2].empty(),
+			"CChapter::Init: m_countShow (not countShow), START, FINISH, CHARACTER in order, a missing id is empty");
+		check(manager._chapters[1]->_id.empty() && manager._chapters[1]->_number == 2 && manager._chapters[2]->_id == "B" && manager._chapters[2]->_number == 3
+			&& manager._chapters[2]->_countShow == 0 && manager._chapters[2]->_startTextId.empty(),
+			"CChapter::Init: a chapter without id and one without m_countShow or text_id take the defaults");
+		manager._chapters[0]->_countShow = 1;
+		manager._chapters[2]->_startTextId = "kept";
+		files.set(path, "<CHAPTERS><CHAPTER id=\"A\" countShow=\"5\" m_countShow=\"6\"><START text_id=\"NEW\"/></CHAPTER><CHAPTER id=\"B\"/><CHAPTER id=\"N\" m_countShow=\"4\"/></CHAPTERS>");
+		check(manager.init(path) && manager._chapters.size() == 4, "CChapterManager::Init: a known chapter is not made again, a new one is added");
+		if (manager._chapters.size() == 4) {
+			check(manager._chapters[0]->_countShow == 5 && manager._chapters[0]->_startTextId == "S_A" && manager._chapters[2]->_countShow == 0 && manager._chapters[2]->_startTextId == "kept",
+				"CChapter::LoadParam: a known chapter takes only countShow (default 0)");
+			check(manager._chapters[3]->_id == "N" && manager._chapters[3]->_number == 1 && manager._chapters[3]->_countShow == 4,
+				"CChapterManager::Init: the numbers of the new chapters count from 1 in each call");
+		}
+	}
+
+	files.set(path, withSecondHeader("<CHAPTERS><CHAPTER id=\"A\"/></CHAPTERS>"));
+	ChapterManager broken;
+	check(!broken.init(path) && broken._chapters.empty(), "CChapterManager::Init: a file that does not parse makes no chapter and answers false");
+}
+
+// CArcadeInterface::CArcadeInterface (147168): skip.xml
+void XmlCheck::checkSkipLimits() {
+	const char *path = "data/skip.xml";
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	ArcadeInterface arcade;
+	check(arcade._limits.size() == 8 && arcade._limits[static_cast<int16>(ids.find("SC_4"))] == 60000.0f && arcade._limits[static_cast<int16>(ids.find("SC_6"))] == 40000.0f
+		&& arcade._limits[static_cast<int16>(ids.find("SC_14"))] == 30000.0f && arcade._limits[static_cast<int16>(ids.find("SC_29"))] == 40000.0f,
+		"CArcadeInterface::CArcadeInterface: the eight limits of the game's skip.xml, in milliseconds");
+
+	TestFiles files;
+	files.set(path, "<ARCADES><ARCADE id=\"SC_4\" counter=\"1.5\"/><OTHER id=\"SC_6\" counter=\"9\"/><ARCADE id=\"SC_4\" counter=\"7\"/>"
+		"<ARCADE id=\"SC_8\"/><ARCADE id=\"NO_SUCH_ID\" counter=\"2\"/></ARCADES>");
+	ArcadeInterface second;
+	second._limits.clear();
+	second.loadLimits();
+	check(second._limits.size() == 3 && second._limits[static_cast<int16>(ids.find("SC_4"))] == 1500.0f && !second._limits.contains(static_cast<int16>(ids.find("SC_6")))
+		&& second._limits[static_cast<int16>(ids.find("SC_8"))] == 120000.0f, "CArcadeInterface::CArcadeInterface: ARCADE only, the first of an id stays, counter defaults to 120");
+	check(second._limits.contains(0) && second._limits[0] == 2000.0f, "CArcadeInterface::CArcadeInterface: an unknown id is the id 0 (CIDList::FindId)");
+
+	files.set(path, withSecondHeader("<ARCADES><ARCADE id=\"SC_4\"/></ARCADES>"));
+	second._limits.clear();
+	second.loadLimits();
+	check(second._limits.empty(), "CArcadeInterface::CArcadeInterface: a file that does not parse gives no limit");
+}
+
+// CTremble::CTremble (1A25B4): tremble.xml
+void XmlCheck::checkTremble() {
+	const char *path = "data/tremble.xml";
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	const uint16 plank = static_cast<uint16>(ids.find("ANI_PLANK"));
+	const uint16 handleLeft = static_cast<uint16>(ids.find("ANI_HANDLE_L"));
+	const uint16 handleRight = static_cast<uint16>(ids.find("ANI_HANDLE_R"));
+	Tremble game;
+	check(game.init(path, ids) && game._interactionObjects.size() == 26 && game._visibleObjects.size() == 21 && game._visibleScene.size() == 3 && game._offsets.size() == 4,
+		"CTremble::CTremble: the 26 INT_OBJ, 21 VIS_OBJ, 3 scenes and 4 offsets of the game's tremble.xml (a set: a repeated id counts once)");
+	check(game._offsets[plank].x == 145.0f && game._offsets[plank].y == -25.0f && game._visibleScene[handleLeft] == static_cast<int>(ids.find("SC_22")) && game._visibleScene.contains(handleLeft)
+		&& !game._visibleScene.contains(handleRight), "CTremble::CTremble: the offset of ANI_PLANK and the scene of ANI_HANDLE_L");
+
+	TestFiles files;
+	files.set(path, "<TREMBLES><INT_OBJ id=\"ANI_PLANK\" scene=\"SC_22\" offset=\"1.9 -2.9\"/><INT_OBJ id=\"ANI_PLANK\" offset=\"5 5\"/><OTHER id=\"ANI_BUTTON\" offset=\"3 4\"/>"
+		"<VIS_OBJ id=\"ANI_HANDLE_L\" scene=\"SC_28\"/><VIS_OBJ id=\"ANI_HANDLE_L\" scene=\"SC_32\"/><VIS_OBJ id=\"ANI_HANDLE_R\" scene=\"NO_SUCH_ID\" offset=\"7\"/>"
+		"<VIS_OBJ id=\"NO_SUCH_ID\"/><INT_OBJ/></TREMBLES>");
+	Tremble test;
+	check(test.init(path, ids) && test._interactionObjects.size() == 2 && test._visibleObjects.size() == 3,
+		"CTremble::CTremble: INT_OBJ and VIS_OBJ only, a repeated id once, an unknown or missing id is the id 0");
+	check(test._interactionObjects[0] == plank && test._interactionObjects[1] == 0 && test._visibleObjects[2] == 0, "CTremble::CTremble: the ids keep the order of the file");
+	check(test._visibleScene.size() == 2 && test._visibleScene[handleLeft] == static_cast<int>(ids.find("SC_28")) && test._visibleScene[handleRight] == 0,
+		"CTremble::CTremble: a VIS_OBJ scene only (INT_OBJ has none), the first entry of an id stays, an unknown scene is 0");
+	const Vector2 button = test._offsets[static_cast<uint16>(ids.find("ANI_BUTTON"))];
+	check(test._offsets.size() == 3 && test._offsets[plank].x == 1.9f && test._offsets[plank].y == -2.9f && button.x == 3.0f && button.y == 4.0f
+		&& test._offsets[handleRight].x == 7.0f && test._offsets[handleRight].y == 0.0f, "CTremble::CTremble: offsets of any node as floats (D157), the first of an id stays, a missing number is 0");
+
+	// CTrembleItem::CTrembleItem (1A1BEC), PreRender (1A1AE4): centre plus the float offset
+	Scene *common = g_ngi->findScene(SC_COMMON);
+	AniObject *source = common ? common->findAniObjectById(ids.find("ANI_TREMBLE_EFFECT"), 0) : nullptr;
+	if (source) {
+		AniObject *object = new AniObject(source);
+		AniObject *effect = new AniObject(source);
+		object->setTopLeftF(100.0f, 50.0f);
+		object->_z = 7.0f;
+		const Vector2 offset = { 0.5f, -0.25f };
+		TrembleItem item(*common, object, effect, offset);
+		item.preRender();
+		const Vector2 centre = object->getCenterF();
+		const Vector2 shaken = effect->getCenterF();
+		check(ABS(shaken.x - (centre.x + 0.5f)) < 0.001f && ABS(shaken.y - (centre.y - 0.25f)) < 0.001f && effect->_z == 6.0f,
+			"CTrembleItem::PreRender: the effect is at the centre of the object plus the float offset, one layer behind it");
+		delete object;
+	} else {
+		check(false, "CTrembleItem::PreRender: ANI_TREMBLE_EFFECT is in the common scene");
+	}
+
+	files.set(path, withSecondHeader("<TREMBLES><INT_OBJ id=\"ANI_PLANK\"/></TREMBLES>"));
+	Tremble broken;
+	check(!broken.init(path, ids) && broken._interactionObjects.empty(), "CTremble::CTremble: a file that does not parse gives nothing and answers false");
+}
+
+// CTaskManager::Init (15FD64), CTask::Init (15EDE8), CTask::LoadParam (158D3C): tasks.xml
+void XmlCheck::checkTasks() {
+	const char *path = "data/tasks.xml";
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	TaskManager game;
+	check(game.init(path, ids) && game.getNumTasks() > 0 && g_ngi->_taskManager && game.getNumTasks() == g_ngi->_taskManager->getNumTasks(),
+		"CTaskManager::Init: the tasks of the game's tasks.xml, as many as the game has");
+	bool same = true;
+	for (uint i = 0; g_ngi->_taskManager && i < game.getNumTasks() && same; i++) {
+		const Task *a = game.getTask(i);
+		const Task *b = g_ngi->_taskManager->getTask(i);
+		same = a && b && a->_id == b->_id && a->_sceneId == b->_sceneId && a->_hints.size() == b->_hints.size() && a->_objectId == b->_objectId && a->_enableChapter == b->_enableChapter;
+	}
+	check(same, "CTaskManager::Init: the game's tasks are the same, in the same order");
+
+	TestFiles files;
+	files.set(path, "<TASKS><TASK id=\"T1\" enableChapter=\"2\" title=\"Title\" scene=\"SC_4\" text_id=\"STR_X\" state=\"1\" objId=\"ANI_PLANK\" object=\"Obj\" obj_state=\"St\">"
+		"<HINT text=\"H1\" itemFind=\"A B\" itemUsed=\"C\" enabled=\"0\"/><HINT text=\"H2\"/><HINT enabled=\"\"/><HINT enabled=\"yes\"/></TASK>"
+		"<TASK id=\"T2\"/><OTHER id=\"T3\"/><TASK id=\"T4\" objId=\"ANI_PLANK\"/><TASK/></TASKS>");
+	TaskManager test;
+	check(test.init(path, ids) && test.getNumTasks() == 4, "CTaskManager::Init: TASK children only, a TASK without an id is a task too");
+	const Task *first = test.getTask(0);
+	check(first && first->_id == "T1" && first->_state == 1 && first->_enableChapter == 2 && first->_title == "Title" && first->_sceneId == static_cast<int>(ids.find("SC_4"))
+		&& first->_object == "Obj" && first->_objectState == "St" && first->_objectId == static_cast<int>(ids.find("ANI_PLANK")) && first->_text != nullptr,
+		"CTask::Init: id, state, enableChapter, title, scene, object, obj_state, objId, the text");
+	check(first && first->_hints.size() == 4 && first->_hints[0].text && first->_hints[0].itemFind.size() == 2 && first->_hints[0].itemFind[1] == "B" && first->_hints[0].itemUsed.size() == 1
+		&& !first->_hints[0].blocked && !first->_hints[0].enabled && first->_hints[1].blocked && first->_hints[1].enabled && first->_hints[1].itemFind.empty(),
+		"CTask::Init: every child is a hint, only the first is not blocked, enabled is read with AttrBool, default true");
+	check(first && !first->_hints[2].enabled && first->_hints[3].enabled && !first->_hints[2].showing, "CTask::Init: an empty enabled is false (AttrBool), \"yes\" is true");
+	const Task *second = test.getTask(1);
+	const Task *fourth = test.getTask(2);
+	const Task *nameless = test.getTask(3);
+	check(second && second->_id == "T2" && second->_state == 0 && second->_title.empty() && second->_sceneId == 0 && second->_objectId == 0 && second->_hints.empty() && nameless && nameless->_id.empty(),
+		"CTask::Init: the defaults of missing attributes (state 0, empty strings, id 0)");
+	const uint plank = ids.find("ANI_PLANK");
+	check(fourth && fourth->_id == "T4" && test._tasksByObject.size() == 1 && test._tasksByObject.contains(plank) && test._tasksByObject[plank] == first,
+		"CTaskManager::Init: the first task of an object stays (std::map insert)");
+
+	// the second load reloads the tasks that are known (CTask::LoadParam)
+	test._tasks[0]->_hints[0].showing = true;
+	test._tasks[0]->_hints[1].blocked = false;
+	test._tasks[0]->_hints[3].enabled = false;
+	files.set(path, "<TASKS><TASK id=\"T1\" state=\"3\" title=\"Again\" scene=\"SC_5\"><HINT enabled=\"1\"/><HINT/></TASK><TASK id=\"T5\"/></TASKS>");
+	check(test.init(path, ids) && test.getNumTasks() == 5, "CTaskManager::Init: a known task is not made again, a new one is added");
+	check(first->_state == 3 && first->_title == "Again" && first->_enableChapter == 0 && first->_sceneId == static_cast<int>(ids.find("SC_4")) && first->_object == "Obj" && first->_text != nullptr,
+		"CTask::LoadParam: state, title and enableChapter again (defaults), nothing else");
+	check(!first->_hints[0].showing && !first->_hints[0].blocked && first->_hints[0].enabled && first->_hints[1].blocked && first->_hints[1].enabled && first->_hints[2].blocked && !first->_hints[2].enabled && !first->_hints[3].enabled && first->_hints[3].blocked,
+		"CTask::LoadParam: showing and blocked are reset, enabled is read from the child of the same index (a missing child leaves it)");
+
+	files.set(path, "<TASKS><TASK id=\"S1\"><HINT itemFind=\"A  B \" itemUsed=\" \"/><HINT itemFind=\"\"/></TASK></TASKS>");
+	TaskManager split;
+	check(split.init(path, ids) && split.getNumTasks() == 1 && split.getTask(0)->_hints.size() == 2 && split.getTask(0)->_hints[0].itemFind.size() == 4 && split.getTask(0)->_hints[0].itemFind[1].empty()
+		&& split.getTask(0)->_hints[0].itemFind[2] == "B" && split.getTask(0)->_hints[0].itemFind[3].empty() && split.getTask(0)->_hints[0].itemUsed.size() == 2 && split.getTask(0)->_hints[1].itemFind.empty(),
+		"CTask::Init: the item lists are split like PP_Split (the empty parts stay, an empty text has no part)");
+
+	files.set(path, "<OTHER/>");
+	check(test.init(path, ids) && test.getNumTasks() == 5, "CTaskManager::Init: a document without TASK children changes nothing");
+	files.set(path, withSecondHeader("<TASKS><TASK id=\"T9\"/></TASKS>"));
+	check(!test.init(path, ids) && test.getNumTasks() == 5, "CTaskManager::Init: a file that does not parse answers false");
+
+	// CTaskManager::SetXmlData (15FC00) sorts the notebook list, Init (15FD64) does not
+	Notebook *notebook = g_ngi->_notebook;
+	TaskManager &manager = *g_ngi->_taskManager;
+	Task *boot = manager.findTask("FIND_BOOT_SC4");
+	Task *coin = manager.findTask("FIND_COIN_SC3");
+	if (notebook && boot && coin && boot->_enableChapter == g_ngi->_chapterManager->getActiveChapter() && coin->_enableChapter == boot->_enableChapter) {
+		manager.activateTask("FIND_COIN_SC3");
+		manager.activateTask("FIND_BOOT_SC4");
+		coin->_number = 5;
+		boot->_number = 2;
+		Common::MemoryWriteStreamDynamic out(DisposeAfterUse::YES);
+		Common::Serializer saver(nullptr, &out);
+		manager.syncGame(saver);
+
+		notebook->_tasks.clear();
+		manager.cleanXml();
+		check(notebook->_tasks.empty(), "CTaskManager::Init: the notebook list is not sorted by the load of tasks.xml");
+		Common::MemoryReadStream in(out.getData(), out.size());
+		Common::Serializer loader(&in, nullptr);
+		manager.syncGame(loader);
+		bool sorted = notebook->_tasks.size() >= 2;
+		for (uint i = 1; i < notebook->_tasks.size(); i++)
+			sorted = sorted && notebook->_tasks[i - 1]->_number <= notebook->_tasks[i]->_number;
+		check(sorted && notebook->isExistTask(boot) && notebook->isExistTask(coin), "CTaskManager::SetXmlData: the tasks of a save are sorted into the notebook list by their number");
+		const uint listed = notebook->_tasks.size();
+		notebook->sortTasks();
+		check(notebook->_tasks.size() == 2 * listed, "CNotebookController::SortTasks: pushes onto the list, it does not clear it first");
+		notebook->_bookmarks.push_back(Common::Rect(1, 2, 3, 4));
+		notebook->_foilHints.push_back(1);
+		notebook->_tutorialId = "OTHER";
+		notebook->cleanXml();
+		check(notebook->_tasks.empty() && notebook->_bookmarks.empty() && notebook->_foilHints.empty() && notebook->_tutorialId == "TUTORIAL_USE_TASK",
+			"CNotebookController::CleanXml: empties the task list, the bookmarks and the hints, the next tutorial is TUTORIAL_USE_TASK");
+		manager.cleanXml();
+		notifyNotebook("ACTIVE_CHAPTER_CHANGED", "");
+	} else {
+		check(false, "CTaskManager::SetXmlData: the notebook, FIND_BOOT_SC4 and FIND_COIN_SC3 of the active chapter exist");
+	}
+}
+
+// CRenderResources::LoadSizeInfo (11E950): tex_data_main.xml and the files that it names
+void XmlCheck::checkTextureSizes() {
+	GameProject scratch;
+	loadTextureSizes(scratch);
+	GameProject &game = *g_ngi->_gameProject;
+	bool same = !scratch._textureSizes.empty() && scratch._textureSizes.size() == game._textureSizes.size();
+	for (auto it = scratch._textureSizes.begin(); same && it != scratch._textureSizes.end(); ++it)
+		same = game._textureSizes.contains(it->_key) && game._textureSizes.getVal(it->_key) == it->_value;
+	check(same, "CRenderResources::LoadSizeInfo: the sizes of the game's tex_data files are the sizes of the project");
+	check(scratch._textureSizes.getValOrDefault(Common::Path("data/res/00000301/00000301.png")) == Dims(2, 2), "CRenderResources::LoadSizeInfo: the size of a texture of the game");
+
+	TestFiles files;
+	files.set("data/tex_data_main.xml", "<FILES><FLIE path=\"a.xml\"/><OTHER path=\"b.xml\"/><FLIE/><FLIE path=\"missing.xml\"/><FLIE path=\"c.xml\"/></FILES>");
+	files.set("data/a.xml", "<TEX_DATA><DATA path=\"res\\1\\a.png\" w=\"10\" h=\"20\"/><DATA path=\"res\\1\\a.png\" w=\"99\" h=\"99\"/><OTHER path=\"res\\2\\b.png\" w=\"3\"/><DATA w=\"4\" h=\"5\"/></TEX_DATA>");
+	files.set("data/b.xml", "<TEX_DATA><DATA path=\"res\\1\\a.png\" w=\"5\" h=\"5\"/><DATA path=\"res\\3\\c.png\" w=\"7\" h=\"8\"/></TEX_DATA>");
+	files.set("data/c.xml", withSecondHeader("<TEX_DATA><DATA path=\"res\\4\\d.png\" w=\"1\" h=\"1\"/></TEX_DATA>"));
+	GameProject test;
+	loadTextureSizes(test);
+	check(test._textureSizes.size() == 4 && test._textureSizes.getValOrDefault(Common::Path("data/res/1/a.png")) == Dims(10, 20) && test._textureSizes.getValOrDefault(Common::Path("data/res/3/c.png")) == Dims(7, 8),
+		"CRenderResources::LoadSizeInfo: every child of FILES is a file, the first size of a path stays, backslashes are separators");
+	check(test._textureSizes.getValOrDefault(Common::Path("data/res/2/b.png")) == Dims(3, 0) && !test._textureSizes.contains(Common::Path("data/res/4/d.png")),
+		"CRenderResources::LoadSizeInfo: every child of TEX_DATA is a size (a missing h is 0), a file that does not parse or exist gives nothing");
+
+	files.set("data/tex_data_main.xml", "<OTHER><FLIE path=\"a.xml\"/></OTHER>");
+	GameProject none;
+	loadTextureSizes(none);
+	check(none._textureSizes.empty(), "CRenderResources::LoadSizeInfo: a main file without FILES names no file");
+	files.set("data/tex_data_main.xml", withSecondHeader("<FILES><FLIE path=\"a.xml\"/></FILES>"));
+	GameProject broken;
+	loadTextureSizes(broken);
+	check(broken._textureSizes.empty(), "CRenderResources::LoadSizeInfo: a main file that does not parse gives nothing");
+}
+
+// the bytes of a UTF-16 file with the byte order mark (CTextContainer::Load reads it)
+static Common::String utf16(const char *text, bool mark = true) {
+	Common::String bytes;
+	if (mark)
+		bytes += Common::String("\xff\xfe", 2);
+	for (const char *p = text; *p; p++) {
+		bytes += *p;
+		bytes += '\0';
+	}
+	return bytes;
+}
+
+// a letter of the test file that the encoding table maps
+static Common::String utf16Letters(const Common::Array<uint16> &letters) {
+	Common::String bytes;
+	for (uint i = 0; i < letters.size(); i++) {
+		bytes += static_cast<char>(letters[i] & 0xff);
+		bytes += static_cast<char>(letters[i] >> 8);
+	}
+	return bytes;
+}
+
+// CTextContainer::Load (1258E0): texts.xml in UTF-16 with enc.dat
+void XmlCheck::checkTexts() {
+	const Common::Path directory(Common::String("data/res_") + g_ngi->getResourceLocale());
+	TextContainer game;
+	check(game.load(directory) && game._strings.size() == 537, "CTextContainer::Load: the 537 texts of the game's texts.xml");
+	check(game.getText("STR_CATALOG_MAN") == g_ngi->getText("STR_CATALOG_MAN") && game.getText("STR_CATALOG_MAN") != "STR_CATALOG_MAN" && game.getText("NO_SUCH_TEXT_ID") == "NO_SUCH_TEXT_ID",
+		"CTextContainer::GetText: the text of an id, the id itself when there is none");
+	const XmlNode *commands = game.getTextNode("STR_FIND_GLASS_SC5_TITLE");
+	const XmlNode *noCommands = game.getTextNode("STR_CATALOG_MAN");
+	check(commands && commands->name() == "TEXT" && commands->attrStr("id", "") == Common::String("STR_FIND_GLASS_SC5_TITLE") && commands->childCount() == 1 && (*commands)[0u].attrStr("cmd", "") == Common::String("USER")
+		&& (*commands)[0u].attrStr("type", "") == Common::String("CATALOG") && (*commands)[0u].attrStr("persId", "") == Common::String("ANI_OTMOROZ") && (*commands)[0u].attrStr("wait", "") == Common::String("0")
+		&& noCommands && noCommands->childCount() == 0 && game.getTextNode("NO_SUCH_TEXT_ID") == nullptr,
+		"CTextContainer::GetTextNode: the TEXT node of the id (its children are the commands), none for an unknown id");
+
+	TestFiles files;
+	files.setRaw("data/res_zz/enc.dat", utf16Letters({ 0x00e9, 0x00fc, 0 }));
+	Common::String body = "1251\r\n<!-- c --><TEXT id=\"A\" text=\"x\\ny\\tz\\^w\\q end\\\"/><TEXT id=\"A\" text=\"dup\"><COMMAND z=\"1\"/></TEXT><TEXT id=\"B\"/><TEXT text=\"noid\"/><OTHER id=\"C\" text=\"no\"/>"
+		"<TEXT id=\"D\" text=\"t\"><COMMAND cmd=\"USER\" a=\"1\"/><COMMAND b=\"2\"/></TEXT><TEXT id=\"E\" text=\"a\\0b\"/></TEXTCONTAINER>\r\n";
+	Common::String bytes = utf16(body.c_str());
+	// the letters go in front of </TEXTCONTAINER>
+	const Common::String letters = utf16("<TEXT id=\"F\" text=\"", false) + utf16Letters({ 0x00e9, 0x00fc }) + utf16("\"/>", false);
+	const uint cut = bytes.size() - utf16("</TEXTCONTAINER>\r\n", false).size();
+	bytes = Common::String(bytes.c_str(), cut) + letters + Common::String(bytes.c_str() + cut, bytes.size() - cut);
+	files.setRaw("data/res_zz/texts.xml", bytes);
+	TextContainer test;
+	check(test.load("data/res_zz") && test._strings.size() == 6, "CTextContainer::Load: TEXT children only, the first TEXT of an id stays, a TEXT without id has the id \"\"");
+	check(test.getText("A") == Common::String("x\ny\tz\\w\\q end\\") && test.getText("B").empty() && test.getText("") == "noid" && test.getText("C") == "C" && test.getText("D") == "t",
+		"CTextContainer::Load: the escapes \\n \\t \\^, an unknown escape and a last backslash stay, a missing text is empty");
+	check(test.getText("E").size() == 3 && test.getText("E")[1] == '\0', "CTextContainer::Load: the escape \\0 is a zero byte");
+	check(test.getText("F") == "\x80\x81", "CTextContainer::Load: the letters of enc.dat are 128, 129, ...");
+	const XmlNode *list = test.getTextNode("D");
+	const XmlNode *first = test.getTextNode("A");
+	check(list && list->childCount() == 2 && (*list)[0u].attrStr("cmd", "") == Common::String("USER") && (*list)[0u].attrStr("a", "") == Common::String("1") && (*list)[1u].attrStr("b", "") == Common::String("2")
+		&& first && first->childCount() == 0 && first->attrStr("text", "") == Common::String("x\\ny\\tz\\^w\\q end\\") && test.getTextNode("C") == nullptr && test.getTextNode("") != nullptr,
+		"CTextContainer::GetTextNode: the first TEXT of the id as it is in the file (no escapes), only TEXT nodes");
+
+	files.setRaw("data/res_zz/texts.xml", utf16("1251\r\n<?xml version=\"1.0\"?><TEXT id=\"G\" text=\"g\"/></TEXTCONTAINER>"));
+	TextContainer &again = test;
+	check(!again.load("data/res_zz") && again._strings.size() == 6, "CTextContainer::Load: a file that does not parse answers false and keeps the texts");
+	files.setRaw("data/res_zz/texts.xml", utf16("1251\r\n<TEXT id=\"G\" text=\"g\"/></TEXTCONTAINER>", false));
+	check(!again.load("data/res_zz"), "CTextContainer::Load: a file without the byte order mark is refused");
+}
+
+static bool vec(const Vector2 &v, float x, float y) {
+	return v.x == x && v.y == y;
+}
+
+bool XmlCheck::rect(const BitmapFont::GlyphRect &r, float left, float top, float w, float h) {
+	return r.left == left && r.top == top && r.w == w && r.h == h;
+}
+
+// CFont::CFont (FB720): the two formats of the font files
+void XmlCheck::checkFonts() {
+	const Common::Path fonts = Common::Path(Common::String("data/res_") + g_ngi->getResourceLocale()).join("Fonts");
+	BitmapFont dlg;
+	check(dlg.load(fonts.join("dlg.xml")) && dlg._glyphs.size() == 224 && dlg._pages.size() == 1 && dlg._kerning.empty() && dlg._pagePaths.size() == 1,
+		"CFont::CFont: the older format (Font, Char) of the game's dlg.xml: 224 glyphs, one page");
+	BitmapFont impact;
+	check(impact.load(fonts.join("impact_17.fnt")) && impact._glyphs.size() > 100 && impact._pages.size() == 1 && !impact._kerning.empty() && vec(impact._spacing, 2.0f, 1.0f) && impact._outline == 1.0f,
+		"CFont::CFont: the format of the game's impact_17.fnt (info, pages, chars, kernings)");
+
+	TestFiles files;
+	const Common::Path path = fonts.join("zz_new.fnt");
+	files.set(path.toString('/').c_str(), "<font><info size=\"12\" srokeThickness=\"5\" srokeColor=\"1 0.5 0.25 0.125\" srokeHeight=\"0.7\" outline=\"1.5\" add_spacing=\"3.5\" spacing=\"2,3\"/>"
+		"<common lineHeight=\"20\"/><pages><page id=\"7\" file=\"dlg.png\"/><other file=\"dlg.png\"/></pages>"
+		"<chars count=\"3\"><char id=\"65\" x=\"10\" y=\"20\" width=\"8\" height=\"9\" xoffset=\"1\" yoffset=\"2\" xadvance=\"7\" page=\"0\"/><char id=\"65\" x=\"1\" y=\"1\" width=\"1\" height=\"1\" page=\"0\"/>"
+		"<char id=\"321\" x=\"2\" y=\"2\" width=\"2\" height=\"2\" page=\"0\"/><char id=\"66\" x=\"30.5\" y=\"40\" width=\"6.9\" height=\"9.25\" xoffset=\"-1\" yoffset=\"2.5\" page=\"0\"/><other id=\"67\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/></chars>"
+		"<kernings><kerning first=\"65\" second=\"66\" amount=\"-2\"/><kerning first=\"65\" second=\"66\" amount=\"5\"/><kerning first=\"66\" second=\"65\" amount=\"3.9\"/><other first=\"1\" second=\"2\" amount=\"9\"/></kernings></font>");
+	BitmapFont test;
+	check(test.load(path) && test._glyphs.size() == 2 && test._pages.size() == 1 && test._kerning.size() == 2, "CFont::CFont: char children only, the first glyph of an id stays, the first amount of a pair stays");
+	check(test._size == 12 && test._strokeThickness == 5 && test._strokeColor.a == 1.0f && test._strokeColor.r == 0.5f && test._strokeColor.g == 0.25f && test._strokeColor.b == 0.125f && test._strokeHeight == 0.7f
+		&& test._outline == 1.5f && test._extraLineSpacing == 3.5f && vec(test._spacing, 2.0f, 3.0f) && test.getFontHeight() == 12, "CFont::CFont: the attributes of info; common lineHeight is not read (the height of the interface is the size)");
+	check(rect(test._glyphs[65].source, 10.0f, 20.0f, 8.0f, 9.0f) && vec(test._glyphs[65].offset, 1.0f, 2.0f) && test._glyphs[65].advance == 7.0f && test._glyphs[65].page == 0
+		&& rect(test._glyphs[66].source, 30.5f, 40.0f, 6.9f, 9.25f) && vec(test._glyphs[66].offset, -1.0f, 2.5f) && test._glyphs[66].advance == 6.9f,
+		"CFont::CFont: the glyph rectangle and offsets are floats, a missing xadvance is the width");
+	const Vector2 size = test.getSize('B');
+	check(size.x == 6.9f + -1.0f + 2 * 1.5f + 2.0f && size.y == 9.25f + 2.5f + 2 * 1.5f + 3.0f && test.getSize('A').y == 9.0f + 2.0f + 3.0f + 3.0f,
+		"CFont::GetSize: the glyph height and offset are added as floats (a fractional glyph is not cut), the spacing and twice the outline");
+	check(test._kerning[65 * 256 + 66] == -2 && test._kerning[66 * 256 + 65] == 3, "CFont::CFont: kernings by first and second, the amount from a float");
+	Common::ScopedPtr<XmlNode> fontDocument(loadXmlDocument(path));
+	BitmapFont split2;
+	check(fontDocument && split2.init(*fontDocument, path) && split2._pagePaths.size() == 1 && split2._pages.empty() && split2._glyphs.size() == 2 && split2._kerning.size() == 2,
+		"CFont::CFont: reads the file only, the page is a path and no texture");
+	check(split2.loadPages() && split2._pages.size() == 1 && split2._pages[0]->getDimensions().x > 0, "CFont::Load: loads the pages after the file is read");
+	check(test._glyphs.contains(65) && !test._glyphs.contains(321), "CFont::CFont: the key of a glyph is the id cut to a byte (321 is 65, the first stays)");
+
+	files.set(path.toString('/').c_str(), "<font><pages><page file=\"dlg.png\"/></pages><chars><char id=\"65\" x=\"1\" y=\"1\" width=\"2\" height=\"3\" page=\"0\"/></chars></font>");
+	BitmapFont defaults;
+	check(defaults.load(path) && defaults._glyphs.size() == 1 && defaults._glyphs[65].advance == 2.0f && defaults._size == 0 && defaults._strokeThickness == 2 && defaults._strokeHeight == 0.3f
+		&& defaults._strokeColor.r == 0.0f && defaults._strokeColor.a == 1.0f && defaults._outline == 0.0f && vec(defaults._spacing, 0.0f, 0.0f) && defaults.getFontHeight() == 0,
+		"CFont::CFont: the defaults of a missing info (stroke 2, 0.3, black, outline 0, spacing 0 0)");
+	files.set(path.toString('/').c_str(), "<font><info spacing=\"7,\"/><pages><page file=\"dlg.png\"/></pages><chars><char id=\"65\" x=\"1\" y=\"1\" width=\"2\" height=\"3\" page=\"0\"/></chars></font>");
+	BitmapFont split;
+	check(split.load(path) && vec(split._spacing, 7.0f, 0.0f), "CFont::CFont: the spacing is split at the comma like PP_Split, two parts (the second empty)");
+	files.set(path.toString('/').c_str(), "<font><info spacing=\"1,2,3\"/><pages><page file=\"dlg.png\"/></pages><chars><char id=\"65\" x=\"1\" y=\"1\" width=\"2\" height=\"3\" page=\"0\"/></chars></font>");
+	BitmapFont three;
+	check(three.load(path) && vec(three._spacing, 0.0f, 0.0f), "CFont::CFont: a spacing of three numbers is 0 0");
+
+	files.set(path.toString('/').c_str(), "<Font texture=\"dlg.png\" width=\"512\" height=\"256\"><Char char=\"65\" tu=\"10\" tv=\"20\" tw=\"8\" th=\"9\" a=\"1\" c=\"2\"/><Char char=\"65\" tu=\"1\" tv=\"1\" tw=\"1\" th=\"1\"/>"
+		"<Char char=\"66\" tu=\"30\" tv=\"40\" tw=\"6\" th=\"12\"/><Other char=\"67\" tu=\"0\" tv=\"0\" tw=\"1\" th=\"1\"/></Font>");
+	BitmapFont old;
+	check(old.load(path) && old._glyphs.size() == 2 && old._pages.size() == 1 && rect(old._glyphs[65].source, 10.0f, 20.0f, 8.0f, 9.0f) && old._glyphs[65].advance == 8.0f && vec(old._glyphs[65].offset, 0.0f, 0.0f)
+		&& rect(old._glyphs[66].source, 30.0f, 40.0f, 6.0f, 12.0f) && old._kerning.empty(), "CFont::CFont: the older format: Char children only, the advance is the width, no offset");
+
+	files.set(path.toString('/').c_str(), "<font><pages><page file=\"dlg.png\"/></pages><chars><char id=\"65\" x=\"600\" y=\"1\" width=\"2\" height=\"3\" page=\"0\"/></chars></font>");
+	BitmapFont outside;
+	check(!outside.load(path), "CFont::CFont: a glyph outside its page makes no font (a guard that the original has not)");
+	files.set(path.toString('/').c_str(), withSecondHeader("<font><pages><page file=\"dlg.png\"/></pages><chars><char id=\"65\" x=\"1\" y=\"1\" width=\"2\" height=\"3\" page=\"0\"/></chars></font>"));
+	BitmapFont broken;
+	check(!broken.load(path), "CFont::CFont: a file that does not parse makes no font");
+	files.set(path.toString('/').c_str(), "<font><pages><page file=\"dlg.png\"/></pages></font>");
+	BitmapFont empty;
+	check(!empty.load(path), "CFont::CFont: a font without glyphs is refused");
+}
+
 void runXmlCheck(const Common::String &what) {
 	g_failed = 0;
 	checkDocument();
-	checkCapture();
 	checkIds();
 	checkFinalFlic();
 	checkMoviePlayer();
 	checkWaitScreen();
+	XmlCheck::checkSplashScreen();
+	XmlCheck::checkSc04Settings();
+	XmlCheck::checkScene04Settings();
+	XmlCheck::checkSc06Settings();
+	XmlCheck::checkSc09Settings();
+	XmlCheck::checkSc11Settings();
+	XmlCheck::checkSc14Settings();
+	XmlCheck::checkSc27Settings();
+	XmlCheck::checkChapterSettings();
+	XmlCheck::checkChapterManager();
+	XmlCheck::checkSkipLimits();
+	XmlCheck::checkTremble();
+	XmlCheck::checkTasks();
+	XmlCheck::checkTextureSizes();
+	XmlCheck::checkTexts();
+	XmlCheck::checkFonts();
 	checkXmlWriter();
 	checkSaveFiles();
 	checkGObject();
@@ -2329,6 +3244,7 @@ void runXmlCheck(const Common::String &what) {
 	checkSettings();
 	checkOnShow();
 	checkCleanXml();
+	checkRoamingList();
 	XmlCheck::checkAchievementController();
 	XmlCheck::checkAchievementsPage();
 	XmlCheck::checkAchievementsController();

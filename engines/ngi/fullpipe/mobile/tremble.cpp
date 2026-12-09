@@ -19,9 +19,8 @@
  *
  */
 
-
+#include "common/algorithm.h"
 #include "common/debug.h"
-#include "common/formats/xmlparser.h"
 
 #include "ngi/ngi.h"
 #include "ngi/objects.h"
@@ -31,6 +30,7 @@
 #include "ngi/scene.h"
 #include "ngi/statics.h"
 #include "ngi/gameloader.h"
+#include "ngi/xmlnode.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/tremble.h"
 
@@ -42,62 +42,10 @@ const int kAniTrembleEffect = 23132; // ANI_TREMBLE_EFFECT of the common scene
 // objects whose interaction never makes them shake (CTremble::CheckInteraction)
 const int kExcludedObjects[] = { 1588, 1265, 1038 };
 
-class TrembleParser : public Common::XMLParser {
-public:
-	explicit TrembleParser(Tremble &tremble, const ObjectIdList &ids) : _tremble(tremble), _ids(ids) {}
-
-private:
-	Tremble &_tremble;
-	const ObjectIdList &_ids;
-
-	CUSTOM_XML_PARSER(TrembleParser) {
-		XML_KEY(TREMBLES)
-			XML_KEY(INT_OBJ)
-				XML_PROP(id, true)
-				XML_PROP(scene, false)
-				XML_PROP(offset, false)
-			KEY_END()
-			XML_KEY(VIS_OBJ)
-				XML_PROP(id, true)
-				XML_PROP(scene, false)
-				XML_PROP(offset, false)
-			KEY_END()
-		KEY_END()
-	} PARSER_END()
-
-	bool parserCallback_TREMBLES(ParserNode *) { return true; }
-	bool parserCallback_INT_OBJ(ParserNode *node) { return add(node, _tremble._interactionObjects); }
-
-	// CTremble::CTremble: a VIS_OBJ with a scene only shakes in that scene
-	bool parserCallback_VIS_OBJ(ParserNode *node) {
-		uint32 id = 0;
-		if (node->values.contains("scene") && _ids.findId(node->values["id"], id)) {
-			uint32 scene;
-			if (_ids.findId(node->values["scene"], scene))
-				_tremble._visibleScene[static_cast<uint16>(id)] = scene;
-		}
-		return add(node, _tremble._visibleObjects);
-	}
-
-	bool add(ParserNode *node, Common::Array<uint16> &list) {
-		uint32 id;
-		if (!_ids.findId(node->values["id"], id))
-			return parserError("Unknown tremble object " + node->values["id"]);
-		list.push_back(static_cast<uint16>(id));
-		if (node->values.contains("offset")) {
-			float x = 0;
-			float y = 0;
-			sscanf(node->values["offset"].c_str(), "%f %f", &x, &y);
-			_tremble._offsets[static_cast<uint16>(id)] = Common::Point(static_cast<int>(x), static_cast<int>(y));
-		}
-		return true;
-	}
-};
-
 } // End of anonymous namespace
 
-TrembleItem::TrembleItem(Scene &scene, GameObject *object, AniObject *effect, int offsetX, int offsetY) :
-		_object(object), _scene(scene), _effect(effect), _offsetX(offsetX), _offsetY(offsetY) {
+TrembleItem::TrembleItem(Scene &scene, GameObject *object, AniObject *effect, Vector2 offset) :
+		_object(object), _scene(scene), _effect(effect), _offsetX(offset.x), _offsetY(offset.y) {
 	_scene.addAni(_effect, false);
 }
 
@@ -137,7 +85,7 @@ void TrembleItem::preRender() {
 	if (!_effect)
 		return;
 	const Vector2 center = _object->getCenterF();
-	_effect->setCenterF(center.x + (float)_offsetX, center.y + (float)_offsetY);
+	_effect->setCenterF(center.x + _offsetX, center.y + _offsetY);
 	_effect->_z = _object->_z - 1;
 }
 
@@ -151,9 +99,34 @@ Tremble::~Tremble() {
 	}
 }
 
+// CTremble::CTremble (1A25B4): the tremble.xml part
 bool Tremble::init(const Common::Path &path, const ObjectIdList &ids) {
-	TrembleParser parser(*this, ids);
-	return parser.loadFile(path) && parser.parse();
+	Common::ScopedPtr<XmlNode> document(loadXmlDocument(path));
+	if (!document)
+		return false;
+
+	// the originals are a std::set of ids and std::map with insert: the first entry of a key stays
+	const XmlNode &trembles = document->first();
+	for (uint i = 0; i < trembles.childCount(); i++) {
+		const XmlNode &node = trembles[i];
+		const uint16 id = static_cast<uint16>(ids.find(node.attrStr("id", "")));
+		if (node.name() == "INT_OBJ") {
+			if (Common::find(_interactionObjects.begin(), _interactionObjects.end(), id) == _interactionObjects.end())
+				_interactionObjects.push_back(id);
+		} else if (node.name() == "VIS_OBJ") {
+			if (Common::find(_visibleObjects.begin(), _visibleObjects.end(), id) == _visibleObjects.end())
+				_visibleObjects.push_back(id);
+			if (node.checkAttr("scene") && !_visibleScene.contains(id))
+				_visibleScene[id] = ids.find(node.attrStr("scene", ""));
+		}
+		if (node.checkAttr("offset") && !_offsets.contains(id)) {
+			const XmlVector2 offset = node.attrVector2("offset", 0, 0);
+			Vector2 &value = _offsets[id];
+			value.x = offset.x;
+			value.y = offset.y;
+		}
+	}
+	return true;
 }
 
 TrembleItem *Tremble::findItem(GameObject *object) const {
@@ -174,11 +147,11 @@ TrembleItem *Tremble::addItem(GameObject *object) {
 		return nullptr;
 	}
 
-	Common::Point offset;
+	Vector2 offset = Vector2();
 	if (_offsets.contains(object->_id))
 		offset = _offsets[object->_id];
-	debugC(2, kDebugSceneLogic, "Tremble::addItem: object %d (%s), offset %d, %d", object->_id, object->_title.c_str(), offset.x, offset.y);
-	TrembleItem *item = new TrembleItem(*scene, object, new AniObject(source), offset.x, offset.y);
+	debugC(2, kDebugSceneLogic, "Tremble::addItem: object %d (%s), offset %g, %g", object->_id, object->_title.c_str(), offset.x, offset.y);
+	TrembleItem *item = new TrembleItem(*scene, object, new AniObject(source), offset);
 	_items.push_back(item);
 	return item;
 }
@@ -282,6 +255,8 @@ void Tremble::repopulateItems() {
 	for (PictureObject *picture : scene->_pictureObjects)
 		objects.push_back(picture);
 	for (AniObject *ani : scene->_renderableAnis)
+		objects.push_back(ani);
+	for (AniObject *ani : scene->getRoamingAnis())
 		objects.push_back(ani);
 	for (GameObject *object : objects) {
 		if (checkObject(object, scene->_sceneId) && !findItem(object))

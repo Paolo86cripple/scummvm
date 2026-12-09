@@ -69,11 +69,15 @@ class Scene : public Background {
 	void repopulateRenderables();
 	void sortRenderablesPersistent();
 	void renderableAdded(GameObject *object) override;
-	// Non-owning references to pictures of other scenes (XML ADDPIC, CScene roaming pictures).
-	Common::Array<PictureObject *> _roamingPictures;
-	PicAniInfoList _roamingObjects;
-	/** Non-owning: animations of other scenes that this scene shows (ADDANI), CScene +156 */
-	Common::Array<AniObject *> _roamingAnis;
+	/** CScene +152 (map +156): the roaming objects, key id | copy << 16, unique, not owned */
+	Common::Array<GameObject *> _roamingObjects;
+	/** the ADDANI and ADDPIC nodes of the design, applied at every entry (D147) */
+	PicAniInfoList _roamingNodes;
+	/** the roaming animations (key order) that the scene does not own */
+	Common::Array<AniObject *> getRoamingAnis() const;
+	GameObject *findRoamingObject(uint key) const;
+	/** AddRoamingObjects (12300C), AddRoamingObject (123D0C): nothing when the key is taken */
+	void insertRoamingObject(GameObject *object);
 	/** CScene +309, the attribute "picNotLoad": the pictures are not loaded with the scene */
 	bool _picNotLoad = false;
 	/** CScene +356, +360: the objects a load goes through and how many are done */
@@ -90,16 +94,20 @@ class Scene : public Background {
 	uint unloadAnis();
 	uint loadRoamings(bool all);
 	uint unloadRoamings(bool all);
-	/** CScene::AddRoamingObject / RemoveRoamingObject: a picture of another scene (CCatalogManager) */
-	void addRoamingObject(PictureObject *picture, bool load);
-	void addRoamingPictures();
-	void removeRoamingObject(int id);
+	/** AddRoamingObject 123DF0, RemoveRoamingObject 121E8A, RemoveRoamingObjectAnyCopes 121EBC */
+	void addRoamingObject(GameObject *object, bool load);
+	/** CScene::AddRoamingObjects (12300C), run by Init: the ADDANI and ADDPIC nodes */
+	void addRoamingObjects();
+	void removeRoamingObject(uint key);
+	void removeRoamingObjectAnyCopies(uint id);
 	uint loadMovement(int aniId, int movementId);
 	uint unloadMovement(int aniId, int movementId);
 	uint loadAdditional();
 	uint unloadAdditional();
 	Common::Array<Entrance> _entrances;
 	int16 _heroId = 0;
+	/** CScene +388: the hero, found at Init (own animations, then the roaming map) */
+	AniObject *_hero = nullptr;
 	/** CScene::GetSceneDims (+312): SCENE width and height, the screen size when missing */
 	Dims _dims;
 	/** +348 (drawOffset): 0 draws into the widescreen margins, else black bars; -1 decides by width */
@@ -190,7 +198,7 @@ class Scene : public Background {
 	Common::Array<MessageQueue *> _madeQueues;
 	/** Made queues whose key was taken: the original's map did not take them, they are never polled */
 	Common::Array<MessageQueue *> _unmappedQueues;
-	/** CScene +264: key of the next made queue; initFromDocument sets 0, the SAX load keeps 0x10000 */
+	/** CScene +264: key of the next made queue; initFromDocument sets 0 */
 	uint _queueCounter = 0x10000;
 	/** CScene +38: set by OnShow, the objects and queues are updated only after it */
 	bool _shown = false;
@@ -291,8 +299,10 @@ class Scene : public Background {
 	void removeAni(AniObject *obj);
 	/** CScene::RemoveCopies: the copies of the objects (copy id != 0) are removed and destroyed */
 	void removeCopies();
-	/** takes ownership of the passed obj */
-	void addAni(AniObject *obj, bool addList2);
+	/** CScene::AddAni (122E60), takes ownership: a3 false = next free copy number, true = keeps it */
+	void addAni(AniObject *obj, bool a3);
+	/** the Windows games: addList2 also lists the animation in _renderableAnis */
+	void addStaticAni(AniObject *obj, bool addList2);
 	/** CScene::AddGameObject for a CPhysicalObject: the copy id, then the physics listener keeps it */
 	void addPhysicalObject(PhysicalObject *object);
 	/** CScene::FindPhysicalObject (11F896) */
@@ -364,9 +374,6 @@ class Scene : public Background {
 	template<typename T>
 	void sortRenderables(Common::Array<T*> &list, uint startIndex = 0);
 };
-
-/** The test mode (physics): the XML scene file at this path of the file system into the scene */
-bool loadSceneXmlFile(const GameProject &project, Scene &scene, const Common::String &path);
 
 class SceneTag : public CObject {
  public:

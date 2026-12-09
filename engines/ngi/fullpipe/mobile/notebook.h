@@ -79,6 +79,8 @@ private:
 
 /** CNotebookController: SC_NOTEBOOK (0x2715), pushed over the game by CGame::PushScene */
 class Notebook : public ISceneController {
+	friend struct XmlCheck;
+
 public:
 	enum Page { kPageTask = 0, kPageBuy = 1, kPageCatalog = 2 };
 
@@ -97,6 +99,7 @@ public:
 	bool onMouseLKeyUp(uint32 id, float x, float y) override;
 	bool onMouseMove(uint32 id, float x, float y) override;
 	void onKeyUp(uint32 key) override;
+	void cleanXml() override;
 	bool isInventoryRendered() override { return true; }
 	bool isInventoryEnabled() override { return true; }
 
@@ -142,6 +145,17 @@ public:
 	int _blinkTimer = -1; // flashing of the timer (CNotebookController +100)
 	int _blinkStep = 0;
 	Common::Array<Common::Rect> _bookmarks; // hit areas of the bookmarks (60, 117 + 45 * i)
+
+	/** +16 ... +36 (OnSceneInit); the renderers still look the pictures up by id */
+	PictureObject *_picCheck = nullptr;
+	PictureObject *_picStamp = nullptr;
+	PictureObject *_picScratchText = nullptr;
+	PictureObject *_picScratchAlpha = nullptr;
+	PictureObject *_picBlocked = nullptr;
+	PictureObject *_picLine = nullptr;
+	/** +176, +180 (OnSceneInit) */
+	GuiElement *_textBonus = nullptr;
+	GuiElement *_textBonusCount = nullptr;
 
 private:
 	/** +12: the next tutorial of the notebook, "UNDEF" when there is none */

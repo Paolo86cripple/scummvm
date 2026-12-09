@@ -50,19 +50,9 @@ uint32 floatToUint(float value) {
 	return static_cast<uint32>(value);
 }
 
-// CScene::GetObjectsAmount (1224D8): objects with that id in the scene (copies count from 0)
-int objectsAmount(Scene *scene, int objectId) {
-	int amount = -1;
-	do {
-		amount++;
-	} while (scene->findVisibleObject(objectId, amount));
-	return amount;
-}
-
 // CScene::AddAni(scene, ani, 0) (122E60): the copy id is the number of objects with that id
 void addAniCopy(Scene *scene, AniObject *ani) {
-	ani->_copyId = objectsAmount(scene, ani->_id);
-	scene->addAni(ani, true);
+	scene->addAni(ani, false);
 }
 
 // CScene::FindVisibleObjectAllCopy (1235B0): pictures, selections, animations with the id
@@ -71,18 +61,18 @@ void findVisibleObjectAllCopy(Scene *scene, int objectId, Common::Array<GameObje
 		if (picture->_id == objectId)
 			result.push_back(picture);
 	}
-	for (PictureObject *picture : scene->_roamingPictures) {
-		if (picture->_id == objectId)
-			result.push_back(picture);
-	}
 	for (Selection *selection : scene->_selections) {
 		if (selection->_id == objectId)
 			result.push_back(selection);
 	}
-	const Common::Array<AniObject *> &anis = scene->_roamingObjects.empty() ? scene->_aniObjects : scene->_renderableAnis;
-	for (AniObject *ani : anis) {
+	for (AniObject *ani : scene->_aniObjects) {
 		if (ani->_id == objectId)
 			result.push_back(ani);
+	}
+	// the roaming map is walked last (the ones the scene owns are listed already)
+	for (GameObject *object : scene->_roamingObjects) {
+		if (object->_id == objectId && Common::find(result.begin(), result.end(), object) == result.end())
+			result.push_back(object);
 	}
 }
 

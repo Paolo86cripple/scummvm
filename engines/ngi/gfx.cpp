@@ -200,6 +200,13 @@ uint PictureObject::unload() {
 	return _picture->unloadTexture();
 }
 
+// CPictureObject::SetTexture (119E46)
+void PictureObject::setTexture(Texture *texture, bool unloadOld) {
+	if (_picture && unloadOld)
+		unload();
+	_picture = texture;
+}
+
 // CPictureObject::IsTextureLoaded (119BE6): the texture pointer is set, not the pixels
 bool PictureObject::isTextureLoaded() const {
 	if (g_ngi->_gameVersion >= 201509)
@@ -334,7 +341,8 @@ GameObject::GameObject(Scene *scene) {
 }
 
 GameObject::GameObject(GameObject *src) : GObject(src) {
-	_copyId = 1;
+	// CGameObject::CGameObject (F2604): the next free copy number of the scene that made the source
+	_copyId = g_ngi->_gameVersion >= 201509 && src->_scene ? src->_scene->getObjectsAmount(src->_id) : 1;
 	_flags = 0;
 	_id = src->_id;
 

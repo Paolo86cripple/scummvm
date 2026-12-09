@@ -594,7 +594,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		Scene *common = findScene(SC_COMMON);
 		scene->_commonQueueScene = common == scene ? nullptr : common;
 		// the roaming objects stay between visits (CScene::RemoveRoamingObjects 121682: destructor)
-		for (const PicAniInfo &ref : scene->_roamingObjects) {
+		for (const PicAniInfo &ref : scene->_roamingNodes) {
 			Scene *source = findScene(ref.sceneId);
 			if (!source)
 				return false;
@@ -611,25 +611,10 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 				}
 				continue;
 			}
-			AniObject *actor = nullptr;
-			for (AniObject *owned : source->_aniObjects) {
-				if (owned->_id == ref.objectId && owned->_copyId == ref.copyId)
-					actor = owned;
-			}
-			if (!actor && ref.copyId) {
-				AniObject *original = source->findAniObjectById(ref.objectId, 0);
-				if (original) {
-					actor = new AniObject(original);
-					source->addAni(actor, false);
-					actor->_copyId = ref.copyId;
-				}
-			}
+			// CScene::SetupRoamingObjects (1221D0) finds the object by FindVisibleObject
+			AniObject *actor = static_cast<AniObject *>(scene->findVisibleObject(ref.objectId, ref.copyId));
 			if (!actor)
 				return false;
-			if (!scene->findAniObjectById(ref.objectId, ref.copyId)) {
-				scene->_renderableAnis.push_back(actor);
-				scene->_roamingAnis.push_back(actor);
-			}
 			const int pivotX = ref.ox == -1 ? actor->pivotX() : ref.ox;
 			const int pivotY = ref.oy == -1 ? actor->pivotY() : ref.oy;
 			if (ref.staticsId)
@@ -644,7 +629,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 				actor->_flags = (actor->_flags & ~8) | (ref.flags ? 8 : 0);
 			actor->setPos(pivotX, pivotY);
 		}
-		_aniMan = scene->findAniObjectById(scene->_heroId, 0);
+		_aniMan = scene->_hero;
 		// CFPController::OnSceneInit (14F9C8): the hero is the ANI_MAN of SC_COMMON, a "hero" is optional
 		if (!_aniMan && !scene->_heroId && usesXMLProject() && common)
 			_aniMan = common->findAniObjectById(ANI_MAN, 0);
@@ -653,7 +638,6 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 			return false;
 
 		scene->repopulateRenderables(); // CScene::AddRoamingObject, once for all (D53)
-		scene->updateLoadingTotal(); // CScene::Init sums the objects after AddRoamingObjects
 
 		clearGlobalMessageQueueList1();
 		removeMessageHandler(2, -1);
@@ -697,9 +681,6 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		scene->_currentEntranceId = entrance._id;
 		ISceneController &controller = ensureSceneController(*scene);
 		scene->_shown = true; // CScene::OnShow
-		if (scene->_behaviorController)
-			scene->_behaviorController->attachAnimations(*scene);
-		controller.initScene();
 		controller.onShow();
 		// CScene::OnShow: the behaviors after the controller, with the sound lists of the scene
 		if (scene->_behaviorController)
@@ -765,7 +746,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 
 	getGameLoaderInteractionController()->sortInteractions(scene->_sceneId);
 	_currentScene = scene;
-	scene->addAni(_aniMan, 1);
+	scene->addStaticAni(_aniMan, 1);
 	_scene2 = scene;
 	_aniMan->_movement = nullptr;
 	_aniMan->_statics = _aniMan->getStatic(ST_MAN_EMPTY);

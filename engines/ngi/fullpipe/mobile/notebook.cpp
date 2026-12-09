@@ -181,8 +181,16 @@ Notebook::~Notebook() {
 		g_ngi->_notebook = nullptr;
 }
 
-// CNotebookController::OnSceneInit
+// CNotebookController::OnSceneInit (15BCB8)
 void Notebook::onSceneInit() {
+	_picCheck = _scene->findPictureObjectById(kPicCheck, 0);
+	_picStamp = _scene->findPictureObjectById(kPicStamp, 0);
+	_picScratchText = _scene->findPictureObjectById(kPicScratchText, 0);
+	_picScratchAlpha = _scene->findPictureObjectById(kPicScratchAlpha, 0);
+	_picBlocked = _scene->findPictureObjectById(kPicBlocked, 0);
+	_picLine = _scene->findPictureObjectById(kPicLine, 0);
+	_textBonus = _scene->_guiManager->getElement("TEXT_BONUS");
+	_textBonusCount = _scene->_guiManager->getElement("TEXT_BONUS_COUNT");
 }
 
 void Notebook::play(int soundId) {
@@ -233,9 +241,16 @@ bool Notebook::isTimerShowing() const {
 	return g_ngi->_taskManager->getTime() != -1;
 }
 
-// CNotebookController::SortTasks: started tasks of the active chapter, by number
-void Notebook::sortTasks() {
+// CNotebookController::CleanXml (1590C8); the +192 (the purchase) is not ported
+void Notebook::cleanXml() {
 	_tasks.clear();
+	_bookmarks.clear(); // ClearBookmarks (15905C)
+	clearHints();
+	_tutorialId = "TUTORIAL_USE_TASK";
+}
+
+// CNotebookController::SortTasks (15FB40): pushes the started tasks of the chapter, sorts by number
+void Notebook::sortTasks() {
 	const int chapter = g_ngi->_chapterManager->getActiveChapter();
 	for (uint i = 0; i < g_ngi->_taskManager->getNumTasks(); i++) {
 		Task *task = g_ngi->_taskManager->getTask(i);
