@@ -401,11 +401,7 @@ void Sc25Controller::doStartBeardeds() {
 		AniObject *ani = new AniObject(source);
 		_beardeds.push_back(ani);
 		ani->setStatic(ST_BRDCMN_EMPTY, false);
-		// CScene::AddAni(ani, 0); Scene::addAni clears the flags of copy 0, the original keeps them
-		const int16 flags = ani->_flags;
-		ani->assignCopyId(&_scene->_aniObjects);
 		_scene->addAni(ani, false);
-		ani->_flags = flags;
 	}
 	_beardedsActive = true;
 }
@@ -461,8 +457,8 @@ void Sc25Controller::onShow() {
 
 	BehaviorController *behavior = _scene->_behaviorController.get();
 	if (_waterPresent) {
-		behavior->getAniQueue(_drop->_id, QU_DRP25_TOFLOOR)->setEnabled(false);
-		behavior->getAniQueue(_drop->_id, QU_DRP25_TOWATER)->setEnabled(true);
+		behavior->getAniQueue(_drop->getKey(), QU_DRP25_TOFLOOR)->setEnabled(false);
+		behavior->getAniQueue(_drop->getKey(), QU_DRP25_TOWATER)->setEnabled(true);
 		if (_scene->_currentEntranceId == TrubaRight) {
 			behavior->disableAllMusic();
 		} else {
@@ -470,8 +466,8 @@ void Sc25Controller::onShow() {
 			enableSound(SND_MUS_2, true);
 		}
 	} else {
-		behavior->getAniQueue(_drop->_id, QU_DRP25_TOFLOOR)->setEnabled(true);
-		behavior->getAniQueue(_drop->_id, QU_DRP25_TOWATER)->setEnabled(false);
+		behavior->getAniQueue(_drop->getKey(), QU_DRP25_TOFLOOR)->setEnabled(true);
+		behavior->getAniQueue(_drop->getKey(), QU_DRP25_TOWATER)->setEnabled(false);
 	}
 }
 

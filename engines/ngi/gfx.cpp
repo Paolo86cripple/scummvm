@@ -343,7 +343,8 @@ GameObject::GameObject(Scene *scene) {
 GameObject::GameObject(GameObject *src) : GObject(src) {
 	// CGameObject::CGameObject (F2604): the next free copy number of the scene that made the source
 	_copyId = g_ngi->_gameVersion >= 201509 && src->_scene ? src->_scene->getObjectsAmount(src->_id) : 1;
-	_flags = 0;
+	// the flags (+8, visible bit) and the mirror byte (+64) of the source are copied (F2604, 127A28)
+	_flags = g_ngi->_gameVersion >= 201509 ? src->_flags & (4 | 8) : 0;
 	_id = src->_id;
 
 	_title = src->_title;
@@ -487,6 +488,11 @@ void GameObject::stopMoveTo() {
 	for (uint i = 0; i < _moveTo.size(); i++)
 		delete _moveTo[i];
 	_moveTo.clear();
+}
+
+// CVisibleObject::OnHide (126B1A)
+void GameObject::onHide() {
+	stopMoveTo();
 }
 
 // Top left and size of the texture of a picture or the current animation phase, as in

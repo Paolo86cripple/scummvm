@@ -444,7 +444,7 @@ void Sc23Controller::onShow() {
 		_scene->findAniObjectById(ANI_LUK23_D, 0)->moveToStaticChain(ST_LUK23_CLOSED);
 	}
 	if (g_ngi->getState(sO_UpperHatch_23) == sO_Opened)
-		_scene->_behaviorController->getAniQueue(_kiss->_id, QU_GRFU_TURN_UD)->setEnabled(false);
+		_scene->_behaviorController->getAniQueue(_kiss->getKey(), QU_GRFU_TURN_UD)->setEnabled(false);
 
 	_mini = static_cast<Sc23MiniController *>(&sceneController(*g_ngi->findScene(SC_23_MINI)));
 	BehaviorController *behavior = _scene->_behaviorController.get();
@@ -619,7 +619,6 @@ void Sc23MiniController::onShow() {
 	float wheelY = origin.y;
 	for (int i = 0; i < 4; i++) {
 		button = new AniObject(button);
-		button->assignCopyId(&_scene->_aniObjects);
 		_scene->addAni(button, false);
 		button->_flags |= 4;
 		buttonX += _buttonOffsets[i * 2];
@@ -627,7 +626,6 @@ void Sc23MiniController::onShow() {
 		button->setCenterF(buttonX, buttonY);
 
 		wheel = new AniObject(wheel);
-		wheel->assignCopyId(&_scene->_aniObjects);
 		_scene->addAni(wheel, false);
 		wheel->_flags |= 4;
 		wheelX += _wheelOffsets[i * 2];

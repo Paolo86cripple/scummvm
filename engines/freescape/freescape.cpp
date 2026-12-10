@@ -215,6 +215,7 @@ FreescapeEngine::FreescapeEngine(OSystem *syst, const ADGameDescription *gd)
 	_currentDemoMousePosition = _crossairPosition;
 	_flyMode = false;
 	_noClipMode = false;
+	_cellMovement = nullptr;
 	_moveForward = false;
 	_moveBackward = false;
 	_strafeLeft = false;
@@ -298,6 +299,7 @@ FreescapeEngine::FreescapeEngine(OSystem *syst, const ADGameDescription *gd)
 	_ticks = 0;
 	_ticksFromEnd = 0;
 	_lastTick = -1;
+	_lastMovementConditionsTick = -1;
 	_lastMinute = -1;
 	_frameLimiter = nullptr;
 	_vsyncEnabled = false;
@@ -306,6 +308,7 @@ FreescapeEngine::FreescapeEngine(OSystem *syst, const ADGameDescription *gd)
 	_underFireFrames = 0;
 	_shootingFrames = 0;
 	_delayedShootObject = nullptr;
+	_delayedShootAreaID = 0;
 	_avoidRenderingFrames = 0;
 	_endGamePlayerEndArea = false;
 	_endGameKeyPressed = false;
@@ -412,6 +415,7 @@ FreescapeEngine::~FreescapeEngine() {
 
 	delete _gfx;
 	delete _dataBundle;
+	delete _cellMovement;
 
 	for (auto &it : _indicators) {
 		it->free();
@@ -550,11 +554,18 @@ void FreescapeEngine::flashScreen(int backgroundColor) {
 		return;
 	}
 
-	_currentArea->remapColor(_currentArea->_usualBackgroundColor, backgroundColor);
-	_currentArea->remapColor(_currentArea->_skyColor, backgroundColor);
+	remapBackground(backgroundColor);
 	drawFrame();
 	_currentArea->unremapColor(_currentArea->_usualBackgroundColor);
 	_currentArea->unremapColor(_currentArea->_skyColor);
+}
+
+void FreescapeEngine::remapBackground(int color) {
+	// Amiga and Atari ST remaps hold packed colors, as SPFX writes them, not palette indices
+	if (isAmiga() || isAtariST())
+		color = spfxBasePaletteColor(this, color);
+	_currentArea->remapColor(_currentArea->_usualBackgroundColor, color);
+	_currentArea->remapColor(_currentArea->_skyColor, color);
 }
 
 void FreescapeEngine::takeDamageFromSensor() {
@@ -743,16 +754,17 @@ void FreescapeEngine::drawFrame() {
 				underFireColor = 4;
 		}
 
-		_currentArea->remapColor(_currentArea->_usualBackgroundColor, underFireColor);
-		_currentArea->remapColor(_currentArea->_skyColor, underFireColor);
+		remapBackground(underFireColor);
 	}
 
 	drawBackground();
 	if (_avoidRenderingFrames == 0) { // Avoid rendering inside objects
 		if (_currentArea->hasDrawableObjects())
 			_currentArea->draw(_gfx, _ticks / 10, renderPosition, _cameraFront, _roll, false, fov, aspectRatio, _nearClipPlane, farClipPlane);
-		if (_gameStateControl == kFreescapeGameStatePlaying &&
-		    _currentArea->hasActiveGroups() && _ticks % 50 == 0) {
+		// Once per tick: these conditions can redraw the frame themselves (flashScreen())
+		if (_gameStateControl == kFreescapeGameStatePlaying && _currentArea->hasActiveGroups() &&
+		    _ticks % 50 == 0 && _ticks != _lastMovementConditionsTick) {
+			_lastMovementConditionsTick = _ticks;
 			executeMovementConditions();
 		}
 	} else
@@ -812,8 +824,7 @@ void FreescapeEngine::drawFrameStereo(int farClipPlane) {
 				underFireColor = 4;
 		}
 
-		_currentArea->remapColor(_currentArea->_usualBackgroundColor, underFireColor);
-		_currentArea->remapColor(_currentArea->_skyColor, underFireColor);
+		remapBackground(underFireColor);
 	}
 
 	_gfx->setStereoEye(Renderer::kStereoEyeNone);
@@ -1039,13 +1050,13 @@ void FreescapeEngine::processInput() {
 				_strafeRight = false;
 				break;
 			case kActionRiseOrFlyUp:
-				if (!_flyMode)
+				if (!_flyMode && !_cellMovement)
 					rise();
 				else
 					_moveUp = false;
 				break;
 			case kActionLowerOrFlyDown:
-				if (!_flyMode)
+				if (!_flyMode && !_cellMovement)
 					lower();
 				else
 					_moveDown = false;
@@ -1241,6 +1252,11 @@ Common::Error FreescapeEngine::run() {
 		drawFrame();
 
 		if (_shootingFrames == 0) {
+			// The shot object belongs to the area it was shot in, which the player may have left
+			if (_delayedShootObject && _currentArea->getAreaID() != _delayedShootAreaID) {
+				debugC(1, kFreescapeDebugMove, "Dropping the shot of object %d from area %d", _delayedShootObject->getObjectID(), _delayedShootAreaID);
+				_delayedShootObject = nullptr;
+			}
 			if (_delayedShootObject) {
 				bool rockTravel = isSpectrum() && isCastle() && getGameBit(k8bitGameBitTravelRock);
 				// If rock travel is enabled for other platforms than ZX and CPC,

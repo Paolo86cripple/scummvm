@@ -27,6 +27,7 @@
 
 #include "ngi/ngi.h"
 #include "ngi/basesettings.h"
+#include "ngi/behavior.h"
 #include "ngi/dialogcontroller.h"
 #include "ngi/font.h"
 #include "ngi/gameloader.h"
@@ -36,6 +37,7 @@
 #include "ngi/interaction.h"
 #include "ngi/inventory.h"
 #include "ngi/messages.h"
+#include "ngi/movetoinfo.h"
 #include "ngi/movieplayer.h"
 #include "ngi/motion.h"
 #include "ngi/objects.h"
@@ -91,6 +93,8 @@ struct XmlCheck {
 	static void checkGuiDestructors(Scene &scene);
 	static void checkDialog(Scene &scene);
 	static void checkProjectFile(const Common::String &path);
+	static void checkSetupRoaming();
+	static void checkRoamingParams();
 	static void checkSplashScreen();
 	static void checkSc04Settings();
 	static void checkScene04Settings();
@@ -2298,6 +2302,329 @@ void checkOnShow() {
 
 // CScene::CleanXml (121770) and its readers, the CleanXml of interactions, inventory and game
 // D14 13f-1: the roaming list, CScene::AddAni numbering, RemoveCopies, the owner branch
+// CBehaviorController::EnableSound (F3696), EnableAllMusic (F36E4), DisableAllMusic (F4040),
+// GetBehaviorSound (F380A), GetBehaviorMusic (F382C), CBehaviorSound::Enable (F34E4), SetXmlData
+void checkBehaviorSounds() {
+	Common::ScopedPtr<XmlNode> document(parseText("<?xml version=\"1.0\"?><BEHAVIORCONTROLLER>"
+		"<BHVR_SOUND id=\"SND_28_001\" delay=\"0\" percent=\"100\" flags=\"1\"/><BHVR_SOUND id=\"SND_28_002\" delay=\"6833\" percent=\"0\" enable=\"false\"/>"
+		"<BHVR_MUSIC id=\"SND_MUS_5\" delay=\"8\" percent=\"100\" enable=\"true\"/><BHVR_MUSIC id=\"SND_MUS_28\" delay=\"8\" percent=\"100\" enable=\"false\"/>"
+		"<BHVR_MUSIC id=\"SND_28_001\" delay=\"8\" percent=\"100\" enable=\"false\"/></BEHAVIORCONTROLLER>"));
+	if (!document) {
+		check(false, "CBehaviorController::CBehaviorController: the synthetic document parses");
+		return;
+	}
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	const uint sound1 = ids.find("SND_28_001");
+	const uint sound2 = ids.find("SND_28_002");
+	const uint music5 = ids.find("SND_MUS_5");
+	const uint music28 = ids.find("SND_MUS_28");
+	BehaviorController controller(nullptr, document->first());
+	BehaviorSound *s1 = controller.getBehaviorSound(sound1);
+	BehaviorSound *s2 = controller.getBehaviorSound(sound2);
+	BehaviorSound *m5 = controller.getBehaviorMusic(music5);
+	BehaviorSound *m28 = controller.getBehaviorMusic(music28);
+	BehaviorSound *m1 = controller.getBehaviorMusic(sound1);
+	check(s1 && s2 && m5 && m28 && m1 && !controller.getBehaviorSound(music5) && !controller.getBehaviorMusic(sound2) && !controller.getBehaviorSound(0),
+		"CBehaviorController::GetBehaviorSound/GetBehaviorMusic: the item of the id in its own array, null for another array or an unknown id");
+	check(s1->isEnabled() && !s2->isEnabled() && m5->isEnabled() && !m28->isEnabled() && !m1->isEnabled(), "CBehaviorSound::CBehaviorSound: enable defaults to true");
+
+	controller.enableSound(music28, true);
+	check(m28->isEnabled() && m5->isEnabled() && s1->isEnabled() && !s2->isEnabled() && !m1->isEnabled(),
+		"CBehaviorController::EnableSound: the music track of the id is switched on, the other items keep their state");
+	controller.enableSound(sound1, false);
+	check(!s1->isEnabled() && !m1->isEnabled() && m28->isEnabled() && m5->isEnabled() && !s2->isEnabled(),
+		"CBehaviorController::EnableSound: both arrays are looped, the sound and the track of the same id are switched off");
+	controller.enableSound(sound1, true);
+	check(s1->isEnabled() && m1->isEnabled(), "CBehaviorController::EnableSound: the same id on and off again in both arrays");
+	controller.enableSound(0xFFFF, true);
+	controller.enableSound(sound2, true);
+	check(s2->isEnabled() && s1->isEnabled() && m1->isEnabled() && m28->isEnabled() && m5->isEnabled(), "CBehaviorController::EnableSound: an unknown id changes nothing, a sound of the first array is switched on");
+
+	controller.disableAllMusic();
+	check(!m5->isEnabled() && !m28->isEnabled() && !m1->isEnabled() && s1->isEnabled() && s2->isEnabled(), "CBehaviorController::DisableAllMusic: only the music array is switched off");
+	controller.enableAllMusic();
+	check(m5->isEnabled() && m28->isEnabled() && m1->isEnabled(), "CBehaviorController::EnableAllMusic: the music array is switched on");
+	controller.enableSound(sound2, false);
+	controller.enableAllMusic();
+	check(!s2->isEnabled(), "CBehaviorController::EnableAllMusic: the sounds array is not touched");
+
+	Common::ScopedPtr<XmlNode> state(parseText("<?xml version=\"1.0\"?><BHVR_SOUND id=\"SND_28_001\" enable=\"false\"/>"));
+	if (state) {
+		s1->setXmlData(state->first());
+		check(!s1->isEnabled(), "CBehaviorSound::SetXmlData: the enable attribute");
+	}
+	Common::ScopedPtr<XmlNode> stateDefault(parseText("<?xml version=\"1.0\"?><BHVR_SOUND id=\"SND_28_001\"/>"));
+	if (stateDefault) {
+		s1->setXmlData(stateDefault->first());
+		check(s1->isEnabled(), "CBehaviorSound::SetXmlData: a missing enable attribute is true");
+	}
+
+	// scene 28: the track of the lift 6 starts switched off (sc_28.xml), EnableSound switches it on
+	Scene *scene = g_ngi->findScene(SC_28);
+	BehaviorSound *lift6 = scene && scene->_behaviorController ? scene->_behaviorController->getBehaviorMusic(music28) : nullptr;
+	if (lift6) {
+		const bool before = lift6->isEnabled();
+		scene->_behaviorController->enableSound(music28, true);
+		const bool after = lift6->isEnabled();
+		scene->_behaviorController->enableSound(music28, before);
+		check(!before && after, "CBehaviorController::EnableSound: SND_MUS_28 of the scene 28 is off at the start and on after EnableSound");
+	} else {
+		check(false, "CBehaviorController::GetBehaviorMusic: scene 28 has the track SND_MUS_28");
+	}
+}
+
+// D14 13f-4: the behavior items of copies and the readers
+// CBehaviorAni F49EC, F48D4, F440C, F3378, F3B44, F32B4, F324C, F3314, F2FC4, F2F88, F2F08
+// CBehaviorController F4D98, F44B4, F37DC, F3EB4, F35F4, F362C, F3774
+void checkBehaviorItems() {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	Scene *scene = g_ngi->findScene(SC_37);
+	if (!scene || !scene->_behaviorController) {
+		check(false, "CBehaviorController: the scene 37 has a behavior controller");
+		return;
+	}
+	BehaviorController &controller = *scene->_behaviorController;
+	const uint guardId = ids.find("ANI_GUARD_37");
+	const uint manId = ids.find("ANI_MAN");
+	const uint blink = ids.find("QU_GRD37_BLINK");
+	const uint lookLeft = ids.find("QU_GRD37_LOOKL");
+	BehaviorAni *guard = controller.getBehaviorAni(guardId);
+	if (!guard || guard->_items.size() != 3) {
+		check(false, "CBehaviorAni::AddAni: the guard of scene 37 has an item for each of its three copies");
+		return;
+	}
+	bool copies = true;
+	bool keys = true;
+	bool clones = true;
+	for (uint i = 0; i < 3; i++) {
+		const BehaviorAniItem &item = guard->_items[i];
+		copies = copies && item._ani->_id == static_cast<int>(guardId) && item._ani->_copyId == static_cast<int>(i) && item._active == -1 && item._moves.size() == 4;
+		for (uint j = 0; j < item._moves.size(); j++) {
+			const BehaviorMove &move = item._moves[j];
+			const BehaviorMove &first = guard->_items[0]._moves[j];
+			keys = keys && static_cast<uint>(move._queueId) == ((i << 16) | static_cast<uint>(first._queueId)) && move._staticId == first._staticId && move._delay == first._delay
+				&& move._percent == first._percent && move.isEnabled() == first.isEnabled() && move._mirror == first._mirror && move._timer == 0;
+			MessageQueue *queue = scene->findMessageQueue(move._queueId);
+			MessageQueue *source = scene->findMessageQueue(first._queueId);
+			clones = clones && queue && source && queue->_sceneKey == static_cast<uint>(move._queueId) && queue->getCount() == source->getCount() && (i == 0 || queue != source)
+				&& (i == 0 || queue->getCommandByIndex(0)->_param == static_cast<int>(i));
+		}
+	}
+	check(copies, "CBehaviorAni::AddAni at Init (F48D4): an item per copy of the guard, none active, four moves");
+	check(keys, "CBehaviorAni::AddAni: the moves of a copy are those of item 0, a move with a queue names the key copy << 16 | queue");
+	check(clones, "CBehaviorAni::AddAni: the queue of a copy is a clone under its key, with the copy set in its commands (CMessageQueue copy, CheckId, SetObjectCopy, AddQueue)");
+	BehaviorAni *hero = controller.getBehaviorAni(manId);
+	check(hero && hero->_items.size() == 1 && hero->_items[0]._ani == g_ngi->findScene(SC_COMMON)->findAniObjectById(manId, 0) && hero->_items[0]._moves.size() == 20 && hero != guard,
+		"CBehaviorAni::CBehaviorAni (F49EC): the hero of SC_COMMON has one item and the flat list of the 20 moves of the node");
+	check(guard->getAniId() == guardId && hero->getAniId() == manId && BehaviorAni().getAniId() == 0, "CBehaviorAni::GetAniId (F322C): the key of the first animation, 0 without one");
+
+	// GetAniQueue and GetQueue: the first move of the id, in the items in order
+	const uint copyKey = (1u << 16) | blink;
+	BehaviorMove *first = controller.getAniQueue(guardId, blink);
+	BehaviorMove *second = controller.getAniQueue(guardId, copyKey);
+	check(first == &guard->_items[0]._moves[0] && second == &guard->_items[1]._moves[0] && !controller.getAniQueue(guardId | (1u << 16), blink) && !controller.getAniQueue(guardId, 999999),
+		"CBehaviorController::GetAniQueue (F362C): the key of the first item, then the first move of the queue id over all items (a copy has its own key)");
+
+	// EnableAni and EnableAllQueuesForAni
+	controller.enableAni(guardId, blink, false);
+	const bool oneOff = !guard->_items[0]._moves[0].isEnabled() && guard->_items[1]._moves[0].isEnabled() && guard->_items[2]._moves[0].isEnabled() && guard->_items[0]._moves[1].isEnabled();
+	controller.enableAni(guardId, copyKey, false);
+	const bool copyOff = !guard->_items[1]._moves[0].isEnabled() && guard->_items[2]._moves[0].isEnabled();
+	controller.enableAni(guardId, blink, true);
+	controller.enableAni(guardId, copyKey, true);
+	check(oneOff && copyOff && guard->_items[0]._moves[0].isEnabled() && guard->_items[1]._moves[0].isEnabled(), "CBehaviorController::EnableAni (F35F4): the moves with the id as queue or movement, in every item; the key of a copy queue only its own");
+	controller.enableAni(guardId + 1, blink, false);
+	check(guard->_items[0]._moves[0].isEnabled(), "CBehaviorController::EnableAni: an unknown key changes nothing");
+	controller.enableAllQueuesForAni(guardId, false);
+	bool allOff = true;
+	for (const BehaviorAniItem &item : guard->_items) {
+		for (const BehaviorMove &move : item._moves)
+			allOff = allOff && !move.isEnabled();
+	}
+	controller.enableAllQueuesForAni(guardId, true);
+	bool allOn = true;
+	for (const BehaviorAniItem &item : guard->_items) {
+		for (const BehaviorMove &move : item._moves)
+			allOn = allOn && move.isEnabled();
+	}
+	check(allOff && allOn && controller.getBehaviorAni(manId)->_items[0]._moves[0].isEnabled(), "CBehaviorController::EnableAllQueuesForAni (F3664, CBehaviorAni::EnableAllQueues F3314): every move with a queue of every item, other animations untouched");
+
+	// CanMove, IsBehavered, ResetTimer, Stop, OnSetQueue
+	AniObject *ani1 = guard->_items[1]._ani;
+	const int savedFlags = ani1->_flags;
+	ani1->_flags |= 4;
+	const bool movable = guard->canMove(1, scene, false);
+	guard->_items[1]._active = 0;
+	const bool busy = guard->canMove(1, scene, false);
+	guard->_items[1]._active = -1;
+	MessageQueue *runner = scene->findMessageQueue(copyKey);
+	ani1->_queue = runner;
+	const bool queued = guard->canMove(1, scene, false);
+	ani1->_queue = nullptr;
+	ani1->_flags = savedFlags;
+	check(!ani1->_queue && busy == false && queued == false && movable == !ani1->_movement, "CBehaviorAni::CanMove (F2FC4): per item; a running move or a queue of the animation stops it");
+	guard->_flags |= 4;
+	guard->_items[2]._active = 1;
+	const bool behavered = controller.isBehaveredAni();
+	guard->_items[2]._active = -1;
+	const bool idle = controller.isBehaveredAni();
+	guard->_flags &= ~4;
+	guard->_items[2]._active = 1;
+	const bool noFlag = controller.isBehaveredAni();
+	guard->_items[2]._active = -1;
+	check(behavered && !idle && !noFlag, "CBehaviorAni::IsBehavered (F2F88): flag 4 and an active move in any item");
+	for (BehaviorAniItem &item : guard->_items) {
+		for (BehaviorMove &move : item._moves)
+			move._timer = 5;
+	}
+	controller.resetTimer(guardId);
+	bool timers = true;
+	for (const BehaviorAniItem &item : guard->_items) {
+		for (const BehaviorMove &move : item._moves)
+			timers = timers && move._timer == 0;
+	}
+	check(timers, "CBehaviorController::ResetTimer (F3586, CBehaviorAni::ResetTimer F2DE0): every item of the animation");
+	guard->_items[0]._active = 1;
+	guard->_items[1]._active = 1;
+	guard->_items[1]._moves[2]._timer = 7;
+	guard->_items[0]._moves[2]._timer = 7;
+	controller.onSetQueue(copyKey);
+	const bool copyKeyIgnored = guard->_items[0]._active == 1 && guard->_items[1]._active == 1;
+	controller.onSetQueue(guardId);
+	check(copyKeyIgnored && guard->_items[0]._active == -1 && guard->_items[1]._active == -1 && guard->_items[0]._moves[2]._timer == 0 && guard->_items[1]._moves[2]._timer == 0,
+		"CBehaviorController::OnSetQueue (F3774): matched by the key of the FIRST item (a copy key never stops), then CBehaviorAni::Stop of every active item and ResetTimerForItem");
+
+	// SetXmlData restores the moves of item 0 by the child index, UpdateAll the other items
+	const XmlNode &design = scene->_xmlDocument->child("SCENE").child("BEHAVIORCONTROLLER");
+	Common::Array<BehaviorAniItem> saved = guard->_items;
+	guard->_flags = 7;
+	guard->_items[0]._moves[0].setEnabled(false);
+	guard->_items[0]._moves[1]._delay = 5;
+	guard->_items[0]._moves[2]._percent = 77;
+	guard->_items[0]._moves[3]._mirror = true;
+	guard->_items[0]._moves[0]._timer = 9;
+	guard->_items[0]._active = 2;
+	guard->_items[1]._moves[0].setEnabled(false);
+	guard->_items[1]._moves[2]._queueId = 99;
+	guard->_items[2]._moves[1]._timer = 5;
+	guard->_items[2]._active = 2;
+	controller.setXmlData(design);
+	bool restored = guard->_flags == 0 && guard->_items.size() == saved.size();
+	for (uint i = 0; restored && i < saved.size(); i++) {
+		restored = restored && guard->_items[i]._active == -1 && guard->_items[i]._moves.size() == saved[i]._moves.size();
+		for (uint j = 0; restored && j < saved[i]._moves.size(); j++) {
+			const BehaviorMove &a = guard->_items[i]._moves[j];
+			const BehaviorMove &b = saved[i]._moves[j];
+			restored = a._staticId == b._staticId && a._movementId == b._movementId && a._queueId == b._queueId && a._delay == b._delay && a._percent == b._percent
+				&& a.isEnabled() == b.isEnabled() && a._mirror == b._mirror && a._timer == 0;
+		}
+	}
+	check(restored, "CBehaviorController::SetXmlData (F3EB4): flags, the moves of item 0 by the index of the child, active and timers; CBehaviorAni::UpdateAll (F3378) follows for the copies (queue keys again)");
+
+	// built from a node: flat moves, an empty static is kept, no item for an unknown animation
+	Common::ScopedPtr<XmlNode> document(parseText("<?xml version=\"1.0\"?><BEHAVIORCONTROLLER>"
+		"<BHVR_ANI id=\"ANI_GUARD_37\" flags=\"2\"><BHVR_MOVE static=\"ST_GRD37_STAND\" queue=\"QU_GRD37_BLINK\" delay=\"12\" percent=\"34\" enable=\"false\" mirror=\"true\"/>"
+		"<BHVR_MOVE queue=\"QU_GRD37_LOOKL\" percent=\"5\"/><BHVR_MOVE static=\"ST_GRD37_STAND\" id=\"MV_GRD37_BLINK\"/></BHVR_ANI>"
+		"<BHVR_ANI id=\"ANI_NOT_THERE_AT_ALL\" flags=\"1\"><BHVR_MOVE queue=\"QU_GRD37_BLINK\"/></BHVR_ANI></BEHAVIORCONTROLLER>"));
+	if (!document) {
+		check(false, "CBehaviorAni::CBehaviorAni: the synthetic document parses");
+		return;
+	}
+	BehaviorController synthetic(scene, document->first());
+	BehaviorAni *flat = synthetic.getBehaviorAni(guardId);
+	check(flat && flat->_flags == 2 && flat->_items.size() == 1 && flat->_items[0]._moves.size() == 3 && flat->_items[0]._moves[0]._staticId == static_cast<int>(ids.find("ST_GRD37_STAND"))
+		&& static_cast<uint>(flat->_items[0]._moves[0]._queueId) == blink && flat->_items[0]._moves[0]._delay == 12 && flat->_items[0]._moves[0]._percent == 34 && !flat->_items[0]._moves[0].isEnabled()
+		&& flat->_items[0]._moves[0]._mirror && flat->_items[0]._moves[1]._staticId == 0 && flat->_items[0]._moves[1]._percent == 5 && flat->_items[0]._moves[1].isEnabled() && !flat->_items[0]._moves[1]._mirror
+		&& flat->_items[0]._moves[2]._movementId == static_cast<int16>(ids.find("MV_GRD37_BLINK")) && flat->_items[0]._moves[2]._queueId == 0 && flat->_items[0]._active == -1,
+		"CBehaviorAni::CBehaviorAni (F49EC): the item of the animation, the moves flat in XML order with static, movement, queue, delay, percent, enable and mirror, an empty static kept");
+	BehaviorAni *none = synthetic.getBehaviorAni(0);
+	check(none && none->_items.empty() && none->_flags == 1 && !synthetic.getAniQueue(0, blink),
+		"CBehaviorAni::AddAni: an animation that the scene does not have makes no item (its entry answers key 0)");
+	// the hook: a numbered copy adds an item and queue clones, RemoveAni takes the item away
+	const uint made = scene->_madeQueues.size();
+	AniObject *extra = new AniObject(guard->_items[0]._ani);
+	scene->addAni(extra, false);
+	check(extra->_copyId == 3 && guard->_items.size() == 4 && guard->_items[3]._ani == extra && guard->_items[3]._moves.size() == 4 && static_cast<uint>(guard->_items[3]._moves[1]._queueId) == ((3u << 16) | lookLeft)
+		&& scene->findMessageQueue((3 << 16) | lookLeft) && scene->_madeQueues.size() == made + 4,
+		"CScene::AddAni (122E60) calls CBehaviorController::AddAni (F4D98): the fourth copy gets an item and four queue clones");
+	scene->removeAni(extra);
+	check(guard->_items.size() == 3 && guard->_items[2]._ani->_copyId == 2, "CScene::RemoveAni (122CD4) calls CBehaviorController::RemoveAni (F44B4): the item of the key goes");
+	delete extra;
+	// a queue that the scene has already is not cloned again
+	AniObject *again = new AniObject(guard->_items[0]._ani);
+	scene->addAni(again, false);
+	check(again->_copyId == 3 && guard->_items.size() == 4 && scene->_madeQueues.size() == made + 4, "CBehaviorAni::AddAni: the clone of the key is taken from the scene when it exists");
+	scene->removeAni(again);
+	delete again;
+
+	// RemoveCopies drops the items, the owner branch of CleanXml brings them back
+	scene->removeCopies();
+	check(guard->_items.size() == 1 && guard->_items[0]._ani->_copyId == 0 && controller.getBehaviorAni(manId)->_items.size() == 1, "CScene::RemoveCopies (124344) with CBehaviorController::RemoveAni: only the item of the original animation is left");
+	const uint madeBefore = scene->_madeQueues.size();
+	scene->cleanXml();
+	check(guard->_items.size() == 3 && guard->_items[1]._ani->_copyId == 1 && guard->_items[2]._ani->_copyId == 2 && scene->_madeQueues.size() == madeBefore
+		&& static_cast<uint>(guard->_items[2]._moves[0]._queueId) == ((2u << 16) | blink) && guard->_items[1]._active == -1,
+		"CScene::SetXmlData: the owner branch (AddGameObject -> AddAni) gives the copies their items again, the queue clones are those of before");
+}
+
+// D14 13f-4: CBehaviorSound::IsBehavered (F406A), TryPlaySound (F40B4) and Update (F41D8)
+void checkBehaviorSoundUpdate() {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	const int soundId = static_cast<int>(ids.find("SND_28_001"));
+	Scene *scene = g_ngi->findScene(SC_28);
+	Common::ScopedPtr<XmlNode> document(parseText("<?xml version=\"1.0\"?><BHVR_SOUND id=\"SND_28_001\" delay=\"50\" percent=\"100\" flags=\"0\"/>"));
+	if (!document || !scene || !g_ngi->_soundManager.getSound(soundId)) {
+		check(false, "CBehaviorSound: the sound SND_28_001 of the scene 28 is registered");
+		return;
+	}
+	const int sceneId = scene->_sceneId;
+	BehaviorSound sound(scene, document->first());
+	g_ngi->_soundManager.stop(soundId);
+	check(!sound.isBehavered(sceneId) && !sound.isBehavered(0) && !BehaviorSound().isBehavered(sceneId),
+		"CBehaviorSound::IsBehavered (F406A): a sound that does not play in the scene, an unknown sound");
+	sound.enable(false);
+	sound._elapsed = 60;
+	check(!sound.tryPlaySound(sceneId) && sound._elapsed == 60 && !sound.isBehavered(sceneId), "CBehaviorSound::TryPlaySound (F40B4): a disabled sound does not start and keeps its timer");
+	sound.enable(true);
+	sound._elapsed = 10;
+	check(!sound.tryPlaySound(sceneId) && sound._elapsed == 10 && !sound.isBehavered(sceneId), "CBehaviorSound::TryPlaySound: before the delay nothing starts");
+	sound._elapsed = 60;
+	const bool started = sound.tryPlaySound(sceneId);
+	check(started && sound._elapsed == 0 && sound.isBehavered(sceneId) && g_ngi->_soundManager.isPlayed(soundId, sceneId),
+		"CBehaviorSound::TryPlaySound: enabled, after the delay, percent 100: the sound plays in the scene, the timer is 0, the result is the enable flag");
+	sound._elapsed = 3;
+	check(sound.update(5, sceneId) && sound._elapsed == 3, "CBehaviorSound::Update (F41D8): a sound that plays in the scene answers at once and keeps its timer");
+	g_ngi->_soundManager.stop(soundId);
+	check(!sound.update(10, sceneId) && sound._elapsed == 13, "CBehaviorSound::Update: the elapsed time is added, before the delay nothing starts");
+	check(sound.update(40, 0) && sound._elapsed == 0 && sound.isBehavered(0) && g_ngi->_soundManager.getSound(soundId)->getSceneId() == g_ngi->getCurrentScene()->_sceneId,
+		"CBehaviorSound::Update: scene 0 is the current scene; the delay passed, the sound starts for that scene");
+	g_ngi->_soundManager.stop(soundId);
+
+	// CBehaviorController::UpdateMusic (F4232), IsBehaveredMusic (F408A)
+	const int music28 = static_cast<int>(ids.find("SND_MUS_28"));
+	BehaviorController *lift = scene->_behaviorController.get();
+	BehaviorSound *track = lift ? lift->getBehaviorMusic(music28) : nullptr;
+	if (track) {
+		g_ngi->_soundManager.stop(music28);
+		track->_elapsed = 9;
+		lift->updateMusic(1);
+		check(track->_elapsed == 0 && !lift->isBehaveredMusic(sceneId) && !lift->isBehaveredMusic(0),
+			"CBehaviorController::UpdateMusic: a track of a scene that is not the topmost one gets its timer reset, IsBehaveredMusic is false for a silent track");
+	} else {
+		check(false, "CBehaviorController::GetBehaviorMusic: scene 28 has the track SND_MUS_28");
+	}
+	Scene *top = g_ngi->getCurrentScene();
+	Common::ScopedPtr<XmlNode> music(parseText("<?xml version=\"1.0\"?><BEHAVIORCONTROLLER><BHVR_MUSIC id=\"SND_MUS_5\" delay=\"8\" percent=\"100\" enable=\"false\"/></BEHAVIORCONTROLLER>"));
+	if (music && top) {
+		BehaviorController own(top, music->first());
+		BehaviorSound *silent = own.getBehaviorMusic(ids.find("SND_MUS_5"));
+		own.updateMusic(5);
+		own.updateMusic(5);
+		check(silent && silent->_elapsed == 10 && !own.isBehaveredMusic(0),
+			"CBehaviorController::UpdateMusic: the track of the topmost scene adds the elapsed time (CBehaviorSound::Update), a disabled track never starts");
+	}
+}
+
 void checkRoamingList() {
 	// every scene: the entries are in key order and unique
 	bool ordered = true;
@@ -2385,6 +2712,321 @@ void checkRoamingList() {
 	check(!scene->findRoamingObject(scene->findAniObjectById(vent, 1)->getKey()), "CScene::AddRoamingObject: nothing for an object that the scene owns");
 }
 
+// 13f-3: a controller that logs OnShow and OnHide, and a queue that logs its interrupts
+class OrderController : public ISceneController {
+public:
+	explicit OrderController(int sceneId) : ISceneController(sceneId) {}
+
+	void onShow() override {
+		_log += Common::String::format("show(snapshot=%d) ", _scene->_snapshotTaken);
+	}
+
+	void onHide() override {
+		_log += Common::String::format("hide(snapshot=%d,params=%u,moveTo=%u) ", _scene->_snapshotTaken, _scene->_roamingParams.size(), _watched ? _watched->_moveTo.size() : 0);
+	}
+
+	void loadXml(bool temp) override {
+		_log += Common::String::format("load(%d) ", temp);
+		ISceneController::loadXml(temp);
+	}
+
+	void onStartQueue(uint32 queueId, uint32 sceneId) override {
+		_log += Common::String::format("start(%u,%u) ", queueId, sceneId);
+	}
+
+	Common::String _log;
+	AniObject *_watched = nullptr;
+};
+
+class InterruptQueue : public MessageQueue {
+public:
+	explicit InterruptQueue(Scene *scene) : MessageQueue(scene, false, 0) {}
+
+	void interrupt(bool silent) override {
+		_calls += silent ? "silent " : "loud ";
+	}
+
+	Common::String _calls;
+};
+
+// CScene 121BB2, 121D7E, 121C12, 12129C, 121DB8, 120088: parameters, OnHide, OnShow
+void XmlCheck::checkRoamingParams() {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	Scene *scene6 = g_ngi->findScene(SC_6);
+	if (!scene6) {
+		check(false, "CScene::AddRoamingObjectParam: scene 6 exists");
+		return;
+	}
+	const int idHandle = static_cast<int16>(ids.find("ANI_HANDLE_R"));
+	AniObject *handle = static_cast<AniObject *>(scene6->findVisibleObject(idHandle, 0));
+	if (!handle || !handle->_statics) {
+		check(false, "CScene::AddRoamingObjectParam: scene 6 has ANI_HANDLE_R");
+		return;
+	}
+
+	// the paths: the profile folder or temp, the scene name; the inventory has its own file
+	Scene named;
+	named._sceneId = SC_6;
+	check(named.getSavePath(true) == "temp/SC_6.sav" && named.getSavePath(false) == g_ngi->settings().getCurSavePath(false) + "/SC_6.sav", "CScene::GetSavePath: the folder of the profile or temp and the scene name");
+	check(PathManager::savePath(true) == "temp" && g_ngi->_inventory && g_ngi->_inventory->getSavePath(true) == "temp/inventory.sav"
+		&& g_ngi->_inventory->getSavePath(false) == g_ngi->settings().getCurSavePath(false) + "/inventory.sav", "CInventory::GetSavePath: inventory.sav in the folder of CPathManager::GetSavePath");
+
+	// the parameter of a serializable animation: flags, centre, z, mirror byte, static
+	Scene scene;
+	scene._sceneId = SC_6;
+	AniObject *roamer = new AniObject(handle);
+	roamer->_copyId = 5;
+	AniObject *quiet = new AniObject(handle);
+	quiet->_copyId = 3;
+	quiet->_serializable = false;
+	AniObject *low = new AniObject(handle);
+	low->_copyId = 1;
+	PictureObject *picture = new PictureObject(scene6->_pictureObjects.front());
+	picture->_copyId = 9;
+	scene.insertRoamingObject(roamer);
+	scene.insertRoamingObject(quiet);
+	scene.insertRoamingObject(low);
+	scene.insertRoamingObject(picture);
+	roamer->setCenterF(123.5f, 234.25f);
+	roamer->_z = 17.0f;
+	roamer->_objectFlags = 10;
+	roamer->_flags |= 4;
+	roamer->_flags |= 8;
+	const int staticId = roamer->getStaticsId();
+	scene.addRoamingObjectParam(roamer);
+	const RoamingObjectParam *param = scene.findRoamingParam(roamer->getKey());
+	check(param && param->_flags == 11 && param->_z == 17.0f && param->_mirror && param->_staticId == staticId && ABS(param->_center.x - 123.5f) < 0.01f && ABS(param->_center.y - 234.25f) < 0.01f,
+		"CScene::AddRoamingObjectParam: flags with the visible bit, GetCenter, z, the mirror byte and the static id");
+	scene.addRoamingObjectParam(quiet);
+	scene.addRoamingObjectParam(nullptr);
+	check(scene._roamingParams.size() == 1 && !scene.findRoamingParam(quiet->getKey()), "CScene::AddRoamingObjectParam: nothing for a null or a non-serializable animation (+4)");
+	roamer->setCenterF(1.0f, 2.0f);
+	scene.addRoamingObjectParam(roamer);
+	check(scene._roamingParams.size() == 1 && ABS(scene.findRoamingParam(roamer->getKey())->_center.x - 123.5f) < 0.01f, "CScene::AddRoamingObjectParam: _M_insert_unique keeps the first parameter of a key");
+
+	// UpdateRoamingsParams: clear, then every roaming animation but no picture, in key order
+	scene.updateRoamingsParams();
+	check(scene._roamingParams.size() == 2 && scene._roamingParams[0]._key == low->getKey() && scene._roamingParams[1]._key == roamer->getKey() && scene._roamingParams[0]._key < scene._roamingParams[1]._key
+		&& ABS(scene.findRoamingParam(roamer->getKey())->_center.x - 1.0f) < 0.01f, "CScene::UpdateRoamingsParams: clear, then a parameter per serializable roaming animation in key order, no picture");
+
+	// OnHide without a snapshot: the controller first, the queues, the objects, then the parameters
+	OrderController *controller = new OrderController(kNoScene);
+	scene._sceneId = kNoScene;
+	scene.setController(controller);
+	controller->_watched = roamer;
+	roamer->_moveTo.push_back(new MoveToInfo(21, 0.0f, 0.0f));
+	InterruptQueue *queue = new InterruptQueue(&scene);
+	scene.addQueue(queue);
+	InterruptQueue *made = new InterruptQueue(&scene);
+	scene.addQueue(made);
+	roamer->setCenterF(55.5f, 66.5f);
+	scene.onHide();
+	check(controller->_log == "hide(snapshot=0,params=2,moveTo=1) " && roamer->_moveTo.empty() && queue->_calls == "silent " && made->_calls == "silent ", "CScene::OnHide: the controller first, every queue is interrupted with 1, CVisibleObject::OnHide drops the MOVETO list");
+	param = scene.findRoamingParam(roamer->getKey());
+	check(scene._roamingParams.size() == 2 && param && ABS(param->_center.x - 55.5f) < 0.01f && ABS(param->_center.y - 66.5f) < 0.01f, "CScene::OnHide: ClearRoamingParams, then a parameter of every roaming animation at its position");
+
+	// OnShow without a snapshot: the controller only (no load)
+	controller->_log.clear();
+	scene.onShow();
+	check(controller->_log == "show(snapshot=0) " && scene._shown, "CScene::OnShow: the controller shows");
+
+	// OnStartQueue: the parameters are updated once, the flag goes up; +4 gates the running queue id
+	controller->_log.clear();
+	scene._runningQueueId = -1;
+	roamer->setCenterF(70.5f, 71.5f);
+	scene.onStartQueue(77, kNoScene);
+	param = scene.findRoamingParam(roamer->getKey());
+	check(controller->_log == "start(77,32766) " && scene._snapshotTaken && scene._runningQueueId == 77 && param && ABS(param->_center.x - 70.5f) < 0.01f, "CScene::OnStartQueue: UpdateRoamingsParams, +5 set, +340 = the queue");
+	roamer->setCenterF(80.5f, 81.5f);
+	scene.onStartQueue(78, kNoScene);
+	check(ABS(scene.findRoamingParam(roamer->getKey())->_center.x - 70.5f) < 0.01f && scene._runningQueueId == 78, "CScene::OnStartQueue: with +5 set the parameters stay");
+	scene._serializable = false;
+	scene.onStartQueue(79, kNoScene);
+	check(scene._runningQueueId == 78, "CScene::OnStartQueue: a scene that is not serializable (+4) keeps +340");
+	scene._serializable = true;
+
+	// OnShow and OnHide with +5 set: the snapshot is loaded (no file: the flag goes), no parameter
+	scene._snapshotTaken = true;
+	controller->_log.clear();
+	scene.onShow();
+	check(controller->_log == "load(1) show(snapshot=0) " && !scene._snapshotTaken, "CScene::OnShow: the +5 branch loads the snapshot first (the file is gone: +5 is cleared), then the controller shows");
+	scene._snapshotTaken = true;
+	controller->_log.clear();
+	scene.onHide();
+	check(controller->_log == "hide(snapshot=1,params=2,moveTo=0) load(1) " && !scene._snapshotTaken && scene._roamingParams.empty(), "CScene::OnHide: with +5 set the snapshot is loaded and no parameter is stored (the roaming objects get no OnHide)");
+
+	// the objects of the scene: OnHide of an own animation drops its MOVETO list, OnShow does nothing
+	scene._aniObjects.push_back(low);
+	low->_moveTo.push_back(new MoveToInfo(21, 0.0f, 0.0f));
+	scene.onShow();
+	check(low->_moveTo.size() == 1, "CVisibleObject::OnShow (FF5BE): empty");
+	scene._snapshotTaken = false;
+	scene.onHide();
+	check(low->_moveTo.empty(), "CScene::OnHide: the own animations");
+	scene._aniObjects.clear();
+
+	scene._controller.reset();
+	scene._roamingObjects.clear();
+	delete roamer;
+	delete quiet;
+	delete low;
+	delete picture;
+}
+
+// D14 13f-2: SetupRoamingObjects (1221D0), the roaming loads, the copy constructors
+void XmlCheck::checkSetupRoaming() {
+	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
+	Scene *scene = g_ngi->findScene(SC_6);
+	Scene *scene8 = g_ngi->findScene(SC_8);
+	Scene *scene26 = g_ngi->findScene(SC_26);
+	if (!scene || !scene8 || !scene26) {
+		check(false, "CScene::SetupRoamingObjects: the scenes 6, 8 and 26 exist");
+		return;
+	}
+	const int idHandle = static_cast<int16>(ids.find("ANI_HANDLE_R"));
+	AniObject *handle = static_cast<AniObject *>(scene->findVisibleObject(idHandle, 0));
+	if (!handle) {
+		check(false, "CScene::SetupRoamingObjects: scene 6 has ANI_HANDLE_R");
+		return;
+	}
+	const int upId = static_cast<int16>(ids.find("ST_HDLR_UP"));
+	int otherId = 0;
+	for (const Statics *item : handle->_staticsList) {
+		if (item->_staticsId != upId)
+			otherId = item->_staticsId;
+	}
+
+	// ANI_HANDLE_R of scene 6: x 1433 y 417 z 30 static ST_HDLR_UP flags 3, SetPos then SetStatic
+	handle->setStatic(otherId);
+	handle->setTopLeftF(10.5f, 20.5f);
+	handle->_z = 1.0f;
+	handle->_objectFlags = 0;
+	handle->_flags &= ~4;
+	scene->setupRoamingObjects();
+	check(handle->_z == 30.0f && handle->_objectFlags == 3 && (handle->_flags & 4) && handle->_statics && handle->_statics->_staticsId == upId
+		&& handle->pivotXF() == 1433.0f && handle->pivotYF() == 417.0f, "CScene::SetupRoamingObjects: flags, z, the pivot of x y and the static of the node");
+
+	// the same node again: the object stays where it is
+	const float tlx = handle->topLeftXF();
+	const float tly = handle->topLeftYF();
+	scene->setupRoamingObjects();
+	check(handle->topLeftXF() == tlx && handle->topLeftYF() == tly && handle->_statics->_staticsId == upId, "CScene::SetupRoamingObjects: a second call leaves the object where it is");
+
+	// ANI_EGGIE has no attribute: SetPos of the current values keeps a fraction
+	const int idEggie = static_cast<int16>(ids.find("ANI_EGGIE"));
+	AniObject *eggie = static_cast<AniObject *>(scene->findVisibleObject(idEggie, 0));
+	if (eggie) {
+		eggie->setTopLeftF(3.5f, 4.25f);
+		const float eggieZ = eggie->_z;
+		const int eggieFlags = eggie->_objectFlags;
+		scene->setupRoamingObjects();
+		check(eggie->topLeftXF() == 3.5f && eggie->topLeftYF() == 4.25f && eggie->_z == eggieZ && eggie->_objectFlags == eggieFlags,
+			"CScene::SetupRoamingObjects: a node without attributes changes nothing (no cut to int)");
+	}
+
+	// the stored parameter (map +364): flags, SetCenter, z, SetStatic(static, 0)
+	RoamingObjectParam param;
+	param._flags = 3;
+	param._z = 77.0f;
+	param._staticId = upId;
+	param._mirror = true;
+	param._center = Vector2{400.5f, 300.25f};
+	scene->insertRoamingParam(handle->getKey(), param);
+	scene->setupRoamingObjects();
+	const Vector2 center = handle->getCenterF();
+	check(handle->_z == 77.0f && handle->_objectFlags == 3 && ABS(center.x - 400.5f) < 0.01f && ABS(center.y - 300.25f) < 0.01f && handle->_statics->_staticsId == upId,
+		"CScene::SetupRoamingObjects: the parameter wins over the node: flags, centre, z, static");
+	handle->_flags |= 8;
+	scene->setupRoamingObjects();
+	check(!(handle->_flags & 8), "CScene::SetupRoamingObjects: SetStatic(static, 0): the mirror of the parameter is not applied");
+	scene->clearRoamingParams();
+	scene->setupRoamingObjects();
+	check(handle->_z == 30.0f && handle->pivotXF() == 1433.0f, "CScene::SetupRoamingObjects: without the parameter the node applies again");
+
+	// mirror="0" with a static: SetStatic takes the mirror of the node
+	const int idVent = static_cast<int16>(ids.find("ANI_VENT"));
+	AniObject *vent = static_cast<AniObject *>(scene26->findVisibleObject(idVent, 1));
+	if (vent) {
+		vent->_flags |= 8;
+		scene26->setupRoamingObjects();
+		check(!(vent->_flags & 8) && vent->_z == 50.0f && vent->pivotXF() == 290.0f && vent->pivotYF() == 365.0f, "CScene::SetupRoamingObjects: mirror=0 with static clears the mirror, x y z of the copy 1 of ANI_VENT");
+	}
+
+	// ADDPIC with x y z: the picture of the scene 8 (y 511)
+	const int idArcade = static_cast<int16>(ids.find("PIC_SC8_ARCADENOW"));
+	GameObject *arcade = scene8->findVisibleObject(idArcade, 0);
+	if (arcade) {
+		arcade->setTopLeftF(5.0f, 6.0f);
+		arcade->_z = 9.0f;
+		scene8->setupRoamingObjects();
+		check(arcade->_z == 0.0f && arcade->_x == 714.0f && arcade->_y == 511.0f, "CScene::SetupRoamingObjects: x y z of an ADDPIC");
+	}
+
+	// roaming pictures load in LoadRoamings (12107C), not in LoadPictures (120ED4)
+	PictureObject *arrow = static_cast<PictureObject *>(arcade);
+	Scene *current = g_ngi->getCurrentScene();
+	const bool wait = scene8->_waitscreen;
+	scene8->_waitscreen = false;
+	if (arrow && arrow->_objtype == kObjTypePictureObject && arrow->_picture) {
+		const int count = arrow->_picture->_loadCount;
+		scene8->loadPictures();
+		check(arrow->_picture->_loadCount == count, "CScene::LoadPictures: the roaming pictures are not loaded here");
+		scene8->unloadPictures();
+		scene8->loadRoamings(false);
+		check(arrow->_picture->_loadCount == count + 1, "CScene::LoadRoamings: the roaming picture is loaded");
+		scene8->unloadRoamings(false);
+		check(arrow->_picture->_loadCount == count, "CScene::UnloadRoamings: the roaming picture is unloaded");
+		// an owner below the top of the stack keeps its objects out of the "not all" load
+		Scene *common = g_ngi->findScene(SC_COMMON);
+		const uint depth = g_ngi->_sceneStack.size();
+		g_ngi->_sceneStack.push_back(common);
+		g_ngi->_sceneStack.push_back(scene8);
+		scene8->loadRoamings(false);
+		check(arrow->_picture->_loadCount == count, "CScene::LoadRoamings: a picture whose scene is in the stack below the top is not loaded (all 0)");
+		scene8->loadRoamings(true);
+		check(arrow->_picture->_loadCount == count + 1, "CScene::LoadRoamings: all loads it");
+		scene8->unloadRoamings(false);
+		check(arrow->_picture->_loadCount == count + 1, "CScene::UnloadRoamings: a picture whose scene is in the stack is not unloaded (all 0)");
+		scene8->unloadRoamings(true);
+		g_ngi->_sceneStack.resize(depth);
+		check(arrow->_picture->_loadCount == count, "CScene::UnloadRoamings: all unloads it");
+
+		// CScene::AddRoamingObject calls CPreloadManager::LoadRoamings of the current scene
+		PictureObject *spare = new PictureObject(arrow);
+		if (current && g_ngi->_preloadManager) {
+			current->addRoamingObject(spare, true);
+			check(spare->_picture && spare->_picture->_loadCount >= 1, "CScene::AddRoamingObject: CPreloadManager::LoadRoamings loads the roaming objects of the current scene, the new one too");
+			current->removeRoamingObject(spare->getKey());
+			current->repopulateRenderables();
+		}
+		delete spare;
+	}
+	scene8->_waitscreen = wait;
+
+	// D164: the copy constructors leave the source alone, copy the flags and the movements
+	AniObject *source = scene26->findAniObjectById(idVent, 0);
+	if (source && !source->_movements.empty()) {
+		Movement *movement = source->_movements[0];
+		const int frame = movement->_curFrame;
+		const Phase *phase = movement->_curPhase;
+		const Common::Point offset = movement->getCurrDynamicPhaseXY();
+		Common::Array<int> countdowns;
+		for (Phase *item : movement->_phases)
+			countdowns.push_back(item->_countdown);
+		const int16 sourceFlags = source->_flags;
+		source->_flags |= 4 | 8;
+		AniObject *copy = new AniObject(source);
+		bool same = movement->_curFrame == frame && movement->_curPhase == phase && movement->getCurrDynamicPhaseXY() == offset;
+		for (uint i = 0; i < movement->_phases.size(); i++)
+			same &= movement->_phases[i]->_countdown == countdowns[i];
+		check(same, "CMovement::CMovement (F271C): the copy does not move the source movement (no SetCurFrame)");
+		check((copy->_flags & 12) == 12 && copy->_movements.size() == source->_movements.size() && copy->_movements[0]->_phases.size() == movement->_phases.size(),
+			"CGameObject::CGameObject (F2604), CVisibleObject (127A28): the flags and the mirror of the source, every movement and phase is copied");
+		delete copy;
+		source->_flags = sourceFlags;
+	}
+}
+
 void checkCleanXml() {
 	Scene *scene = g_ngi->findScene(SC_4);
 	check(scene && scene->_xmlDocument && scene->_xmlDocument->child("SCENE").name() == "SCENE" && g_ngi->_inventory->_xmlDocument, "CScene +76: the scene keeps its document");
@@ -2444,7 +3086,7 @@ void checkCleanXml() {
 	scene->_y = 45.0f;
 	scene->_currentEntranceId = 5;
 	scene->_runningQueueId = 9;
-	scene->_roamingParams.setVal(7, RoamingObjectParam());
+	scene->insertRoamingParam(7, RoamingObjectParam());
 	g_ngi->settings().setIsCompleted(true);
 
 	scene->cleanXml();
@@ -2476,9 +3118,9 @@ void checkCleanXml() {
 		const float scrollY = shown->_y;
 		shown->setXmlData(saved->first());
 		check(shown->_x == 10.5f && shown->_y == 20.0f && shown->_runningQueueId == 4, "CScene::SetXmlData: scroll and interruptQueue");
-		const Common::HashMap<uint, RoamingObjectParam>::const_iterator param = shown->_roamingParams.find(2);
-		check(param != shown->_roamingParams.end() && param->_value._flags == 3 && param->_value._staticId == 6 && param->_value._center.x == 1.5f && param->_value._center.y == 2.5f
-			&& param->_value._z == 7.0f && param->_value._mirror, "CScene::SetXmlData: ROAMING_PARAMS of an ADDANI (the first of an id stays)");
+		const RoamingObjectParam *param = shown->findRoamingParam(2);
+		check(param && param->_flags == 3 && param->_staticId == 6 && param->_center.x == 1.5f && param->_center.y == 2.5f
+			&& param->_z == 7.0f && param->_mirror, "CScene::SetXmlData: ROAMING_PARAMS of an ADDANI (the first of an id stays)");
 		shown->clearRoamingParams();
 		check(shown->_roamingParams.empty(), "CScene::ClearRoamingParams");
 		shown->_x = scrollX;
@@ -3245,6 +3887,11 @@ void runXmlCheck(const Common::String &what) {
 	checkOnShow();
 	checkCleanXml();
 	checkRoamingList();
+	XmlCheck::checkSetupRoaming();
+	XmlCheck::checkRoamingParams();
+	checkBehaviorSounds();
+	checkBehaviorItems();
+	checkBehaviorSoundUpdate();
 	XmlCheck::checkAchievementController();
 	XmlCheck::checkAchievementsPage();
 	XmlCheck::checkAchievementsController();

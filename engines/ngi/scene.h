@@ -57,6 +57,12 @@ struct RoamingObjectParam {
 	int _flags = 0; // +28
 };
 
+/** an item of the map of the parameters */
+struct RoamingParamItem {
+	uint _key;
+	RoamingObjectParam _param;
+};
+
 class Scene : public Background {
  public:
 	/** list items are owned */
@@ -71,8 +77,6 @@ class Scene : public Background {
 	void renderableAdded(GameObject *object) override;
 	/** CScene +152 (map +156): the roaming objects, key id | copy << 16, unique, not owned */
 	Common::Array<GameObject *> _roamingObjects;
-	/** the ADDANI and ADDPIC nodes of the design, applied at every entry (D147) */
-	PicAniInfoList _roamingNodes;
 	/** the roaming animations (key order) that the scene does not own */
 	Common::Array<AniObject *> getRoamingAnis() const;
 	GameObject *findRoamingObject(uint key) const;
@@ -98,6 +102,8 @@ class Scene : public Background {
 	void addRoamingObject(GameObject *object, bool load);
 	/** CScene::AddRoamingObjects (12300C), run by Init: the ADDANI and ADDPIC nodes */
 	void addRoamingObjects();
+	/** CScene::SetupRoamingObjects (1221D0): the ADDANI and ADDPIC nodes, or the stored parameters */
+	void setupRoamingObjects();
 	void removeRoamingObject(uint key);
 	void removeRoamingObjectAnyCopies(uint id);
 	uint loadMovement(int aniId, int movementId);
@@ -128,9 +134,21 @@ class Scene : public Background {
 	/** CScene +80: SetObjectBuilder (11F694) replaces the builder, owned */
 	Common::ScopedPtr<ObjectBuilder> _objectBuilder;
 	void setObjectBuilder(ObjectBuilder *builder);
-	/** CScene +364: the parameters of the roaming objects by id; ClearRoamingParams (12172C) */
-	Common::HashMap<uint, RoamingObjectParam> _roamingParams;
+	/** CScene +364: the parameters of the roaming objects, a map kept in key order (12172C) */
+	Common::Array<RoamingParamItem> _roamingParams;
 	void clearRoamingParams();
+	const RoamingObjectParam *findRoamingParam(uint key) const;
+	/** _M_insert_unique: a parameter of a key that is there stays */
+	void insertRoamingParam(uint key, const RoamingObjectParam &param);
+	/** CScene::AddRoamingObjectParam (121BB2): where the animation stands, when it is serializable */
+	void addRoamingObjectParam(AniObject *ani);
+	/** CScene::UpdateRoamingsParams (121D7E): clear, then a parameter per roaming animation */
+	void updateRoamingsParams();
+	/** CScene::GetSavePath (120088): the profile folder (temp for a snapshot) and the scene name */
+	Common::String getSavePath(bool temp) override;
+	/** CScene::SaveXml (11F508) and LoadXml (11F522): the scene, then its controller */
+	void saveXml(bool temp) override;
+	void loadXml(bool temp) override;
 	/** CScene::SetXmlData (123E10): the scene node with its objects */
 	void setXmlData(const XmlNode &node) override;
 	/** CScene::CleanXml (121770): the design node again */
@@ -161,9 +179,11 @@ class Scene : public Background {
 	bool isEntranceQueue(uint32 queueId) const;
 	/** CScene +340: id of the last started queue; +5 is GObject::_snapshotTaken */
 	int _runningQueueId = -1;
-	/** CScene::OnShow / OnHide: the parts that the controllers, the behaviors and the GUI need */
+	/** CScene::OnShow (12129C) / OnHide (121C12) */
 	virtual void onShow();
 	virtual void onHide();
+	/** the +5 branch of OnShow and OnHide */
+	void loadSnapshots();
 	/** CScene::OnMouseLKeyDown ...: controller (Top), GUI, controller */
 	virtual bool onMouseLKeyDown(uint32 id, float x, float y);
 	virtual bool onMouseLKeyUp(uint32 id, float x, float y);

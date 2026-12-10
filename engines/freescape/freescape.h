@@ -37,6 +37,7 @@
 #include "graphics/framelimiter.h"
 
 #include "freescape/area.h"
+#include "freescape/cellmovement.h"
 #include "freescape/font.h"
 #include "freescape/gfx.h"
 #include "freescape/language/variables.h"
@@ -315,7 +316,7 @@ public:
 	Common::Event decodeDOSMouseEvent(int code, int repetition);
 
 	uint16 readField(Common::SeekableReadStream *file, int nbits);
-	uint16 readPtr(Common::SeekableReadStream *file);
+	uint32 readPtr(Common::SeekableReadStream *file);
 	Common::Array<uint16> readArray(Common::SeekableReadStream *file, int size);
 
 	// 8-bit
@@ -407,6 +408,18 @@ public:
 	void updatePlayerMovementClassic(float deltaTime);
 	void resolveCollisions(Math::Vector3d newPosition);
 	virtual Math::Vector3d clipPosition(const Math::Vector3d &position) const { return position; }
+	// Movement of the releases that collide like the original, cell by cell
+	CellMovement *_cellMovement;
+	void prepareCellMovement();
+	void positionToCells(int16 position[3]);
+	void positionFromCells(const int16 position[3]);
+	void stepOnCells(float yaw, int sign);
+	bool riseOnCells(bool runConditions = true);
+	void lowerOnCells();
+	void afterCellAction();
+	bool crushedOnCells(Object *obj);
+	void settleOnCells();
+	void startFatalFall();
 	virtual void checkIfStillInArea();
 	void changePlayerHeight(int index);
 	void increaseStepSize();
@@ -435,6 +448,7 @@ public:
 	// Interaction
 	void activate();
 	void shoot();
+	Object *shotObjectAt(const Common::Point &crosshair);
 	void traverseEntrance(uint16 entranceID);
 
 	// Euler Angles
@@ -483,7 +497,7 @@ public:
 	void executeEntranceConditions(Entrance *entrance);
 	virtual void executeLocalGlobalConditions(bool shot, bool collided, bool timer);
 	virtual void updateScripts() {}
-	bool executeCode(FCLInstructionVector &code, bool shot, bool collided, bool timer, bool activated);
+	bool executeCode(FCLInstructionVector &code, bool shot, bool collided, bool timer, bool activated, FCLControlFlow *flow = nullptr);
 
 	// Instructions
 	bool checkConditional(const FCLInstruction &instruction, bool shot, bool collided, bool timer, bool activated);
@@ -568,6 +582,7 @@ public:
 	int _avoidRenderingFrames;
 	int _shootingFrames;
 	GeometricObject *_delayedShootObject;
+	uint16 _delayedShootAreaID;
 	void drawFrame();
 	Math::Vector3d getCameraRenderPosition();
 	void drawFrameStereo(int farClipPlane);
@@ -575,6 +590,7 @@ public:
 	// Red/blue anaglyph 3D ("two eyes") effect, toggled with the 3 key.
 	bool _stereoMode;
 	void flashScreen(int backgroundColor);
+	void remapBackground(int color);
 	uint8 _colorNumber;
 	Math::Vector3d _scaleVector;
 	float _fieldOfView;
@@ -667,6 +683,7 @@ public:
 	int _ticks;
 	int _ticksFromEnd;
 	int _lastTick;
+	int _lastMovementConditionsTick;
 	int _lastMinute;
 	bool _inWaitLoop;
 
@@ -706,6 +723,8 @@ enum GameReleaseFlags {
 
 extern FreescapeEngine *g_freescape;
 extern Debugger *g_debugger;
+
+uint32 spfxBasePaletteColor(FreescapeEngine *engine, uint8 index);
 
 } // namespace Freescape
 

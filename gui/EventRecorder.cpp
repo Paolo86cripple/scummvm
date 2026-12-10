@@ -93,6 +93,8 @@ EventRecorder::EventRecorder() {
 	_playbackQuitPosted = false;
 	_playbackQuitPending = false;
 	_inWarpMouse = false;
+	_deliveringRecordedEvent = false;
+	_redrawControlPanel = true;
 }
 
 EventRecorder::~EventRecorder() {
@@ -139,8 +141,8 @@ void EventRecorder::updateFakeTimer(uint32 millis) {
 	_lastMillis = millis;
 	_fakeTimer += millisDelay;
 	// _controlPanel is null when the ImGui interface is used instead of the legacy OSD
-	if (_controlPanel)
-		_controlPanel->setReplayedTime(_fakeTimer);
+	if (_controlPanel && _controlPanel->setReplayedTime(_fakeTimer))
+		_redrawControlPanel = true;
 }
 
 void EventRecorder::processTimeAndDate(TimeDate &td, bool skipRecord) {
@@ -253,8 +255,8 @@ void EventRecorder::processMillis(uint32 &millis, bool skipRecord) {
 		updateSubsystems();
 		_nextEvent = _playbackFile->getNextEvent();
 		_timerManager->handler();
-		if (_controlPanel)
-			_controlPanel->setReplayedTime(_fakeTimer);
+		if (_controlPanel && _controlPanel->setReplayedTime(_fakeTimer))
+			_redrawControlPanel = true;
 		_processingMillis = false;
 		break;
 	case kRecorderPlaybackPause:
@@ -322,8 +324,8 @@ void EventRecorder::processScreenUpdate() {
 			takeScreenshot();
 		}
 		_timerManager->handler();
-		if (_controlPanel)
-			_controlPanel->setReplayedTime(_fakeTimer);
+		if (_controlPanel && _controlPanel->setReplayedTime(_fakeTimer))
+			_redrawControlPanel = true;
 		_processingMillis = false;
 		break;
 	default:
@@ -331,10 +333,12 @@ void EventRecorder::processScreenUpdate() {
 	}
 }
 
-void EventRecorder::checkForKeyCode(const Common::Event &event) {
+bool EventRecorder::checkForKeyCode(const Common::Event &event) {
 	if ((event.type == Common::EVENT_KEYDOWN) && (event.kbd.flags & Common::KBD_CTRL) && (event.kbd.keycode == Common::KEYCODE_p) && (!event.kbdRepeat)) {
 		togglePause();
+		return true;
 	}
+	return false;
 }
 
 bool EventRecorder::pollEvent(Common::Event &ev) {
@@ -348,10 +352,11 @@ bool EventRecorder::pollEvent(Common::Event &ev) {
 		_nextEvent.type = Common::EVENT_INVALID;
 	}
 	if (_playbackQuitPending) {
-		// The artificial event source is ignored during playback, so deliver the quit from here
+		// Events from the other sources do not reach the game during playback, so deliver the quit from here
 		_playbackQuitPending = false;
 		ev = Common::Event();
 		ev.type = Common::EVENT_QUIT;
+		_deliveringRecordedEvent = true;
 		return true;
 	}
 	if (_nextEvent.recordedtype == Common::kRecorderEventTypeTimer
@@ -364,6 +369,7 @@ bool EventRecorder::pollEvent(Common::Event &ev) {
 
 	ev = _nextEvent;
 	_nextEvent = _playbackFile->getNextEvent();
+	_deliveringRecordedEvent = true;
 	switch (ev.type) {
 	case Common::EVENT_MOUSEMOVE:
 	case Common::EVENT_LBUTTONDOWN:
@@ -393,7 +399,7 @@ void EventRecorder::postPlaybackQuit() {
 }
 
 void EventRecorder::switchFastMode() {
-	if (_recordMode == kRecorderPlaybackPause) {
+	if (_recordMode == kRecorderPlaybackPause || _recordMode == kRecorderPlayback || _recordMode == kRecorderUpdate) {
 		_fastPlayback = !_fastPlayback;
 	}
 }
@@ -408,6 +414,7 @@ void EventRecorder::togglePause() {
 		_recordMode = kRecorderPlaybackPause;
 		if (_controlPanel)
 			_controlPanel->runModal();
+		_redrawControlPanel = true;
 		_recordMode = oldState;
 		_initialized = true;
 		break;
@@ -475,7 +482,8 @@ void EventRecorder::init(const Common::String &recordFileName, RecordMode mode) 
 		debugC(1, kDebugLevelEventRec, "playback:action=\"Load file\" filename=%s", recordFileName.c_str());
 		Common::EventDispatcher *eventDispatcher = g_system->getEventManager()->getEventDispatcher();
 		eventDispatcher->clearEvents();
-		eventDispatcher->ignoreSources(true);
+		// The other sources are still read, for the playback controls: notifyEvent() keeps
+		// their events from the game
 		eventDispatcher->registerSource(this, false);
 	}
 	_screenshotPeriod = ConfMan.getInt("screenshot_period");
@@ -510,6 +518,7 @@ void EventRecorder::init(const Common::String &recordFileName, RecordMode mode) 
 	switchMixer();
 	switchTimerManagers();
 	_needRedraw = true;
+	_redrawControlPanel = true;
 	_initialized = true;
 }
 
@@ -672,6 +681,7 @@ void EventRecorder::updateSubsystems() {
 }
 
 void EventRecorder::notifyPoll() {
+	_deliveringRecordedEvent = false;
 	if (!_initialized)
 		return;
 
@@ -690,11 +700,34 @@ void EventRecorder::notifyPoll() {
 	}
 }
 
+// The user's own input during playback: it controls the playback and does not reach the game
+bool EventRecorder::notifyUserEventInPlayback(const Common::Event &ev) {
+	checkForKeyCode(ev);
+	if (_controlPanel) {
+		Common::Event evt = ev;
+		evt.mouse.x = evt.mouse.x * (g_system->getOverlayWidth() / g_system->getWidth());
+		evt.mouse.y = evt.mouse.y * (g_system->getOverlayHeight() / g_system->getHeight());
+		g_gui.processEvent(evt, _controlPanel);
+		_redrawControlPanel = true;
+	}
+	// Closing the window or the panel's stop button end the playback
+	return ev.type != Common::EVENT_QUIT && ev.type != Common::EVENT_RETURN_TO_LAUNCHER;
+}
+
 bool EventRecorder::notifyEvent(const Common::Event &ev) {
 	if (!_initialized && _recordMode != kRecorderPlaybackPause)
 		return false;
 
-	checkForKeyCode(ev);
+	const bool recorded = _deliveringRecordedEvent;
+	_deliveringRecordedEvent = false;
+	const bool playingBack = _recordMode == kRecorderPlayback || _recordMode == kRecorderUpdate;
+	if (playingBack && !recorded)
+		return notifyUserEventInPlayback(ev);
+
+	// A recorded Ctrl+P paused the recording, not its playback. The one that ends a pause of the
+	// playback stays out of the game.
+	if (!playingBack && checkForKeyCode(ev) && _recordMode == kRecorderPlaybackPause)
+		return true;
 	Common::Event evt = ev;
 	evt.mouse.x = evt.mouse.x * (g_system->getOverlayWidth() / g_system->getWidth());
 	evt.mouse.y = evt.mouse.y * (g_system->getOverlayHeight() / g_system->getHeight());
@@ -720,8 +753,10 @@ bool EventRecorder::notifyEvent(const Common::Event &ev) {
 		break;
 
 	case kRecorderRecord: {
-		if (_controlPanel)
+		if (_controlPanel) {
 			g_gui.processEvent(evt, _controlPanel);
+			_redrawControlPanel = true;
+		}
 		
 		if (_controlPanel && ((evt.type == Common::EVENT_LBUTTONDOWN) || (evt.type == Common::EVENT_LBUTTONUP) || (evt.type == Common::EVENT_MOUSEMOVE)) && _controlPanel->isMouseOver())
 			return true;
@@ -737,6 +772,7 @@ bool EventRecorder::notifyEvent(const Common::Event &ev) {
 		if (_controlPanel) {
 			Common::Event dialogEvent = _controlPanel->isEditDlgVisible() ? ev : evt;
 			g_gui.processEvent(dialogEvent, _controlPanel->getActiveDlg());
+			_redrawControlPanel = true;
 			if (((dialogEvent.type == Common::EVENT_LBUTTONDOWN) || (dialogEvent.type == Common::EVENT_LBUTTONUP) || (dialogEvent.type == Common::EVENT_MOUSEMOVE)) && _controlPanel->isMouseOver())
 				return true;
 		}
@@ -925,14 +961,18 @@ void EventRecorder::preDrawOverlayGui() {
 		if (g_engine)
 			g_engine->suspendHotspots();
 		g_system->showOverlay();
-		g_gui.checkScreenChange();
-		g_gui.theme()->clearAll();
-		g_gui.theme()->drawToBackbuffer();
-		_controlPanel->drawDialog(kDrawLayerBackground);
-		g_gui.theme()->drawToScreen();
-		g_gui.theme()->copyBackBufferToScreen();
-		_controlPanel->drawDialog(kDrawLayerForeground);
-		g_gui.theme()->updateScreen();
+		// The overlay keeps the panel between frames: it is only drawn again when it changed, as
+		// clearing and copying the whole overlay on every frame slows the game down
+		if (g_gui.checkScreenChange() || _redrawControlPanel) {
+			_redrawControlPanel = false;
+			g_gui.theme()->clearAll();
+			g_gui.theme()->drawToBackbuffer();
+			_controlPanel->drawDialog(kDrawLayerBackground);
+			g_gui.theme()->drawToScreen();
+			g_gui.theme()->copyBackBufferToScreen();
+			_controlPanel->drawDialog(kDrawLayerForeground);
+			g_gui.theme()->updateScreen();
+		}
 		_recordMode = oldMode;
 	}
 }
