@@ -258,6 +258,7 @@ class Scene : public Background {
 	void init();
 	virtual void render(bool clear = true);
 	void renderMiddleLayer();
+	void renderShown(GameObject *object);
 	/** CScene::RenderDbg: outlines, enabled with --debugflags=bounds */
 	void renderDebug();
 	void drawContent(int minPri, int maxPri, bool drawBG);
@@ -345,8 +346,11 @@ class Scene : public Background {
 	PictureObject *getNextPictureObject(const PictureObject *picture) const;
 	/** CScene::FindVisibleObject: a picture, selection or animation by id and copy id */
 	GameObject *findVisibleObject(int objectId, int copyId);
+	/** CScene::FindVisibleObjectAnyCopy (11F7EC): the first object of the id, whatever the copy */
+	GameObject *findVisibleObjectAnyCopy(int objectId);
 	PictureObject *getPictureObjectByName(const Common::String &name, int keyCode);
 	void removePicture(PictureObject *obj);
+	void addPicture(PictureObject *picture);
 	void preloadMovements(GameVar *var);
 
 	/** CScene::GetVisObjsVHitInteract (122A9C): hit objects without flag 8, lowest z first */

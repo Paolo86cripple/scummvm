@@ -34,7 +34,9 @@
 #include "graphics/managed_surface.h"
 
 #include "engines/engine.h"
+#include "ngi/detection.h"
 #include "ngi/console.h"
+#include "ngi/debugchannels.h"
 #include "ngi/fader.h"
 #include "ngi/savefiles.h"
 #include "ngi/soundmanager.h"
@@ -48,28 +50,6 @@ class Serializer;
 }
 
 namespace NGI {
-
-enum {
-	kDebugPathfinding = 1,
-	kDebugDrawing,
-	kDebugLoading,
-	kDebugAnimation,
-	kDebugMemory,
-	kDebugEvents,
-	kDebugBehavior,
-	kDebugInventory,
-	kDebugSceneLogic,
-	kDebugInteractions,
-	kDebugXML,
-	kDebugBounds,
-	kDebugInfo,
-	kDebugFast,
-	kDebugSkipIntro,
-	kDebugNoRandom,
-	kDebugSplash,
-	kDebugFrameTimes,
-	kDebugClock,
-};
 
 enum NGIActions {
 	kActionNone,
@@ -99,7 +79,7 @@ class CursorController;
 class Inventory2;
 class Inventory;
 class GuiManager;
-struct Cursor;
+class Cursor;
 struct Entrance;
 class Command;
 class FlyPack;
@@ -173,9 +153,6 @@ int global_messageHandler2(Command *cmd);
 int global_messageHandler3(Command *cmd);
 int global_messageHandler4(Command *cmd);
 void global_messageHandler_handleSound(Command *cmd);
-void executeUserCommand(Command *cmd, MessageQueue *queue = nullptr);
-/** CMessageQueue::ExecuteUserCmd / UpdateUserCmd: the scene whose controller runs a USER command */
-Scene *getUserCommandScene(const Command *cmd, const MessageQueue *queue);
 
 
 /** Pixels beyond each side of the 800x600 area on a 16:9 screen (CRender::AdjustSize) */
@@ -212,6 +189,7 @@ public:
 	// Engine revision of the build as YYYYMM, compared in code that differs between builds
 	// (200502 XML projects, 201509 Full Pipe 2015 Android; NGI_PROJECT_NOTES.md)
 	const uint32 _gameVersion;
+	const EngineLine _engineLine;
 	bool usesXMLProject() const { return _gameVersion >= 200502; }
 	// Full Pipe scene logic only (fullpipe/*.cpp); common code compares _gameVersion instead
 	bool isAndroidFullPipe() const;
@@ -238,6 +216,7 @@ public:
 	Common::Platform getPlatform() const;
 	const char *getGameId() const;
 	int getGameGID() const;
+	const char *getGameFile() const;
 
 	Common::RandomSource _rnd;
 

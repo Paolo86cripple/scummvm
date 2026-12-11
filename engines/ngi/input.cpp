@@ -100,114 +100,135 @@ void CursorController::render() {
 	}
 	if (!_pointerShown)
 		return;
-	for (const Pointer &pointer : _pointers) {
-		if (pointer.type != _cursorType || !pointer.picture)
-			continue;
-		// CCursor::Render (F52FC)
-		if (pointer.picture->_objtype == kObjTypePictureObject)
-			static_cast<PictureObject *>(pointer.picture)->renderAtPos(_screenX - pointer.offsetX, _screenY - pointer.offsetY);
-		else
-			warning("STUB/untested: CCursor::Render of an object that is not a picture");
+	for (Cursor *cursor : _cursorsArray) {
+		if (cursor->_type == _cursorType && cursor->_object)
+			cursor->render(_screenX, _screenY);
 	}
 }
 
-// CCursorController::Create (F5F88), CCursor::CCursor (F5150)
-void CursorController::create(const XmlNode &node) {
-	for (uint i = 0; i < node.childCount(); i++) {
-		const XmlNode &child = node[i];
-		if (child.name() != "CURSOR")
-			continue;
-		Pointer pointer;
-		pointer.type = child.attrInt("type", 0);
-		pointer.offsetX = child.attrFloat("ofsX", 0.0f);
-		pointer.offsetY = child.attrFloat("ofsY", 0.0f);
-		pointer.sceneName = child.attrStr("scene", "");
-		pointer.pictureName = child.attrStr("id", "");
-		pointer.move = child.attrStr("move", "");
-		_pointers.push_back(pointer);
-	}
+// CCursor::CCursor (F5150)
+Cursor::Cursor(const XmlNode &node) {
+	_type = node.attrInt("type", 0);
+	_offsetX = node.attrFloat("ofsX", 0.0f);
+	_offsetY = node.attrFloat("ofsY", 0.0f);
+	_sceneName = node.attrStr("scene", "");
+	_objectName = node.attrStr("id", "");
+	_frame = -1;
+	_move = node.attrStr("move", "");
 }
 
-// CCursorController::Init (F556C), CCursor::Init (F5258), FindVis (F7B86)
-void CursorController::initPointers() {
+// CCursor::Init (F5258), FindVis (F7B86)
+void Cursor::init() {
 	const ObjectIdList &ids = g_ngi->_gameProject->_objectIds;
-	for (Pointer &pointer : _pointers) {
-		Scene *scene = g_ngi->findScene(ids.find(pointer.sceneName.c_str()));
-		pointer.picture = scene ? scene->findVisibleObject(ids.find(pointer.pictureName.c_str()), 0) : nullptr;
-		if (!pointer.picture)
-			warning("CCursor::Init: the picture %s of the pointer %d was not found", pointer.pictureName.c_str(), pointer.type);
-		if (!pointer.move.empty()) {
-			warning("STUB/untested: CCursor::Init starts the movement %s of the pointer", pointer.move.c_str());
-			pointer.frame = 0;
-		}
+	Scene *scene = g_ngi->findScene(ids.find(_sceneName.c_str()));
+	_object = scene ? scene->findVisibleObject(ids.find(_objectName.c_str()), 0) : nullptr;
+	if (!_object)
+		warning("CCursor::Init: the picture %s of the pointer %d was not found", _objectName.c_str(), _type);
+	// the virtual StartMovement of a picture does not exist: only an animation moves
+	if (!_move.empty() && _object && _object->_objtype == kObjTypeStaticANIObject) {
+		static_cast<AniObject *>(_object)->startMovement(ids.find(_move.c_str()), 0, -1, false, true, false, -1, false);
+		_frame = 0;
 	}
 }
 
-// CCursorController::Load (F55FC), CCursor::Load (F5498): loads the picture (virtual there)
-uint CursorController::load() {
-	uint size = 0;
-	for (const Pointer &pointer : _pointers) {
-		if (pointer.picture && pointer.picture->_objtype == kObjTypePictureObject)
-			size += static_cast<PictureObject *>(pointer.picture)->load();
-		else if (pointer.picture && pointer.picture->_objtype == kObjTypeStaticANIObject)
-			size += static_cast<AniObject *>(pointer.picture)->load();
-	}
-	return size;
+// CCursor::Render (F52FC)
+void Cursor::render(float x, float y) {
+	if (_object->_objtype == kObjTypePictureObject)
+		static_cast<PictureObject *>(_object)->renderAtPos(x - _offsetX, y - _offsetY);
+	else
+		warning("STUB/untested: CCursor::Render of an object that is not a picture");
 }
 
-// CCursorController::Unload (F55D6), CCursor::Unload (F54A8)
-uint CursorController::unload() {
-	uint size = 0;
-	for (const Pointer &pointer : _pointers) {
-		if (pointer.picture && pointer.picture->_objtype == kObjTypePictureObject)
-			size += static_cast<PictureObject *>(pointer.picture)->unload();
-		else if (pointer.picture && pointer.picture->_objtype == kObjTypeStaticANIObject)
-			size += static_cast<AniObject *>(pointer.picture)->unload();
-	}
-	return size;
+// CCursor::Load (F5498)
+uint Cursor::load() {
+	if (_object && _object->_objtype == kObjTypePictureObject)
+		return static_cast<PictureObject *>(_object)->load();
+	if (_object && _object->_objtype == kObjTypeStaticANIObject)
+		return static_cast<AniObject *>(_object)->load();
+	return 0;
 }
 
-// CGame +28 (a scene is being set: the type 7) is not modelled
-void CursorController::calcCursorType() {
-	Scene *scene = g_ngi->getCurrentScene();
-	if (!scene)
-		return;
-	_cursorType = scene->getCursorType(_hotSceneX, _hotSceneY);
-	const bool inventory = g_ngi->isInventoryEnabled();
-	if (inventory) {
-		const int inventoryType = g_ngi->_inventory->getCursorType(_hotScreenX, _hotScreenY);
-		if (inventoryType != -1)
-			_cursorType = inventoryType;
-	}
-	_objectVisible = scene->isCursorObjectRender(_hotSceneX, _hotSceneY);
-	if (inventory)
-		_objectVisible = _objectVisible && g_ngi->_inventory->Scene::isCursorObjectRender(_hotSceneX, _hotSceneY);
+// CCursor::Unload (F54A8)
+uint Cursor::unload() {
+	if (_object && _object->_objtype == kObjTypePictureObject)
+		return static_cast<PictureObject *>(_object)->unload();
+	if (_object && _object->_objtype == kObjTypeStaticANIObject)
+		return static_cast<AniObject *>(_object)->unload();
+	return 0;
 }
 
 // CCursor::Update (F54B8)
-bool CursorController::Pointer::update(uint32 elapsed) {
-	if (frame < 0)
+bool Cursor::update(uint32 elapsed) {
+	if (_frame < 0)
 		return false;
-	if (!picture || picture->_objtype != kObjTypeStaticANIObject) {
-		warning("STUB/untested: CCursor::Update of a pointer that is not an animation");
-		return false;
-	}
-	AniObject *ani = static_cast<AniObject *>(picture);
+	// Init sets the frame only for an animation
+	AniObject *ani = static_cast<AniObject *>(_object);
 	ani->update(elapsed);
 	const int curFrame = ani->getCurFrame();
-	if (curFrame == frame)
+	if (curFrame == _frame)
 		return false;
-	frame = curFrame;
+	_frame = curFrame;
 	return true;
+}
+
+// CCursorController::Create (F5F88)
+void CursorController::create(const XmlNode &node) {
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		if (child.name() == "CURSOR")
+			_cursorsArray.push_back(new Cursor(child));
+	}
+}
+
+// CCursorController::Init (F556C)
+void CursorController::initPointers() {
+	for (Cursor *cursor : _cursorsArray)
+		cursor->init();
+}
+
+// CCursorController::Load (F55FC)
+uint CursorController::load() {
+	uint size = 0;
+	for (Cursor *cursor : _cursorsArray)
+		size += cursor->load();
+	return size;
+}
+
+// CCursorController::Unload (F55D6)
+uint CursorController::unload() {
+	uint size = 0;
+	for (Cursor *cursor : _cursorsArray)
+		size += cursor->unload();
+	return size;
+}
+
+// CCursorController::CalcCursorType (F5802); PP_SetSystemCursor is empty on Android
+void CursorController::calcCursorType() {
+	if (g_ngi->_sceneSetting) {
+		_cursorType = 7;
+	} else {
+		_cursorType = g_ngi->getCurrentScene()->getCursorType(_hotSceneX, _hotSceneY);
+		if (g_ngi->isInventoryEnabled()) {
+			const int inventoryType = g_ngi->_inventory->getCursorType(_hotScreenX, _hotScreenY);
+			if (inventoryType != -1)
+				_cursorType = inventoryType;
+		}
+	}
+	_objectVisible = true;
+	if (g_ngi->_sceneSetting)
+		return;
+	_objectVisible = g_ngi->getCurrentScene()->isCursorObjectRender(_hotSceneX, _hotSceneY);
+	if (g_ngi->isInventoryEnabled())
+		_objectVisible = _objectVisible && g_ngi->_inventory->Scene::isCursorObjectRender(_hotSceneX, _hotSceneY);
 }
 
 // CCursorController::Update (F5C6C)
 void CursorController::update(uint32 elapsed) {
 	repopulateHitObjects(nullptr);
 	calcCursorType();
-	for (Pointer &pointer : _pointers) {
-		if (pointer.type == _cursorType)
-			pointer.update(elapsed);
+	for (Cursor *cursor : _cursorsArray) {
+		if (cursor->_type == _cursorType)
+			cursor->update(elapsed);
 	}
 }
 
@@ -340,7 +361,7 @@ void NGIEngine::updateCursorCommon() {
 			_cursorId = PIC_CSR_DEFAULT_INV;
 			return;
 		}
-		if (_objectIdAtCursor == ANI_LIFTBUTTON && ani->_objtype == kObjTypeStaticANIObject && lift_getButtonIdP(static_cast<AniObject *>(ani)->_statics->_staticsId)) {
+		if (_objectIdAtCursor == ANI_LIFTBUTTON && ani->_objtype == kObjTypeStaticANIObject && lift_getButtonIdP(static_cast<AniObject *>(ani)->currStatics()->_staticsId)) {
 			_cursorId = PIC_CSR_LIFT;
 			return;
 		}
@@ -550,11 +571,15 @@ void CursorController::setObject(GameObject *object, float offsetX, float offset
 }
 
 int CursorController::getObjectId() const {
-	return _object ? _object->_id : 0;
+	return _object ? _object->getKey() : 0;
 }
 
-Common::Point CursorController::getObjectPos(const GameObject &object) const {
-	return Common::Point(_screenX + _objectOffsetX, _screenY + _objectOffsetY);
+// CCursorController::GetObjectPos (F55AA)
+Vector2 CursorController::getObjectPos(const GameObject &object) const {
+	Vector2 pos;
+	pos.x = _screenX + _objectOffsetX;
+	pos.y = _screenY + _objectOffsetY;
+	return pos;
 }
 
 void CursorController::adjustCursor(float offsetX, float offsetY, float scaleX, float scaleY) {
@@ -649,12 +674,12 @@ GameObject *CursorController::getInteractHitObject() {
 
 int CursorController::getHitObjectId() {
 	GameObject *object = getHitObject();
-	return object ? object->_id : 0;
+	return object ? object->getKey() : 0;
 }
 
 int CursorController::getInteractHitObjectId() {
 	GameObject *object = getInteractHitObject();
-	return object ? object->_id : 0;
+	return object ? object->getKey() : 0;
 }
 
 bool CursorController::isObjectHit(const GameObject *object) {
@@ -676,10 +701,10 @@ bool CursorController::isObjectHit(int objectId) {
 	return false;
 }
 
-bool CursorController::isObjectCopyHit(int copyId) {
+bool CursorController::isObjectCopyHit(int objectId) {
 	repopulateHitObjects(nullptr);
 	for (const GameObject *hit : _hitObjects) {
-		if (hit->_copyId == copyId)
+		if (static_cast<uint16>(hit->_id) == objectId)
 			return true;
 	}
 	return false;

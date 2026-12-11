@@ -94,7 +94,7 @@ bool TutorialController::isInventoryEnabled() {
 		return true;
 	if (tutorial->_id == "TUTORIAL_SEE_TASK" || tutorial->_id == "TUTORIAL_DO_EGG" || tutorial->_id == "TUTORIAL_GIVE_EGG" || tutorial->_id == "TUTORIAL_SEE_MAP")
 		return true;
-	return _skipButton && _skipButton->hit(Common::Point(g_ngi->_inputController->_hotSceneX, g_ngi->_inputController->_hotSceneY));
+	return _skipButton && _skipButton->hit(g_ngi->_inputController->_hotSceneX, g_ngi->_inputController->_hotSceneY, _scene->_x, _scene->_y);
 }
 
 // CTutorialController::OnKeyUp (1A28F0): the key 90 is the skip button
@@ -499,7 +499,7 @@ void TutorialController::loadLayout() {
 	else if (tutorial->_id == "TUTORIAL_LAST" || tutorial->_id == "EXTRA_TUTORIAL_SEE_HELP")
 		buttonY += 7.0f;
 	if (_button) {
-		_button->setPos(Common::Point(buttonX, buttonY));
+		_button->setPos(buttonX, buttonY);
 		if (tutorial->_isButton) {
 			_button->activate();
 			_button->show();
@@ -507,8 +507,8 @@ void TutorialController::loadLayout() {
 	}
 	if (_buttonNo) {
 		const float yesX = buttonX - buttonWidth * 0.5f;
-		_button->setPos(Common::Point(yesX, buttonY));
-		_buttonNo->setPos(Common::Point(yesX + buttonWidth, buttonY));
+		_button->setPos(yesX, buttonY);
+		_buttonNo->setPos(yesX + buttonWidth, buttonY);
 		_buttonNo->activate();
 		_buttonNo->show();
 	}
@@ -556,7 +556,7 @@ void TutorialController::addContinueBtnIfNeed(float x, float y, int action) {
 	if (!_button)
 		return;
 	Tutorial *tutorial = g_ngi->_tutorialManager->findActiveTutorial();
-	if (!_button->_visible) {
+	if (!_button->isVisible()) {
 		if (!tutorial)
 			return;
 		// finger up on the motion graph of the scene below: the man was sent there
@@ -572,7 +572,7 @@ void TutorialController::addContinueBtnIfNeed(float x, float y, int action) {
 			tutorial->_arrows[0].shown = true;
 			_arrowTime = -1;
 		}
-		if (!_button->_visible) {
+		if (!_button->isVisible()) {
 			AniObject *boot = g_ngi->getSceneInStack(0)->findAniObjectById(ANI_SC4_BOOT, 0);
 			if (action == 3 && boot && boot->hit(x, y)) {
 				_arrowTime = -1;
@@ -633,7 +633,7 @@ bool TutorialController::onMouseLKeyUp(uint32 id, float x, float y) {
 		return sceneBelow()->onMouseLKeyUp(id, x, y);
 	if (!_button)
 		return true;
-	if (!_button->_visible)
+	if (!_button->isVisible())
 		return true;
 	if (_cloud && _cloud->hit(x, y))
 		finish();
@@ -746,7 +746,7 @@ bool TutorialController::passMouseActions(float x, float y, int action) {
 	} else if (id == "EXTRA_TUTORIAL_SEE_EXTRA_HELP") {
 		// CGuiElement::Hit(x, y, 0, 0) of GIVE_HINT in the notebook GUI
 		GuiElement *hint = g_ngi->getSceneInStack(1)->_guiManager->getElement("GIVE_HINT");
-		if (hint->hit(Common::Point((int)x, (int)y))) {
+		if (hint->hit(x, y, 0.0f, 0.0f)) {
 			if (action == 2)
 				finish();
 			pass = true;

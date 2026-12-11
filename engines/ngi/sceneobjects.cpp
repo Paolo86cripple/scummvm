@@ -26,6 +26,7 @@
 #include "ngi/scene.h"
 #include "ngi/sceneobjects.h"
 #include "ngi/xmlnode.h"
+#include "ngi/xmlwriter.h"
 
 namespace NGI {
 
@@ -41,23 +42,30 @@ Selection::Selection() {
 	stub("Selection::Selection");
 }
 
-// CSelection::CSelection (124508)
+// CSelection::CSelection (124508): the color is zero, the intensity 1
 Selection::Selection(Scene *scene) : GameObject(scene) {
-	stub("Selection::Selection");
+	_classIds.push_back(10);
+	_params._color.r = 0.0f;
+	_params._color.g = 0.0f;
+	_params._color.b = 0.0f;
+	_params._color.a = 0.0f;
 }
 
 Selection::Selection(Scene *arg2, int arg3, uint32 *arg4) {
 	stub("Selection::Selection");
 }
 
-int Selection::getTexture() {
-	stub("Selection::getTexture");
-	return 0;
-}
-
-Selection *Selection::getFullSize(int arg2) {
-	stub("Selection::getFullSize");
-	return nullptr;
+// CSelection::GetFullSize (1243CE)
+Vector2 Selection::getFullSize() const {
+	Vector2 size;
+	size.x = 0.0f;
+	size.y = 0.0f;
+	if (_texture) {
+		const Dims dims = _texture->getDimensions();
+		size.x = static_cast<float>(dims.x) * _scaleX;
+		size.y = static_cast<float>(dims.y) * _scaleY;
+	}
+	return size;
 }
 
 int Selection::removeThis(int arg2, int arg3) {
@@ -70,20 +78,23 @@ void *Selection::loadTexture() {
 	return nullptr;
 }
 
-void Selection::setParam(uint32 *arg2) {
-	stub("Selection::setParam");
+// CSelection::SetParam (12444E)
+void Selection::setParam(const SelectionParams &params) {
+	_params = params;
 }
 
-void Selection::setRadius(int arg2) {
-	stub("Selection::setRadius");
+// CSelection::SetRadius (124476)
+void Selection::setRadius(int radius) {
+	_params._radius = radius;
 }
 
-void Selection::setSigma(float arg2) {
-	stub("Selection::setSigma");
+// CSelection::SetSigma (12447C)
+void Selection::setSigma(float sigma) {
+	_params._sigma = sigma;
 }
 
+// CSelection::SetColor (124482): empty
 void Selection::setColor() {
-	stub("Selection::setColor");
 }
 
 int Selection::unloadTexture() {
@@ -101,13 +112,12 @@ void Selection::recreateTexture() {
 
 // CSelection::Init (124904)
 void Selection::init(const XmlNode &node) {
-	stub("Selection::init");
 	initVisible(node);
-	_parent = static_cast<int16>(g_ngi->_gameProject->_objectIds.find(node.attrStr("parent", "")));
-	_color = node.attrColor("color", 0.0f, 0.0f, 0.0f, 0.0f);
-	_radius = node.attrInt("radius", 5);
-	_sigma = node.attrFloat("sigma", 50.0f);
-	_intensity = node.attrFloat("intensity", 1.0f);
+	_params._parent = static_cast<int16>(g_ngi->_gameProject->_objectIds.find(node.attrStr("parent", "")));
+	_params._color = node.attrColor("color", 0.0f, 0.0f, 0.0f, 0.0f);
+	_params._radius = node.attrInt("radius", 5);
+	_params._sigma = node.attrFloat("sigma", 50.0f);
+	_params._intensity = node.attrFloat("intensity", 1.0f);
 }
 
 void Selection::getXmlData(Common::String &text) {
@@ -118,15 +128,31 @@ void Selection::setXmlData(const XmlNode &node) {
 	setXmlDataVisible(node);
 }
 
-void *Selection::update(uint32 arg2) {
-	stub("Selection::update");
-	return nullptr;
+// CSelection::Update (1249E0): follows the object it glows around
+void Selection::update(uint32 elapsed) {
+	updateMoveTo(elapsed);
+	if (!_source)
+		return;
+	const Vector2 center = _source->getCenterF();
+	// the original SetCenter takes the size of the selection texture, which is not made yet
+	warning("STUB/untested: CSelection::Update centers without the selection texture");
+	setCenterF(center.x, center.y);
+	_z = _source->_z + 1.0f;
+	_rotation = _source->_rotation;
+	_scaleX = _source->_scaleX;
+	_scaleY = _source->_scaleY;
+	_windowLeft = _source->_windowLeft;
+	_windowTop = _source->_windowTop;
+	_windowRight = _source->_windowRight;
+	_windowBottom = _source->_windowBottom;
 }
 
+// CHitregionObject::CHitregionObject (104C44)
 HitregionObject::HitregionObject(GameObject *owner) : _owner(owner) {
 }
 
-HitregionObject::HitregionObject(HitregionObject *src) {
+// CHitregionObject::CHitregionObject (104C78)
+HitregionObject::HitregionObject(HitregionObject *src) : GObject(src) {
 	if (src) {
 		_owner = src->_owner;
 		_left = src->_left;
@@ -137,12 +163,22 @@ HitregionObject::HitregionObject(HitregionObject *src) {
 	}
 }
 
-void HitregionObject::setXmlData(void *arg2) {
-	stub("HitregionObject::setXmlData");
+// CHitregionObject::SetXmlData (104B14)
+void HitregionObject::setXmlData(const XmlNode &node) {
+	_right = node.attrFloat("right", _right);
+	_left = node.attrFloat("left", _left);
+	_top = node.attrFloat("top", _top);
+	_bottom = node.attrFloat("bottom", _bottom);
+	_rect = node.attrInt("type", 0) == 1;
 }
 
-void HitregionObject::getXmlData(int *arg2, int arg3) {
-	stub("HitregionObject::getXmlData");
+// CHitregionObject::GetXmlData (104B88)
+void HitregionObject::getXmlData(Common::String &text) {
+	xmlSerializeFloat(text, "right", _right);
+	xmlSerializeFloat(text, "left", _left);
+	xmlSerializeFloat(text, "top", _top);
+	xmlSerializeFloat(text, "bottom", _bottom);
+	xmlSerializeInt(text, "type", _rect ? 1 : 0);
 }
 
 Vector2 HitregionObject::calcPos() const {
@@ -192,7 +228,7 @@ void HitregionObject::renderDbg(float arg2, float arg3) {
 
 // CHitregionObject::Init (104EDC)
 void HitregionObject::init(const XmlNode &node) {
-	_serializable = node.attrBool("serializable", true); // CGObject::Init (FE930)
+	GObject::init(node);
 	_right = node.attrFloat("right", 0.0f);
 	_left = node.attrFloat("left", 0.0f);
 	_top = node.attrFloat("top", 0.0f);
@@ -253,48 +289,124 @@ MoveAniObject::MoveAniObject() {
 	stub("MoveAniObject::MoveAniObject");
 }
 
-MoveAniObject::MoveAniObject(MoveAniObject *arg2, uint32 arg3) {
-	stub("MoveAniObject::MoveAniObject");
+// CMoveAniObject::CMoveAniObject (1116B8)
+MoveAniObject::MoveAniObject(MoveAniObject *src, uint32 id) : AniObject(src) {
+	warning("STUB/untested: CMoveAniObject::CMoveAniObject(CMoveAniObject *)");
+	_minY = src->_minY;
+	_maxX = src->_maxX;
+	_maxY = src->_maxY;
+	_minX = src->_minX;
+	_velocityX = src->_velocityX;
+	_velocityY = src->_velocityY;
+	_restX = src->_restX;
+	_restY = src->_restY;
+	_stepTime = src->_stepTime;
+	_stepTimer = src->_stepTimer;
+	_anchor = src->_anchor;
+	if (id)
+		_id = id;
 }
 
 // CMoveAniObject::CMoveAniObject (112148)
 MoveAniObject::MoveAniObject(Scene *scene) : AniObject(scene) {
-	stub("MoveAniObject::MoveAniObject");
+	warning("STUB/untested: CMoveAniObject::CMoveAniObject");
+	initFields();
 }
 
-MoveAniObject::MoveAniObject(AniObject *arg2, uint32 arg3) {
-	stub("MoveAniObject::MoveAniObject");
+// CMoveAniObject::CMoveAniObject (1122D8)
+MoveAniObject::MoveAniObject(AniObject *src, uint32 id) : AniObject(src) {
+	warning("STUB/untested: CMoveAniObject::CMoveAniObject(CAniObject *)");
+	initFields();
+	if (id)
+		_id = id;
 }
 
-MoveAniObject *MoveAniObject::centr(int arg2) {
-	stub("MoveAniObject::centr");
-	return nullptr;
+// the bounds are the screen (CRender +36, +40); the other fields have their initial values
+void MoveAniObject::initFields() {
+	_maxX = g_ngi->gameWidth();
+	_maxY = g_ngi->_backgroundSurface.h;
 }
 
-int MoveAniObject::setXY(int arg2, int arg3, bool arg4) {
-	stub("MoveAniObject::setXY");
-	return 0;
+// CMoveAniObject::Centr (1117B0); the table of the original is 2D4570
+Vector2 MoveAniObject::centr() const {
+	double anchorX = 0.0;
+	double anchorY = 0.0;
+	const uint index = static_cast<uint>(_anchor - 1);
+	if (index <= 8) {
+		anchorX = (static_cast<int>(index % 3) - 1) * 0.5;
+		anchorY = (static_cast<int>(index / 3) - 1) * 0.5;
+	}
+	const Vector2 size = getSizeF();
+	Vector2 result;
+	result.x = static_cast<float>((anchorX + 0.5) * size.x);
+	result.y = static_cast<float>((anchorY + 0.5) * size.y);
+	return result;
 }
 
-MoveAniObject *MoveAniObject::getXY(int arg2) {
-	stub("MoveAniObject::getXY");
-	return nullptr;
+// the rounding of CMoveAniObject::SetXY
+static int roundHalfAway(double value) {
+	return static_cast<int>(value + (value < 0.0 ? -0.5 : 0.5));
 }
 
-int MoveAniObject::move(uint32 arg2) {
-	stub("MoveAniObject::move");
-	return 0;
+// CMoveAniObject::SetXY (111848): the fraction of the position is kept for the next call
+void MoveAniObject::setXY(double x, double y, bool clamp) {
+	warning("STUB/untested: CMoveAniObject::SetXY");
+	const Vector2 center = centr();
+	const double left = x - center.x;
+	const double top = y - center.y;
+	const double fractionX = left - static_cast<int>(left) + _restX;
+	const double fractionY = top - static_cast<int>(top) + _restY;
+	int newX = static_cast<int>(left) + roundHalfAway(fractionX);
+	int newY = static_cast<int>(top) + roundHalfAway(fractionY);
+	_restX = fractionX - roundHalfAway(fractionX);
+	_restY = fractionY - roundHalfAway(fractionY);
+
+	if (clamp) {
+		if (newX < _minX)
+			newX = _minX;
+		const int width = roundHalfAway(getSizeF().x);
+		if (newX + width > _maxX)
+			newX = _maxX - width;
+		if (newY < _minY)
+			newY = _minY;
+		const int height = roundHalfAway(getSizeF().y);
+		if (newY + height > _maxY)
+			newY = _maxY - height;
+	}
+	setPositionF(static_cast<float>(newX), static_cast<float>(newY));
+}
+
+// CMoveAniObject::GetXY (111C58)
+Vector2 MoveAniObject::getXY() const {
+	const Vector2 center = centr();
+	Vector2 result;
+	result.x = topLeftXF() + center.x;
+	result.y = topLeftYF() + center.y;
+	return result;
+}
+
+// CMoveAniObject::Move (111C80)
+void MoveAniObject::move(uint32 elapsed) {
+	const Vector2 position = getXY();
+	const double newX = position.x + static_cast<double>(elapsed) * _velocityX / 1000.0;
+	setXY(newX, getXY().y + static_cast<double>(elapsed) * _velocityY / 1000.0, true);
 }
 
 // CMoveAniObject::Init (1123F4)
 void MoveAniObject::init(const XmlNode &node) {
-	stub("MoveAniObject::init");
+	warning("STUB/untested: CMoveAniObject::Init");
 	AniObject::init(node);
 }
 
-int MoveAniObject::update() {
-	stub("MoveAniObject::update");
-	return 0;
+// CMoveAniObject::Update (112438): one Move per step time
+bool MoveAniObject::update(int counterdiff) {
+	const bool changed = AniObject::update(counterdiff);
+	_stepTimer += counterdiff;
+	while (_stepTimer > _stepTime) {
+		_stepTimer -= _stepTime;
+		move(_stepTime);
+	}
+	return changed;
 }
 
 MoveLineAniObject::MoveLineAniObject() {
@@ -315,9 +427,8 @@ int MoveLineAniObject::changeLine(int arg2, int arg3, int arg4, int arg5, char a
 	return 0;
 }
 
-int MoveLineAniObject::move(uint32 arg2) {
+void MoveLineAniObject::move(uint32 elapsed) {
 	stub("MoveLineAniObject::move");
-	return 0;
 }
 
 // CMoveLineAniObject::Init (1123FC)
@@ -338,9 +449,8 @@ MoveCircleAniObject::MoveCircleAniObject(AniObject *arg2, uint32 arg3) {
 	stub("MoveCircleAniObject::MoveCircleAniObject");
 }
 
-int MoveCircleAniObject::move(uint32 arg2) {
+void MoveCircleAniObject::move(uint32 elapsed) {
 	stub("MoveCircleAniObject::move");
-	return 0;
 }
 
 int MoveCircleAniObject::getRadius() {

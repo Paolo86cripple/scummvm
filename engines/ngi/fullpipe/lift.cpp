@@ -269,7 +269,7 @@ void NGIEngine::lift_init(Scene *sc, int enterSeq, int exitSeq) {
 		AniObject *ani = anis[i];
 
 		if (ani->_id == ANI_LIFTBUTTON)
-			ani->_statics = ani->getStatic(lift_getButtonIdP(ani->_statics->_staticsId));
+			ani->setCurStatics(ani->getStatic(lift_getButtonIdP(ani->currStatics()->_staticsId)));
 	}
 
 	GameVar *var = lift_buttonStates();
@@ -279,10 +279,10 @@ void NGIEngine::lift_init(Scene *sc, int enterSeq, int exitSeq) {
 				AniObject *ani = anis[i];
 
 				if (ani->_id == ANI_LIFTBUTTON) {
-					int id = lift_getButtonIdN(ani->_statics->_staticsId);
+					int id = lift_getButtonIdN(ani->currStatics()->_staticsId);
 
 					if (id == var->_value.intValue)
-						ani->_statics = ani->getStatic(id);
+						ani->setCurStatics(ani->getStatic(id));
 				}
 
 			}
@@ -362,26 +362,26 @@ void NGIEngine::lift_closedoorSeq() {
 	if (isAndroidFullPipe())
 		return;
 
-	if (_lift->_movement) {
-		if (_lift->_movement->_id == MV_LFT_CLOSE) {
+	if (_lift->currMovement()) {
+		if (_lift->currMovement()->_id == MV_LFT_CLOSE) {
 			_lift->setQueue(nullptr);
-		} else if (_lift->_movement->_id == MV_LFT_OPEN) {
-			int ph = _lift->_movement->_curFrame;
+		} else if (_lift->currMovement()->_id == MV_LFT_OPEN) {
+			int ph = _lift->currMovement()->_curFrame;
 
 			_lift->setStatic(ST_LFT_OPEN_NEW);
 			_lift->startMovement(MV_LFT_CLOSE, 0, -1);
 
-			if (_lift->_movement->_currMovement)
-				_lift->_movement->setCurFrame(_lift->_movement->_currMovement->_phases.size() - ph);
+			if (_lift->currMovement()->_currMovement)
+				_lift->currMovement()->setCurFrame(_lift->currMovement()->_currMovement->_phases.size() - ph);
 			else
-				_lift->_movement->setCurFrame(_lift->_movement->_phases.size() - ph);
+				_lift->currMovement()->setCurFrame(_lift->currMovement()->_phases.size() - ph);
 		} else {
 			_lift->setStatic(ST_LFT_OPEN_NEW);
 
 			_lift->startMovement(MV_LFT_CLOSE, 0, -1);
 		}
 	} else {
-		if (_lift->_statics->_staticsId == ST_LFT_CLOSED) {
+		if (_lift->currStatics()->_staticsId == ST_LFT_CLOSED) {
 			_lift->setStatic(ST_LFT_CLOSED);
 		} else {
 			_lift->startMovement(MV_LFT_CLOSE, 0, -1);
@@ -406,7 +406,7 @@ void NGIEngine::lift_walkAndGo() {
 	MessageQueue *mq;
 	Command *ex;
 
-	if (abs(_liftX - _aniMan->pivotX()) > 1 || abs(_liftY - _aniMan->pivotY()) > 1 || _aniMan->_movement || _aniMan->_statics->_staticsId != ST_MAN_UP) {
+	if (abs(_liftX - _aniMan->pivotX()) > 1 || abs(_liftY - _aniMan->pivotY()) > 1 || _aniMan->currMovement() || _aniMan->currStatics()->_staticsId != ST_MAN_UP) {
 		mq = getCurrSceneSc2MotionController()->startMove(_aniMan, _liftX, _liftY, 1, ST_MAN_UP);
 
 		if (mq) {
@@ -450,24 +450,24 @@ void NGIEngine::lift_openLift() {
 	if (isAndroidFullPipe())
 		return;
 
-	if (_lift->_movement) {
-		if (_lift->_movement->_id == MV_LFT_OPEN) {
+	if (_lift->currMovement()) {
+		if (_lift->currMovement()->_id == MV_LFT_OPEN) {
 			_lift->setQueue(nullptr);
-		} else if (_lift->_movement->_id == MV_LFT_CLOSE) {
-			int idx = _lift->_movement->_curFrame;
+		} else if (_lift->currMovement()->_id == MV_LFT_CLOSE) {
+			int idx = _lift->currMovement()->_curFrame;
 
 			_lift->setStatic(ST_LFT_CLOSED);
 			_lift->startMovement(MV_LFT_OPEN, 0, -1);
 
-			if (_lift->_movement->_currMovement)
-				_lift->_movement->setCurFrame(_lift->_movement->_currMovement->_phases.size() - idx);
+			if (_lift->currMovement()->_currMovement)
+				_lift->currMovement()->setCurFrame(_lift->currMovement()->_currMovement->_phases.size() - idx);
 			else
-				_lift->_movement->setCurFrame(_lift->_movement->_phases.size() - idx);
+				_lift->currMovement()->setCurFrame(_lift->currMovement()->_phases.size() - idx);
 		} else {
 			_lift->setStatic(ST_LFT_CLOSED);
 			_lift->startMovement(MV_LFT_OPEN, 0, -1);
 		}
-	} else if (_lift->_statics->_staticsId == ST_LFT_OPEN_NEW) {
+	} else if (_lift->currStatics()->_staticsId == ST_LFT_OPEN_NEW) {
 		_lift->setStatic(ST_LFT_OPEN_NEW);
 	} else {
 		_lift->startMovement(MV_LFT_OPEN, 0, -1);
@@ -490,7 +490,7 @@ void NGIEngine::lift_goAnimation() {
 
 	if (_lastLiftButton) {
 		int parentId = _currentScene->_sceneId;
-		int buttonId = lift_getButtonIdN(_lastLiftButton->_statics->_staticsId);
+		int buttonId = lift_getButtonIdN(_lastLiftButton->currStatics()->_staticsId);
 
 		if (!buttonId)
 			return;
@@ -533,7 +533,7 @@ void NGIEngine::lift_goAnimation() {
 	lift_exitSeq(nullptr);
 
 	if (_lastLiftButton) {
-		_lastLiftButton->_statics = _lastLiftButton->getStatic(lift_getButtonIdN(_lastLiftButton->_statics->_staticsId));
+		_lastLiftButton->setCurStatics(_lastLiftButton->getStatic(lift_getButtonIdN(_lastLiftButton->currStatics()->_staticsId)));
 		_lastLiftButton = nullptr;
 	}
 }
@@ -543,34 +543,34 @@ void NGIEngine::lift_animateButton(AniObject *button) {
 	if (isAndroidFullPipe())
 		return;
 
-	int butId = lift_getButtonIdP(button->_statics->_staticsId);
+	int butId = lift_getButtonIdP(button->currStatics()->_staticsId);
 
-	if (butId && butId != button->_statics->_staticsId) {
+	if (butId && butId != button->currStatics()->_staticsId) {
 		if (button == _lastLiftButton) {
 			playSound(SND_CMN_032, 0);
 		} else {
 			if (_lastLiftButton) {
-				int id = lift_getButtonIdN(_lastLiftButton->_statics->_staticsId);
+				int id = lift_getButtonIdN(_lastLiftButton->currStatics()->_staticsId);
 
 				if (id)
-					_lastLiftButton->_statics = _lastLiftButton->getStatic(id);
+					_lastLiftButton->setCurStatics(_lastLiftButton->getStatic(id));
 
 				_lastLiftButton = nullptr;
 			}
 
 			if (_aniMan->isIdle() && !(_aniMan->_flags & 0x100)) {
 				_lastLiftButton = button;
-				button->_statics = button->getStatic(butId);
+				button->setCurStatics(button->getStatic(butId));
 
 				Command *ex = new Command(0, kCmdSound, SND_CMN_032, 0, 0, 0, 1, 0, 0, 0);
 				ex->_excFlags |= 3;
 				ex->_z = 1;
 				ex->postMessage();
 
-				int id = lift_getButtonIdH(_lastLiftButton->_statics->_staticsId);
+				int id = lift_getButtonIdH(_lastLiftButton->currStatics()->_staticsId);
 
 				if (id) {
-					_lastLiftButton->_statics = _lastLiftButton->getStatic(id);
+					_lastLiftButton->setCurStatics(_lastLiftButton->getStatic(id));
 
 					lift_walkAndGo();
 				}
@@ -596,7 +596,7 @@ void NGIEngine::lift_hoverButton(Command *cmd) {
 
 	if (_lastLiftButton) {
 		if (!(cmd->_param & 2) || _liftX != cmd->_x || _liftY != cmd->_y) {
-			_lastLiftButton->_statics = _lastLiftButton->getStatic(lift_getButtonIdN(_lastLiftButton->_statics->_staticsId));
+			_lastLiftButton->setCurStatics(_lastLiftButton->getStatic(lift_getButtonIdN(_lastLiftButton->currStatics()->_staticsId)));
 			_lastLiftButton = nullptr;
 		}
 	}
@@ -626,10 +626,10 @@ void NGIEngine::lift_setButtonStatics(Scene *sc, int buttonId) {
 		AniObject *ani = anis[i];
 
 		if (ani->_id == ANI_LIFTBUTTON) {
-			int id = lift_getButtonIdN(ani->_statics->_staticsId);
+			int id = lift_getButtonIdN(ani->currStatics()->_staticsId);
 
 			if (id == buttonId)
-				ani->_statics = ani->getStatic(id);
+				ani->setCurStatics(ani->getStatic(id));
 		}
 	}
 }
@@ -652,6 +652,7 @@ Command *messageCommand(const char *name) {
 	g_ngi->_gameProject->_objectIds.findId(name, id);
 	Command *command = new Command(0, kCmdMessage, id, 0, 0, 0, 1, 0, 0, 0);
 	command->_messageName = name;
+	command->_args["msg"] = name;
 	command->_excFlags |= 3;
 	return command;
 }
@@ -659,6 +660,7 @@ Command *messageCommand(const char *name) {
 Command *movementCommand(const AniObject *ani, int movementId) {
 	Command *command = new Command(ani->_id, kCmdStartMovement, movementId, 0, 0, 0, 1, 0, 0, 0);
 	command->_param = ani->_copyId;
+	command->setMovementParams(ani->_id, movementId, ani->_copyId, false, false, false, -1, -1);
 	command->_excFlags |= 2;
 	return command;
 }
@@ -666,6 +668,7 @@ Command *movementCommand(const AniObject *ani, int movementId) {
 Command *staticCommand(const AniObject *ani, int staticsId) {
 	Command *command = new Command(ani->_id, kCmdSetStatic, staticsId, 0, 0, 0, 1, 0, 0, 0);
 	command->_param = ani->_copyId;
+	command->setStaticParams(ani->_id, staticsId, ani->_copyId);
 	command->_excFlags |= 3;
 	return command;
 }
@@ -709,8 +712,8 @@ void Lift::initLift(Scene *scene, AniObject *hero, int enterQueueId, int exitQue
 	// the buttons are the copies 1, 2 ... of ANI_LIFTBUTTON (ADDANI of SC_COMMON), all start pushed
 	_buttons.clear();
 	for (int copy = 1; AniObject *button = scene->findAniObjectById(ANI_LIFTBUTTON, copy); ++copy) {
-		button->setStatic(_controller->getStaticsPushed(button->_statics->_staticsId, false));
-		_buttons[button->_statics->_staticsId] = button;
+		button->setStatic(_controller->getStaticsPushed(button->currStatics()->_staticsId, false));
+		_buttons[button->currStatics()->_staticsId] = button;
 	}
 
 	// the state of "lift buttons" per floor: its value is the button's statics when enabled
@@ -721,7 +724,7 @@ void Lift::initLift(Scene *scene, AniObject *hero, int enterQueueId, int exitQue
 		return;
 	for (GameVar *state = states->_subVars; state; state = state->_nextVarObj) {
 		for (int copy = 1; AniObject *button = scene->findAniObjectById(ANI_LIFTBUTTON, copy); ++copy) {
-			if (_controller->getStaticsNormal(button->_statics->_staticsId, false) == state->_value.intValue)
+			if (_controller->getStaticsNormal(button->currStatics()->_staticsId, false) == state->_value.intValue)
 				button->setStatic(state->_value.intValue);
 		}
 	}
@@ -730,18 +733,18 @@ void Lift::initLift(Scene *scene, AniObject *hero, int enterQueueId, int exitQue
 // CLift::OpenDoor (153990): a closing door opens from the mirrored frame; another movement
 // is replaced by the closed statics and the opening; a door at rest in ST_LFT_OPEN_NEW likewise
 void Lift::openDoor() {
-	if (_lift->_movement) {
-		if (_lift->_movement->_id == MV_LFT_OPEN)
+	if (_lift->currMovement()) {
+		if (_lift->currMovement()->_id == MV_LFT_OPEN)
 			return;
-		if (_lift->_movement->_id == MV_LFT_CLOSE) {
-			const Movement *movement = _lift->_movement->_currMovement ? _lift->_movement->_currMovement : _lift->_movement;
-			const int startFrame = movement->_phases.size() - _lift->_movement->_curFrame;
+		if (_lift->currMovement()->_id == MV_LFT_CLOSE) {
+			const Movement *movement = _lift->currMovement()->_currMovement ? _lift->currMovement()->_currMovement : _lift->currMovement();
+			const int startFrame = movement->_phases.size() - _lift->currMovement()->_curFrame;
 			_lift->startMovement(MV_LFT_OPEN, 0, startFrame);
 		} else {
 			_lift->setStatic(ST_LFT_CLOSED);
 			_lift->startMovement(MV_LFT_OPEN, 0, -1);
 		}
-	} else if (_lift->_statics->_staticsId == ST_LFT_OPEN_NEW) {
+	} else if (_lift->currStatics()->_staticsId == ST_LFT_OPEN_NEW) {
 		_lift->setStatic(ST_LFT_OPEN_NEW);
 	} else {
 		_lift->startMovement(MV_LFT_OPEN, 0, -1);
@@ -752,7 +755,7 @@ void Lift::openDoor() {
 void Lift::enableButton(Scene *scene, int staticsId) {
 	for (int copy = 1; copy <= 10; ++copy) {
 		AniObject *button = scene->findAniObjectById(ANI_LIFTBUTTON, copy);
-		if (button && _controller->getStaticsNormal(button->_statics->_staticsId, false) == staticsId)
+		if (button && _controller->getStaticsNormal(button->currStatics()->_staticsId, false) == staticsId)
 			button->setStatic(staticsId);
 	}
 }
@@ -791,7 +794,7 @@ void Lift::resetButtons() {
 // CLift::OnResetDest: the walk to the lift was interrupted, the button comes up
 void Lift::onResetDest(MessageQueue *queue) {
 	if (_selected && queue && queue->_title == "lift_mctl_queue") {
-		_selected->setStatic(_controller->getStaticsNormal(_selected->_statics->_staticsId, false));
+		_selected->setStatic(_controller->getStaticsNormal(_selected->currStatics()->_staticsId, false));
 		_selected = nullptr;
 	}
 }
@@ -840,8 +843,8 @@ void Lift::switchToBigView() {
 
 // CLift::OnButtonUpBig: the matching button of the scene is pressed, the hero goes into the lift
 bool Lift::onButtonUpBig(AniObject *button) {
-	const int pushed = _controller->getStaticsPushed(button->_statics->_staticsId, false);
-	if (pushed == 0 || pushed == button->_statics->_staticsId)
+	const int pushed = _controller->getStaticsPushed(button->currStatics()->_staticsId, false);
+	if (pushed == 0 || pushed == button->currStatics()->_staticsId)
 		return false;
 
 	if (button == _selected) {
@@ -849,7 +852,7 @@ bool Lift::onButtonUpBig(AniObject *button) {
 		return false;
 	}
 	if (_selected) {
-		const int normal = _controller->getStaticsNormal(_selected->_statics->_staticsId, false);
+		const int normal = _controller->getStaticsNormal(_selected->currStatics()->_staticsId, false);
 		if (normal)
 			_selected->setStatic(normal);
 		_selected = nullptr;
@@ -859,7 +862,7 @@ bool Lift::onButtonUpBig(AniObject *button) {
 
 	_selected = button;
 	button->setStatic(pushed);
-	const int hilite = _controller->getStaticsHilite(_selected->_statics->_staticsId, false);
+	const int hilite = _controller->getStaticsHilite(_selected->currStatics()->_staticsId, false);
 	if (!hilite)
 		return false;
 	_selected->setStatic(hilite);
@@ -871,7 +874,7 @@ bool Lift::onButtonUpBig(AniObject *button) {
 void Lift::enterLift() {
 	warnOnce("CBaseSettings::SetSaving (the saves are not blocked while the lift moves)");
 	const Vector2 center = _hero->getCenterF();
-	if (fabsf(_x - center.x) > 3.0f || fabsf(_y - center.y) > 3.0f || _hero->_movement || _hero->_statics->_staticsId != ST_MAN_UP) {
+	if (fabsf(_x - center.x) > 3.0f || fabsf(_y - center.y) > 3.0f || _hero->currMovement() || _hero->currStatics()->_staticsId != ST_MAN_UP) {
 		MessageQueue *queue = sceneController(*_scene).mctlStartMove(_x, _y, true, ST_MAN_UP, false);
 		if (queue) {
 			queue->_title = "lift_mctl_queue";
@@ -883,12 +886,16 @@ void Lift::enterLift() {
 	openDoor();
 	MessageQueue *queue = new MessageQueue(_enterQueue, 0, 0);
 	Command *pause = new Command(0, kCmdPause, 1245, 0, 0, 0, 1, 0, 0, 0);
+	pause->_args["delay"] = "1245";
 	queue->addCommandToFront(pause);
 	Command *show = new Command(_hero->_id, kCmdShow, -1, 0, 0, 0, 1, 0, 0, 0);
 	show->_param = _hero->_copyId;
 	show->_z = _lift->_z + 1;
 	show->_x = -1;
 	show->_y = -1;
+	show->setParamInt("aniId", _hero->_id);
+	show->setParamInt("copy", _hero->_copyId);
+	show->setParamFloat("z", _lift->_z + 1);
 	show->_excFlags |= 3;
 	queue->addCommandToEnd(show);
 	queue->addCommandToEnd(messageCommand("MSG_LIFT_CLOSEDOOR"));
@@ -905,16 +912,16 @@ void Lift::onClickButton() {
 // CLift::CloseDoorAndGo (MSG_LIFT_CLOSEDOOR): the door closes, then MSG_LIFT_GO
 void Lift::closeDoorAndGo() {
 	MessageQueue *queue = new MessageQueue(_scene, true, true); // CMessageQueue(scene, 1, 1)
-	if (!_lift->_movement) {
-		if (_lift->_statics->_staticsId == ST_LFT_CLOSED)
+	if (!_lift->currMovement()) {
+		if (_lift->currStatics()->_staticsId == ST_LFT_CLOSED)
 			queue->addCommandToEnd(staticCommand(_lift, ST_LFT_CLOSED));
 		else
 			queue->addCommandToEnd(movementCommand(_lift, MV_LFT_CLOSE));
-	} else if (_lift->_movement->_id != MV_LFT_CLOSE) {
-		if (_lift->_movement->_id == MV_LFT_OPEN) {
+	} else if (_lift->currMovement()->_id != MV_LFT_CLOSE) {
+		if (_lift->currMovement()->_id == MV_LFT_OPEN) {
 			Command *close = movementCommand(_lift, MV_LFT_CLOSE);
-			const Movement *movement = _lift->_movement->_currMovement ? _lift->_movement->_currMovement : _lift->_movement;
-			close->_z = movement->_phases.size() - _lift->_movement->_curFrame; // the start frame
+			const Movement *movement = _lift->currMovement()->_currMovement ? _lift->currMovement()->_currMovement : _lift->currMovement();
+			close->_z = movement->_phases.size() - _lift->currMovement()->_curFrame; // the start frame
 			queue->addCommandToEnd(close);
 		} else {
 			queue->addCommandToEnd(staticCommand(_lift, ST_LFT_OPEN_NEW));
@@ -930,8 +937,11 @@ void Lift::closeDoorAndGo() {
 void Lift::exitLift(MessageQueue *queue) {
 	_lift->setStatic(ST_LFT_CLOSED);
 	MessageQueue *exitQueue = new MessageQueue(_scene, false, 1); // CMessageQueue(scene, 0, 1)
-	if (!queue)
-		exitQueue->addCommandToEnd(new Command(0, kCmdPause, 3320, 0, 0, 0, 1, 0, 0, 0));
+	if (!queue) {
+		Command *pause = new Command(0, kCmdPause, 3320, 0, 0, 0, 1, 0, 0, 0);
+		pause->_args["delay"] = "3320";
+		exitQueue->addCommandToEnd(pause);
+	}
 	exitQueue->addCommandToEnd(movementCommand(_lift, MV_LFT_OPEN));
 	exitQueue->addCommandToEnd(movementCommand(_hero, MV_MAN_STARTD));
 	Command *show = new Command(_hero->_id, kCmdShow, -1, 0, 0, 0, 1, 0, 0, 0);
@@ -939,6 +949,9 @@ void Lift::exitLift(MessageQueue *queue) {
 	show->_z = 10;
 	show->_x = -1;
 	show->_y = -1;
+	show->setParamInt("aniId", _hero->_id);
+	show->setParamInt("copy", _hero->_copyId);
+	show->setParamFloat("z", 10.0f);
 	show->_excFlags |= 3;
 	exitQueue->addCommandToEnd(show);
 	exitQueue->addCommandToEnd(messageCommand("MSG_LIFT_STARTEXITQUEUE"));
@@ -950,7 +963,7 @@ void Lift::exitLift(MessageQueue *queue) {
 // CLift::OnGo (MSG_LIFT_GO): the hero rides to the pressed button's floor (PASSAGE of data.xml)
 void Lift::onGo() {
 	if (_selected) {
-		const int button = _controller->getStaticsNormal(_selected->_statics->_staticsId, false);
+		const int button = _controller->getStaticsNormal(_selected->currStatics()->_staticsId, false);
 		if (button) {
 			for (const PreloadItem &passage : g_ngi->_gameLoader->_preloadItems) {
 				if (passage.preloadId2 != button || passage.preloadId1 != _scene->_sceneId)
@@ -958,10 +971,13 @@ void Lift::onGo() {
 				MessageQueue *queue = new MessageQueue(_scene, true, 1); // CMessageQueue(scene, 1, 1)
 				Command *ride = new Command(ANI_MAN, kCmdStartMovement, passage.param != LiftDown ? MV_MAN_LIFTDOWN : MV_MAN_LIFTUP, 0, 0, 0, 1, 0, 0, 0);
 				ride->_param = -1;
+				ride->setMovementParams(ANI_MAN, passage.param != LiftDown ? MV_MAN_LIFTDOWN : MV_MAN_LIFTUP, -1, false, false, false, -1, -1);
 				ride->_wait = 1;
 				ride->_excFlags |= 2;
 				queue->addCommandToEnd(ride);
 				Command *scene = new Command(passage.sceneId, kCmdSetScene, passage.param, 0, 0, 0, 1, 0, 0, 0);
+				scene->_args["scene"] = g_ngi->_gameProject->_objectIds.findName(passage.sceneId);
+				scene->_args["entr"] = g_ngi->_gameProject->_objectIds.findName(passage.param);
 				scene->_excFlags |= 3;
 				queue->addCommandToEnd(scene);
 				Command *achievement = new Command(0, kCmdUser, 0, 0, 0, 0, 1, 0, 0, 0);
@@ -981,7 +997,7 @@ void Lift::onGo() {
 
 	exitLift(nullptr);
 	if (_selected) {
-		_selected->setStatic(_controller->getStaticsNormal(_selected->_statics->_staticsId, false));
+		_selected->setStatic(_controller->getStaticsNormal(_selected->currStatics()->_staticsId, false));
 		_selected = nullptr;
 	}
 }

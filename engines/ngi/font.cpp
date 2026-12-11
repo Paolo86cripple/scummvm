@@ -94,38 +94,55 @@ Common::String unescapeText(const Common::String &text) {
 
 } // End of anonymous namespace
 
+// PP_Wcstombs (125722)
+byte TextContainer::wcstombs(uint16 c) const {
+	if (c <= 0x7F)
+		return static_cast<byte>(c);
+	if (_codes.contains(c))
+		return _codes.getVal(c);
+	return static_cast<byte>(_codes.size() + (c & 0xFF) - 128 - _codes.getVal(0));
+}
+
 bool TextContainer::load(const Common::Path &directory) {
 	Common::File encoding, texts;
 	if (!encoding.open(directory.join("enc.dat")) || encoding.size() < 2 || (encoding.size() & 1) ||
 			!texts.open(directory.join("texts.xml")) || texts.readUint16LE() != 0xfeff)
 		return false;
 
-	Common::HashMap<uint16, byte> codes;
+	// std::map insert: the first entry of a character stays, key 0 is the last number
+	_codes.clear();
 	for (int i = 128; encoding.pos() + 2 < encoding.size(); ++i) {
 		const uint16 c = encoding.readUint16LE();
-		if (!codes.contains(c))
-			codes[c] = i;
+		if (!_codes.contains(c))
+			_codes[c] = i;
 	}
 	const uint16 first = encoding.readUint16LE();
-	const int base = codes.size() + 1 - 128 - first;
+	if (!_codes.contains(0))
+		_codes[0] = static_cast<byte>(first);
 	// The UTF-16 resource starts with a code page line and ends with </TEXTCONTAINER>.
 	const int64 size = texts.size();
-	while (texts.pos() + 2 <= size) {
-		if (texts.readUint16LE() == '\n')
-			break;
-	}
-	Common::String xml("<?xml version=\"1.0\"?><TEXTCONTAINER>");
+	Common::String codePage;
+	bool digits = true;
 	while (texts.pos() + 2 <= size) {
 		const uint16 c = texts.readUint16LE();
-		xml += c < 128 ? (byte)c : codes.getValOrDefault(c, (byte)(base + c));
+		if (c == '\n')
+			break;
+		if (digits && c >= '0' && c <= '8')
+			codePage += static_cast<char>(c);
+		else
+			digits = false;
 	}
+	_codePage = atoi(codePage.c_str());
+	Common::String xml("<?xml version=\"1.0\"?><TEXTCONTAINER>");
+	while (texts.pos() + 2 <= size)
+		xml += wcstombs(texts.readUint16LE());
 	Common::ScopedPtr<XmlNode> document(parseXmlDocument(xml, "texts.xml"));
 	if (!document)
 		return false;
 
 	// std::map insert: the first TEXT of an id stays
 	Common::StringMap strings;
-	const XmlNode &container = document->child("TEXTCONTAINER");
+	const XmlNode &container = (*document)["TEXTCONTAINER"];
 	for (uint i = 0; i < container.childCount(); i++) {
 		const XmlNode &text = container[i];
 		if (text.name() != "TEXT")
@@ -143,7 +160,7 @@ bool TextContainer::load(const Common::Path &directory) {
 const XmlNode *TextContainer::getTextNode(const Common::String &id) const {
 	if (!_document)
 		return nullptr;
-	const XmlNode &container = _document->child("TEXTCONTAINER");
+	const XmlNode &container = (*_document)["TEXTCONTAINER"];
 	for (uint i = 0; i < container.childCount(); i++) {
 		const XmlNode &text = container[i];
 		if (text.name() == "TEXT" && id == text.attrStr("id", ""))
@@ -235,7 +252,7 @@ bool BitmapFont::init(const XmlNode &document, const Common::Path &path) {
 				continue;
 			const int key = static_cast<byte>(node.attrInt("first", 0)) * 256 + static_cast<byte>(node.attrInt("second", 0));
 			if (!_kerning.contains(key))
-				_kerning[key] = static_cast<int>(node.attrFloat("amount", 0.0f));
+				_kerning[key] = node.attrFloat("amount", 0.0f);
 		}
 		return true;
 	}
@@ -324,7 +341,11 @@ int BitmapFont::getCharWidth(uint32 chr) const {
 }
 
 int BitmapFont::getKerningOffset(uint32 left, uint32 right) const {
-	return _kerning.getValOrDefault(left * 256 + right);
+	return static_cast<int>(_kerning.getValOrDefault(left * 256 + right));
+}
+
+float BitmapFont::getKerning(byte first, byte second) const {
+	return _kerning.getValOrDefault(first * 256 + second);
 }
 
 Common::Rect BitmapFont::getBoundingBox(uint32 chr) const {
@@ -344,18 +365,12 @@ void BitmapFont::drawChar(Graphics::ManagedSurface *target, uint32 chr, int x, i
 		_pages[g.page]->blitTo(*target, g.source.rect(), Common::Point(x + static_cast<int>(g.offset.x), y + static_cast<int>(g.offset.y)));
 }
 
+// the height of CFont::GetTextSize, which Print, PrintPart and HitPart add up
 float BitmapFont::lineHeight(const Common::String &line) const {
-	float height = 0;
-	for (const char c : line)
-		height = MAX<float>(height, getBoundingBox((byte)c).bottom + 2 * _outline + _spacing.y);
+	float width;
+	float height;
+	getTextSize(line, width, height);
 	return height;
-}
-
-float BitmapFont::lineWidth(const Common::String &line) const {
-	float width = 0;
-	for (uint i = 0; i < line.size(); i++)
-		width += getCharAdvance((byte)line[i]) + (i ? getKerningOffset((byte)line[i - 1], (byte)line[i]) : 0);
-	return width;
 }
 
 // CFont::DivideString: breaks at "%n" and at the last space before the line gets too wide
@@ -389,13 +404,15 @@ Common::Array<Common::String> BitmapFont::divideString(const Common::String &tex
 	return lines;
 }
 
-// CFont::GetTextSize (F9CCC): width = advances + kerning to the next letter, height = tallest
+// CFont::GetTextSize (F9CCC): sizes, kerning to the next letter and spacing; the tallest height
 void BitmapFont::getTextSize(const Common::String &text, float &width, float &height, float spacing) const {
 	width = 0;
 	height = 0;
 	for (uint i = 0; i < text.size(); i++) {
-		width += getCharAdvance((byte)text[i]) + (i + 1 < text.size() ? getKerningOffset((byte)text[i], (byte)text[i + 1]) : 0) + spacing;
-		height = MAX<float>(height, getBoundingBox((byte)text[i]).bottom + 2 * _outline + _spacing.y);
+		const Vector2 size = getSize(text[i]);
+		width = ((size.x + getKerning(text[i], text.c_str()[i + 1])) + spacing) + width;
+		if (size.y > height)
+			height = size.y;
 	}
 }
 
@@ -428,7 +445,7 @@ void BitmapFont::printRotate(Graphics::ManagedSurface &target, const Common::Str
 	const Common::Point wide = &target == &g_ngi->_backgroundSurface ? Common::Point(g_ngi->_wideOfs, 0) : Common::Point();
 	float advance = 0;
 	for (uint i = 0; i < text.size(); i++) {
-		const int kerning = i ? getKerningOffset((byte)text[i - 1], (byte)text[i]) : 0;
+		const float kerning = i ? getKerning(text[i - 1], text[i]) : 0.0f;
 		const Glyph &g = glyph((byte)text[i]);
 		const Bitmap *bitmap = g.source.isEmpty() ? nullptr : _pages[g.page]->getPixelData();
 		if (bitmap && bitmap->_surface) {
@@ -524,11 +541,12 @@ void BitmapFont::print(Graphics::ManagedSurface &target, const Common::String &t
 	else if (verticalAlign == kVerticalBottom)
 		y += height - totalHeight;
 
+	float lineTop = 0;
 	for (const Common::String &line : lines) {
-		printAligned(target, line, x, y, align, width, color, z);
-		y += totalHeight / lines.size();
+		printAligned(target, line, x, y + lineTop, align, width, color, z);
+		lineTop += totalHeight / lines.size();
 		if (line == " ")
-			y += _extraLineSpacing;
+			lineTop += _extraLineSpacing;
 	}
 }
 
@@ -603,7 +621,7 @@ Vector2 BitmapFont::printPart(Graphics::ManagedSurface &target, const Common::St
 		size.x += step.x;
 		if (size.y < step.y)
 			size.y = step.y;
-		kerning = getKerningOffset(chr, (byte)line.c_str()[i + 1]);
+		kerning = getKerning(chr, line.c_str()[i + 1]);
 	}
 	return size;
 }
@@ -664,7 +682,7 @@ Vector2 BitmapFont::printSpacing(Graphics::ManagedSurface &target, const Common:
 		size.x = (spacing + step.x) + size.x;
 		if (size.y < step.y)
 			size.y = step.y;
-		kerning = getKerningOffset(chr, (byte)line.c_str()[i + 1]);
+		kerning = getKerning(chr, line.c_str()[i + 1]);
 	}
 	return size;
 }
@@ -761,7 +779,7 @@ Vector2 BitmapFont::hitPart(const Common::String &line, float x, float y, int po
 		size.x += step.x;
 		if (size.y < step.y)
 			size.y = step.y;
-		kerning = getKerningOffset(chr, (byte)line.c_str()[i + 1]);
+		kerning = getKerning(chr, line.c_str()[i + 1]);
 	}
 	return size;
 }

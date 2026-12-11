@@ -127,6 +127,7 @@ struct SceneInteractions {
 
 class InteractionController : public CObject {
 	friend struct LoadDump;
+	friend struct XmlCheck;
 	friend void checkOnShow();
 	friend bool canInteractAny(GameObject *obj1, GameObject *obj2, int invId);
 
@@ -195,6 +196,7 @@ public:
 	int getCurrentInteractObjectKey(Scene *scene);
 	/** CInteractionController::OnUpdate (105D24), StopAll... (105C36), StoppedAll... (1068EA) */
 	void onUpdate(uint elapsed);
+	Interact *findNamedInteraction(const Common::String &name, int sceneId, int objectKey);
 	void stopAllInteractions();
 	void stoppedAllInteractions(Scene *scene);
 	/** CInteractionController::Create (105D6C): the cursor and the FILE children */

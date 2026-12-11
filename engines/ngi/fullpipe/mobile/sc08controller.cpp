@@ -102,7 +102,7 @@ void Sc08Controller::vmyatsControlFunc(uint32 elapsed) {
 			_vmyats->setCurFrame(frame);
 			if (frame != 0) {
 				_vmyats->_flags |= 4;
-				if (!_vmyats->_movement)
+				if (!_vmyats->currMovement())
 					_vmyats->startMovement(MV_VMT_DEF, 0, -1);
 			} else {
 				_vmyats->_flags &= ~4;
@@ -198,32 +198,32 @@ void Sc08Controller::updateButtons(uint32 elapsed) {
 	bool slideOut = false;
 	if (_arcadeRunning) {
 		if (_skipped) {
-			if (!_arrowUp->_visible)
+			if (!_arrowUp->isVisible())
 				return;
 			slideOut = true;
 		} else {
-			if (!_arrowUp->_visible) {
-				_arrowUp->setPos(Common::Point((int)((float)right + 50.0f), 495));
+			if (!_arrowUp->isVisible()) {
+				_arrowUp->setPos((float)right + 50.0f, 495);
 				_arrowUp->show();
 				return;
 			}
-			const Common::Point size = _arrowUp->_size;
-			const Common::Point pos = _arrowUp->_pos;
-			const float target = ((float)right - (float)size.x) - 50.0f;
-			if ((float)pos.x > target)
-				_arrowUp->setPos(Common::Point((int)((float)pos.x - (float)elapsed * 0.15f), 495));
+			const Vector2 size = _arrowUp->getSize();
+			const Vector2 pos = _arrowUp->getXY();
+			const float target = ((float)right - size.x) - 50.0f;
+			if (pos.x > target)
+				_arrowUp->setPos(pos.x - (float)elapsed * 0.15f, 495);
 			else
-				_arrowUp->setPos(Common::Point((int)target, 495));
+				_arrowUp->setPos(target, 495);
 			return;
 		}
-	} else if (_arrowUp->_visible) {
+	} else if (_arrowUp->isVisible()) {
 		slideOut = true;
 	}
 
 	if (slideOut) {
-		const Common::Point pos = _arrowUp->_pos;
-		_arrowUp->setPos(Common::Point((int)((float)pos.x + (float)elapsed * 0.15f), 495));
-		if ((float)_arrowUp->_pos.x > (float)right)
+		const Vector2 pos = _arrowUp->getXY();
+		_arrowUp->setPos(pos.x + (float)elapsed * 0.15f, 495);
+		if (_arrowUp->_pos.x > (float)right)
 			_arrowUp->hide();
 	}
 }
@@ -367,13 +367,11 @@ void Sc08Controller::onMouseDownSitting(float x, float y) {
 void Sc08Controller::doStep1() {
 	g_ngi->arcadeInterface().setCounter(4);
 	_scene->findPictureObjectById(PIC_SC8_LADDER, 0)->_flags &= ~4;
-	hero()->setStatic(ST_MAN8_HANDSUP);
+	hero()->setStatic(ST_MAN8_HANDSUP, false);
 	hero()->setOldAniPos(376, 280, 10);
 
 	MessageQueue *queue = new MessageQueue(_scene, true, 1); // CMessageQueue(scene, 1, 1)
-	Command *command = new Command(hero()->_id, kCmdStartMovement, MV_MAN8_BADLUCK, 0, 0, 0, 1, 0, 0, 0);
-	command->_param = hero()->_copyId;
-	command->_excFlags |= 2;
+	Command *command = movementCommand(hero()->_id, MV_MAN8_BADLUCK, hero()->_copyId);
 	queue->addCommandToEnd(command);
 	queue->setIntState(2);
 	if (!queue->run(nullptr)) // CScene::RunQueue(queue, 4, 0)
@@ -423,7 +421,7 @@ void Sc08Controller::countManFlight(uint32 elapsed) {
 			doStep1();
 		} else if (centerY > 236.0f || _stairsVisible) {
 			AniObject *man = hero();
-			const bool moving = man->_movement != nullptr;
+			const bool moving = man->currMovement() != nullptr;
 			if (moving || centerY < 660.0f || fabsf(_manSpeed) > 0.2f) {
 				if (_manSpeed >= 0.0f && !moving) {
 					if (man->getStaticsId() == ST_MAN8_HANDSUP)
@@ -431,7 +429,7 @@ void Sc08Controller::countManFlight(uint32 elapsed) {
 					else
 						man->setStatic(ST_MAN8_FLYDOWN);
 				}
-				if (centerY < 500.0f && !hero()->_movement) {
+				if (centerY < 500.0f && !hero()->currMovement()) {
 					if (_manSpeed < 0.0f)
 						hero()->startMovement(MV_MAN8_HANDSUP, 0, -1);
 				}
@@ -491,7 +489,7 @@ void Sc08Controller::onShow() {
 	readSettingsXml();
 	if (!_arrowUp)
 		_arrowUp = _scene->_guiManager ? _scene->_guiManager->getElement("BTN_ARROW_UP") : nullptr;
-	if (_arrowUp && _arrowUp->_visible)
+	if (_arrowUp && _arrowUp->isVisible())
 		_arrowUp->hide();
 
 	const int tummyState = g_ngi->getStateId(sO_TummyTrampie);
@@ -619,11 +617,11 @@ void Sc08Controller::onUpdate(uint32 elapsed) {
 		}
 	} else {
 		AniObject *man = hero();
-		if (man->_movement && man->_movement->_id == MV_MAN_TOLADDERD && man->getCurFrame() == 8) {
+		if (man->currMovement() && man->currMovement()->_id == MV_MAN_TOLADDERD && man->getCurFrame() == 8) {
 			man->_z = 2;
 		} else {
 			man = hero();
-			if (man->_movement && man->_movement->_id == MV_MAN_FROMLADDERUP && man->getCurFrame() == 13)
+			if (man->currMovement() && man->currMovement()->_id == MV_MAN_FROMLADDERUP && man->getCurFrame() == 13)
 				man->_z = 20;
 		}
 		switchLadder(_follow->getCenterF().y > 520.0f);
@@ -749,7 +747,7 @@ void Sc08Controller::onMessage(const Common::String &message, const Common::Stri
 		const bool queueStarted = interactionCommandNum("INT_299") != -1;
 		if (queueStarted) {
 			AniObject *grit = _scene->findAniObjectById(ANI_GRIT2, 0);
-			if (grit->_movement)
+			if (grit->currMovement())
 				grit->setCurFrame(9, true);
 			else
 				grit->startMovement(MV_GRIT2_FALL, 0, -1);

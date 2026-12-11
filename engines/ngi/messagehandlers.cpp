@@ -213,9 +213,9 @@ int global_messageHandler1(Command *cmd) {
 
 			if (g_ngi->_updateFlag && (invItem = g_ngi->_inventory2->getItemAtPos(&g_ngi->_mouseScreenPos))) {
 				g_ngi->_cursorId = PIC_CSR_ITN;
-				if (!g_ngi->_currSelectedInventoryItemId && !g_ngi->_aniMan->_movement &&
+				if (!g_ngi->_currSelectedInventoryItemId && !g_ngi->_aniMan->currMovement() &&
 					!(g_ngi->_aniMan->_flags & 0x100) && g_ngi->_aniMan->isIdle()) {
-					int st = g_ngi->_aniMan->_statics->_staticsId;
+					int st = g_ngi->_aniMan->currStatics()->_staticsId;
 					Command *newex = nullptr;
 
 					if (st == ST_MAN_RIGHT) {
@@ -311,7 +311,7 @@ int global_messageHandler2(Command *cmd) {
 	case kMsgClearPhaseMessage:
 		ani = g_ngi->_currentScene->findAniObjectById(cmd->_parentId, cmd->_param);
 		if (ani) {
-			Movement *mov = ani->_movement;
+			Movement *mov = ani->currMovement();
 			if (mov)
 				mov->_curPhase->_messageNum = 0;
 		}
@@ -518,27 +518,12 @@ int global_messageHandler3(Command *cmd) {
 	}
 }
 
-// Android dialogs run queues of their own scenes over the scene below; Windows queues have none
-static Scene *queueScene(const Command *cmd) {
-	if (g_ngi->_gameVersion >= 201509 && cmd->_parId) {
-		const MessageQueue *queue = g_ngi->_globalMessageQueueList->getMessageQueueById(cmd->_parId);
-		if (queue && queue->_scene)
-			return queue->_scene;
-	}
-	return g_ngi->_currentScene;
-}
-
 int global_messageHandler4(Command *cmd) {
 	AniObject *ani = nullptr;
-	Scene *scene = queueScene(cmd);
+	Scene *scene = g_ngi->_currentScene;
 
 	switch (cmd->_cmd) {
 	case kCmdQueue: {
-		if (g_ngi->_gameVersion >= 201509) {
-			// CScene::RunQueue; the queue of this command polls it (UpdateCmdQueue) while the command waits
-			MessageQueue::executeCmdQueue(cmd, scene);
-			break;
-		}
 		MessageQueue *source = scene ? scene->findMessageQueue(cmd->_messageNum) : nullptr;
 		if (!source) {
 			warning("Could not find message queue %d", cmd->_messageNum);
@@ -546,10 +531,7 @@ int global_messageHandler4(Command *cmd) {
 				updateGlobalMessageQueue(cmd->_parId, 0);
 			break;
 		}
-		int parent = cmd->_parId;
-		if (g_ngi->_gameVersion >= 201509 && !cmd->_wait)
-			parent = 0;
-		MessageQueue *mq = new MessageQueue(source, parent, 0);
+		MessageQueue *mq = new MessageQueue(source, cmd->_parId, 0);
 
 		if (cmd->_excFlags & 1)
 			mq->_flag1 = 1;
@@ -582,10 +564,7 @@ int global_messageHandler4(Command *cmd) {
 		if (flags <= 0)
 			flags = -1;
 
-		const Common::String cycled = cmd->_args.getValOrDefault("cycled");
-		const Common::String startFrame = cmd->_args.getValOrDefault("startFrame");
-		ani->startMovement(cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId, flags, cmd->_mirror, cycled == "1" || cycled.equalsIgnoreCase("true"), cmd->_reverse,
-			startFrame.empty() ? -1 : atoi(startFrame.c_str()));
+		ani->startMovement(cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId, flags, cmd->_mirror, false, cmd->_reverse, -1);
 
 		break;
 	}
@@ -604,22 +583,6 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		if (g_ngi->_gameVersion >= 201509) {
-			// CMessageQueue::ExecuteCmdStartSliding (10D49C): the copy -1 is every copy
-			const int stopFrame = cmd->getParamInt("stopFrame", -1);
-			const Common::String cycled = cmd->_args.getValOrDefault("cycled");
-			const bool isCycled = cycled == "1" || cycled.equalsIgnoreCase("true");
-			const float stepX = cmd->getParamFloat("stepX", 0.0f);
-			const float stepY = cmd->getParamFloat("stepY", 0.0f);
-			if (cmd->_param == -1) {
-				for (int copy = 0; (ani = scene->findAniObjectById(cmd->_parentId, copy)) != nullptr; copy++)
-					ani->startSliding(cmd->_messageNum, isCycled, stopFrame, cmd->_mirror, stepX, stepY);
-			} else if ((ani = scene->findAniObjectById(cmd->_parentId, cmd->_param)) != nullptr) {
-				ani->startSliding(cmd->_messageNum, isCycled, stopFrame, cmd->_mirror, stepX, stepY);
-			}
-			break;
-		}
-
 		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
@@ -631,13 +594,10 @@ int global_messageHandler4(Command *cmd) {
 		if (cmd->_objtype == kObjTypeExCommand2) {
 			ExCommand2 *cmd2 = static_cast<ExCommand2 *>(cmd);
 
-			// CMessageQueue::ExecuteCmdStartSliding (10D49C) reads "cycled" too
-			const Common::String cycled = cmd->_args.getValOrDefault("cycled");
-			const bool isCycled = cycled == "1" || cycled.equalsIgnoreCase("true");
 			if (cmd->_excFlags & 1) {
-				ani->startSliding(cmd->_messageNum, 0, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror, isCycled);
+				ani->startSliding(cmd->_messageNum, 0, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror);
 			} else {
-				ani->startSliding(cmd->_messageNum, cmd->_parId, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror, isCycled);
+				ani->startSliding(cmd->_messageNum, cmd->_parId, cmd->_x, cmd->_y, cmd2->_points, flags, cmd->_mirror);
 			}
 		}
 		break;
@@ -671,16 +631,6 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
-		if (g_ngi->_gameVersion >= 201509) {
-			// CFPController::ExecCmdToStatic (14917C)
-			debugC(1, kDebugInfo, "INFO t %u MOVE_TO_STATIC %d: the object %d is in the statics %d, goes to %d", g_system->getMillis(), cmd->_messageNum, ani->_id, ani->_statics ? ani->_statics->_staticsId : 0, cmd->_messageNum);
-			if (cmd->_messageNum)
-				ani->moveToStaticChain(cmd->_messageNum);
-			debugC(1, kDebugInfo, "INFO t %u MOVE_TO_STATIC: the object %d is now in the statics %d (movement %d)", g_system->getMillis(), ani->_id, ani->_statics ? ani->_statics->_staticsId : 0, ani->_movement ? ani->_movement->_id : 0);
-			if (cmd->_auxParam)
-				ani->_flags |= 4;
-			break;
-		}
 		if (g_ngi->usesXMLProject()) {
 			if (cmd->_auxParam)
 				ani->_flags |= 4;
@@ -705,12 +655,6 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
-		if (g_ngi->_gameVersion >= 201509) {
-			// CMessageQueue::ExecuteCmdStatic (10E514): the mirror stays unless the command gives it
-			ani->setStatic(cmd->_messageNum, cmd->_auxParam < 0 ? (ani->_flags & 8) != 0 : cmd->_auxParam != 0);
-			break;
-		}
-
 		ani->_flags |= 4;
 		ani->setStatic(cmd->_messageNum);
 		break;
@@ -718,23 +662,6 @@ int global_messageHandler4(Command *cmd) {
 	case kCmdHide:
 		if (!scene)
 			break;
-
-		if (g_ngi->_gameVersion >= 201509) {
-			// CMessageQueue::ExecuteCmdHide (10D184): any visible object, a picture too
-			GameObject *object = scene->findVisibleObject(cmd->_parentId, cmd->_param);
-			if (!object && !cmd->_param) {
-				// CScene::FindVisibleObjectAnyCopy
-				for (PictureObject *picture : scene->_pictureObjects) {
-					if (picture->_id == cmd->_parentId)
-						object = picture;
-				}
-				if (!object)
-					object = scene->findAniObjectById(cmd->_parentId, -1);
-			}
-			if (object)
-				object->_flags &= ~4;
-			break;
-		}
 
 		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
 		if (!ani)
@@ -760,26 +687,10 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
-		if (g_ngi->_gameVersion >= 201509) {
-			// CMessageQueue::ExecuteCmdShow (10CE00): x, y and z are floats
-			const float z = cmd->getPositionParam("z", cmd->_z);
-			if (z >= 0)
-				ani->_z = z;
+		if (cmd->_z >= 0)
+			ani->_z = cmd->_z;
 
-			const bool mirror = cmd->_auxParam < 0 ? (ani->_flags & 8) != 0 : cmd->_auxParam != 0;
-			const float cx = cmd->getPositionParam("x", cmd->_x);
-			const float cy = cmd->getPositionParam("y", cmd->_y);
-			const float x = cx == -1.0f ? ani->pivotXF() : cx;
-			const float y = cy == -1.0f ? ani->pivotYF() : cy;
-			ani->show1(x, y, cmd->_messageNum, (cmd->_excFlags & 1) ? 0 : cmd->_parId);
-			ani->_flags = (ani->_flags & ~8) | (mirror ? 8 : 0);
-			ani->setPosF(x, y);
-		} else {
-			if (cmd->_z >= 0)
-				ani->_z = cmd->_z;
-
-			ani->show1(cmd->_x, cmd->_y, cmd->_messageNum, cmd->_parId);
-		}
+		ani->show1(cmd->_x, cmd->_y, cmd->_messageNum, cmd->_parId);
 		break;
 
 	case kCmdShow2:
@@ -834,31 +745,6 @@ int global_messageHandler4(Command *cmd) {
 
 	case kCmdSound:
 		global_messageHandler_handleSound(cmd);
-		break;
-
-	case kCmdSetScene:
-		g_ngi->_gameLoader->preloadScene(cmd->_parentId, cmd->_messageNum);
-		break;
-	case kCmdSetLogic:
-		g_ngi->setState(cmd->_messageName, cmd->_messageNum);
-		break;
-	case kCmdAddInvItem:
-	case kCmdRemoveInvItem:
-		if (!g_ngi->usesXMLProject())
-			return 0;
-		{
-			// the command holds the item id (ANI_INV_*), the original has its name (CInventory::AddItem)
-			const Common::String itemId = g_ngi->_gameProject->_objectIds.findName(cmd->_parentId);
-			if (cmd->_cmd == kCmdAddInvItem)
-				g_ngi->_inventory->addItem(itemId, 1);
-			else
-				g_ngi->_inventory->removeItem(itemId, -1);
-		}
-		break;
-	case kCmdUser:
-		if (g_ngi->_gameVersion < 201509)
-			return 0;
-		executeUserCommand(cmd, g_ngi->_globalMessageQueueList->getMessageQueueById(cmd->_parId));
 		break;
 
 	case kCmdUnused11:
@@ -918,13 +804,13 @@ int MovGraph::messageHandler(Command *cmd) {
 		top = (static_cast<int>(gr->findNearestNode(ani->pivotX(), ani->pivotY())->_z) >> 8) & 0xff;
 	}
 
-	if (ani->_movement) {
-		ani->_movement->_curPhase->_rect.top = 255 - top;
+	if (ani->currMovement()) {
+		ani->currMovement()->_curPhase->_rect.top = 255 - top;
 		return 0;
 	}
 
-	if (ani->_statics)
-		ani->_statics->_rect.top = 255 - top;
+	if (ani->currStatics())
+		ani->currStatics()->_rect.top = 255 - top;
 
 	return 0;
 }

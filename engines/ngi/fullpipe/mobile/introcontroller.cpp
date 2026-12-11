@@ -75,10 +75,9 @@ void ScIntroController::onShow() {
 
 	// the skip buttons at the right edge of the screen (CRender +8, +24, +36)
 	GuiElement *button = skipButton(SC_INTRO1, "BTN_SC_INTRO_SKIP_1");
-	const int x = g_ngi->_wideOfs + g_ngi->gameWidth() - button->_size.x;
-	const int y = button->_pos.y;
-	button->setPos(Common::Point(x, y));
-	skipButton(SC_INTRO2, "BTN_SC_INTRO_SKIP_2")->setPos(Common::Point(x, y));
+	const float x = static_cast<float>(g_ngi->_wideOfs + g_ngi->gameWidth()) - button->getSize().x;
+	button->setPos(x, button->getXY().y);
+	skipButton(SC_INTRO2, "BTN_SC_INTRO_SKIP_2")->setPos(x, button->getXY().y);
 }
 
 // CScIntoController::OnUpdate (19938C)
@@ -120,9 +119,9 @@ void ScIntroController::onUpdate(uint32 elapsed) {
 			_stage = 1;
 	} else if (_state & kStateRunning) {
 		if (_needSleep) {
-			if (!_man->_movement && _man->getStaticsId() == ST_IN1MAN_SLEEP)
+			if (!_man->currMovement() && _man->getStaticsId() == ST_IN1MAN_SLEEP)
 				_man->startMovement(MV_IN1MAN_SLEEP, 0, -1);
-		} else if (_needGetup && !_man->_movement && _man->getStaticsId() == ST_IN1MAN_SLEEP) {
+		} else if (_needGetup && !_man->currMovement() && _man->getStaticsId() == ST_IN1MAN_SLEEP) {
 			_needGetup = false;
 			_scene->runQueue(QU_INTR_GETUPMAN, 4);
 		}

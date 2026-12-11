@@ -143,6 +143,7 @@ public:
 	void drawDroppingGate(Graphics::Surface *surface);
 	void pressedKey(const int keycode) override;
 	void releasedKey(const int keycode) override;
+	void afterTurn() override;
 	void checkSensors() override;
 	void updateTimeVariables() override;
 	void drawBackground() override;
@@ -250,6 +251,8 @@ public:
 	int _spiritsToKill;
 
 	int _lastTenSeconds;
+	int _secondsPlayed;
+	uint8 _timerUnits;
 	int _soundIndexStartFalling;
 	bool _selectedPrincess;
 
@@ -270,6 +273,8 @@ private:
 	void addGhosts();
 	bool hasEscaped();
 	bool ghostInArea();
+	void increaseSpiritsMeter();
+	void updateTimersZX();
 	void updateThunder();
 
 	/*Audio::SoundHandle _soundFxGhostHandle;*/

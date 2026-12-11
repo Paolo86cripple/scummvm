@@ -36,6 +36,7 @@ namespace Graphics {
 
 namespace NGI {
 
+class Command;
 class Phase;
 class Movement;
 class Scene;
@@ -220,6 +221,10 @@ class MoveToInfo;
 
 class GameObject : public GObject {
   public:
+	/** creation order: stands for the object address where the original sorts by pointer */
+	uint32 _serial = ++_lastSerial;
+	static uint32 _lastSerial;
+
 	int16 _copyId;
 	int _objectFlags;
 	int16 _flags;
@@ -233,6 +238,8 @@ class GameObject : public GObject {
 	Scene *_scene = nullptr;
 	/** CGameObject +36, XML "locale": the resources are in res_<language> */
 	bool _locale = false;
+	/** CGameObject +24: the class ids, tested by IsClassId */
+	Common::Array<int> _classIds;
 
 	// Android CVisibleObject drawing state (CTexture::Render parameters), see RenderParams
 	float _rotation = 0.0f; // radians; XML rot, MoveToRotate, CExit::SetAngle
@@ -260,6 +267,19 @@ class GameObject : public GObject {
 	void initVisible(const XmlNode &node);
 	/** CGameObject::SetXmlData (EEB3C): the flags */
 	void setXmlData(const XmlNode &node) override;
+	/** CGameObject::GetXmlData (EF2E4): id, copy, flags */
+	void getXmlData(Common::String &text) override;
+	/** CVisibleObject::GetXmlData (126EC0) */
+	void getXmlDataVisible(Common::String &text);
+	/** CGameObject::Copy (F2694), slot 11 */
+	virtual GameObject *copy();
+	/** CGameObject::IsClassId (105844) */
+	bool isClassId(int id) const;
+	/** CGameObject::ProcessMessage (EEAA4), HitTestBounds (EEAA8, EEAB6), RemoveThis (EEABE) */
+	virtual int processMessage(Command *command) { return 0; }
+	virtual int hitTestBounds(const Vector4 &rect) { return 0; }
+	virtual int hitTestBounds(const Vector3 &point) { return 0; }
+	virtual void removeThis() { delete this; }
 	/** CVisibleObject::SetXmlData (126B48), the slot of the pictures, animations and selections */
 	void setXmlDataVisible(const XmlNode &node);
 
@@ -326,6 +346,9 @@ public:
 
 	PictureObject(PictureObject *src);
 
+	/** CPictureObject::RemoveThis (119C24) */
+	void removeThis() override;
+
 	/** CPictureObject::Init (11A0E4) */
 	void init(const XmlNode &node) override;
 	/** CVisibleObject::SetXmlData (126B48) */
@@ -341,6 +364,8 @@ public:
 	bool isTextureLoaded() const;
 
 	Dims getFullSize() const { return _picture->getDimensions(); }
+	/** CPictureObject::GetFullSize (119BF0): scaled, zero without a texture */
+	Vector2 getFullSizeF() const;
 	void render(Common::Point scroll = Common::Point());
 	/** CVisibleObject::RenderAtPos (1270B8): unscaled is the scale 1, not the scale of the object */
 	void renderAtPos(int x, int y, bool unscaled = false);

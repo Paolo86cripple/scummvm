@@ -578,6 +578,9 @@ bool FreescapeEngine::checkIfGreaterOrEqual(FCLInstruction &instruction) {
 	uint16 variable = instruction._source;
 	int8 value = instruction._destination;
 	debugC(1, kFreescapeDebugCode, "Check if variable %d with value %d is greater or equal to %d!", variable, (int8)_gameStateVars[variable], value);
+	// Castle Master ZX only goes on when the variable is larger, unsigned ($BB3A)
+	if (isCastle() && isSpectrum())
+		return (uint8)_gameStateVars[variable] > (uint8)value;
 	return ((int8)_gameStateVars[variable] >= value);
 }
 
@@ -587,6 +590,9 @@ bool FreescapeEngine::checkIfLessOrEqual(FCLInstruction &instruction) {
 	uint16 variable = instruction._source;
 	int8 value = instruction._destination;
 	debugC(1, kFreescapeDebugCode, "Check if variable %d with value %d is less or equal to %d!", variable, (int8)_gameStateVars[variable], value);
+	// Castle Master ZX only goes on when the variable is smaller, unsigned ($BB40)
+	if (isCastle() && isSpectrum())
+		return (uint8)_gameStateVars[variable] < (uint8)value;
 	return ((int8)_gameStateVars[variable] <= value);
 }
 
@@ -665,6 +671,8 @@ void FreescapeEngine::executeDestroy(FCLInstruction &instruction) {
 
 	obj->destroy();
 	obj->makeInvisible();
+	if (_cellMovement)
+		_cellMovement->_drop = true;
 }
 
 void FreescapeEngine::executeMakeInvisible(FCLInstruction &instruction) {
@@ -696,6 +704,8 @@ void FreescapeEngine::executeMakeInvisible(FCLInstruction &instruction) {
 
 		assert(obj); // We assume the object was there
 		obj->makeInvisible();
+		if (_cellMovement)
+			_cellMovement->_drop = true;
 	} else {
 		assert(isDriller() && isDOS() && isDemo());
 	}
@@ -795,7 +805,8 @@ void FreescapeEngine::executeToggleVisibility(FCLInstruction &instruction) {
 				_shootingFrames = 0;
 			}
 		}
-	}
+	} else if (_cellMovement)
+		_cellMovement->_drop = true;
 }
 
 void FreescapeEngine::executeGoto(FCLInstruction &instruction) {

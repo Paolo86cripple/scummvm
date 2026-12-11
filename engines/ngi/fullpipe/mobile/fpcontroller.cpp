@@ -78,56 +78,43 @@ static int findId(const Common::String &name) {
 	return id;
 }
 
-// CCommand::GetParamFloat (10CA86): strtod stored as a float
-static float floatArg(const Command *cmd, const char *name, float defaultValue) {
-	return cmd->getParamFloat(name, defaultValue);
-}
-
 static bool boolArg(const Command *cmd, const char *name) {
 	const Common::String value = cmd->_args.getValOrDefault(name);
 	return value == "1" || value.equalsIgnoreCase("true");
 }
 
-// CMessageQueue::ExecuteCmdSetActiveInteraction
-static void execSetActiveInteraction(Command *cmd) {
-	getGameLoaderInteractionController()->setActive(cmd->_args.getValOrDefault("int"), findId(cmd->_args.getValOrDefault("sc")),
-		findId(cmd->_args.getValOrDefault("obj")), floatArg(cmd, "act", 1.0f), floatArg(cmd, "add", 0.0f));
+// CFPController::ExecCmdLogic (149500)
+void FPController::execCmdLogic(Command *cmd, MessageQueue *queue) {
+	g_ngi->setState(cmd->getParamString("title", ""), cmd->getParamInt("state", 0));
 }
 
-// CMessageQueue::ExecuteUserCmd (10E68C); Windows queues without a scene use the current one
-Scene *getUserCommandScene(const Command *cmd, const MessageQueue *queue) {
-	Scene *scene = nullptr;
-	const Common::String sceneName = cmd->_args.getValOrDefault("sc");
-	if (!sceneName.empty())
-		scene = g_ngi->findScene(findId(sceneName));
-	int sceneInStack = cmd->_args.contains("sceneInStack") ? atoi(cmd->_args["sceneInStack"].c_str()) : -1;
-	if ((int)g_ngi->_sceneStack.size() <= sceneInStack)
-		sceneInStack = (int)g_ngi->_sceneStack.size() - 1;
-	if (sceneInStack >= 0 && (int)g_ngi->_sceneStack.size() > sceneInStack)
-		scene = g_ngi->getSceneInStack(sceneInStack);
-	if (!scene && queue)
-		scene = queue->_scene;
-	if (!scene)
-		scene = g_ngi->getCurrentScene();
-	return scene;
-}
-
-void executeUserCommand(Command *cmd, MessageQueue *queue) {
-	if (cmd->_messageName == "SET_ACTIVE_INTERACTION") {
-		execSetActiveInteraction(cmd);
+// CFPController::ExecCmdToStatic (14917C): the original crashes on a missing animation
+void FPController::execCmdToStatic(Command *cmd, MessageQueue *queue) {
+	const int copy = cmd->getParamInt("copy", 0);
+	AniObject *ani = _scene->findAniObjectById(findId(cmd->getParamString("ani", "")), copy);
+	if (!ani) {
+		warning("Can't find the animation of MOVE_TO_STATIC");
 		return;
 	}
-
-	Scene *scene = getUserCommandScene(cmd, queue);
-	if (scene && scene->_controller)
-		scene->_controller->executeUserCmd(cmd, queue);
+	const int staticId = findId(cmd->getParamString("static", ""));
+	if (staticId != 0)
+		ani->moveToStaticChain(staticId);
+	// the visible bit of the flags (+8 bit 0) is also bit 4 of _flags (D85)
+	if (cmd->getParamBool("needShow", true)) {
+		ani->_objectFlags |= 1;
+		ani->_flags |= 4;
+	}
 }
 
 // CFPController::ExecuteUserCmd
 void FPController::executeUserCmd(Command *cmd, MessageQueue *queue) {
-	const Common::String &type = cmd->_messageName;
+	const Common::String type = cmd->getParamString("type", "");
 
-	if (type == "SET_SCROLL") {
+	if (type == "SET_LOGIC") {
+		execCmdLogic(cmd, queue);
+	} else if (type == "MOVE_TO_STATIC") {
+		execCmdToStatic(cmd, queue);
+	} else if (type == "SET_SCROLL") {
 		execCmdScroll(cmd);
 	} else if (type == "SET_EXIT_STATE") {
 		const int id = findId(cmd->_args.getValOrDefault("picId"));
@@ -239,7 +226,7 @@ void FPController::onSceneInit() {
 	_react->pushToPreload(_scene);
 }
 
-// CFPController::CopyCommonQeueus (14F584): CheckId is a no-op, the copy has the id of its source
+// CFPController::CopyCommonQeueus (14F584): each copy gets the id of its source
 void FPController::copyCommonQueues() {
 	if (_scene->_sceneId == SC_COMMON)
 		return;
@@ -251,6 +238,7 @@ void FPController::copyCommonQueues() {
 		sources.push_back(queue);
 	for (MessageQueue *source : sources) {
 		MessageQueue *copy = new MessageQueue(source, 0, 0);
+		copy->checkId(source->_queueId);
 		_scene->addQueue(copy, copy->_queueId);
 	}
 }
@@ -692,7 +680,7 @@ void FPController::onUpdate(uint32 elapsed) {
 	if (g_ngi->_achievementsManager)
 		g_ngi->_achievementsManager->onUpdate(elapsed);
 	// the pointer reaction hides when its movement is over
-	if (_react && (_react->_flags & 4) && !_react->_movement)
+	if (_react && (_react->_flags & 4) && !_react->currMovement())
 		_react->_flags &= ~4;
 	if (_scene->_x != oldX || _scene->_y != oldY) {
 		debugC(2, kDebugSceneLogic, "camera %d -> %g (target %g, follow %d)", oldX, _scene->_x, _targetX, _follow != nullptr);
@@ -1125,7 +1113,6 @@ void FPController::onInteractStarted(const Common::String &interactionId, Messag
 	const Vector2 heroPos = interact->getHeroPos();
 	if (!goMctl || goMctl->_args.getValOrDefault("type") != "GO_MCTL") {
 		goMctl = new Command(0, kCmdUser, 0, 0, 0, 0, 1, 0, 0, 0);
-		goMctl->_messageName = "GO_MCTL";
 		goMctl->_args["type"] = "GO_MCTL";
 		goMctl->_excFlags = 2;
 		queue->addCommand(nextIndex, goMctl);
@@ -1280,7 +1267,7 @@ void FPController::checkInvItem() {
 	PictureObject *outline = inventoryScene ? inventoryScene->findPictureObjectById(pictureId, 0) : nullptr;
 	if (!outline || !cursor->getObject())
 		return;
-	const Common::Point pos = cursor->getObjectPos(*cursor->getObject());
+	const Vector2 pos = cursor->getObjectPos(*cursor->getObject());
 	outline->renderAtPos(pos.x - 4, pos.y - 4);
 }
 
@@ -1376,7 +1363,7 @@ bool FPController::isNeedReact(float x, float y) {
 bool FPController::onMouseLKeyUpTop(uint32 id, float x, float y) {
 	if (g_ngi->_exitManager->getState() != 2 && !_dragged && isNeedReact(x, y)) {
 		if (_react) {
-			if (_react->_movement)
+			if (_react->currMovement())
 				_react->stopMovementToPrev(true);
 			_react->setStatic(ST_REACT);
 			_react->setCenterF(x, y);

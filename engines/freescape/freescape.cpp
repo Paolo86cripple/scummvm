@@ -216,6 +216,12 @@ FreescapeEngine::FreescapeEngine(OSystem *syst, const ADGameDescription *gd)
 	_flyMode = false;
 	_noClipMode = false;
 	_cellMovement = nullptr;
+	_cellStepTravel = 0;
+	_cellStepCollided = 0;
+	_cellStepFace = false;
+	_cellStepBlocked = false;
+	_cellStepArea = nullptr;
+	_cameraHeight = 0;
 	_moveForward = false;
 	_moveBackward = false;
 	_strafeLeft = false;
@@ -717,10 +723,14 @@ static float getStereoSeparation(FreescapeEngine *engine, float fov, float aspec
 }
 
 Math::Vector3d FreescapeEngine::getCameraRenderPosition() {
+	Math::Vector3d position = _position;
+	// Smooth movement under the original's rules eases the eyes to their height
+	if (_smoothMovement && _cellMovement && !_noClipMode && _cellStepArea == _currentArea)
+		position.y() = _cameraHeight;
 	// Keep the eye off wall surfaces so the near plane never crosses them; collisions still use _position.
 	if (isCastle() && !_noClipMode)
-		return _currentArea->separateCameraFromWall(_position, _nearClipPlane + 1.0f);
-	return _position;
+		return _currentArea->separateCameraFromWall(position, _nearClipPlane + 1.0f);
+	return position;
 }
 
 void FreescapeEngine::drawFrame() {
@@ -977,18 +987,23 @@ void FreescapeEngine::processInput() {
 				break;
 			case kActionRotateUp:
 				rotate(0, _angleRotations[_angleRotationIndex], 0);
+				afterTurn();
 				break;
 			case kActionRotateDown:
 				rotate(0, -_angleRotations[_angleRotationIndex], 0);
+				afterTurn();
 				break;
 			case kActionRotateLeft:
 				rotate(-_angleRotations[_angleRotationIndex], 0, 0);
+				afterTurn();
 				break;
 			case kActionRotateRight:
 				rotate(_angleRotations[_angleRotationIndex], 0, 0);
+				afterTurn();
 				break;
 			case kActionTurnBack:
 				rotate(180, 0, 0);
+				afterTurn();
 				break;
 			case kActionToggleClipMode:
 				_noClipMode = !_noClipMode;
@@ -1430,6 +1445,7 @@ void FreescapeEngine::initGameState() {
 
 	_flyMode = false;
 	_noClipMode = false;
+	_cellStepArea = nullptr;
 	_hasFallen = false;
 	_playerWasCrushed = false;
 	_shootingFrames = 0;
@@ -1554,6 +1570,7 @@ Common::Error FreescapeEngine::loadGameStream(Common::SeekableReadStream *stream
 	_playerStepIndex = stream->readUint32LE();
 	_countdown = stream->readUint32LE();
 	_ticks = 0;
+	_cellStepArea = nullptr;
 	if (!_currentArea || _currentArea->getAreaID() != areaID)
 		gotoArea(areaID, -1); // Do not change position nor rotation
 

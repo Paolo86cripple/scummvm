@@ -32,6 +32,7 @@
 #include "ngi/gameloader.h"
 #include "ngi/pathmanager.h"
 #include "ngi/xmlnode.h"
+#include "ngi/xmlwriter.h"
 
 #include "common/file.h"
 #include "common/tokenizer.h"
@@ -112,7 +113,11 @@ PictureObject::PictureObject() {
 	_picture = nullptr;
 }
 
+// CPictureObject::CPictureObject (119E64)
 PictureObject::PictureObject(Scene *scene) : GameObject(scene) {
+	// class ids of CVisibleObject (12795C) and CPictureObject
+	_classIds.push_back(2);
+	_classIds.push_back(3);
 	_ox2 = 0;
 	_oy2 = 0;
 	_objtype = kObjTypePictureObject;
@@ -131,7 +136,10 @@ void PictureObject::init(const XmlNode &node) {
 	}
 }
 
+// CGridObject::CGridObject (FF738): a CVisibleObject with the class id 5, not a picture
 GridObject::GridObject(Scene *scene) : PictureObject(scene) {
+	_classIds.pop_back();
+	_classIds.push_back(5);
 }
 
 // CGridObject::Init (FF798): the texture only has the size, the hit rectangle is the whole grid
@@ -153,6 +161,13 @@ PictureObject::PictureObject(PictureObject *src) : GameObject(src) {
 	_oy2 = _y;
 	_pictureObject2List = src->_pictureObject2List;
 	_objtype = kObjTypePictureObject;
+}
+
+// CPictureObject::RemoveThis (119C24)
+void PictureObject::removeThis() {
+	if (_scene)
+		_scene->removePicture(this);
+	delete this;
 }
 
 // CPictureObject::~CPictureObject (119CCC)
@@ -189,6 +204,19 @@ bool PictureObject::load(MfcArchive &file, bool bigPicture) {
 #endif
 
 	return true;
+}
+
+// CPictureObject::GetFullSize (119BF0)
+Vector2 PictureObject::getFullSizeF() const {
+	Vector2 size;
+	size.x = 0.0f;
+	size.y = 0.0f;
+	if (_picture) {
+		const Dims dims = _picture->getDimensions();
+		size.x = static_cast<float>(static_cast<uint>(dims.x)) * _scaleX;
+		size.y = static_cast<float>(static_cast<uint>(dims.y)) * _scaleY;
+	}
+	return size;
 }
 
 // CPictureObject::Load (119CAC) and Unload (119CBC)
@@ -316,6 +344,8 @@ void PictureObject::setOXY2() {
 	_oy2 = _y;
 }
 
+uint32 GameObject::_lastSerial = 0;
+
 GameObject::GameObject() {
 	_copyId = 0;
 	_flags = 0;
@@ -338,6 +368,7 @@ GameObject::GameObject(Scene *scene) {
 	_objectFlags = 0;
 	_scene = scene;
 	_title = "empty";
+	_classIds.push_back(1);
 }
 
 GameObject::GameObject(GameObject *src) : GObject(src) {
@@ -353,6 +384,7 @@ GameObject::GameObject(GameObject *src) : GObject(src) {
 	_y = src->_y;
 	_z = src->_z;
 	_field_20 = 1;
+	_classIds = src->_classIds;
 	_objectFlags = src->_objectFlags;
 	_scene = src->_scene;
 	_locale = src->_locale;
@@ -456,6 +488,47 @@ void GameObject::setXmlDataVisible(const XmlNode &node) {
 		_flags &= ~8;
 }
 
+// CGameObject::GetXmlData (EF2E4); the visible bit of the flags is bit 4 of _flags (D62)
+void GameObject::getXmlData(Common::String &text) {
+	xmlSerializeString(text, "id", g_ngi->_gameProject->_objectIds.findName(static_cast<uint16>(_id)));
+	xmlSerializeInt(text, "copy", static_cast<uint16>(_copyId));
+	xmlSerializeU32(text, "flags", (_objectFlags & ~1) | ((_flags & 4) ? 1 : 0));
+}
+
+// CVisibleObject::GetXmlData (126EC0)
+void GameObject::getXmlDataVisible(Common::String &text) {
+	GameObject::getXmlData(text);
+	xmlSerializeFloat(text, "x", _x);
+	xmlSerializeFloat(text, "y", _y);
+	xmlSerializeFloat(text, "z", _z);
+	xmlSerializeFloat(text, "rot", _rotation);
+	Vector2 scale;
+	scale.x = _scaleX;
+	scale.y = _scaleY;
+	xmlSerializeVector2(text, "scale", scale);
+	Vector4 partial;
+	partial.x = _windowLeft;
+	partial.y = _windowTop;
+	partial.z = _windowRight;
+	partial.w = _windowBottom;
+	xmlSerializeVector4(text, "partial", partial);
+	xmlSerializeInt(text, "mirror", (_flags & 8) ? 1 : 0);
+}
+
+// CGameObject::Copy (F2694)
+GameObject *GameObject::copy() {
+	return new GameObject(this);
+}
+
+// CGameObject::IsClassId (105844)
+bool GameObject::isClassId(int id) const {
+	for (uint i = 0; i < _classIds.size(); i++) {
+		if (_classIds[i] == id)
+			return true;
+	}
+	return false;
+}
+
 GameObject::~GameObject() {
 	stopMoveTo();
 	delete _hitregion;
@@ -510,7 +583,7 @@ static bool textureQuad(const GameObject *object, Common::Point &topLeft, Dims &
 	if (object->_objtype != kObjTypeStaticANIObject)
 		return false;
 	const AniObject *ani = static_cast<const AniObject *>(object);
-	const Phase *phase = ani->_movement ? ani->_movement->_curPhase : ani->_statics;
+	const Phase *phase = ani->currMovement() ? ani->currMovement()->_curPhase : ani->currStatics();
 	if (!phase)
 		return false;
 	size = phase->getDimensions();
@@ -809,21 +882,21 @@ bool GameObject::getPicAniInfo(PicAniInfo &info) {
 		info.sceneId = ani->_sceneId;
 		info.flags = ani->_flags;
 		info.objectFlags = ani->_objectFlags;
-		if (ani->_movement) {
-			info.ox = ani->_movement->_x;
-			info.oy = ani->_movement->_y;
+		if (ani->currMovement()) {
+			info.ox = ani->currMovement()->_x;
+			info.oy = ani->currMovement()->_y;
 		} else {
 			info.ox = ani->pivotX();
 			info.oy = ani->pivotY();
 		}
 		info.priority = ani->_z;
 
-		if (ani->_statics)
-			info.staticsId = ani->_statics->_staticsId;
+		if (ani->currStatics())
+			info.staticsId = ani->currStatics()->_staticsId;
 
-		if (ani->_movement) {
-			info.movementId = ani->_movement->_id;
-			info.curFrame = ani->_movement->_curFrame;
+		if (ani->currMovement()) {
+			info.movementId = ani->currMovement()->_id;
+			info.curFrame = ani->currMovement()->_curFrame;
 		}
 
 		info.targetFrame = ani->_targetFrame;
@@ -860,17 +933,17 @@ bool GameObject::setPicAniInfo(const PicAniInfo &picAniInfo) {
 		ani->_objectFlags = picAniInfo.objectFlags;
 
 		if (picAniInfo.staticsId) {
-			ani->_statics = ani->getStatic(picAniInfo.staticsId);
+			ani->setCurStatics(ani->getStatic(picAniInfo.staticsId));
 		} else {
-			ani->_statics = nullptr;
+			ani->setCurStatics(nullptr);
 		}
 
 		if (picAniInfo.movementId) {
-			ani->_movement = ani->getMovement(picAniInfo.movementId);
-			if (ani->_movement)
-				ani->_movement->setCurFrame(picAniInfo.curFrame);
+			ani->setCurMovement(ani->getMovement(picAniInfo.movementId));
+			if (ani->currMovement())
+				ani->currMovement()->setCurFrame(picAniInfo.curFrame);
 		} else {
-			ani->_movement = nullptr;
+			ani->setCurMovement(nullptr);
 		}
 
 		ani->setPos(picAniInfo.ox, picAniInfo.oy);

@@ -28,6 +28,7 @@
 #include "common/hashmap.h"
 #include "common/str.h"
 
+#include "ngi/gobject.h"
 #include "ngi/objects.h"
 #include "ngi/gfx.h"
 #include "ngi/vector2.h"
@@ -153,8 +154,8 @@ public:
 	using GameObject::setPos;
 
 	void init(const XmlNode &node) override; // 117E88
-	virtual int processMessage(Command *command); // 116DC4
-	virtual void removeThis(); // 116E06
+	int processMessage(Command *command) override; // 116DC4
+	void removeThis() override; // 116E06
 	virtual void init(const PhysObjParams &params); // 116E6A
 	virtual void initPhysics(); // 11703C
 	virtual void clearPhysics(); // 116DE8
@@ -235,9 +236,9 @@ public:
 };
 
 /** Android IPhysController: base of the scene controllers, called by CPhysListener */
-class PhysController {
+class PhysController : public GObject {
 public:
-	virtual ~PhysController() {}
+	~PhysController() override {}
 	virtual void jointDestroyed(b2Joint *joint) {}
 	virtual void geomDestroyed(Geom *geom) {}
 	virtual void beginContact(b2Contact *contact) {}
@@ -588,10 +589,10 @@ public:
 };
 
 /** Android CPhysRegistrator (CSingleton): category bits by name (1, 0xFFFF, 2, 4 ..) */
-class PhysRegistrator {
+class PhysRegistrator : public GObject {
 public:
 	PhysRegistrator(); // 1178B0
-	virtual ~PhysRegistrator() {}
+	~PhysRegistrator() override {} // 117744
 	uint32 getCategory(const Common::String &name) const; // 1170FC
 	uint32 registerCategory(const Common::String &name); // 117804
 

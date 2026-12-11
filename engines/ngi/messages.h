@@ -27,6 +27,7 @@
 #include "ngi/gfx.h"
 #include "ngi/sound.h"
 #include "ngi/scene.h"
+#include "ngi/vector2.h"
 
 namespace NGI {
 
@@ -37,7 +38,7 @@ enum QueueFlags {
 	kBehaviorQueue = 8
 };
 
-/** Kinds of commands (Message::_cmd), Windows numbering; the loader translates Android ones */
+/** Command kinds (Message::_cmd): the Windows numbers plus 64..77 (commandKindFromOriginal) */
 enum CommandKind {
 	kCmdNone = 0,
 	kCmdStartMovement = 1,        // Android START_MOVEMENT
@@ -74,8 +75,17 @@ enum CommandKind {
 	// Only produced by the XML loader, not present in the Windows engine
 	kCmdPause = 64,               // Android PAUSE
 	kCmdSetScene = 65,            // Android SETSC
-	kCmdSetLogic = 66,
-	kCmdMoveTo = 67               // Android MOVETO
+	kCmdMoveTo = 67,              // Android MOVETO
+	kCmdTalk = 68,                // Android TALK
+	kCmdMovie = 69,               // Android MOVIE
+	kCmdFade = 70,                // Android FADE
+	kCmdSetVesInteraction = 71,   // Android SET_VES_INTERACTION
+	kCmdSetActiveInteraction = 72, // Android SET_ACTIVE_INTERACTION
+	kCmdSetImpInteraction = 73,   // Android SET_IMPORTANCE_INTERACTION
+	kCmdRemoveAllInv = 74,        // Android REMOVE_ALL_INV
+	kCmdEnableBhvr = 75,          // Android ENABLE_BHVR
+	kCmdPopScene = 76,            // Android POP_SCENE
+	kCmdStopMovement = 77         // Android STOP_MOVEMENT
 };
 
 /** Messages of kCmdMessage (_messageNum) that the engine handles itself, not the scene MSG_* ids */
@@ -146,6 +156,21 @@ class Command : public Message {
 	float getParamFloat(const char *name, float defaultValue) const;
 	/** CCommand::SetParamFloat (10F494): sets the attribute and keeps the x, y, z fields in step */
 	void setParamFloat(const char *name, float value);
+	/** CCommand::GetParamBool (10CCC8): "true", "1" or "yes", the default when it has none */
+	bool getParamBool(const char *name, bool defaultValue) const;
+	/** CCommand::GetParamString (10CD74): the attribute, the default when it has none */
+	Common::String getParamString(const char *name, const Common::String &defaultValue) const;
+	/** CCommand::GetParamVector2 (10CAE8): the parameters name + xSuffix and name + ySuffix */
+	Vector2 getParamVector2(const char *name, const char *xSuffix, const char *ySuffix, float defaultX, float defaultY) const;
+	/** CCommand::SetParamString (10F204) */
+	void setParamString(const char *name, const Common::String &value);
+	/** CCommand::SetParamBool (10FE7C): "1" or "0" */
+	void setParamBool(const char *name, bool value);
+	/** The parameters that CMessageQueueBuilder::AddCmdStartMove (EDBC0) sets: ani, move, copy ... */
+	void setMovementParams(int aniId, int moveId, int copy, bool cycled, bool mirror, bool reverse, int stopFrame, int startFrame);
+	/** The parameters of AddCmdStatic (EEA04) and of AddCmdHide (EDB00): ani or object, copy */
+	void setStaticParams(int aniId, int staticId, int copy);
+	void setHideParams(int objectId, int copy);
 	/** x, y or z as a float of the parameters (as the original keeps them), else the field */
 	float getPositionParam(const char *name, int field) const;
 	/** CCommand::GetParamInt (10CBF0): the attribute, the default when it has none */
@@ -154,11 +179,6 @@ class Command : public Message {
 	void setParamInt(const char *name, int value);
 	/** CCommand::SetObjectCopy (10F45C): the parameter "copy", and the field of the copy */
 	void setObjectCopy(int copyId);
-	/** Command parameters as CMessageQueue::UpdateCmd* read them: ani, copy (-1 = all), mov */
-	int getAniId() const { return _parentId; }
-	int getCopy() const { return _param; }
-	int getMovementId() const { return _messageNum; }
-
 	bool handleMessage();
 	/** CMessageQueue::Execute: the handlers get the command, a scene message goes to its controller
 	    by name (ExecuteCmdMsg); the queue polls it, the command is not deleted (>= 201509) */
@@ -172,7 +192,9 @@ class Command : public Message {
 };
 
 class XmlNode;
-/** The command of an XML node (CCommand::CCommand 10EDBC), nullptr for one that is dropped */
+/** The kind of ours for the kind of the Android CCommand (+32), 0 for none */
+int commandKindFromOriginal(int originalKind);
+/** The command of an XML node (CCommand::CCommand 10EDBC) */
 Command *createCommandFromXml(const XmlNode &node);
 
 class ExCommand2 : public Command {
@@ -295,7 +317,47 @@ class MessageQueue : public CObject {
 	void executeCmdPause(Command *cmd);
 	void executeCmdMoveTo(Command *cmd);
 	/** CMessageQueue::ExecuteCmdQueue (10E390): CScene::RunQueue(scene, id, state, setHero) */
-	static void executeCmdQueue(Command *cmd, Scene *queueScene);
+	void executeCmdQueue(Command *cmd);
+	/** CMessageQueue::ExecuteCmdMsg (10D780): CScene::Message(scene, msg, param, queue) */
+	void executeCmdMsg(Command *cmd);
+	/** CMessageQueue::ExecuteCmdSetSc (10D908): PushScene or SetScene */
+	void executeCmdSetSc(Command *cmd);
+	/** CMessageQueue::ExecuteCmdSnd (10DA24): CSoundManager Play or Stop */
+	void executeCmdSnd(Command *cmd);
+	/** CMessageQueue::ExecuteCmdSetVesInteraction (10DACC), ExecuteCmdSetImpInteraction (10DBF0),
+	    ExecuteCmdSetActiveInteraction (10DD28) */
+	void executeCmdSetVesInteraction(Command *cmd);
+	void executeCmdSetImpInteraction(Command *cmd);
+	void executeCmdSetActiveInteraction(Command *cmd);
+	/** CMessageQueue::ExecuteUserCmd (10E68C): the controller of the scene gets the command */
+	void executeUserCmd(Command *cmd);
+	/** CMessageQueue::ExecuteCmdAddInvItem (10DF08), ExecuteCmdRemoveInvItem (10DF68),
+	    ExecuteCmdRemoveAllInv (10C81A) */
+	void executeCmdAddInvItem(Command *cmd);
+	void executeCmdRemoveInvItem(Command *cmd);
+	void executeCmdRemoveAllInv(Command *cmd);
+	/** CMessageQueue::ExecuteCmdSetFlags (10E14C), ExecuteCmdPopScene (10C82C) */
+	void executeCmdSetFlags(Command *cmd);
+	void executeCmdPopScene(Command *cmd);
+	/** CMessageQueue::ExecuteCmdTalk (10D678), UpdateCmdTalk (10F918) */
+	void executeCmdTalk(Command *cmd);
+	void updateCmdTalk(Command *cmd);
+	/** CMessageQueue::ExecuteCmdMovie (10DE64), UpdateCmdMovie (10F9FC) */
+	void executeCmdMovie(Command *cmd);
+	void updateCmdMovie(Command *cmd);
+	/** CMessageQueue::ExecuteCmdFade (10CC48), UpdateCmdFade (10FBAC) */
+	void executeCmdFade(Command *cmd);
+	void updateCmdFade(Command *cmd);
+	/** CMessageQueue::ExecuteCmdShow (10CE00), ExecuteCmdHide (10D184), ExecuteCmdStartMove (10D2C0),
+	    ExecuteCmdStartSliding (10D49C), ExecuteCmdStopMovement (10E248), ExecuteCmdStatic (10E514),
+	    ExecuteCmdEnableBhvr (10DFD0) */
+	void executeCmdShow(Command *cmd);
+	void executeCmdHide(Command *cmd);
+	void executeCmdStartMove(Command *cmd);
+	void executeCmdStartSliding(Command *cmd);
+	void executeCmdStopMovement(Command *cmd);
+	void executeCmdStatic(Command *cmd);
+	void executeCmdEnableBhvr(Command *cmd);
 	void pause();
 	void resume();
 	void finishNow();

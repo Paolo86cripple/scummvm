@@ -211,7 +211,7 @@ void LoadDump::dumpMovement(const Movement *movement) {
 void LoadDump::dumpAni(AniObject *ani) {
 	line(Common::String::format("ANI %s copy %d cnum %u tl %s,%s pivot %s,%s oldAni %d scene %d statics %s movement %s lastMovement %s", idName(ani->_id).c_str(), ani->_copyId, ani->_cnum,
 		fl(ani->topLeftXF()).c_str(), fl(ani->topLeftYF()).c_str(), fl(ani->pivotXF()).c_str(), fl(ani->pivotYF()).c_str(), ani->_oldAni, ani->_sceneId,
-		ani->_statics ? idName(ani->_statics->_staticsId).c_str() : "-", ani->_movement ? idName(ani->_movement->_id).c_str() : "-", idName(ani->_lastMovementId).c_str()));
+		ani->currStatics() ? idName(ani->currStatics()->_staticsId).c_str() : "-", ani->currMovement() ? idName(ani->currMovement()->_id).c_str() : "-", idName(ani->_lastMovementId).c_str()));
 	dumpObject(*ani);
 	for (const Statics *statics : ani->_staticsList)
 		dumpStatics(statics);
@@ -346,8 +346,8 @@ void LoadDump::dumpGui(const GuiManager *gui) {
 			type = "GuiProgressBar";
 		else if (dynamic_cast<const GuiText *>(element))
 			type = "GuiText";
-		line(Common::String::format("\t%s id %s pos %d,%d size %d,%d z %d cursor %d hitAlpha %d active %d visible %d scrolling %d filter %d", type, quoted(element->_id).c_str(),
-			element->_pos.x, element->_pos.y, element->_size.x, element->_size.y, element->_z, element->_cursor, element->_hitAlpha, element->_active, element->_visible, element->_scrolling,
+		line(Common::String::format("\t%s id %s pos %g,%g size %g,%g z %g cursor %d hitAlpha %d active %d visible %d scrolling %d filter %d", type, quoted(element->_id).c_str(),
+			element->_pos.x, element->_pos.y, element->_size.x, element->_size.y, element->_z, element->_cursor, element->_hitAlpha, element->isActive(), element->isVisible(), element->_scrolling,
 			element->_filter));
 	}
 }
@@ -570,15 +570,15 @@ void LoadDump::dumpProject(const GameProject &project) {
 	for (const SceneTag &tag : *project._sceneTagList)
 		line(Common::String::format("SCENE id %s file %s", idName(tag._sceneId).c_str(), quoted(tag._tag).c_str()));
 	if (g_ngi->_inputController) {
-		const Common::Array<CursorController::Pointer> &pointers = g_ngi->_inputController->_pointers;
+		const CursorsArray &pointers = g_ngi->_inputController->_cursorsArray;
 		for (uint i = 0; i < pointers.size(); i++) {
-			const CursorController::Pointer &spec = pointers[i];
-			line(Common::String::format("CURSOR %u type %d ofs %s,%s scene %s id %s move %s", i, spec.type, fl(spec.offsetX).c_str(), fl(spec.offsetY).c_str(), quoted(spec.sceneName).c_str(),
-				quoted(spec.pictureName).c_str(), quoted(spec.move).c_str()));
+			const Cursor &spec = *pointers[i];
+			line(Common::String::format("CURSOR %u type %d ofs %s,%s scene %s id %s move %s", i, spec._type, fl(spec._offsetX).c_str(), fl(spec._offsetY).c_str(), quoted(spec._sceneName).c_str(),
+				quoted(spec._objectName).c_str(), quoted(spec._move).c_str()));
 		}
 		for (uint i = 0; i < pointers.size(); i++)
-			line(Common::String::format("POINTER %u type %d picture %s copy %d ofs %s,%s frame %d", i, pointers[i].type, pointers[i].picture ? idName(pointers[i].picture->_id).c_str() : "-",
-				pointers[i].picture ? pointers[i].picture->_copyId : 0, fl(pointers[i].offsetX).c_str(), fl(pointers[i].offsetY).c_str(), pointers[i].frame));
+			line(Common::String::format("POINTER %u type %d picture %s copy %d ofs %s,%s frame %d", i, pointers[i]->_type, pointers[i]->_object ? idName(pointers[i]->_object->_id).c_str() : "-",
+				pointers[i]->_object ? pointers[i]->_object->_copyId : 0, fl(pointers[i]->_offsetX).c_str(), fl(pointers[i]->_offsetY).c_str(), pointers[i]->_frame));
 	}
 	const DialogControllerParams &dialog = g_ngi->dialogController()._defaultParams;
 	line(Common::String::format("DIALOG render %d font %s color %s,%s,%s,%s xywh %s,%s,%s,%s space %d stopIfSoundStopped %d playSound %d scene %u bgrScene %u bgrPicture %u", dialog._render,
@@ -606,8 +606,8 @@ static Common::String entryAniText(const char *kind, const AniObject &ani) {
 	return Common::String::format("%s %s copy %d scene %d class %s tl %s,%s pivot %s,%s z %s flags %d objflags %d statics %s mirror %d movement %s frame %d", kind,
 		LoadDump::idName(ani._id).c_str(), ani._copyId, ani._sceneId, ani._oldAni ? "OLDANI" : "ANI", LoadDump::fl(ani.topLeftXF()).c_str(), LoadDump::fl(ani.topLeftYF()).c_str(),
 		LoadDump::fl(ani.pivotXF()).c_str(), LoadDump::fl(ani.pivotYF()).c_str(), LoadDump::fl(ani._z).c_str(), ani._flags, ani._objectFlags,
-		ani._statics ? LoadDump::idName(ani._statics->_staticsId).c_str() : "-", (ani._flags & 8) != 0, ani._movement ? LoadDump::idName(ani._movement->_id).c_str() : "-",
-		ani._movement ? ani._movement->_curFrame : -1);
+		ani.currStatics() ? LoadDump::idName(ani.currStatics()->_staticsId).c_str() : "-", (ani._flags & 8) != 0, ani.currMovement() ? LoadDump::idName(ani.currMovement()->_id).c_str() : "-",
+		ani.currMovement() ? ani.currMovement()->_curFrame : -1);
 }
 
 // the state of the hero and of the roaming list of the current scene, as runEntryDump writes it

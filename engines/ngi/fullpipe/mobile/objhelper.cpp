@@ -86,42 +86,14 @@ Movement *firstMovement(AniObject *ani) {
 	return first;
 }
 
-// Command type of the Android build (the "cmd" of objhints.xml, CCommand +32), as in the queues
-// (renames/command_kinds.csv, docs/command-kinds.md); -1 when the engine has no kind for it
+// The command type of objhints.xml (CCommand +32) as our kind, -1 for none
 int commandKind(int androidType) {
-	switch (androidType) {
-	case 1:
-		return kCmdShow;
-	case 2:
-		return kCmdHide;
-	case 3:
-		return kCmdStartMovement;
-	case 5:
-		return kCmdMessage;
-	case 6:
-		return kCmdSetScene;
-	case 7:
-		return kCmdSound;
-	case 9:
-		return kCmdStartSliding;
-	case 12:
-		return kCmdUser;
-	case 14:
-		return kCmdAddInvItem;
-	case 15:
-		return kCmdRemoveInvItem;
-	case 20:
-		return kCmdSetFlags;
-	case 22:
-		return kCmdPause;
-	case 24:
-		return kCmdQueue;
-	case 25:
-		return kCmdSetStatic;
-	default:
+	const int kind = commandKindFromOriginal(androidType);
+	if (kind == kCmdNone) {
 		warnOnce("CObjHelperHint: the command type of objhints.xml has no kind in the engine");
 		return -1;
 	}
+	return kind;
 }
 
 } // End of anonymous namespace
@@ -575,7 +547,7 @@ void ObjHelperHint::checkObjHelperHint(Scene *scene) {
 		for (const HintAni &entry : _aniObjs) {
 			if (!(entry.object->_flags & 4))
 				entry.ani->stopMovement();
-			if (entry.ani->_movement)
+			if (entry.ani->currMovement())
 				allStopped = false;
 			else
 				entry.ani->_flags &= ~4;

@@ -86,6 +86,7 @@ NGIEngine::NGIEngine(OSystem *syst, const NGIGameDescription *gameDesc) :
 	Engine(syst),
 	_gameDescription(gameDesc),
 	_gameVersion(gameDesc->gameVersion),
+	_engineLine(gameDesc->engineLine),
 	_rnd("ngi"),
 	_renderResources(new RenderResources()),
 	_gameProject(nullptr),
@@ -324,11 +325,8 @@ Common::Error NGIEngine::initGame() {
 
 	switch (getGameGID()) {
 	case GID_FULLPIPE:
-		if (!loadGam("fullpipe.gam", scene))
-			return Common::kNoGameDataFoundError;
-		break;
 	case GID_MDREAM:
-		if (!loadGam("new.gam", scene))
+		if (!loadGam(getGameFile(), scene))
 			return Common::kNoGameDataFoundError;
 		break;
 	default:
@@ -414,10 +412,12 @@ bool NGIEngine::handleSceneEvent(const Common::Event &event, GuiManager *manager
 	{
 		// CFPController::OnMouseLKeyDown/Up: the touch scrolls the scene or sends the hero to its end
 		const bool sceneTouch = usesXMLProject();
-		const bool onGui = manager && manager->hit(event.mouse);
 		FPController &controller = sceneController(*_currentScene);
-		const float sceneX = event.mouse.x + _currentScene->_x;
-		const float sceneY = event.mouse.y + _currentScene->_y;
+		const float scrollX = _currentScene->_x;
+		const float scrollY = _currentScene->_y;
+		const float sceneX = event.mouse.x + scrollX;
+		const float sceneY = event.mouse.y + scrollY;
+		const bool onGui = manager && manager->hit(sceneX, sceneY, scrollX, scrollY);
 		if (sceneTouch && event.type == Common::EVENT_LBUTTONDOWN && !onGui)
 			controller.onMouseLKeyDown(0, sceneX, sceneY);
 		if (sceneTouch && event.type == Common::EVENT_MOUSEMOVE)
@@ -451,15 +451,15 @@ bool NGIEngine::handleSceneEvent(const Common::Event &event, GuiManager *manager
 		case Common::EVENT_LBUTTONUP:
 		case Common::EVENT_RBUTTONDOWN:
 		case Common::EVENT_RBUTTONUP:
-			gui.onMouseMove(event.mouse);
+			gui.onMouseMove(0, sceneX, sceneY, scrollX, scrollY);
 			if (event.type == Common::EVENT_LBUTTONDOWN)
-				gui.onMouseLKeyDown(event.mouse);
+				gui.onMouseLKeyDown(0, sceneX, sceneY, scrollX, scrollY);
 			else if (event.type == Common::EVENT_LBUTTONUP)
-				gui.onMouseLKeyUp(event.mouse);
+				gui.onMouseLKeyUp(0, sceneX, sceneY, scrollX, scrollY);
 			else if (event.type == Common::EVENT_RBUTTONDOWN)
-				gui.onMouseRKeyDown(event.mouse);
+				gui.onMouseRKeyDown(0, sceneX, sceneY, scrollX, scrollY);
 			else if (event.type == Common::EVENT_RBUTTONUP)
-				gui.onMouseRKeyUp(event.mouse);
+				gui.onMouseRKeyUp(0, sceneX, sceneY, scrollX, scrollY);
 			return true;
 		default:
 			break;
@@ -710,7 +710,7 @@ Common::Error NGIEngine::run() {
 			_updateTicks = 0;
 			_globalPalette = &_defaultPalette;
 
-			loadGam("fullpipe.gam");
+			loadGam(getGameFile());
 			_needRestart = false;
 		}
 
@@ -976,8 +976,11 @@ void NGIEngine::onStartQueue(uint32 queueId, uint32 sceneId) {
 		_gameLoader->_interactionController->onStartQueue();
 	if (_inventory)
 		_inventory->onStartQueue();
-	for (uint i = 0; i < _sceneStack.size(); i++)
-		_sceneStack[i]->onStartQueue(queueId, sceneId);
+	for (uint i = 0; i < _sceneStack.size(); i++) {
+		// CGame::OnStartQueue (FCD3C) skips scenes that are not serializable (CGObject +4)
+		if (_gameVersion < 201509 || _sceneStack[i]->_serializable)
+			_sceneStack[i]->onStartQueue(queueId, sceneId);
+	}
 }
 
 // CGame::OnStopQueue (FCD96)
@@ -987,8 +990,10 @@ void NGIEngine::onStopQueue() {
 		_gameLoader->_interactionController->onStopQueue();
 	if (_inventory)
 		_inventory->onStopQueue();
-	for (uint i = 0; i < _sceneStack.size(); i++)
-		_sceneStack[i]->onStopQueue();
+	for (uint i = 0; i < _sceneStack.size(); i++) {
+		if (_gameVersion < 201509 || _sceneStack[i]->_serializable)
+			_sceneStack[i]->onStopQueue();
+	}
 }
 
 // CGame::Render (scene stack or scene, inventory), CCursorController::Render, CRender::Present
@@ -1039,7 +1044,11 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	const bool hadModal = _modalObject != nullptr || hadDialog;
 	if (hadDialog)
 		redraw = true;
-	if (!_modalObject && (timedUpdates || _flgGameIsRunning)) {
+	// CGame::Update (FE5C4): a movie that plays is updated instead of UpdateContent
+	const bool moviePlays = timedUpdates && _moviePlayer && _moviePlayer->isPlaying();
+	if (moviePlays)
+		_moviePlayer->update();
+	if (!moviePlays && !_modalObject && (timedUpdates || _flgGameIsRunning)) {
 		redraw |= _gameLoader->updateContent(elapsed);
 		if (!hadDialog) {
 			if (timedUpdates)

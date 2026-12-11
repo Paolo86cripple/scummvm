@@ -62,12 +62,12 @@ void TrembleItem::update(uint32 elapsed, int itemCount) {
 		return;
 	if (_delay == 0) {
 		_delay = 2000;
-		if (!_effect->_movement && !_effect->_movements.empty())
+		if (!_effect->currMovement() && !_effect->_movements.empty())
 			_effect->startMovement(_effect->_movements[0]->_id, 0, -1);
 		_effect->_flags |= 4;
 	}
 
-	if (!_effect->_movement) {
+	if (!_effect->currMovement()) {
 		_effect->_flags &= ~4;
 		if (_delay <= 3999) {
 			float speed = itemCount / 5.0f;
@@ -152,7 +152,12 @@ TrembleItem *Tremble::addItem(GameObject *object) {
 		offset = _offsets[object->_id];
 	debugC(2, kDebugSceneLogic, "Tremble::addItem: object %d (%s), offset %g, %g", object->_id, object->_title.c_str(), offset.x, offset.y);
 	TrembleItem *item = new TrembleItem(*scene, object, new AniObject(source), offset);
-	_items.push_back(item);
+	uint pos = 0;
+	while (pos < _items.size() && _items[pos]->_object->_serial < object->_serial)
+		pos++;
+	_items.insert_at(pos, item);
+	if (_current >= static_cast<int>(pos))
+		_current++;
 	return item;
 }
 
@@ -251,13 +256,7 @@ void Tremble::repopulateItems() {
 			addItem(object);
 	}
 
-	Common::Array<GameObject *> objects;
-	for (PictureObject *picture : scene->_pictureObjects)
-		objects.push_back(picture);
-	for (AniObject *ani : scene->_renderableAnis)
-		objects.push_back(ani);
-	for (AniObject *ani : scene->getRoamingAnis())
-		objects.push_back(ani);
+	const Common::Array<GameObject *> objects = scene->_renderables;
 	for (GameObject *object : objects) {
 		if (checkObject(object, scene->_sceneId) && !findItem(object))
 			addItem(object);
