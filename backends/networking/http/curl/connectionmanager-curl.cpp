@@ -33,6 +33,12 @@
 namespace Common {
 
 template<>
+#if defined(_MSC_VER)
+// Keep an out-of-line copy for other TUs: without whole-program
+// optimisation MSVC otherwise inlines it into dummyFunction() below and
+// emits no symbol (LNK2001 in the cloud code).
+__declspec(noinline)
+#endif
 Networking::ConnectionManager *Singleton<Networking::ConnectionManager>::makeInstance() {
 	return new Networking::ConnectionManagerCurl();
 }

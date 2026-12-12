@@ -1,0 +1,77 @@
+ScummVM Blue for Windows (64-bit)
+=================================
+
+ScummVM Blue is a fork of ScummVM that adds games upstream ScummVM does not
+play yet. Everything ScummVM supports still works.
+
+Added in this fork
+  Black Dahlia (Take 2, 1998)    new "blackdahlia" engine, plays to the ending
+  Discworld Noir (1999)          Tinsel engine work, plays to the ending
+                                 (English Windows 3-CD version)
+  The X-Files Game (1998)        new "xfiles" engine, plays to the ending
+                                 (English DVD edition)
+  Under a Killing Moon (1994)    new "texmurphy" engine, plays to the ending
+                                 (English DOS CD version 1.97)
+
+No game data is included. You need your own copy of each game.
+
+Start
+  1. Extract the whole zip to a folder of its own, for example
+     C:\Games\ScummVM Blue. Do not run it from inside the zip.
+  2. Double-click scummvm.exe.
+  3. Click "Add Game...", pick the folder with your game files, and confirm.
+  4. Click "Start". ScummVM warns that the game is not fully supported;
+     accept the warning to play.
+
+This build is portable: settings are kept in scummvm.ini next to scummvm.exe
+and saves in the Saves folder next to it, so it does not touch an existing
+ScummVM installation. Autosave is off by default; save by hand while playing.
+To remove it, delete the folder.
+
+Setting up the games
+  Discworld Noir
+    Copy the contents of the cd1 folder from CD 1, cd2 from CD 2 and cd3 from
+    CD 3 into one game folder, with the files directly in it (no cd1/cd2/cd3
+    subfolders). Repeated files are identical; skip or replace them. The
+    result is 317 files, about 1.2 GB.
+
+  Black Dahlia
+    Put the installed game folder (with bd_win.exe and SCRIPT\) and the
+    contents of all eight CDs in folders under one game folder, for example
+      Black Dahlia\HDD\BlackDahlia\
+      Black Dahlia\CD1\ ... Black Dahlia\CD8\
+    and add that game folder. The engine searches the whole tree, so the exact
+    layout is flexible.
+    Controls: left click to act, hold the left button and move to look
+    around, right click or Esc for the game menu, F1 for help, Tab shows the
+    hotspots, Esc or Space skips a movie.
+
+  The X-Files Game
+    Copy the English folder from the DVD into a game folder and add that
+    game folder (the engine finds XFiles.hdb and XFiles.gam in
+    English\MININST). Only the English DVD edition is recognised.
+    Controls: left click to act, Esc for the game menu.
+
+  Under a Killing Moon
+    Add the folder that holds TEX197.EXE, ROOMTEXT.AP and the other .AP
+    files with all the game data in it (in the Steam copy this is the TEX3
+    folder). Only the English DOS CD version 1.97 is recognised.
+    Controls: as in the original. Space switches between walking and the
+    interactive mode, the mouse steers while walking, the right button
+    stops, P opens the main menu.
+
+All four games are new work and are marked unstable. Please report bugs at
+https://github.com/Alexbeav/scummvm-blue/issues with a save from just before
+the problem and a screenshot.
+
+Licence
+  ScummVM and ScummVM Blue are free software under the GNU General Public
+  License, version 3 or later (COPYING). Third-party licences are in
+  LICENSES\. The source code for this build is at
+  https://github.com/Alexbeav/scummvm-blue (the release tag names the exact
+  commit).
+
+Discworld Noir is (c) Perfect Entertainment and GT Interactive; Discworld is a
+trademark of the Terry Pratchett estate. Black Dahlia is (c) Take-Two
+Interactive. This project is not affiliated with them or with the ScummVM
+team.

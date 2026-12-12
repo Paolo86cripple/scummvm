@@ -1,0 +1,126 @@
+name: ScummVM Blue Windows build
+
+# Builds the portable win64 zip that the release workflow publishes.
+# Run it by hand (Actions > ScummVM Blue Windows build > Run workflow),
+# test the zip from the run's artifacts, then run "ScummVM Blue release"
+# with this run's id to publish exactly that zip.
+
+on:
+  workflow_dispatch:
+    inputs:
+      engines:
+        description: Engines to build. "default" = upstream's default set plus blackdahlia, xfiles and texmurphy; otherwise a comma-separated list, for example tinsel,blackdahlia,xfiles,texmurphy
+        required: true
+        default: default
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    name: Windows x64 release build
+    runs-on: windows-2022
+    env:
+      CONFIGURATION: Release
+      PLATFORM: x64
+      VCPKG_DEFAULT_TRIPLET: x64-windows
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg_cache,readwrite
+      VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/.github/vcpkg-ports
+      GIT_VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install vcpkg
+        uses: lukka/run-vcpkg@v11
+        id: runvcpkg
+        with:
+          vcpkgGitCommitId: ${{ env.GIT_VCPKG_COMMIT }}
+      - name: Integrate vcpkg
+        run: |
+          ${{ steps.runvcpkg.outputs.RUNVCPKG_VCPKG_ROOT_OUT }}/vcpkg integrate install
+      - name: Restore vcpkg cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: blue-vcpkg-${{ env.GIT_VCPKG_COMMIT }}-x64-windows-${{ hashFiles('vcpkg.json') }}
+          restore-keys: blue-vcpkg-${{ env.GIT_VCPKG_COMMIT }}-x64-windows-
+      - name: Build create_project
+        run: |
+          cd devtools/create_project/cmake
+          cmake .
+          cmake --build . -j 2
+      - name: Call create_project
+        # Default engine set (as upstream releases), plus the engines this
+        # fork adds. Tinsel (Discworld Noir) is a default engine.
+        env:
+          ENGINES: ${{ inputs.engines }}
+        run: |
+          mkdir build-scummvm
+          cd build-scummvm
+          if ($env:ENGINES -eq 'default') { $sel = @('--enable-engine=blackdahlia,xfiles,texmurphy') }
+          else { $sel = @('--disable-all-engines', "--enable-engine=$env:ENGINES") }
+          ../devtools/create_project/cmake/Debug/create_project.exe .. --msvc --vcpkg @sel --enable-faad --enable-gif --enable-mikmod --enable-mpeg2 --enable-vpx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v2
+      - name: Install vcpkg packages
+        run: |
+          vcpkg install
+      - name: Save vcpkg cache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg_cache
+          key: blue-vcpkg-${{ env.GIT_VCPKG_COMMIT }}-x64-windows-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+      - name: Build scummvm
+        # Whole-program optimisation makes the link-time object of a build
+        # with all default engines exceed 4 GB (LNK1248), so turn it off.
+        run: |
+          cd build-scummvm
+          @'
+          <Project>
+            <ItemDefinitionGroup>
+              <ClCompile><WholeProgramOptimization>false</WholeProgramOptimization></ClCompile>
+              <Lib><LinkTimeCodeGeneration>false</LinkTimeCodeGeneration></Lib>
+              <Link><LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration></Link>
+            </ItemDefinitionGroup>
+          </Project>
+          '@ | Set-Content Directory.Build.targets
+          msbuild scummvm.sln /m /p:VcpkgEnableManifest=true /p:BuildInParallel=true /p:Configuration=${{ env.CONFIGURATION }} /p:PreferredToolArchitecture=x64 /p:Platform=${{ env.PLATFORM }} /v:minimal
+      - name: Make the zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = 'ScummVM-Blue-win64'
+          $out = Join-Path $PWD $name
+          New-Item -ItemType Directory $out | Out-Null
+          $bin = "build-scummvm/${env:CONFIGURATION}x64"
+          Copy-Item "$bin/scummvm.exe" $out
+          # DLLs from vcpkg and the post-build step (SDL2, codecs, vkeybd packs)
+          Copy-Item "${env:VCPKG_INSTALLED_DIR}/x64-windows/bin/*.dll" $out
+          Get-ChildItem $bin -Include *.dll,*.zip -File -Name -Recurse:$false |
+            ForEach-Object { Copy-Item (Join-Path $bin $_) $out -Force }
+          # Visual C++ runtime, so no separate redistributable is needed
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
+            Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw 'Visual C++ runtime folder not found' }
+          Copy-Item "$($crt.FullName)\*.dll" $out
+          # Licences and documentation, as upstream ScummVM ships them
+          Copy-Item COPYING, COPYRIGHT, AUTHORS, NEWS.md $out
+          Copy-Item LICENSES $out -Recurse
+          Copy-Item dists/blue/README.txt (Join-Path $out 'README-ScummVM-Blue.txt')
+          # scummvm.ini next to the exe switches ScummVM to portable mode
+          Copy-Item dists/blue/scummvm.ini $out
+          "Built from https://github.com/${env:GITHUB_REPOSITORY}/commit/${env:GITHUB_SHA}" |
+            Set-Content (Join-Path $out 'SOURCE.txt')
+          Compress-Archive -Path $out -DestinationPath "$name.zip"
+          Get-FileHash "$name.zip" -Algorithm SHA256 | Format-List
+          Get-ChildItem $out | Format-Table Name, Length
+      - name: Upload the zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScummVM-Blue-win64
+          path: ScummVM-Blue-win64.zip
+          compression-level: 0
+          if-no-files-found: error
