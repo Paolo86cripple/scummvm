@@ -44,6 +44,7 @@
 #include "ngi/fullpipe/lift.h"
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/mobile/sc09controller.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
 
@@ -116,7 +117,7 @@ void Sc09Controller::updateVisuns(uint32 elapsed) {
 		Visunchik &hanger = _hangers[i];
 		AniObject *ani = hanger.ani;
 		if (hanger.timer != 0)
-			ani->setStatic(ST_VSN_NORMAL);
+			ani->setStatic(ST_VSN_NORMAL, false);
 		if (ani->currMovement() && movementId(ani) == MV_VSN_CYCLE2) {
 			int frame;
 			if (hanger.phase >= 0)
@@ -133,7 +134,7 @@ void Sc09Controller::updateVisuns(uint32 elapsed) {
 			if (hanger.timer != 0) {
 				hanger.timer -= elapsed;
 				if (hanger.timer <= 0) {
-					ani->setStatic(ST_VSN_NORMAL);
+					ani->setStatic(ST_VSN_NORMAL, false);
 					ani->startMovement(MV_VSN_CYCLE2, 0, -1);
 					ani->setCurFrame(0);
 					hanger.timer = 0;
@@ -150,8 +151,8 @@ bool Sc09Controller::onMouseMove(uint32 id, float x, float y) {
 		return FPController::onMouseMove(id, x, y);
 	if (_dragIndex != -1) {
 		AniObject *ani = _hangers[_dragIndex].ani;
-		if (ani->currMovement() || movementId(ani) != MV_VSN_CYCLE2) {
-			ani->setStatic(ST_VSN_NORMAL);
+		if (ani->currMovement() || ani->_lastMovementId != MV_VSN_CYCLE2) {
+			ani->setStatic(ST_VSN_NORMAL, false);
 			ani->startMovement(MV_VSN_CYCLE2, 0, -1);
 		}
 		updateVisuns(0);
@@ -212,7 +213,7 @@ void Sc09Controller::doStartTiotia() {
 	const float sceneX = (float)_scene->_x;
 	if (command)
 		command->setParamFloat("x", (float)(sceneX + (float)g_ngi->gameWidth()) + 30.0f);
-	_scene->runQueueObject(copy, nullptr, 3);
+	_scene->runQueue(copy, 3);
 	unlockCatalogItem("ANI_TIOTIA");
 }
 
@@ -224,7 +225,7 @@ void Sc09Controller::doUpdatePath() {
 			link->_flags |= 0x20000000;
 		const Vector2 center = hero()->getCenterF();
 		if (center.y <= 450.0f) {
-			hero()->setStatic(ST_MAN_UP);
+			hero()->setStatic(ST_MAN_UP, false);
 			hero()->setCenterF(1552.0f, 493.0f);
 			onMessage("MSG_FROMLADDER", "", nullptr);
 		}
@@ -262,25 +263,25 @@ void Sc09Controller::checkTutorial() {
 
 // CSc09Controller::TestGrit (1714CC)
 void Sc09Controller::testGrit() {
-	if (!_grit->currStatics() || _grit->currStatics()->_staticsId != ST_GRT9_GRIT)
+	if (!_grit->currStatics() || _grit->currStatics()->_id != ST_GRT9_GRIT)
 		return;
 	const InventoryItem *coin = g_ngi->_inventory->getItemByName("ANI_INV_COIN");
 	bool bootEgg = false;
 	if (coin && coin->_counter == 0) {
-		if (g_ngi->getStateId(sO_CoinSlot_1) == g_ngi->getStateValue(sO_CoinSlot_1, sO_Empty)) {
-			bootEgg = (_eggs[0] && _eggs[0]->_value.intValue == ANI_INV_EGGBOOT) || (_eggs[1] && _eggs[1]->_value.intValue == ANI_INV_EGGBOOT)
-				|| (_eggs[2] && _eggs[2]->_value.intValue == ANI_INV_EGGBOOT);
+		if (g_ngi->getState(sO_CoinSlot_1) == sO_Empty) {
+			bootEgg = (_eggs[0] && _eggs[0]->_value == ANI_INV_EGGBOOT) || (_eggs[1] && _eggs[1]->_value == ANI_INV_EGGBOOT)
+				|| (_eggs[2] && _eggs[2]->_value == ANI_INV_EGGBOOT);
 		}
 	}
 	if (bootEgg)
-		_grit->setStatic(ST_GRT9_NORM);
+		_grit->setStatic(ST_GRT9_NORM, false);
 }
 
 // CSc09Controller::CanSwipeMan (1715DC): not while a hanger is dragged, nor on a hanger
 bool Sc09Controller::canSwipeMan(float x, float y) {
 	if (!controllerRunsSceneLogic())
 		return FPController::canSwipeMan(x, y);
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (_dragIndex < 0) {
 		if (hit)
 			return (uint16)hit->_id != ANI_VISUNCHIK;
@@ -301,7 +302,7 @@ void Sc09Controller::doShowBall() {
 		const float x = center.x + 94.0f;
 		const float y = hero()->getCenterF().y - 162.0f;
 		ball->setCenterF(x, y);
-		ball->setStatic(ST_BALL9_NORM);
+		ball->setStatic(ST_BALL9_NORM, false);
 	}
 }
 
@@ -325,7 +326,7 @@ void Sc09Controller::doExplodeBall(AniObject *ball) {
 	if (queue) {
 		MessageQueue *copy = new MessageQueue(queue, 0, 0);
 		copy->setObjectCopyAll(ball->_copyId);
-		_scene->runQueueObject(copy, nullptr, 4);
+		_scene->runQueue(copy, 4);
 	}
 	_sceneBalls.push_back(ball);
 }
@@ -360,7 +361,7 @@ void Sc09Controller::startEating(AniObject *ball) {
 			MessageQueue *queue = _scene->findMessageQueue(QU_SC9_EATBALL);
 			if (queue) {
 				MessageQueue *copy = new MessageQueue(queue, 0, 0);
-				_scene->runQueueObject(copy, nullptr, 2);
+				_scene->runQueue(copy, 2);
 			}
 		}
 	}
@@ -375,7 +376,7 @@ bool Sc09Controller::canShowHelp() {
 void Sc09Controller::doStopShoot() {
 	if (!_scene->_motionController->_isEnabled) {
 		g_ngi->_hintManager->hideHint(_scene);
-		hero()->setStatic(ST_MAN9_SHOOT);
+		hero()->setStatic(ST_MAN9_SHOOT, false);
 		hero()->startMovement(MV_MAN9_ENDSHOOT, 0, -1);
 		_shootIdle = 0;
 		g_ngi->arcadeInterface().scrollOut();
@@ -396,8 +397,8 @@ void Sc09Controller::doFlyAway() {
 	_gulper->stopMovement();
 	_gulper->moveToStaticChain(ST_GLT_SIT);
 	_gulper->startMovement(MV_GLT_FLYAWAY, 0, -1);
-	g_ngi->setState(sO_Jug, g_ngi->getStateValue(sO_Jug, sO_Unblocked));
-	g_ngi->setState(sO_RightStairs_9, g_ngi->getStateValue(sO_RightStairs_9, sO_IsOpened));
+	g_ngi->setState(sO_Jug, sO_Unblocked);
+	g_ngi->setState(sO_RightStairs_9, sO_IsOpened);
 	g_ngi->_hintManager->hideHint(_scene);
 	_gulperPresent = false;
 	doStopShoot();
@@ -408,11 +409,11 @@ void Sc09Controller::doFlyAway() {
 void Sc09Controller::doWinArcade() {
 	if (_gulper->_flags & 4) {
 		doStopShoot();
-		_gulper->setStatic(ST_GLT_SIT);
+		_gulper->setStatic(ST_GLT_SIT, false);
 		_gulper->startMovement(MV_GLT_FLYAWAY, 0, -1);
-		g_ngi->_exitManager->setExitState(PIC_SC9_URTRUBA, 1);
-		g_ngi->setState(sO_Jug, g_ngi->getStateValue(sO_Jug, sO_Unblocked));
-		g_ngi->setState(sO_RightStairs_9, g_ngi->getStateValue(sO_RightStairs_9, sO_IsOpened));
+		g_ngi->_exitManager->setExitState(PIC_SC9_URTRUBA, kExitShown);
+		g_ngi->setState(sO_Jug, sO_Unblocked);
+		g_ngi->setState(sO_RightStairs_9, sO_IsOpened);
 		_gulperPresent = false;
 		doUpdatePath();
 		g_ngi->_hintManager->hideHint(_scene);
@@ -447,8 +448,8 @@ void Sc09Controller::skipArcade() {
 		_gulper->moveToStaticChain(ST_GLT_SIT);
 		_gulper->startMovement(MV_GLT_FLYAWAY, 0, -1);
 	}
-	g_ngi->setState(sO_Jug, g_ngi->getStateValue(sO_Jug, sO_Unblocked));
-	g_ngi->setState(sO_RightStairs_9, g_ngi->getStateValue(sO_RightStairs_9, sO_IsOpened));
+	g_ngi->setState(sO_Jug, sO_Unblocked);
+	g_ngi->setState(sO_RightStairs_9, sO_IsOpened);
 	g_ngi->_hintManager->hideHint(_scene);
 	_gulperPresent = false;
 	_skipArcade = false;
@@ -472,7 +473,7 @@ void Sc09Controller::countBallFlight(uint32 elapsed) {
 			bool explode = false;
 			if (_gulperPresent || x <= 1600.0f) {
 				for (uint i = 0; i < count; i++) {
-					if (_hangers[i].ani->hit((int)x, (int)y)) {
+					if (_hangers[i].ani->visibleHit(x, y)) {
 						const int frame = _hangers[i].ani->getCurFrame();
 						if (frame > 13 && frame <= 26) {
 							explode = true;
@@ -505,7 +506,7 @@ void Sc09Controller::doStartShoot() {
 			queue->addCommandToEnd(messageCommand("MSG_SC9_PLVCLICK"));
 	} else {
 		if (!hero()->currMovement()) {
-			_spitter->setStatic(ST_PLV_SIT);
+			_spitter->setStatic(ST_PLV_SIT, false);
 			_spitter->_flags &= ~4;
 			hero()->startMovement(MV_MAN9_STARTSHOOT, 0, -1);
 			g_ngi->stopAllSoundInstances(SND_9_006);
@@ -561,7 +562,7 @@ void Sc09Controller::onShow() {
 			const float x = _spitter->getCenterF().x - 10.0f;
 			const float y = _spitter->getCenterF().y + 145.0f;
 			hero()->setCenterF(x, y);
-			hero()->setStatic(ST_MAN_UP);
+			hero()->setStatic(ST_MAN_UP, false);
 		}
 		_spitter->_flags |= 4;
 	}
@@ -577,7 +578,7 @@ void Sc09Controller::onShow() {
 	_gulperPresent = true;
 	doUpdatePath();
 	_gulper->_flags |= 4;
-	_gulper->setStatic(ST_GLT_SIT);
+	_gulper->setStatic(ST_GLT_SIT, false);
 	_gulper->setOldAniPos(1537, 182, 20);
 	_onLadder = false;
 	_dragIndex = -1;
@@ -640,13 +641,13 @@ void Sc09Controller::onShow() {
 		_scene->addAni(copy, false);
 	}
 
-	g_ngi->setState(sO_RightStairs_9, g_ngi->getStateValue(sO_RightStairs_9, sO_IsClosed));
-	GameVar *objectStates = g_ngi->getGameLoaderGameVar()->getSubVarByName("OBJSTATES");
-	GameVar *eggs = objectStates ? objectStates->getSubVarByName(sO_GulpedEggs) : nullptr;
-	_eggs[0] = eggs ? eggs->getSubVarByName(sO_Egg1) : nullptr;
-	_eggs[1] = eggs ? eggs->getSubVarByName(sO_Egg2) : nullptr;
-	_eggs[2] = eggs ? eggs->getSubVarByName(sO_Egg3) : nullptr;
-	g_ngi->_exitManager->setExitState(PIC_SC9_URTRUBA, 0);
+	g_ngi->setState(sO_RightStairs_9, sO_IsClosed);
+	StateManager &states = *g_ngi->_stateManager;
+	const ObjState *eggs = states.getObjStatePtr(sO_GulpedEggs);
+	_eggs[0] = states.getLogicStatePtr(eggs, sO_Egg1);
+	_eggs[1] = states.getLogicStatePtr(eggs, sO_Egg2);
+	_eggs[2] = states.getLogicStatePtr(eggs, sO_Egg3);
+	g_ngi->_exitManager->setExitState(PIC_SC9_URTRUBA, kExitHidden);
 	g_ngi->lift().enableButton(sO_Level1, projectId("ST_LBN_1N"));
 	_shootIdle = 0;
 	g_ngi->_exitManager->setExitAngle(PIC_SC9_LADDER_R, 0.0f);
@@ -689,8 +690,8 @@ int Sc09Controller::getCursorType(float x, float y) {
 			return 2;
 		return 4;
 	}
-	if (hero()->currStatics() && hero()->currStatics()->_staticsId == ST_MAN9_SHOOT) {
-		if (_spitter->hit((int)cursor->_hotSceneX, (int)cursor->_hotSceneY))
+	if (hero()->getStaticsId() == ST_MAN9_SHOOT) {
+		if (_spitter->visibleHit(cursor->_hotSceneX, cursor->_hotSceneY))
 			return 1;
 	}
 	return FPController::getCursorType(x, y);
@@ -723,7 +724,7 @@ void Sc09Controller::onUpdate(uint32 elapsed) {
 		return;
 	}
 	FPController::onUpdate(elapsed);
-	if (!hero()->currMovement() && hero()->currStatics() && hero()->currStatics()->_staticsId == ST_MAN9_SHOOT)
+	if (!hero()->currMovement() && hero()->currStatics() && hero()->currStatics()->_id == ST_MAN9_SHOOT)
 		_shootIdle += elapsed;
 	if ((uint32)_shootIdle > 9999) {
 		doStopShoot();
@@ -770,7 +771,7 @@ bool Sc09Controller::onMouseLKeyDown(uint32 id, float x, float y) {
 	_dragIndex = -1;
 	if (!getGameLoaderInteractionController()->_enabled)
 		return FPController::onMouseLKeyDown(id, x, y);
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	bool grabbed = false;
 	for (uint i = 0; i < _hangers.size(); i++) {
 		Visunchik &hanger = _hangers[i];
@@ -800,14 +801,14 @@ bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	_touching = false;
 	_dragged = false;
 	const int oldDragIndex = _dragIndex;
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	bool handled = false;
 	if (hit) {
 		if ((uint16)hit->_id == ANI_VISUNCHIK) {
 			for (uint i = 0; i < _hangers.size(); i++) {
 				if (_hangers[i].ani == hit) {
 					if (_hangers[i].ani->getCurFrame() == 18)
-						_hangers[i].ani->setStatic(ST_VSN_RIGHT);
+						_hangers[i].ani->setStatic(ST_VSN_RIGHT, false);
 				}
 			}
 			handled = true;
@@ -831,8 +832,8 @@ bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 		}
 	}
 	if (!done) {
-		if (hero()->currStatics() && hero()->currStatics()->_staticsId == ST_MAN9_SHOOT) {
-			if (_spitter->hit((int)x, (int)y))
+		if (hero()->currStatics() && hero()->currStatics()->_id == ST_MAN9_SHOOT) {
+			if (_spitter->visibleHit(x, y))
 				doShoot();
 		}
 		if (canInterruptManQueue()) {
@@ -843,7 +844,7 @@ bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 					if (under->_actionName != "INT_282")
 						other = under->_actionName != "INT_281";
 					if (other) {
-						const bool opened = g_ngi->getStateId(sO_RightStairs_9) == g_ngi->getStateValue(sO_RightStairs_9, sO_IsOpened);
+						const bool opened = g_ngi->getState(sO_RightStairs_9) == sO_IsOpened;
 						if (!opened)
 							runInteractionWithMouse("INT_234", x, y);
 						else
@@ -856,7 +857,7 @@ bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 				if (under->_actionName != "INT_282")
 					ladder = under->_actionName == "INT_281";
 				if (ladder) {
-					const bool opened = g_ngi->getStateId(sO_RightStairs_9) == g_ngi->getStateValue(sO_RightStairs_9, sO_IsOpened);
+					const bool opened = g_ngi->getState(sO_RightStairs_9) == sO_IsOpened;
 					if (opened) {
 						runInteractionWithMouse("INT_230", x, y);
 						handled = true;
@@ -867,7 +868,7 @@ bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	}
 
 	bool activate = false;
-	if (g_ngi->getStateId(sO_Pipe_9) == g_ngi->getStateValue(sO_Pipe_9, sO_WithJug))
+	if (g_ngi->getState(sO_Pipe_9) == sO_WithJug)
 		activate = feed && !g_ngi->_taskManager->isTaskClosed("FEED_GLOTATEL_SC9");
 	if (activate)
 		g_ngi->_taskManager->activateTask("FEED_GLOTATEL_SC9");

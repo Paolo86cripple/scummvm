@@ -54,6 +54,12 @@ struct InventoryPoolItem {
 
 typedef Common::Array<InventoryPoolItem> InventoryPoolItems;
 
+/** InvState of CInventoryItem::SetState (108CC0) and CInventory::SetItemsState (109302) */
+enum InvState {
+	kInvStateNormal = 0,
+	kInvStateSelected = 1 // the selected picture is drawn
+};
+
 class InventoryData : public CObject {
  protected:
 	int16 _sceneId;
@@ -155,6 +161,8 @@ public:
 	/** CInventoryItem::Init: colors and fonts come from the INVENTORY node (CInventory::Init) */
 	void init(const XmlNode &node, const BitmapFont *counterFont, const XmlColor &counterColor, const BitmapFont *textFont, const XmlColor &textColor,
 			float scaleSpeed, float maxScale, float minScale, bool autoCombine, const XmlVector2 &cursorOfs, PictureObject *itemPicture);
+	/** CInventoryItem::GetXmlData (108130) */
+	void getXmlData(Common::String &text) const;
 	/** CInventoryItem::SetXmlData: "counter" and "presentDelay" */
 	void setXmlData(const XmlNode &node);
 	/** CInventoryItem::CleanXml (1080B2): no counter */
@@ -173,7 +181,7 @@ public:
 	void onMouseMove(uint32 id, float x, float y);
 	void setCounter(int counter);
 	void addCounter(int delta);
-	void setState(int state) { _state = state; }
+	void setState(InvState state) { _state = state; }
 	void render(float scrollX, float scrollY, bool printCounter);
 	void renderName();
 	uint getNumAssemblies() const { return _isPartOf.size(); }
@@ -216,7 +224,7 @@ public:
 	XmlColor _textColor; // +140
 	bool _autoCombine = false; // +156
 	bool _addNext = true; // +157
-	int _state = 0; // +160: 1 draws the selected picture (CInventory::SetItemsState)
+	InvState _state = kInvStateNormal; // +160: InvState
 	int _presentDelay = 0; // +164: grows while the item is in the inventory
 };
 
@@ -228,6 +236,7 @@ public:
 	~Inventory() override;
 
 	/** CInventory::Init (10B408): CScene::Init, then the INVENTORY node: items, sounds, assembly */
+	using GameObject::init;
 	void init();
 	/** CInventory::SetXmlData: the saved state of the items ("counter", "presentDelay") */
 	void setXmlData(const XmlNode &node) override;
@@ -235,10 +244,10 @@ public:
 	void syncGame(Common::Serializer &s);
 	/** CInventory::CleanXml (10BC40): CScene::CleanXml, the counters of the items, no visible items */
 	void cleanXml() override;
-	/** CInventory::SaveXml (CGObject::SaveXml: the object saves itself to GetSavePath) */
-	void saveXml(bool flag) override;
 	/** CInventory::GetSavePath (1081FC): the controller's file, else inventory.sav */
 	Common::String getSavePath(bool temp) override;
+	/** CInventory::GetXmlData (108304) */
+	void getXmlData(Common::String &text) override;
 
 	InventoryItem *getItem(uint pictureId) const;
 	InventoryItem *getItemAtPos(float x, float y) const;
@@ -272,7 +281,7 @@ public:
 	int getNumVisibleItems() const;
 	int getNumRealItems() const;
 	bool isVisibleItem(InventoryItem *item) const;
-	void setItemsState(int state);
+	void setItemsState(InvState state);
 	void next();
 	void prev();
 	bool setItemVisible(InventoryItem *item, bool flag);

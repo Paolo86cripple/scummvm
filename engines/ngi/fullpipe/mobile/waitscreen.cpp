@@ -36,7 +36,7 @@ WaitScreenController::WaitScreenController(int sceneId) : ISceneController(scene
 void WaitScreenController::onShow() {
 	_bar = _scene->findAniObjectById(ANI_PBAR, 0);
 	_bar->startMovement(MV_PBAR_RUN, 0, -1);
-	_bar->setPos(337, 456);
+	_bar->setPositionF(337.0f, 456.0f);
 	_bar->_flags |= 4;
 	const Movement *movement = _bar->getMovement(MV_PBAR_RUN);
 	_lastFrame = (int)movement->_phases.size() - 1;
@@ -44,8 +44,7 @@ void WaitScreenController::onShow() {
 
 // CWaitScreenController::OnUpdate (1A67A4): SetCurFrame(lastFrame * percent / 1000, 0, 0)
 void WaitScreenController::onUpdate(uint32 percent) {
-	if (_bar)
-		_bar->setCurFrame(_lastFrame * (int)percent / 1000, false, false);
+	_bar->setCurFrame(_lastFrame * (int)percent / 1000, false, false);
 }
 
 // CWaitScreen::CWaitScreen (128510): the scene 1
@@ -73,7 +72,7 @@ void WaitScreen::render(bool clear) {
 	g_ngi->_backgroundSurface.fillRect(Common::Rect(g_ngi->_backgroundSurface.w, g_ngi->_backgroundSurface.h), 0); // CRender::Clear
 	Scene::render(clear);
 	// CRender::Present
-	g_ngi->drawWidescreenBars();
+	g_ngi->_render.drawWidescreenOfs();
 	g_ngi->_system->copyRectToScreen(g_ngi->_backgroundSurface.getPixels(), g_ngi->_backgroundSurface.pitch, 0, 0, g_ngi->_backgroundSurface.w, g_ngi->_backgroundSurface.h);
 	g_ngi->_system->updateScreen();
 	// services the event queue, or macOS shows the wait cursor and does not paint

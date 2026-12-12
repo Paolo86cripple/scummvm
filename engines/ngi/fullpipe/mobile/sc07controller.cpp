@@ -42,10 +42,10 @@ Sc07Controller::~Sc07Controller() {
 
 // CSc07Controller::DoShowBox (16E2EC)
 void Sc07Controller::doShowBox() {
-	_box->setPosition(Common::Point(493, 473));
+	_box->setPositionF(493.0f, 473.0f);
 	_box->_z = 25;
 	AniObject *sitter = _scene->findAniObjectById(ANI_CORNERSITTER, 0);
-	sitter->setPosition(Common::Point(621, 418));
+	sitter->setPositionF(621.0f, 418.0f);
 	sitter->_z = 20;
 	_box->_flags |= 4;
 }
@@ -137,7 +137,7 @@ void Sc07Controller::onMessage(const Common::String &message, const Common::Stri
 	} else if (message == "MSG_SC7_CLOSELUKE") {
 		doCloseLuke();
 	} else if (message == "MSG_SC7_PULL") {
-		_plusMinus->setStatic(_plusMinus->currStatics()->_staticsId == ST_PMS_MINUS ? ST_PMS_PLUS : ST_PMS_MINUS, false);
+		_plusMinus->setStatic(_plusMinus->currStatics()->_id == ST_PMS_MINUS ? ST_PMS_PLUS : ST_PMS_MINUS, false);
 	} else if (message == "MSG_SET_ACHIEVEMENT_ACTIVITY") {
 		AchievementsManager *achievements = g_ngi->_achievementsManager.get();
 		if (achievements->isActivatingItem("ACHIEVEMENT_GUARD_2", "guard11")) {

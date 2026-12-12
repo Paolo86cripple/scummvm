@@ -40,6 +40,13 @@
 
 namespace NGI {
 
+SoundList::~SoundList() {
+	if (_ownsSounds) {
+		for (Sound *sound : _soundItems)
+			delete sound;
+	}
+}
+
 bool SoundList::load(MfcArchive &file, const Common::Path &fname) {
 	debugC(5, kDebugLoading, "SoundList::load()");
 
@@ -52,8 +59,9 @@ bool SoundList::load(MfcArchive &file, const Common::Path &fname) {
 		_libHandle.reset();
 	}
 
+	_ownsSounds = true;
 	for (uint i = 0; i < count; i++) {
-		_soundItems[i].reset(new Sound());
+		_soundItems[i] = new Sound();
 		_soundItems[i]->load(file, _libHandle.get());
 	}
 
@@ -74,7 +82,7 @@ bool SoundList::loadFile(const Common::Path &fname, const Common::Path &libname)
 Sound *SoundList::getSound(int id) {
 	for (uint i = 0; i < _soundItems.size(); ++i) {
 		if (_soundItems[i]->getId() == id)
-			return _soundItems[i].get();
+			return _soundItems[i];
 	}
 	return nullptr;
 }
@@ -90,15 +98,16 @@ Sound::Sound(const XmlNode &node, int sceneId) : Sound() {
 	_id = g_ngi->_gameProject->_objectIds.find(node.attrStr("id", ""));
 	_flags = node.attrInt("flags", 0);
 	_memfilename = PathManager::makeSoundPath(sceneId, node.attrStr("file", ""), (_flags & kSpeech) != 0);
-	g_ngi->_soundManager.addSound(this);
 }
 
+// CScene::Init SOUND (123748): CSoundManager::AddSound takes the sound
 void SoundList::addSound(Sound *sound) {
-	_soundItems.emplace_back(sound);
+	if (g_ngi->_soundManager.addSound(sound))
+		_soundItems.push_back(sound);
 }
 
 void SoundList::stopByCreator(int objectId) {
-	for (const auto &sound : _soundItems) {
+	for (Sound *sound : _soundItems) {
 		if (sound->_objectId == objectId)
 			sound->stop();
 	}
@@ -111,8 +120,26 @@ Sound::~Sound() {
 	delete _handle;
 }
 
-void SoundManager::addSound(Sound *sound) {
-	_sounds.push_back(sound);
+// CSoundManager::~CSoundManager (125488)
+SoundManager::~SoundManager() {
+	while (!_sounds.empty()) {
+		Sound *sound = _sounds.back();
+		_sounds.pop_back();
+		delete sound;
+	}
+}
+
+// CSoundManager::AddSound (1215B0): a map by id, a second sound of the id is deleted
+bool SoundManager::addSound(Sound *sound) {
+	uint pos = 0;
+	while (pos < _sounds.size() && static_cast<uint>(_sounds[pos]->getId()) < static_cast<uint>(sound->getId()))
+		pos++;
+	if (pos < _sounds.size() && _sounds[pos]->getId() == sound->getId()) {
+		delete sound;
+		return false;
+	}
+	_sounds.insert_at(pos, sound);
+	return true;
 }
 
 void SoundManager::removeSound(Sound *sound) {
@@ -124,7 +151,6 @@ void SoundManager::removeSound(Sound *sound) {
 	}
 }
 
-// the map of the original is by id and keeps the first sound added
 Sound *SoundManager::getSound(int id) const {
 	for (Sound *sound : _sounds) {
 		if (sound->getId() == id)
@@ -228,6 +254,14 @@ void SoundManager::resumeInScene(int sceneId) {
 	}
 }
 
+// CSoundManager::ResumeMusicInScene (125020)
+void SoundManager::resumeMusicInScene(int sceneId) {
+	for (Sound *sound : _sounds) {
+		if (sound->getSceneId() == sceneId && (sound->getFlags() & 2))
+			sound->pause(false);
+	}
+}
+
 // CSoundManager::StopInScene (125050)
 void SoundManager::stopInScene(int sceneId) {
 	for (Sound *sound : _sounds) {
@@ -282,7 +316,7 @@ bool Sound::load(MfcArchive &file, NGIArchive *archive) {
 
 	assert(g_ngi->_gameProjectVersion >= 6);
 
-	_objectId = file.readUint16LE();
+	_objectId = file.readSint16LE();
 
 	if (archive && archive->hasFile(_memfilename)) {
 		Common::SeekableReadStream *s = archive->createReadStreamForMember(_memfilename);
@@ -306,7 +340,7 @@ void Sound::setPanAndVolumeByStaticAni() {
 	if (!_objectId || g_ngi->_gameVersion >= 201509)
 		return;
 
-	AniObject *ani = g_ngi->_currentScene->findAniObjectById(_objectId, -1);
+	AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(_objectId);
 	if (!ani)
 		return;
 
@@ -739,6 +773,10 @@ void NGIEngine::toggleMute() {
 }
 
 Sound *NGIEngine::findSound(int id) const {
+	// CSoundManager::Play (1253E8): any loaded sound of the id, not only of the current scene
+	if (usesXMLProject())
+		return _soundManager.getSound(id);
+
 	for (int i = 0; i < _currSoundListCount; i++) {
 		Sound *sound = _currSoundList1[i]->getSound(id);
 		if (sound)
@@ -863,7 +901,7 @@ void global_messageHandler_handleSound(Command *cmd) {
 
 		snd->updateVolume();
 
-		if (snd->_objectId && g_ngi->_currentScene->findAniObjectById(snd->_objectId, -1))
+		if (snd->_objectId && g_ngi->_currentScene->findAniObjectByCopy(snd->_objectId))
 			snd->setPanAndVolumeByStaticAni();
 		else
 			snd->attenuate(g_ngi->_sfxVolume, 0);

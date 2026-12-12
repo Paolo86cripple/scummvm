@@ -28,25 +28,34 @@
 #include "ngi/utils.h"
 #include "ngi/vector2.h"
 
+#include "ngi/gfx.h"
+#include "ngi/gobject.h"
+
 namespace NGI {
 
-class GameObject;
+class VisibleObject;
 class MessageQueue;
 class AniObject;
 class Scene;
 class XmlNode;
 
-int handleObjectInteraction(AniObject *subject, GameObject *object, int invId);
-bool canInteractAny(GameObject *obj1, GameObject *obj2, int invId);
+int handleObjectInteraction(AniObject *subject, VisibleObject *object, int invId);
+bool canInteractAny(VisibleObject *obj1, VisibleObject *obj2, int invId);
 
+/** InteractType, +16 of CInteract (Run 106468): kInteractHero when the XML names a hero */
+enum InteractType {
+	kInteractObject = 0, // only the object runs the queue
+	kInteractHero = 1 // the hero (+28) runs it too
+};
 
 class Interact : public CObject {
  public:
-	int16 _objectId;
-	int16 _heroId;
-	int16 _cursorObjectId;
-	int16 _objectStaticId;
-	int16 _heroStaticId;
+	int _objectId;
+	InteractType _type = kInteractObject; // +16
+	int _heroId;
+	int _cursorObjectId;
+	int _objectStaticId;
+	int _heroStaticId;
 	int _objectState1;
 	int _objectState2;
 	int _heroOffsetX;
@@ -64,6 +73,9 @@ class Interact : public CObject {
 	Common::String _description;
 	/** +20: cursor type (attribute "cursor", else the controller's) */
 	int _cursor = 0;
+	/** +32, +36: the hero's point next to the object, the XML x and y */
+	float _heroX = 0.0f;
+	float _heroY = 0.0f;
 	/** +56: copy of the object (attribute "copy") */
 	int _copy = 0;
 	/** +28: the hero (CAniObject of scene "heroScene"), found by the constructor */
@@ -77,6 +89,9 @@ class Interact : public CObject {
 	uint _runnableTime = 0;
 	/** +104: Run started it and its queue has not ended */
 	bool _running = false;
+	/** +68: the scene of the constructor; +52: the object found in it by getObject, kept */
+	Scene *_scene = nullptr;
+	VisibleObject *_object = nullptr;
 
  public:
 	Interact();
@@ -85,14 +100,14 @@ class Interact : public CObject {
 	~Interact() override;
 
 	bool load(MfcArchive &file) override;
-	bool canRun(GameObject *obj1, GameObject *obj2, int invId);
+	bool canRun(VisibleObject *obj1, VisibleObject *obj2, int invId);
 	/** CInteract::CanRun (105E48), _gameVersion >= 201509: the item is the cursor controller's */
 	bool canRun();
-	bool isOverlapping(AniObject *subj, GameObject *obj);
-	/** CInteract::GetObject: the object, looked up in its scene (FindVis) */
-	GameObject *getObject() const;
+	bool isOverlapping(AniObject *subj, VisibleObject *obj);
+	/** CInteract::GetObject (105A84): the object, looked up in its scene (FindVis) */
+	VisibleObject *getObject();
 	/** CInteract::GetObjectId (105A6E): the copy and the id of the object */
-	int getObjectId() const { return (_copy << 16) | (uint16)_objectId; }
+	int getObjectId() const { return (_copy << 16) | _objectId; }
 	/** CInteract::GetObjectOriginal (105A7A) and GetSceneId (105A7E) */
 	int getObjectOriginal() const { return _objectId; }
 	int getSceneId() const { return _sceneId; }
@@ -108,9 +123,11 @@ class Interact : public CObject {
 	bool onUpdate(uint elapsed);
 	/** CInteract::CleanXml (105534): the design values, no time that the interaction could run */
 	void cleanXml();
-	/** CInteract::GetXmlData / SetXmlData (savegames): not ported, see InteractionController */
+	/** CInteract::GetXmlData (10559C) and SetXmlData (105548) */
+	void getXmlData(Common::String &text) const;
+	void setXmlData(const XmlNode &node);
 	/** CInteract::CanBeRunnedNow: active, object visible, needed static; checkItem: inventory item */
-	bool canBeRunNow(bool checkItem = false) const;
+	bool canBeRunNow(bool checkItem = false);
 };
 
 /** The interactions of one object (key = object id and copy), in XML order */
@@ -125,11 +142,11 @@ struct SceneInteractions {
 	Common::Array<ObjectInteractions> _objects;
 };
 
-class InteractionController : public CObject {
+class InteractionController : public GObject {
 	friend struct LoadDump;
 	friend struct XmlCheck;
 	friend void checkOnShow();
-	friend bool canInteractAny(GameObject *obj1, GameObject *obj2, int invId);
+	friend bool canInteractAny(VisibleObject *obj1, VisibleObject *obj2, int invId);
 
 public:
 	typedef ObList<Interact> InteractionList;
@@ -164,11 +181,14 @@ public:
 
 	/** CInteractionController::OnStartQueue (105C18) / OnStopQueue (105C30): flag +5 */
 	void onStartQueue();
-	void onStopQueue() { _queueRunning = false; }
-	bool _queueRunning = false;
+	void onStopQueue() { _snapshotTaken = false; }
+	/** CInteractionController::GetSavePath (105F94), GetXmlData (105734), SetXmlData (107010) */
+	Common::String getSavePath(bool temp) override;
+	void getXmlData(Common::String &text) override;
+	void setXmlData(const XmlNode &node) override;
 
 	/** _gameVersion >= 201509: FindInteraction(objects) plus TryStartInteract; not in the original */
-	bool handleInteraction(AniObject *subj, GameObject *obj, int invId);
+	bool handleInteraction(AniObject *subj, VisibleObject *obj, int invId);
 
 	Interact *findInteraction(int obId, int obId2, int obId3);
 	/** CInteractionController::FindInteraction(name, 0, 0): the first interaction with that name */
@@ -180,11 +200,13 @@ public:
 	/** CInteractionController::IsAnyInteraction (106C48): the object has an active interaction */
 	bool isAnyInteraction(Scene *scene, int objectKey);
 	/** CInteractionController::FindInteraction(objects) (106CD0): lowest z first, first that runs */
-	Interact *findInteraction(const Common::Array<GameObject *> &objects);
+	Interact *findInteraction(const Common::Array<VisibleObject *> &objects);
 	/** CInteractionController::FindInteraction(x, y) (1072AC): the objects at the point */
 	Interact *findInteraction(float x, float y);
 	/** CInteractionController::FindInteractionUnderCursor (106D94) and GetCursorType (106DBA) */
 	Interact *findInteractionUnderCursor();
+	/** CInteractionController::FindInteraction (106F58): by name; a scene or object key of 0 is any */
+	Interact *findInteraction(const Common::String &name, uint sceneId, uint objectKey);
 	int getCursorType();
 	/** CInteractionController::TryStartInteract (106780) */
 	bool tryStartInteract(Scene *scene, Interact *interact);
@@ -206,7 +228,7 @@ public:
 	/** CInteractionController::Init (108054): the files, then CInteract::Init of every interaction */
 	void init();
 	/** CInteractionController::CleanXml (1056E4): every interaction back to the design, enabled */
-	void cleanXml();
+	void cleanXml() override;
 
 	// CInteractionController::SetActive: the first interaction with this name sets act, or adds it
 	bool setActive(const Common::String &name, int sceneId, int objectId, float act, float add);
@@ -217,28 +239,20 @@ public:
 	void getAllRunnableInteractions(Scene *scene, Common::Array<Interact *> &result);
 };
 
-struct Entrance {
+/** CEntrance: a CGameObject (class id 7) with the queue (+40) and the hero (+44) */
+struct Entrance : public GameObject {
 	int32 _sceneId;
-	int32 _id;
 	int32 _queueId;
 	int32 _heroId;
-	/** the CGameObject fields of the XML entrance (CEntrance, class id 7) */
-	Scene *_scene;
-	/** the copy number of CScene::AddGameObject (high word of +12); entrances are found by _id */
-	int _copyId = 0;
-	bool _serializable;
-	int _flags;
-	Common::String _title;
-	bool _locale;
 
 	Entrance();
 	Entrance(int32 sceneId, int32 id, int32 queueId, int32 heroId);
 	/** CEntrance::CEntrance: CGameObject::CGameObject(scene) */
 	explicit Entrance(Scene *scene);
-	/** CEntrance::Init (120034): the game object fields, queue, hero */
-	void init(const XmlNode &node);
+	/** CEntrance::Init (120034): CGameObject::Init, queue, hero */
+	void init(const XmlNode &node) override;
 
-	bool load(MfcArchive &file);
+	bool load(MfcArchive &file) override;
 };
 
 } // End of namespace NGI

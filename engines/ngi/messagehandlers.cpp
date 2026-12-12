@@ -215,7 +215,7 @@ int global_messageHandler1(Command *cmd) {
 				g_ngi->_cursorId = PIC_CSR_ITN;
 				if (!g_ngi->_currSelectedInventoryItemId && !g_ngi->_aniMan->currMovement() &&
 					!(g_ngi->_aniMan->_flags & 0x100) && g_ngi->_aniMan->isIdle()) {
-					int st = g_ngi->_aniMan->currStatics()->_staticsId;
+					int st = g_ngi->_aniMan->currStatics()->_id;
 					Command *newex = nullptr;
 
 					if (st == ST_MAN_RIGHT) {
@@ -290,13 +290,13 @@ int global_messageHandler2(Command *cmd) {
 		break;
 
 	case kMsgSetAniZ:
-		ani = g_ngi->_currentScene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = g_ngi->_currentScene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (ani)
 			ani->_z = cmd->_z;
 		break;
 
 	case kMsgSetAniCallback:
-		ani = g_ngi->_currentScene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = g_ngi->_currentScene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (ani) {
 			if (cmd->_z) {
 				ani->setFlags40(true);
@@ -309,7 +309,7 @@ int global_messageHandler2(Command *cmd) {
 		break;
 
 	case kMsgClearPhaseMessage:
-		ani = g_ngi->_currentScene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = g_ngi->_currentScene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (ani) {
 			Movement *mov = ani->currMovement();
 			if (mov)
@@ -375,7 +375,7 @@ int global_messageHandler3(Command *cmd) {
 		case kMsgResetDest:
 			if (g_ngi->_currentScene && g_ngi->_msgObjectId2
 					&& (!(cmd->_param & 4) || g_ngi->_msgObjectId2 != cmd->_z || g_ngi->_msgId != cmd->_invId)) {
-				ani = g_ngi->_currentScene->findAniObjectById(g_ngi->_msgObjectId2, g_ngi->_msgId);
+				ani = g_ngi->_currentScene->findAniObjectByCopy(g_ngi->_msgObjectId2, g_ngi->_msgId);
 				if (ani) {
 					ani->_flags &= 0xFF7F;
 					ani->_flags &= 0xFEFF;
@@ -398,7 +398,7 @@ int global_messageHandler3(Command *cmd) {
 		case kMsgLButtonDown:
 			if (g_ngi->_gameLoader->_interactionController->_enabled && g_ngi->_currentScene) {
 				ani = g_ngi->_currentScene->findAniObjectAtPos(cmd->_sceneClickX, cmd->_sceneClickY);
-				ani2 = g_ngi->_currentScene->findAniObjectById(g_ngi->_gameLoader->_heroId, -1);
+				ani2 = g_ngi->_currentScene->findAniObjectByCopy(g_ngi->_gameLoader->_heroId);
 
 				if (ani) {
 					if (g_ngi->_msgObjectId2 == ani->_id && g_ngi->_msgId == ani->_copyId) {
@@ -427,7 +427,7 @@ int global_messageHandler3(Command *cmd) {
 			}
 			if (getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId)->_isEnabled && cmd->_param <= 0) {
 				if (g_ngi->_msgX != cmd->_sceneClickX || g_ngi->_msgY != cmd->_sceneClickY) {
-					ani = g_ngi->_currentScene->findAniObjectById(g_ngi->_gameLoader->_heroId, -1);
+					ani = g_ngi->_currentScene->findAniObjectByCopy(g_ngi->_gameLoader->_heroId);
 					if (!ani || (ani->isIdle() && !(ani->_flags & 0x80) && !(ani->_flags & 0x100))) {
 						debugC(0, kDebugPathfinding, "WWW 1");
 						result = startWalkTo(g_ngi->_gameLoader->_heroId, -1, cmd->_sceneClickX, cmd->_sceneClickY, 0);
@@ -460,7 +460,7 @@ int global_messageHandler3(Command *cmd) {
 		return result;
 	case kCmdAddInvItem:
 		if (cmd->_auxParam) {
-			ani = g_ngi->_currentScene->findAniObjectById(cmd->_parentId, cmd->_param);
+			ani = g_ngi->_currentScene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 			if (ani) {
 				getGameLoaderInventory()->addItem2(ani);
 				result = 1;
@@ -478,7 +478,7 @@ int global_messageHandler3(Command *cmd) {
 				getGameLoaderInventory()->recalcItemPos();
 				return 1;
 			}
-			ani = g_ngi->_currentScene->findAniObjectById(g_ngi->_gameLoader->_heroId, -1);
+			ani = g_ngi->_currentScene->findAniObjectByCopy(g_ngi->_gameLoader->_heroId);
 			if (ani) {
 				getGameLoaderInventory()->removeItem2(g_ngi->_currentScene, cmd->_parentId, ani->pivotX() + cmd->_x, ani->pivotY() + cmd->_y, ani->_z + cmd->_z);
 				getGameLoaderInventory()->recalcItemPos();
@@ -491,12 +491,12 @@ int global_messageHandler3(Command *cmd) {
 		return 1;
 	case kCmdObjectInteraction:
 		if (g_ngi->_currentScene) {
-			GameObject *obj;
+			VisibleObject *obj;
 			if (cmd->_z)
-				obj = g_ngi->_currentScene->findAniObjectById(cmd->_x, cmd->_y);
+				obj = g_ngi->_currentScene->findAniObjectByCopy(cmd->_x, cmd->_y);
 			else
 				obj = g_ngi->_currentScene->findPictureObjectById(cmd->_x, cmd->_y);
-			handleObjectInteraction(g_ngi->_currentScene->findAniObjectById(cmd->_parentId, cmd->_param), obj, cmd->_invId);
+			handleObjectInteraction(g_ngi->_currentScene->findAniObjectByCopy(cmd->_parentId, cmd->_param), obj, cmd->_invId);
 			result = 1;
 		}
 		return result;
@@ -545,7 +545,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -556,7 +556,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -572,7 +572,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -583,7 +583,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -606,7 +606,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -627,7 +627,7 @@ int global_messageHandler4(Command *cmd) {
 	case kCmdMoveToStatic: {
 		if (!scene)
 			break;
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -643,7 +643,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!mq2 || !mq2->getCommandByIndex(0) || !mq)
 			break;
 
-		mq2->_parId = mq->_id;
+		mq2->_parId = mq->_listId;
 		mq2->_flag1 = (cmd->_wait == 0);
 		break;
 	}
@@ -651,7 +651,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -663,7 +663,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -671,8 +671,8 @@ int global_messageHandler4(Command *cmd) {
 		break;
 
 	case kCmdShowFromScene:
-		if (!scene || scene->findAniObjectById(cmd->_parentId, cmd->_param) == nullptr) {
-			ani = g_ngi->findScene(cmd->_invId)->findAniObjectById(cmd->_parentId, -1);
+		if (!scene || scene->findAniObjectByCopy(cmd->_parentId, cmd->_param) == nullptr) {
+			ani = g_ngi->findScene(cmd->_invId)->findAniObjectByCopy(cmd->_parentId);
 			if (ani) {
 				ani = new AniObject(ani);
 				scene->addStaticAni(ani, 1);
@@ -682,7 +682,7 @@ int global_messageHandler4(Command *cmd) {
 		// fall through
 	case kCmdShow:
 		if (scene)
-			ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+			ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 
 		if (!ani)
 			break;
@@ -697,7 +697,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -735,7 +735,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!scene)
 			break;
 
-		ani = scene->findAniObjectById(cmd->_parentId, cmd->_param);
+		ani = scene->findAniObjectByCopy(cmd->_parentId, cmd->_param);
 		if (!ani)
 			break;
 
@@ -765,7 +765,7 @@ int MovGraph::messageHandler(Command *cmd) {
 	if (cmd->_messageNum != kMsgUpdate)
 		return 0;
 
-	AniObject *ani = g_ngi->_currentScene->findAniObjectById(g_ngi->_gameLoader->_heroId, -1);
+	AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(g_ngi->_gameLoader->_heroId);
 
 	if (!getSc2MctlCompoundBySceneId(g_ngi->_currentScene->_sceneId))
 		return 0;

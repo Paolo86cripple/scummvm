@@ -38,6 +38,7 @@
 #include "ngi/fullpipe/mobile/exitmanager.h"
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/mobile/sc18controller.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 
 namespace NGI {
@@ -384,9 +385,9 @@ void Sc18Controller::tickCells() {
 		if (_manOnWheel) {
 			if ((int)i == _manCell) {
 				const double a = _cells[i].angle;
-				if (a >= 2.9670597283903573 && prev < 2.9670597283903573)
+				if (a >= 2.9670597283903573 && prev < 2.9670597283903573) {
 					g_ngi->_gameLoader->preloadScene(SC_19, TrubaRight); // CGame::SetScene
-				if (a < 0.43633231299858194 || prev >= 0.43633231299858194) {
+				} else if (a < 0.43633231299858194 || prev >= 0.43633231299858194) {
 					if (a >= 4.188790204786387 && prev < 4.188790204786387)
 						_scene->_x += 1200;
 				} else {
@@ -465,18 +466,20 @@ void Sc18Controller::doShowManJumpto() {
 	_smooth = true;
 }
 
-// CSc18Controller::UpdateNumRides (17E850)
+// CSc18Controller::UpdateNumRides (17E850). "Дядя_катался" has no states in objstates.xml, so the
+// count stays 0: both calls go by state title, as in the original
 void Sc18Controller::updateNumRides() {
 	debugC(1, kDebugInfo, "INFO t %u SC18 num rides", g_system->getMillis());
-	int rides = atoi(g_ngi->getState(sO_DudeSwinged).c_str());
+	StateManager &states = *g_ngi->_stateManager;
+	int rides = atoi(states.getState(sO_DudeSwinged).c_str());
 	rides++;
 	if (rides > 1) {
-		g_ngi->setState(sO_Girl, g_ngi->getStateValue(sO_Girl, sO_IsRiding));
+		states.setState(sO_Girl, states.getStateValue(sO_Girl, sO_IsRiding));
 		_girlRides++;
 		_riderKind = 1;
 		rides = 0;
 	}
-	g_ngi->setState(sO_DudeSwinged, rides);
+	states.setState(sO_DudeSwinged, Common::String::format("%d", rides));
 }
 
 // CSc18Controller::OnBoardClick (17E978)
@@ -817,10 +820,10 @@ void Sc18Controller::onUpdate(uint32 elapsed) {
 	else
 		_scene->_motionController->activate();
 	if (_wheelRuns) {
-		double angle = (double)_lastAngle + (double)elapsed * 0.013962634224014083 / 83.0;
-		if (angle > kTwoPi)
-			angle -= kTwoPi;
-		_angle = (float)angle;
+		float angle = (float)((double)_lastAngle + (double)elapsed * 0.013962634224014083 / 83.0);
+		if ((double)angle > kTwoPi)
+			angle = (float)((double)angle - kTwoPi);
+		_angle = angle;
 		_wheel->_rotation = _angle;
 	}
 }
@@ -846,14 +849,14 @@ bool Sc18Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	bool handled = FPController::onMouseLKeyUp(id, x, y);
 	if (!handled) {
 		Interact *interact = findInteractionUnderCursor();
-		if (interact && canInterruptManQueue() && _interactObjectId != interact->_objectId) {
+		if (interact && canInterruptManQueue() && _interactObject != interact->getObject()) {
 			const Common::String &name = interact->_actionName;
 			bool turnedDown = false;
 			if (name == "INT_295" || name == "INT_102")
 				turnedDown = g_ngi->_exitManager->getExitDestAngle(PIC_SC18_LADDER1) == 180.0f;
 			if (turnedDown) {
 				runInteractionWithMouse("INT_108", x, y);
-				_interactObjectId = interact->_objectId;
+				_interactObject = interact->getObject();
 				handled = true;
 			} else {
 				bool turnedUp = false;
@@ -861,7 +864,7 @@ bool Sc18Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 					turnedUp = g_ngi->_exitManager->getExitDestAngle(PIC_SC18_LADDER1) == 0.0f;
 				if (turnedUp) {
 					runInteractionWithMouse("INT_103", x, y);
-					_interactObjectId = interact->_objectId;
+					_interactObject = interact->getObject();
 					handled = true;
 				}
 			}

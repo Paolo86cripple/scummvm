@@ -42,12 +42,12 @@ void scene32_initScene(Scene *sc) {
 	g_vars->scene32_cactusCounter = -1;
 	g_vars->scene32_dudeOnLadder = false;
 	g_vars->scene32_cactusIsGrowing = false;
-	g_vars->scene32_flag = sc->findAniObjectById(ANI_FLAG, -1);
-	g_vars->scene32_cactus = sc->findAniObjectById(ANI_CACTUS, -1);
-	g_vars->scene32_massOrange = sc->findAniObjectById(ANI_TESTO_ORANGE, -1);
-	g_vars->scene32_massBlue = sc->findAniObjectById(ANI_TESTO_BLUE, -1);
-	g_vars->scene32_massGreen = sc->findAniObjectById(ANI_TESTO_GREEN, -1);
-	g_vars->scene32_button = sc->findAniObjectById(ANI_BUTTON_32, -1);
+	g_vars->scene32_flag = sc->findAniObjectByCopy(ANI_FLAG);
+	g_vars->scene32_cactus = sc->findAniObjectByCopy(ANI_CACTUS);
+	g_vars->scene32_massOrange = sc->findAniObjectByCopy(ANI_TESTO_ORANGE);
+	g_vars->scene32_massBlue = sc->findAniObjectByCopy(ANI_TESTO_BLUE);
+	g_vars->scene32_massGreen = sc->findAniObjectByCopy(ANI_TESTO_GREEN);
+	g_vars->scene32_button = sc->findAniObjectByCopy(ANI_BUTTON_32);
 
 	g_vars->scene32_massOrange->startMovement(MV_TSTO_FLOW, 0, -1);
 	g_vars->scene32_massOrange->currMovement()->setCurFrame(15);
@@ -59,7 +59,7 @@ void scene32_initScene(Scene *sc) {
 	AniObject *ani;
 
 	if (g_ngi->getStateId(sO_ClockHandle) == g_ngi->getStateValue(sO_ClockHandle, sO_In_32_Lies)) {
-		ani = sc->findAniObjectById(ANI_INV_HANDLE, -1);
+		ani = sc->findAniObjectByCopy(ANI_INV_HANDLE);
 		if (ani) {
 			g_ngi->_currentScene = sc;
 
@@ -67,7 +67,7 @@ void scene32_initScene(Scene *sc) {
 		}
 	} else {
 		if (g_ngi->getStateId(sO_ClockHandle) == g_ngi->getStateValue(sO_ClockHandle, sO_In_32_Sticks)) {
-			ani = sc->findAniObjectById(ANI_INV_HANDLE, -1);
+			ani = sc->findAniObjectByCopy(ANI_INV_HANDLE);
 
 			g_ngi->_currentScene = sc;
 
@@ -135,7 +135,7 @@ void sceneHandler32_spin(Command *cmd) {
 	Command *newex;
 
 	if ((g_vars->scene32_cactus->currMovement() && g_vars->scene32_cactus->currMovement()->_id == MV_CTS_DEFAULT)
-		|| g_vars->scene32_cactus->currStatics()->_staticsId == ST_CTS_GROWUP) {
+		|| g_vars->scene32_cactus->currStatics()->_id == ST_CTS_GROWUP) {
 		for (int i = 0; i < 12; i++) {
 			newex = ex->createClone();
 			newex->_excFlags |= 2;
@@ -151,7 +151,7 @@ void sceneHandler32_spin(Command *cmd) {
 		return;
 	}
 
-	if (g_vars->scene32_cactus->currStatics()->_staticsId == ST_CTS_EMPTY && g_vars->scene32_cactusCounter < 0) {
+	if (g_vars->scene32_cactus->currStatics()->_id == ST_CTS_EMPTY && g_vars->scene32_cactusCounter < 0) {
 		for (int i = 0; i < 2; i++) {
 			newex = ex->createClone();
 			newex->_excFlags |= 2;
@@ -185,7 +185,7 @@ void sceneHandler32_trySit(Command *cmd) {
 	Command *ex = mq->getCommandByIndex(0);
 
 	if (g_vars->scene32_cactusIsGrowing || g_vars->scene32_cactus->currMovement()
-		|| g_vars->scene32_cactus->currStatics()->_staticsId != ST_CTS_EMPTY
+		|| g_vars->scene32_cactus->currStatics()->_id != ST_CTS_EMPTY
 		|| (g_vars->scene32_cactusCounter >= 0 && g_vars->scene32_cactusCounter <= 20)) {
 		ex->_cmd = kCmdNone;
 		ex->_excFlags |= 1;
@@ -204,7 +204,7 @@ void sceneHandler32_trySit(Command *cmd) {
 
 void sceneHandler32_buttonPush() {
 	if (g_ngi->getStateId(sO_ClockHandle) == g_ngi->getStateValue(sO_ClockHandle, sO_In_32_Sticks)) {
-		AniObject *ani = g_ngi->_currentScene->findAniObjectById(ANI_INV_HANDLE, -1);
+		AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(ANI_INV_HANDLE);
 		if (ani)
 			ani->setStatic(ST_HDL_PLUGGED);
 
@@ -221,7 +221,7 @@ void sceneHandler32_installHandle() {
 }
 
 void sceneHandler32_animateCactus() {
-	if (g_ngi->_aniMan->currStatics()->_staticsId != ST_MAN32_SIT)
+	if (g_ngi->_aniMan->currStatics()->_id != ST_MAN32_SIT)
 		runQueue(QU_CTS_GROW, 1);
 	else
 		runQueue(QU_CTS_GROWMAN, 1);
@@ -369,16 +369,16 @@ int sceneHandler32(Command *cmd) {
 
 		if (!g_vars->scene32_flag->currMovement()) {
 			if (g_vars->scene32_flagIsWaving) {
-				if (g_vars->scene32_flag->currStatics()->_staticsId == ST_FLG_RIGHT)
+				if (g_vars->scene32_flag->currStatics()->_id == ST_FLG_RIGHT)
 					g_vars->scene32_flag->startMovement(MV_FLG_CYCLER, 0, -1);
-				else if (g_vars->scene32_flag->currStatics()->_staticsId == ST_FLG_LEFT)
+				else if (g_vars->scene32_flag->currStatics()->_id == ST_FLG_LEFT)
 					g_vars->scene32_flag->startMovement(MV_FLG_CYCLEL, 0, -1);
 			}
 
 			if (g_vars->scene32_flagNeedsStopping && !g_vars->scene32_flagIsWaving) {
-				if (g_vars->scene32_flag->currStatics()->_staticsId == ST_FLG_RIGHT)
+				if (g_vars->scene32_flag->currStatics()->_id == ST_FLG_RIGHT)
 					g_vars->scene32_flag->startMovement(MV_FLG_STOPR, 0, -1);
-				else if (g_vars->scene32_flag->currStatics()->_staticsId == ST_FLG_LEFT)
+				else if (g_vars->scene32_flag->currStatics()->_id == ST_FLG_LEFT)
 					g_vars->scene32_flag->startMovement(MV_FLG_STOPL, 0, -1);
 
 				g_vars->scene32_flagNeedsStopping = false;

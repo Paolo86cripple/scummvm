@@ -24,23 +24,14 @@
 #include "ngi/ngi.h"
 #include "ngi/font.h"
 #include "ngi/guimanager.h"
+#include "ngi/objects.h"
+#include "ngi/pathmanager.h"
 #include "ngi/scene.h"
 #include "ngi/xmlnode.h"
+#include "ngi/xmlwriter.h"
 #include "ngi/fullpipe/mobile/hintmanager.h"
 
 namespace NGI {
-
-namespace {
-
-// CIDList::FindId: 0 for an unknown name
-int findId(const char *name) {
-	uint32 id = 0;
-	if (name[0])
-		g_ngi->_gameProject->_objectIds.findId(name, id);
-	return id;
-}
-
-} // End of anonymous namespace
 
 // CHintManager::CHintManager
 HintManager::HintManager() {
@@ -58,7 +49,7 @@ void HintManager::init(const char *path) {
 		warning("Could not read %s", path);
 		return;
 	}
-	const XmlNode &root = document->first();
+	const XmlNode &root = *document->first();
 	for (uint i = 0; i < root.childCount(); i++) {
 		if (root[i].name() != "HINT")
 			continue;
@@ -73,7 +64,7 @@ void HintManager::init(const char *path) {
 		info._font = g_ngi->getFont(root[i].attrStr("font", "impact_20.fnt"));
 		info._shown = false;
 		info._hideCondition = false;
-		const uint32 sceneId = findId(root[i].attrStr("scene", ""));
+		const uint32 sceneId = g_ngi->_gameProject->_objectIds.find(root[i].attrStr("scene", ""));
 		_hints[sceneId].push_back(info);
 	}
 	debugC(1, kDebugXML, "Loaded the hints of %u scenes from %s", (uint)_hints.size(), path);
@@ -96,17 +87,36 @@ void HintManager::setXmlData(const XmlNode &node) {
 	for (uint i = 0; i < node.childCount(); i++) {
 		if (node[i].name() != "HINT")
 			continue;
-		const uint32 sceneId = findId(node[i].attrStr("scene", ""));
+		const uint32 sceneId = g_ngi->_gameProject->_objectIds.find(node[i].attrStr("scene", ""));
 		auto it = _hints.find(sceneId);
 		if (it == _hints.end())
 			continue;
-		const uint num = node[i].attrInt("num", 0);
-		if (num < it->second.size())
-			it->second[num]._shown = node[i].attrInt("show", 0) != 0;
+		it->second[node[i].attrInt("num", 0)]._shown = node[i].attrInt("show", 0) != 0;
 	}
 }
 
-// CHintManager::GetXmlData (152660) / SetXmlData: the scene, the number and "show" of every hint
+// CHintManager::GetSavePath (1527B8)
+Common::String HintManager::getSavePath(bool temp) {
+	return PathManager::savePath(temp) + "/hints.sav";
+}
+
+// CHintManager::GetXmlData (152660): the scene, the number and "show" of every hint
+void HintManager::getXmlData(Common::String &text) {
+	xmlOpenNodeWithAttr(text, "HINTS");
+	xmlStartChildren(text);
+	for (auto &entry : _hints) {
+		for (uint i = 0; i < entry.second.size(); i++) {
+			xmlOpenNodeWithAttr(text, "HINT");
+			xmlSerializeString(text, "scene", g_ngi->_gameProject->_objectIds.findName(entry.first));
+			xmlSerializeInt(text, "num", i);
+			xmlSerializeInt(text, "show", entry.second[i]._shown);
+			xmlCloseNodeWithAttr(text);
+		}
+	}
+	xmlCloseNode(text, "HINTS");
+}
+
+// the part of the ScummVM savegame
 void HintManager::syncGame(Common::Serializer &s) {
 	for (auto &entry : _hints) {
 		Common::Array<HintInfo> &hints = entry.second;

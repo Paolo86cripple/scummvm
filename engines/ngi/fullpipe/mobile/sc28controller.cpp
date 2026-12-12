@@ -40,6 +40,7 @@
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/mobile/sc28controller.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 
 namespace NGI {
 
@@ -56,8 +57,8 @@ void Sc28Controller::doStartWork1() {
 	hero()->_flags &= ~4;
 	AniObject *worker = _scene->findAniObjectById(ANI_MAN_28, 0);
 	worker->setStatic(ST_MAN28_RIGHT, false);
-	const Common::Point heroPos = hero()->getPosition();
-	worker->setOldAniPos(heroPos.x + 50, heroPos.y + 50, worker->_z);
+	const Vector2 heroPos = hero()->getPositionF();
+	worker->setOldAniPos(heroPos.x + 50.0f, heroPos.y + 50.0f, worker->_z);
 	worker->_z = hero()->_z;
 	worker->_flags |= 4;
 	if (!_scene->isQueueStarted(QU_SC28_LIFT1_WORK))
@@ -159,11 +160,11 @@ void Sc28Controller::tryVtorpers() {
 		if (_headLeft) {
 			MessageQueue *queue = copyQueue(_scene, QU_GLV28_GOR);
 			queue->getCommandByIndex(0)->setParamInt("x", _scene->_x - 40);
-			started = _scene->runQueueObject(queue, nullptr, 3);
+			started = _scene->runQueue(queue, 3);
 		} else {
 			MessageQueue *queue = copyQueue(_scene, QU_GLV28_GOL);
 			queue->getCommandByIndex(0)->setParamInt("x", _scene->_x + 840);
-			started = _scene->runQueueObject(queue, nullptr, 3);
+			started = _scene->runQueue(queue, 3);
 		}
 		if (!started) {
 			// CLogger::WriteLog(1, ...)
@@ -187,7 +188,7 @@ void Sc28Controller::tryVtorpers() {
 				first->setParamInt("y", first->getParamInt("y", 0) + offsetY[i]);
 			}
 			queue->setObjectCopyAll(i + 1);
-			started = _scene->runQueueObject(queue, nullptr, 3);
+			started = _scene->runQueue(queue, 3);
 			if (!started) {
 				// CLogger::WriteLog(1, ...)
 				warning("sc28::TryVtorPers: m_scene->RunQueue() returned false!");
@@ -215,7 +216,7 @@ void Sc28Controller::onClickLift(uint lift) {
 	}
 	const Vector2 center = hero()->getCenterF();
 	if (fabsf(x - center.x) > 20.0f || fabsf(y - hero()->getCenterF().y) > 20.0f ||
-			hero()->currMovement() || staticsId != hero()->currStatics()->_staticsId) {
+			hero()->currMovement() || staticsId != hero()->currStatics()->_id) {
 		if (!_scene->isQueueStarted(QU_SC28_WMN_START) && !_scene->isQueueStarted(QU_WMN_SHOWBEFORE) &&
 				!_scene->isQueueStarted(QU_SC28_ENTERWMN) && !_scene->isQueueStarted(QU_SC28_WORKINSIDE) &&
 				!_scene->isQueueStarted(QU_SC28_WMN_END) && !_scene->isQueueStarted(QU_SC28_LIFT1_END) &&
@@ -231,7 +232,7 @@ void Sc28Controller::onClickLift(uint lift) {
 	switch (lift) {
 	case 0: {
 		AniObject *door = _scene->findAniObjectById(ANI_LIFT_28, 0);
-		if (_timer == -1 && door->currStatics()->_staticsId == ST_LFT28_CLOSED && !door->currMovement())
+		if (_timer == -1 && door->currStatics()->_id == ST_LFT28_CLOSED && !door->currMovement())
 			doEnterLift0();
 		break;
 	}
@@ -310,11 +311,11 @@ void Sc28Controller::onShow() {
 	_secondGroup = false;
 	_lift6Inside = false;
 	AniObject *door = _scene->findAniObjectById(ANI_LIFT_28, 0);
-	if (door->currStatics()->_staticsId == ST_LFT28_OPEN) {
+	if (door->currStatics()->_id == ST_LFT28_OPEN) {
 		door->moveToStaticChain(ST_LFT28_CLOSED);
 		_scene->findPictureObjectById(PIC_SC28_DARK0, 0)->_flags |= 4;
 	}
-	_flyPack->init(g_ngi->getGameLoaderGameVar()->getSubVarByName("SC_28"));
+	_flyPack->init(g_ngi->_stateManager->getRootData("SC_28"), _scene);
 }
 
 // CSc28Controller::OnHide (18C358)
@@ -336,7 +337,7 @@ void Sc28Controller::onHide() {
 int Sc28Controller::getCursorType(float x, float y) {
 	if (!controllerRunsSceneLogic())
 		return FPController::getCursorType(x, y);
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (hit) {
 		const uint16 id = hit->_id;
 		if (id == ANI_LIFT || id == ANI_LIFT_28)
@@ -360,7 +361,7 @@ void Sc28Controller::onUpdate(uint32 elapsed) {
 			_timer = -1;
 			MessageQueue *queue = _scene->findMessageQueue(QU_SC28_LIFT0_FINISH);
 			if (queue)
-				_scene->runQueueObject(queue, nullptr, 3);
+				_scene->runQueue(queue, 3);
 		}
 	}
 	if (_pictureToHide) {
@@ -409,7 +410,7 @@ bool Sc28Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 		enableSound(SND_MUS_5, true);
 		_lift6Inside = false;
 	}
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (!hit)
 		return FPController::onMouseLKeyUp(id, x, y);
 	if ((uint16)hit->_id != ANI_LIFT && (uint16)hit->_id != ANI_LIFT_28)

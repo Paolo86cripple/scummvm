@@ -560,8 +560,8 @@ void NGIEngine::sceneAutoScrolling() {
 void NGIEngine::updateSceneLogic(uint32 elapsed) {
 	testmode_update(elapsed);
 
-	// the controller is updated by Scene::update; it is made here at the first use of the scene
-	if (_currentScene)
+	// before 201509 the controller is made here at the first use of the scene
+	if (_currentScene && _gameVersion < 201509)
 		ensureSceneController(*_currentScene);
 
 	const MessageHandler *handler = getMessageHandlerById(2);
@@ -618,8 +618,10 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 			_currSoundList1[_currSoundListCount++] = common->_soundList.get();
 
 		if (usesXMLProject()) {
-			// CGame::DoSetScene: every scene of the stack is hidden (CScene::OnHide), bottom first
+			// CGame::DoSetScene: the inventory and every scene of the stack are hidden, bottom first
 			scene->resetCurrLoadingObj();
+			if (_gameVersion >= 201509 && _inventory)
+				_inventory->onHide();
 			for (uint i = 0; i < _sceneStack.size(); i++)
 				_sceneStack[i]->onHide();
 			if (_preloadManager) {
@@ -640,12 +642,21 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_sceneStack.clear();
 		_sceneStack.push_back(scene);
 		dialogController().onSetScene(scene->_sceneId);
+		// the pending scene ends here (+92), what OnShow sets stays for the next pass
+		if (_gameVersion >= 201509 && _gameLoader->_preloadSceneId == scene->_sceneId)
+			_gameLoader->_preloadSceneId = _gameLoader->_preloadEntranceId = 0;
 		scene->setupRoamingObjects();
-		scene->_currentEntranceId = entrance._id;
-		ISceneController &controller = ensureSceneController(*scene);
+		if (_gameVersion >= 201509)
+			_render.setSrcRect(scene->_dims.x, scene->_dims.y, scene->_align, scene->_drawOffset);
+		// CGame::DoSetScene (FE430): a scene entered by entrance 0 keeps the entrance its file gave it
+		if (_gameVersion < 201509 || entrance._id)
+			scene->_currentEntranceId = entrance._id;
+		if (_gameVersion >= 201509)
+			addSceneInLoadList(scene);
 		if (_gameVersion >= 201509) {
 			scene->onShow();
 		} else {
+			ISceneController &controller = ensureSceneController(*scene);
 			scene->_shown = true;
 			controller.onShow();
 			if (scene->_behaviorController)
@@ -656,7 +667,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 			scene->_motionController->activate();
 		}
 		if (isAndroidFullPipe())
-			sceneController_initInventory();
+			_inventoryScene = _inventory;
 		_floaters->deleteAllFlies();
 		// the OnShow of every controller but the intro's ends with CTaskManager::VisitScene
 		if (_taskManager && scene->_sceneId != SC_INTRO1 && scene->_sceneId != SC_INTRO2)
@@ -1268,7 +1279,7 @@ void NGIEngine::updateMapPiece(int mapId, int update) {
 	}
 }
 
-void NGIEngine::updateMap(PreloadItem *pre) {
+void NGIEngine::updateMap(WinPreloadItem *pre) {
 	switch (pre->sceneId) {
 	case SC_1:
 		updateMapPiece(PIC_MAP_S01, 1);

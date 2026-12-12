@@ -64,9 +64,9 @@ void Sc26Controller::doHideVent() {
 void Sc26Controller::doShowVent() {
 	if (!_activeVent)
 		return;
-	if (_activeVent->currStatics()->_staticsId == ST_VNT26_UP2)
+	if (_activeVent->currStatics()->_id == ST_VNT26_UP2)
 		_activeVent->setStatic(ST_VNT26_RIGHT2, false);
-	else if (_activeVent->currStatics()->_staticsId == ST_VNT26_RIGHT2)
+	else if (_activeVent->currStatics()->_id == ST_VNT26_RIGHT2)
 		_activeVent->setStatic(ST_VNT26_UP2, false);
 	else
 		return;
@@ -86,9 +86,9 @@ void Sc26Controller::setAniState() {
 // CSc26Controller::UpdatePool (186C08)
 void Sc26Controller::updatePool() {
 	if (isState(sO_Valve1_26, sO_Opened))
-		g_ngi->setState(sO_Pool, g_ngi->getStateValue(sO_Pool, sO_Overfull));
+		g_ngi->setState(sO_Pool, sO_Overfull);
 	else if (isState(sO_Pool, sO_Overfull))
-		g_ngi->setState(sO_Pool, g_ngi->getStateValue(sO_Pool, sO_Full));
+		g_ngi->setState(sO_Pool, sO_Full);
 
 	if (isState(sO_Pool, sO_Overfull) || isState(sO_Pool, sO_Full)) {
 		Task *task = g_ngi->_taskManager->findTask("HALF_RELEASE_POOL_SC26");
@@ -100,7 +100,7 @@ void Sc26Controller::updatePool() {
 
 	// the states are compared as strings, like the original does
 	if (isState(sO_Valve2_26, sO_Opened) && g_ngi->getState(sO_Pool).compareTo(sO_Full) >= 0) {
-		g_ngi->setState(sO_Pool, g_ngi->getStateValue(sO_Pool, sO_HalfFull));
+		g_ngi->setState(sO_Pool, sO_HalfFull);
 		Task *task = g_ngi->_taskManager->findTask("HALF_RELEASE_POOL_SC26");
 		if (task && (task->_state == 1 || task->_state == 2)) {
 			g_ngi->_taskManager->deactivateTask("HALF_RELEASE_POOL_SC26");
@@ -110,7 +110,7 @@ void Sc26Controller::updatePool() {
 
 	if (isState(sO_Valve3_26, sO_Opened) && g_ngi->getState(sO_Pool).compareTo(sO_HalfFull) >= 0) {
 		g_ngi->_achievementsManager->addActivatingCounter("ACHIEVEMENT_POOL_3", 35, "UNDEF");
-		g_ngi->setState(sO_Pool, g_ngi->getStateValue(sO_Pool, sO_Empty));
+		g_ngi->setState(sO_Pool, sO_Empty);
 		g_ngi->_taskManager->deactivateTask("FULL_RELEASE_POOL_SC24");
 		g_ngi->_taskManager->activateTask("GET_POTTIE_LOPATA_SC25");
 	}
@@ -193,8 +193,8 @@ bool Sc26Controller::onClickVent(AniObject *vent) {
 	if (hero()->getMessageQueue()) {
 		Command *cmd = hero()->getMessageQueue()->getCurCommand();
 		if (cmd) {
-			const Common::StringMap args = cmd->_args;
-			for (Common::StringMap::const_iterator it = args.begin(); it != args.end(); ++it) {
+			const CommandParams args = cmd->_args;
+			for (CommandParams::const_iterator it = args.begin(); it != args.end(); ++it) {
 				if (it->_value == "MSG_SC26_CLICKVENT") {
 					hero()->getMessageQueue()->stop(false);
 					hero()->setQueue(nullptr);
@@ -254,7 +254,7 @@ void Sc26Controller::onShow() {
 int Sc26Controller::getCursorType(float x, float y) {
 	if (!controllerRunsSceneLogic())
 		return FPController::getCursorType(x, y);
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (!hit)
 		return FPController::getCursorType(x, y);
 	if ((uint16)hit->_id == ANI_VENT)
@@ -273,7 +273,7 @@ void Sc26Controller::onUpdate(uint32 elapsed) {
 bool Sc26Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	if (!controllerRunsSceneLogic())
 		return FPController::onMouseLKeyUp(id, x, y);
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (!hit || (uint16)hit->_id != ANI_VENT)
 		return FPController::onMouseLKeyUp(id, x, y);
 	onClickVent(static_cast<AniObject *>(hit));

@@ -58,10 +58,10 @@ void sceneHandler34_setExits() {
 }
 
 void scene34_initScene(Scene *sc) {
-	g_vars->scene34_cactus = sc->findAniObjectById(ANI_CACTUS_34, -1);
-	g_vars->scene34_vent = sc->findAniObjectById(ANI_VENT_34, -1);
-	g_vars->scene34_hatch = sc->findAniObjectById(ANI_LUK_34, -1);
-	g_vars->scene34_boot = sc->findAniObjectById(ANI_BOOT_34, -1);
+	g_vars->scene34_cactus = sc->findAniObjectByCopy(ANI_CACTUS_34);
+	g_vars->scene34_vent = sc->findAniObjectByCopy(ANI_VENT_34);
+	g_vars->scene34_hatch = sc->findAniObjectByCopy(ANI_LUK_34);
+	g_vars->scene34_boot = sc->findAniObjectByCopy(ANI_BOOT_34);
 
 	if (g_ngi->getStateId(sO_Cactus) == g_ngi->getStateValue(sO_Cactus, sO_HasGrown)) {
 		Scene *oldsc = g_ngi->_currentScene;
@@ -144,7 +144,7 @@ void sceneHandler34_testVent() {
 }
 
 void sceneHandler34_hideStool() {
-	g_ngi->_currentScene->findAniObjectById(ANI_STOOL_34, -1)->hide();
+	g_ngi->_currentScene->findAniObjectByCopy(ANI_STOOL_34)->hide();
 }
 
 void sceneHandler34_climb() {
@@ -256,7 +256,7 @@ void sceneHandler34_animateAction(Command *cmd) {
 
 	} else if (ox == 916) {
 		if (oy == 286) {
-			int id = g_vars->scene34_vent->currStatics()->_staticsId;
+			int id = g_vars->scene34_vent->currStatics()->_id;
 			if (id == ST_VNT34_UP2) {
 				g_ngi->_aniMan->startMovement(MV_MAN34_TURNVENT_R, 0, -1);
 			} else if (id == ST_VNT34_RIGHT3) {
@@ -269,16 +269,16 @@ void sceneHandler34_animateAction(Command *cmd) {
 }
 
 void sceneHandler34_showVent() {
-	if (g_vars->scene34_vent->currStatics()->_staticsId == ST_VNT34_UP2)
+	if (g_vars->scene34_vent->currStatics()->_id == ST_VNT34_UP2)
 		g_vars->scene34_vent->setStatic(ST_VNT34_RIGHT3);
-	else if (g_vars->scene34_vent->currStatics()->_staticsId == ST_VNT34_RIGHT3)
+	else if (g_vars->scene34_vent->currStatics()->_id == ST_VNT34_RIGHT3)
 		g_vars->scene34_vent->setStatic(ST_VNT34_UP2);
 
 	g_vars->scene34_vent->show1(-1, -1, -1, 0);
 }
 
 void sceneHandler34_showBox() {
-	g_ngi->_currentScene->findAniObjectById(ANI_STOOL_34, -1)->setStatic(ST_STL34_BOX2);
+	g_ngi->_currentScene->findAniObjectByCopy(ANI_STOOL_34)->setStatic(ST_STL34_BOX2);
 }
 
 void sceneHandler34_showStool() {

@@ -114,7 +114,7 @@ void Sc16Controller::doStartLaugh() {
 	girl->setStatic(ST_GRL_STAND, false);
 	MessageQueue *queue = copyQueue(_scene, QU_SC16_GIRLLAUGH);
 	queue->setObjectCopyAll(girl->_copyId);
-	_scene->runQueueObject(queue, nullptr, 2);
+	_scene->runQueue(queue, 2);
 	g_ngi->_taskManager->deactivateTask("GET_PLACE_BIGWEEL_SC16");
 	g_ngi->_taskManager->activateTask("RIDE_BIGWHEEL_SC18");
 	_girlLaughs = true;
@@ -159,7 +159,7 @@ void Sc16Controller::doFillMug() {
 		}
 	}
 	queue->setObjectCopyAll(child->_copyId);
-	_scene->runQueueObject(queue, nullptr, 3);
+	_scene->runQueue(queue, 3);
 }
 
 // CSc16Controller::CheckMug (17BF2C): the mug is full, nobody drinks or works the jet
@@ -172,14 +172,14 @@ bool Sc16Controller::checkMug() {
 		return false;
 	if (_boy && _boy->currMovement() && _boy->getLastMovementId() == MV_BOY_DRINK)
 		return false;
-	return (!_girl || !_girl->currMovement() || _girl->getLastMovementId() != MV_GRL_DRINK) && _mug->currStatics()->_staticsId == ST_MUG_FULL;
+	return (!_girl || !_girl->currMovement() || _girl->getLastMovementId() != MV_GRL_DRINK) && _mug->currStatics()->_id == ST_MUG_FULL;
 }
 
 // CSc16Controller::DoMug (17C018)
 void Sc16Controller::doMug() {
 	if (!checkMug())
 		return;
-	if (_mug->currStatics()->_staticsId == ST_MUG_FULL) {
+	if (_mug->currStatics()->_id == ST_MUG_FULL) {
 		if (_boy) {
 			_scene->stopAllQueues();
 			_boy->moveToStaticChain(ST_BOY_STAND);
@@ -219,7 +219,7 @@ void Sc16Controller::onMugClick() {
 		return;
 	const Vector2 center = hero()->getCenterF();
 	if (fabsf(310.0f - center.x) < 3.0f && fabsf(449.0f - center.y) < 3.0f && !hero()->currMovement() &&
-			hero()->currStatics()->_staticsId == ST_MAN_RIGHT) {
+			hero()->currStatics()->_id == ST_MAN_RIGHT) {
 		doMug();
 		return;
 	}
@@ -251,13 +251,13 @@ void Sc16Controller::doNextChild() {
 	if (fullId == ANI_BOY) {
 		MessageQueue *queue = copyQueue(_scene, QU_SC16_GOBOY);
 		queue->setObjectCopyAll(child->_copyId);
-		_scene->runQueueObject(queue, nullptr, 3);
+		_scene->runQueue(queue, 3);
 		_boy = child;
 	} else if (fullId == ANI_GIRL) {
 		if (isState(sO_Girl, sO_IsRiding)) {
 			MessageQueue *queue = copyQueue(_scene, QU_SC16_GOGIRL);
 			queue->setObjectCopyAll(child->_copyId);
-			_scene->runQueueObject(queue, nullptr, 3);
+			_scene->runQueue(queue, 3);
 			_girl = child;
 		}
 	} else {
@@ -307,7 +307,7 @@ void Sc16Controller::onShow() {
 		for (int i = 4; i != 0; --i)
 			_children.push_back(boy);
 	} else {
-		g_ngi->setState(sO_Girl, g_ngi->getStateValue(sO_Girl, sO_IsRiding));
+		g_ngi->setState(sO_Girl, sO_IsRiding);
 		_childrenMode = false;
 		bearded->setStatic(ST_BRDCMN_EMPTY, false);
 	}
@@ -355,7 +355,7 @@ int Sc16Controller::getCursorType(float x, float y) {
 		return FPController::getCursorType(x, y);
 	if (g_ngi->_inputController->isObjectHit(ANI_SC16_TUMBA) && !g_ngi->_inputController->getObject())
 		return 1;
-	if (g_ngi->_inputController->isObjectHit(ANI_MUG) && _mug->currStatics()->_staticsId == ST_MUG_FULL)
+	if (g_ngi->_inputController->isObjectHit(ANI_MUG) && _mug->currStatics()->_id == ST_MUG_FULL)
 		return 118;
 	return FPController::getCursorType(x, y);
 }

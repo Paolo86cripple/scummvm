@@ -44,15 +44,17 @@ const int kExcludedObjects[] = { 1588, 1265, 1038 };
 
 } // End of anonymous namespace
 
-TrembleItem::TrembleItem(Scene &scene, GameObject *object, AniObject *effect, Vector2 offset) :
-		_object(object), _scene(scene), _effect(effect), _offsetX(offset.x), _offsetY(offset.y) {
-	_scene.addAni(_effect, false);
+// CTrembleItem::CTrembleItem (1A1BEC): the effect joins the scene at the bottom of the stack
+TrembleItem::TrembleItem(VisibleObject *object, AniObject *effect, Vector2 offset) :
+		_object(object), _effect(effect), _offsetX(offset.x), _offsetY(offset.y) {
+	g_ngi->getSceneInStack(0)->addAni(_effect, false);
 }
 
+// CTrembleItem::~CTrembleItem (1A1C58): the effect leaves the scene at the bottom of the stack
 TrembleItem::~TrembleItem() {
 	if (!_effect)
 		return;
-	_scene.removeAni(_effect);
+	g_ngi->getSceneInStack(0)->removeAni(_effect);
 	delete _effect;
 }
 
@@ -106,7 +108,7 @@ bool Tremble::init(const Common::Path &path, const ObjectIdList &ids) {
 		return false;
 
 	// the originals are a std::set of ids and std::map with insert: the first entry of a key stays
-	const XmlNode &trembles = document->first();
+	const XmlNode &trembles = *document->first();
 	for (uint i = 0; i < trembles.childCount(); i++) {
 		const XmlNode &node = trembles[i];
 		const uint16 id = static_cast<uint16>(ids.find(node.attrStr("id", "")));
@@ -129,7 +131,7 @@ bool Tremble::init(const Common::Path &path, const ObjectIdList &ids) {
 	return true;
 }
 
-TrembleItem *Tremble::findItem(GameObject *object) const {
+TrembleItem *Tremble::findItem(VisibleObject *object) const {
 	for (TrembleItem *item : _items) {
 		if (item->_object == object)
 			return item;
@@ -138,11 +140,10 @@ TrembleItem *Tremble::findItem(GameObject *object) const {
 }
 
 // CTremble::AddItem
-TrembleItem *Tremble::addItem(GameObject *object) {
-	Scene *scene = g_ngi->_currentScene;
+TrembleItem *Tremble::addItem(VisibleObject *object) {
 	Scene *common = g_ngi->findScene(SC_COMMON);
 	AniObject *source = common ? common->findAniObjectById(kAniTrembleEffect, 0) : nullptr;
-	if (!scene || !source) {
+	if (!source) {
 		warning("Tremble::addItem: ANI_TREMBLE_EFFECT is missing");
 		return nullptr;
 	}
@@ -151,7 +152,7 @@ TrembleItem *Tremble::addItem(GameObject *object) {
 	if (_offsets.contains(object->_id))
 		offset = _offsets[object->_id];
 	debugC(2, kDebugSceneLogic, "Tremble::addItem: object %d (%s), offset %g, %g", object->_id, object->_title.c_str(), offset.x, offset.y);
-	TrembleItem *item = new TrembleItem(*scene, object, new AniObject(source), offset);
+	TrembleItem *item = new TrembleItem(object, new AniObject(source), offset);
 	uint pos = 0;
 	while (pos < _items.size() && _items[pos]->_object->_serial < object->_serial)
 		pos++;
@@ -195,7 +196,7 @@ bool Tremble::checkInteraction(Interact *interaction) const {
 	if (interaction->_cursorObjectId == 0 && interaction->_messageQueue)
 		result = interaction->_messageQueue->getCommandNumByType(kCmdAddInvItem) != -1;
 
-	const GameObject *object = interaction->getObject();
+	const VisibleObject *object = interaction->getObject();
 	const int id = object ? object->_id : 0;
 	for (int excluded : kExcludedObjects) {
 		if (id == excluded)
@@ -212,7 +213,7 @@ bool Tremble::checkInteraction(Interact *interaction) const {
 }
 
 // CTremble::CheckObject
-bool Tremble::checkObject(GameObject *object, int sceneId) const {
+bool Tremble::checkObject(VisibleObject *object, int sceneId) const {
 	bool visible = false;
 	if (object->_flags & 4) {
 		for (uint16 listed : _visibleObjects) {
@@ -227,7 +228,7 @@ bool Tremble::checkObject(GameObject *object, int sceneId) const {
 
 // CTremble::RepopulateItems
 void Tremble::repopulateItems() {
-	Scene *scene = g_ngi->_currentScene;
+	Scene *scene = g_ngi->getSceneInStack(0);
 	if (!scene || !g_ngi->_gameLoader || !getGameLoaderInteractionController())
 		return;
 
@@ -251,13 +252,13 @@ void Tremble::repopulateItems() {
 	}
 
 	for (Interact *interaction : _interactions) {
-		GameObject *object = interaction->getObject();
+		VisibleObject *object = interaction->getObject();
 		if (object && checkInteraction(interaction) && !findItem(object))
 			addItem(object);
 	}
 
-	const Common::Array<GameObject *> objects = scene->_renderables;
-	for (GameObject *object : objects) {
+	const Common::Array<VisibleObject *> objects = scene->_renderables;
+	for (VisibleObject *object : objects) {
 		if (checkObject(object, scene->_sceneId) && !findItem(object))
 			addItem(object);
 	}

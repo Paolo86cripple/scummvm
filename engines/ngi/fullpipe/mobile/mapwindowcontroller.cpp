@@ -45,7 +45,7 @@ void setScene(int sceneId, int entranceId) {
 
 // CStateManager::GetState(object) == the state
 bool hasState(const char *object, const char *state) {
-	return g_ngi->getStateId(object) == g_ngi->getStateValue(object, state);
+	return g_ngi->getState(object) == state;
 }
 
 } // End of anonymous namespace
@@ -347,18 +347,21 @@ void MapWindowController::setScroll(float x, float y) {
 	_scrollX = x;
 	_scene->_x = x;
 	_scene->_y = y;
-	if (_scene->hasWidescreenBars())
+	if (g_ngi->_render._widescreen)
 		return;
 
-	const float margin = g_ngi->_wideOfs;
-	if (_scene->_x < margin)
-		_scene->_x = margin;
-	if (_scene->_y < 0.0f)
-		_scene->_y = 0.0f;
-	if (_scene->_x > (float)(_scene->_dims.x - g_ngi->gameWidth()) - margin)
-		_scene->_x = (float)(_scene->_dims.x - g_ngi->gameWidth()) - margin;
-	if (_scene->_y > (float)(_scene->_dims.y - g_ngi->_backgroundSurface.h))
-		_scene->_y = (float)(_scene->_dims.y - g_ngi->_backgroundSurface.h);
+	const Render &render = g_ngi->_render;
+	if (_scene->_x < render._offsetX)
+		_scene->_x = render._offsetX;
+	if (_scene->_y < render._offsetY)
+		_scene->_y = render._offsetY;
+	// the sizes are converted as unsigned, as the original does
+	const float maxX = static_cast<float>(static_cast<uint32>(_scene->_dims.x - render._width)) - render._offsetX;
+	if (_scene->_x > maxX)
+		_scene->_x = maxX;
+	const float maxY = static_cast<float>(static_cast<uint32>(_scene->_dims.y - render._height)) - render._offsetY;
+	if (_scene->_y > maxY)
+		_scene->_y = maxY;
 }
 
 // CMapWindow::CheckTutorial (1570D4)
@@ -406,7 +409,7 @@ void MapWindowController::onShow() {
 		const float positionY = current->_y;
 		const Vector2 size = current->getSizeF();
 		const float scrollX = (positionX + size.x * 0.5f) - (float)(g_ngi->gameWidth() >> 1);
-		const float scrollY = (positionY + size.y * 0.5f) - (float)(g_ngi->_backgroundSurface.h >> 1);
+		const float scrollY = (positionY + size.y * 0.5f) - (float)(g_ngi->_render._height >> 1);
 		setScroll(scrollX, scrollY);
 
 		// PIC_MAP_I02 and PIC_MAP_I01 (1 pixel higher) mark the scene below, SetPos keeps their z
@@ -456,10 +459,12 @@ void MapWindowController::onUpdate(uint32 elapsed) {
 			_touchX = _touchX - x;
 		if (y < 0.0f)
 			_touchY = previousTouchY - y;
-		if (x > (float)(_scene->_dims.x - g_ngi->gameWidth()))
-			_touchX = ((_touchX + (float)_scene->_dims.x) - (float)g_ngi->gameWidth()) - x;
-		if (y > (float)(_scene->_dims.y - g_ngi->_backgroundSurface.h))
-			_touchY = ((_touchY + (float)_scene->_dims.y) - (float)g_ngi->_backgroundSurface.h) - y;
+		// the sizes are converted as unsigned, as the original does
+		const Render &render = g_ngi->_render;
+		if (x > static_cast<float>(static_cast<uint32>(_scene->_dims.x - render._width)))
+			_touchX = ((_touchX + static_cast<float>(_scene->_dims.x)) - static_cast<float>(static_cast<uint32>(render._width))) - x;
+		if (y > static_cast<float>(static_cast<uint32>(_scene->_dims.y - render._height)))
+			_touchY = ((_touchY + static_cast<float>(_scene->_dims.y)) - static_cast<float>(static_cast<uint32>(render._height))) - y;
 		setScroll(x, y);
 	}
 
@@ -545,7 +550,7 @@ void MapWindowController::onMessage(const Common::String &message, const Common:
 
 // CMapWindow::GetCursorType (1578A8): the hand over the picture of a scene that can be entered
 int MapWindowController::getCursorType(float x, float y) {
-	GameObject *hit = g_ngi->_inputController->getHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getHitObject();
 	if (hit && getSceneId(hit->_id) != 0 && !g_ngi->_map->isDontEnter(hit->_id))
 		return 1;
 	return -1;
@@ -601,7 +606,7 @@ bool MapWindowController::onTouchesUp(uint32 id, float x, float y) {
 
 	CursorController *cursor = g_ngi->_inputController;
 	if (ABS(_touchX - cursor->_hotScreenX) < 6.0f && ABS(_touchY - cursor->_hotScreenY) < 6.0f) {
-		GameObject *hit = cursor->getHitObject();
+		VisibleObject *hit = cursor->getHitObject();
 		if (hit && !g_ngi->_map->isDontEnter(hit->_id)) {
 			const int sceneId = getSceneId(hit->_id);
 			const int entranceId = getEntrId(hit->_id);

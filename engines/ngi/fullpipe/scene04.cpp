@@ -123,15 +123,15 @@ void scene04_initScene(Scene *sc) {
 
 	g_vars->scene04_dudeOnLadder = false;
 	g_vars->scene04_bottle = sc->findPictureObjectById(PIC_SC4_BOTTLE, 0);
-	g_vars->scene04_hand = sc->findAniObjectById(ANI_HAND, -1);
-	g_vars->scene04_plank = sc->findAniObjectById(ANI_PLANK, -1);
-	g_vars->scene04_clock = sc->findAniObjectById(ANI_CLOCK, -1);
-	g_vars->scene04_spring = sc->findAniObjectById(ANI_SPRING, -1);
-	g_vars->scene04_mamasha = sc->findAniObjectById(ANI_MAMASHA_4, -1);
-	g_vars->scene04_boot = sc->findAniObjectById(ANI_SC4_BOOT, -1);
+	g_vars->scene04_hand = sc->findAniObjectByCopy(ANI_HAND);
+	g_vars->scene04_plank = sc->findAniObjectByCopy(ANI_PLANK);
+	g_vars->scene04_clock = sc->findAniObjectByCopy(ANI_CLOCK);
+	g_vars->scene04_spring = sc->findAniObjectByCopy(ANI_SPRING);
+	g_vars->scene04_mamasha = sc->findAniObjectByCopy(ANI_MAMASHA_4);
+	g_vars->scene04_boot = sc->findAniObjectByCopy(ANI_SC4_BOOT);
 	g_vars->scene04_ladder = nullptr;
 
-	AniObject *koz = sc->findAniObjectById(ANI_KOZAWKA, -1);
+	AniObject *koz = sc->findAniObjectByCopy(ANI_KOZAWKA);
 
 	if (koz) {
 		Movement *kozmov = koz->getMovement(MV_KZW_JUMP);
@@ -188,7 +188,7 @@ void scene04_initScene(Scene *sc) {
 	} else {
 		debugC(2, kDebugSceneLogic, "scene04: Jar is NOT upside down");
 
-		AniObject *spring = sc->findAniObjectById(ANI_SPRING, -1);
+		AniObject *spring = sc->findAniObjectByCopy(ANI_SPRING);
 
 		if (spring)
 			spring->_callback2 = scene04_springCallback;
@@ -255,7 +255,7 @@ void scene04_initScene(Scene *sc) {
 	if (g_ngi->getStateId(sO_BigMumsy) != g_ngi->getStateValue(sO_BigMumsy, sO_IsGone))
 		g_vars->scene04_mamasha->hide();
 
-	g_vars->scene04_speaker = sc->findAniObjectById(ANI_SPEAKER_4, -1);
+	g_vars->scene04_speaker = sc->findAniObjectByCopy(ANI_SPEAKER_4);
 	g_vars->scene04_speaker->_callback2 = scene04_speakerCallback;
 	g_vars->scene04_speaker->startMovement(MV_SPK4_PLAY, 0, -1);
 
@@ -334,7 +334,7 @@ int scene04_updateCursor() {
 }
 
 void sceneHandler04_checkBigBallClick() {
-	AniObject *ball = g_ngi->_currentScene->findAniObjectById(ANI_BIGBALL, -1);
+	AniObject *ball = g_ngi->_currentScene->findAniObjectByCopy(ANI_BIGBALL);
 
 	if (ball)
 		for (uint i = 0; i < ball->_movements.size(); i++)
@@ -349,7 +349,7 @@ void sceneHandler04_clickBottle() {
 }
 
 void sceneHandler04_clickButton() {
-	AniObject *but = g_ngi->_currentScene->findAniObjectById(ANI_BUTTON, -1);
+	AniObject *but = g_ngi->_currentScene->findAniObjectByCopy(ANI_BUTTON);
 
 	if (but) {
 		if (!g_vars->scene04_clock->currMovement() ||
@@ -509,7 +509,7 @@ void sceneHandler04_jumpOnLadder() {
 	if (g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currMovement()->_id != MV_MAN_LOOKLADDER)
 		return;
 
-	if (g_ngi->_aniMan->currStatics()->_staticsId != ST_MAN_STANDLADDER && g_ngi->_aniMan->currStatics()->_staticsId != ST_MAN_LADDERDOWN)
+	if (g_ngi->_aniMan->currStatics()->_id != ST_MAN_STANDLADDER && g_ngi->_aniMan->currStatics()->_id != ST_MAN_LADDERDOWN)
 		return;
 
 	g_ngi->_aniMan->setStatic(ST_MAN_LADDERDOWN);
@@ -533,7 +533,7 @@ void sceneHandler04_jumpOnLadder() {
 	MessageQueue *mq = aniHandler.makeRunQueue(&mkQueue);
 
 	if (mq) {
-		mq->_flags |= 1;
+		mq->_objectFlags |= 1;
 
 		if (!mq->run(g_ngi->_aniMan))
 			delete mq;
@@ -562,7 +562,7 @@ void sceneHandler04_doDropBottle() {
 		AniObject *koz = g_vars->scene04_kozyawkiAni.front();
 		g_vars->scene04_kozyawkiAni.pop_front();
 
-		for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
+		for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
 			if (*it == koz) {
 				g_vars->scene04_bottleObjList.erase(it);
 				break;
@@ -642,7 +642,7 @@ void sceneHandler04_lowerPlank() {
 }
 
 void sceneHandler04_manFromBottle() {
-	for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
+	for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
 		if (*it == g_ngi->_aniMan) {
 			g_vars->scene04_bottleObjList.erase(it);
 			g_vars->scene04_bottleWeight -= 9;
@@ -1006,7 +1006,7 @@ void sceneHandler04_shootKozyawka() {
 }
 
 void sceneHandler04_doShowCoin() {
-	AniObject *ani = g_ngi->_currentScene->findAniObjectById(ANI_SC4_COIN, -1);
+	AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(ANI_SC4_COIN);
 
 	if (ani) {
 		ani->show1(MV_BDG_OPEN, MV_MAN_GOU, MV_SC4_COIN_default, 0);
@@ -1037,7 +1037,7 @@ void sceneHandler04_animOutOfBottle(Command *ex) {
 		mq->addCommandToEnd(newex);
 	  }
 
-	mq->_flags |= 1;
+	mq->_objectFlags |= 1;
 	mq->run(nullptr);
 
 	g_vars->scene04_dudeInBottle = false;
@@ -1060,13 +1060,13 @@ void sceneHandler04_walkKozyawka() {
 }
 
 void sceneHandler04_bottleUpdateObjects(int off) {
-	for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it) {
+	for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it) {
 		if ((*it)->_objtype == kObjTypeStaticANIObject) {
 			AniObject *st = static_cast<AniObject *>(*it);
 
 			st->setPos(st->pivotX(), off + st->pivotY());
 		} else {
-			GameObject *obj = *it;
+			VisibleObject *obj = *it;
 
 			obj->setPos(obj->pivotX(), off + obj->pivotY());
 		}
@@ -1232,7 +1232,7 @@ void sceneHandler04_goClock() {
 }
 
 void sceneHandler04_bigBallOut() {
-	AniObject *ball =  g_ngi->_currentScene->findAniObjectById(ANI_BIGBALL, -1);
+	AniObject *ball =  g_ngi->_currentScene->findAniObjectByCopy(ANI_BIGBALL);
 
 	if (ball && ball->_flags & 4)
 		for (uint i = 0; i < ball->_movements.size(); i++)
@@ -1270,7 +1270,7 @@ void sceneHandler04_leaveLadder(Command *ex) {
 					MessageQueue *mq = new MessageQueue(g_ngi->_globalMessageQueueList->compact());
 					Command *ex1;
 
-					if (g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN_LADDERDOWN) {
+					if (g_ngi->_aniMan->currStatics()->_id == ST_MAN_LADDERDOWN) {
 						ex1 = new Command(ANI_MAN, kCmdStartMovement, MV_MAN_LOOKLADDERRV, 0, 0, 0, 1, 0, 0, 0);
 						ex1->_param = g_ngi->_aniMan->_copyId;
 						ex1->_excFlags |= 2;
@@ -1364,7 +1364,7 @@ void sceneHandler04_putKozyawkaBack(AniObject *ani) {
 }
 
 void sceneHandler04_bigBallWalkIn() {
-	AniObject *ball =  g_ngi->_currentScene->findAniObjectById(ANI_BIGBALL, -1);
+	AniObject *ball =  g_ngi->_currentScene->findAniObjectByCopy(ANI_BIGBALL);
 
 	if (g_vars->scene04_dudeOnLadder
 		 && (!ball || !(ball->_flags & 4))
@@ -1406,7 +1406,7 @@ void sceneHandler04_takeKozyawka() {
 
 			g_vars->scene04_kozyawkiObjList.push_back(koz);
 
-			for (Common::List<GameObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
+			for (Common::List<VisibleObject *>::iterator it = g_vars->scene04_bottleObjList.begin(); it != g_vars->scene04_bottleObjList.end(); ++it)
 				if (*it == koz) {
 					g_vars->scene04_bottleObjList.erase(it);
 					break;
@@ -1423,7 +1423,7 @@ void sceneHandler04_testPlank(Command *ex) {
 	if (!mq)
 		return;
 
-	if (g_vars->scene04_plank->currMovement() || !g_vars->scene04_plank->currStatics() || g_vars->scene04_plank->currStatics()->_staticsId != ST_PNK_WEIGHTLEFT) {
+	if (g_vars->scene04_plank->currMovement() || !g_vars->scene04_plank->currStatics() || g_vars->scene04_plank->currStatics()->_id != ST_PNK_WEIGHTLEFT) {
 		mq->getCommandByIndex(0)->_messageNum = MV_KZW_TOHOLERV;
 	} else {
 		mq->getCommandByIndex(0)->_messageNum = MV_KZW_WALKPLANK;
@@ -1549,8 +1549,8 @@ static void scene04_setMovementDelay(AniObject *ani, int movementId, int delay) 
 static void scene04_stopQueue(int queueId) {
 	GlobalMessageQueueList &queues = *g_ngi->_globalMessageQueueList;
 	for (uint i = 0; i < queues.size(); i++) {
-		if (queues[i]->_queueId == queueId)
-			queues.disableQueueById(queues[i]->_id);
+		if (queues[i]->_id == queueId)
+			queues.disableQueueById(queues[i]->_listId);
 	}
 }
 

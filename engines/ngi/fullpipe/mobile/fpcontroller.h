@@ -30,6 +30,7 @@
 namespace NGI {
 
 class AniObject;
+class BitmapFont;
 
 /** CFPController: base of the scene controllers; offsets in the comments are the original's */
 class FPController : public ISceneController {
@@ -39,6 +40,13 @@ public:
 	// ISceneController overrides of CFPController
 	/** CFPController::OnShow (camera part), EnableArcadeButton */
 	void onShow() override;
+	/** CFPController::OnHide (14A488) */
+	void onHide() override;
+	/** CFPController::Suspend (14D430), Resume (14A130) */
+	void suspend() override;
+	void resume() override;
+	/** CFPController::OnStartQueue (14A2D8): the snapshot of the managers */
+	void onStartQueue(uint32 queueId, uint32 sceneId) override;
 	/** CFPController::OnUpdate: UpdateScroll, TestScroll every 10 ms, TestSwipe */
 	void onUpdate(uint32 elapsed) override;
 	/** CFPController::OnMessage: lift messages, MSG_SET_SAVING, MSG_RESETDEST only */
@@ -69,6 +77,8 @@ public:
 	/** CFPController::SkipArcade clears +213; the controllers of the arcade scenes override it */
 	virtual void skipArcade() { _skipArcade = false; }
 	virtual bool canSwipeMan(float x, float y) { return true; }
+	/** CFPController::OnCloseUpsell (slot 72): empty here */
+	virtual void onCloseUpsell() {}
 	/** CFPController::IsNeedReact (slot 73): tap on something that reacts, ANI_REACT shines there */
 	virtual bool isNeedReact(float x, float y);
 	/** CFPController::CheckTutorial (slot 70): empty here, scenes with a tutorial override it */
@@ -180,8 +190,9 @@ protected:
 	/** +20: walk queue, +24: interaction queue; the hero holds one (_gameVersion >= 201509) */
 	MessageQueue *_walkQueue = nullptr;
 	MessageQueue *_interactionQueue = nullptr;
-	int _interactObjectId = 0; // +88: the object of the interaction under the cursor
+	VisibleObject *_interactObject = nullptr; // +88: the object of the interaction under the cursor
 	Common::HashMap<uint, int> _cursorTypes; // +96: object id -> cursor type of the CURSORS of the scene
+	const BitmapFont *_font = nullptr; // +144: "dbg.xml", never read
 	bool _hasLeftBorder = false; // +120: swipe target points of the borders (key -1 left, 1 right)
 	bool _hasRightBorder = false;
 	float _leftBorderX = 0;
@@ -206,6 +217,7 @@ protected:
 	bool _field149 = true; // +149
 	bool _swiped = false; // +212: a swipe was made, the tap is not handled
 	bool _skipArcade = false; // +213
+	bool _upsellShown = false; // +214: the upsell scene was pushed (MSG_SHOW_UPSELL)
 };
 
 /** lrand48() of the Android code: 0 .. 0x7FFFFFFF */
@@ -218,7 +230,7 @@ void createSceneController(int sceneId);
 
 /** CGame::AssignController: the controller of the scene, CFPController for the others */
 FPController &sceneController(Scene &scene);
-/** The controller of the scene, made at first use; some are no FPController (CDebugController) */
+/** The controller of the scene (made at first use before 201509); not always an FPController */
 ISceneController &ensureSceneController(Scene &scene);
 
 } // End of namespace NGI

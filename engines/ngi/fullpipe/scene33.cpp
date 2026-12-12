@@ -38,8 +38,8 @@ namespace NGI {
 const int ventsInit[9] = { 0, 0, 1, 0, 0, 1, 0, 0, 1 };
 
 void scene33_initScene(Scene *sc) {
-	g_vars->scene33_mug = sc->findAniObjectById(ANI_MUG_33, -1);
-	g_vars->scene33_jettie = sc->findAniObjectById(ANI_JETTIE_FLOW, -1);
+	g_vars->scene33_mug = sc->findAniObjectByCopy(ANI_MUG_33);
+	g_vars->scene33_jettie = sc->findAniObjectByCopy(ANI_JETTIE_FLOW);
 	g_vars->scene33_cube = nullptr;
 	g_vars->scene33_cubeX = -1;
 	g_vars->scene33_handleIsDown = false;
@@ -97,10 +97,10 @@ void sceneHandler33_processJettie(Command *cmd) {
 void sceneHandler33_switchVent(AniObject *ani) {
 	int mv = 0;
 
-	if (ani->currStatics()->_staticsId == ST_VNT33_DOWN)
+	if (ani->currStatics()->_id == ST_VNT33_DOWN)
 		mv = MV_VNT33_TURNR;
 
-	if (ani->currStatics()->_staticsId == ST_VNT33_RIGHT)
+	if (ani->currStatics()->_id == ST_VNT33_RIGHT)
 		mv = MV_VNT33_TURND;
 
 	if (mv)
@@ -131,7 +131,7 @@ void sceneHandler33_pour() {
 			solved = false;
 
 	if (solved) {
-		if ((g_vars->scene33_mug->_flags & 4) && g_vars->scene33_mug->currStatics()->_staticsId == ST_MUG33_EMPTY) {
+		if ((g_vars->scene33_mug->_flags & 4) && g_vars->scene33_mug->currStatics()->_id == ST_MUG33_EMPTY) {
 			g_vars->scene33_jettie->startMovement(MV_JTI33_POUR, 0, -1);
 
 			g_vars->scene33_handleIsDown = false;
@@ -139,7 +139,7 @@ void sceneHandler33_pour() {
 			return;
 		}
 
-		if ((g_vars->scene33_mug->_flags & 4) && g_vars->scene33_mug->currStatics()->_staticsId == ST_MUG33_FULL) {
+		if ((g_vars->scene33_mug->_flags & 4) && g_vars->scene33_mug->currStatics()->_id == ST_MUG33_FULL) {
 			g_vars->scene33_jettie->startMovement(MV_JTI33_POURFULL, 0, -1);
 
 			g_vars->scene33_handleIsDown = false;
@@ -246,7 +246,7 @@ int sceneHandler33(Command *cmd) {
 		break;
 
 	case MSG_SC33_UPDATEKUBIK:
-		g_vars->scene33_cube = g_ngi->_currentScene->findAniObjectById(ANI_KUBIK, -1);
+		g_vars->scene33_cube = g_ngi->_currentScene->findAniObjectByCopy(ANI_KUBIK);
 
 		if (g_vars->scene33_cube)
 			g_vars->scene33_cubeX = g_vars->scene33_cube->pivotX();

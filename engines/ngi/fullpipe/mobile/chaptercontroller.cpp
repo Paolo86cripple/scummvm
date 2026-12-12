@@ -27,16 +27,15 @@
 #include "ngi/fullpipe/mobile/chaptermanager.h"
 #include "ngi/font.h"
 #include "ngi/scene.h"
-#include "ngi/sound.h"
 #include "ngi/xmlnode.h"
 
 namespace NGI {
 
 // CChapterController::CChapterController
 ChapterController::ChapterController(int sceneId) : ISceneController(sceneId) {
-	const Common::Path fonts = Common::Path(Common::String("data/res_") + g_ngi->getResourceLocale()).join("Fonts");
-	if (!_fontFinal.load(fonts.join("task_dlg_25.fnt")) || !_fontText.load(fonts.join("task_dlg_30.fnt")) || !_fontTitleRu.load(fonts.join("task_dlg_38.fnt")))
-		warning("Could not load the fonts of the chapter dialog");
+	_fontFinal = g_ngi->getFont("task_dlg_25.fnt");
+	_fontText = g_ngi->getFont("task_dlg_30.fnt");
+	_fontTitleRu = g_ngi->getFont("task_dlg_38.fnt");
 }
 
 // CChapterController::ShowDialog
@@ -88,11 +87,7 @@ void ChapterController::onShow() {
 	const int textTime = (int)(_fullText.size() + _fullTitle.size()) * _charDelay;
 	g_ngi->_fader.startFade(_fadeIn, MAX(soundTime, textTime), _fadeOut);
 	debugC(2, kDebugSceneLogic, "ChapterController::onShow: %s, hold %d ms", _chapter->_id.c_str(), MAX(soundTime, textTime));
-	// CSoundManager::Play(0x5AE8)
-	if (_scene->_soundList) {
-		if (Sound *sound = _scene->_soundList->getSound(SND_CHAPTER_DLG))
-			sound->play(0);
-	}
+	g_ngi->_soundManager.play(SND_CHAPTER_DLG, 0, -1.0f, -1.0f, 0);
 }
 
 // CChapterController::OnUpdate
@@ -126,14 +121,14 @@ void ChapterController::onRender(Common::Point) {
 
 	Graphics::ManagedSurface &frame = g_ngi->_backgroundSurface;
 	if (_chapter->isFinal()) {
-		_fontFinal.drawCentered(frame, Common::Rect(130, 300, 360, 385), _title);
-		_fontFinal.drawCentered(frame, Common::Rect(440, 180, 685, 495), _text);
+		_fontFinal->drawCentered(frame, Common::Rect(130, 300, 360, 385), _title);
+		_fontFinal->drawCentered(frame, Common::Rect(440, 180, 685, 495), _text);
 	} else if (Common::String(g_ngi->getResourceLocale()) == "ru") {
-		_fontTitleRu.drawCentered(frame, Common::Rect(130, 300, 360, 385), _title);
-		_fontText.drawCentered(frame, Common::Rect(440, 180, 685, 495), _text);
+		_fontTitleRu->drawCentered(frame, Common::Rect(130, 300, 360, 385), _title);
+		_fontText->drawCentered(frame, Common::Rect(440, 180, 685, 495), _text);
 	} else {
-		_fontText.drawCentered(frame, Common::Rect(130, 300, 360, 405), _title);
-		_fontText.drawCentered(frame, Common::Rect(440, 180, 685, 505), _text);
+		_fontText->drawCentered(frame, Common::Rect(130, 300, 360, 405), _title);
+		_fontText->drawCentered(frame, Common::Rect(440, 180, 685, 505), _text);
 	}
 }
 

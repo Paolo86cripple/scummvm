@@ -37,7 +37,7 @@ namespace NGI {
 
 void scene31_initScene(Scene *sc) {
 	g_vars->scene31_chantingCountdown = 0;
-	g_vars->scene31_cactus = sc->findAniObjectById(ANI_CACTUS_31, -1);
+	g_vars->scene31_cactus = sc->findAniObjectByCopy(ANI_CACTUS_31);
 
 	if (g_ngi->getStateId(sO_Cactus) == g_ngi->getStateValue(sO_Cactus, sO_HasGrown)) {
 		Scene *oldsc = g_ngi->_currentScene;
@@ -51,7 +51,7 @@ void scene31_initScene(Scene *sc) {
 		g_vars->scene31_cactus->hide();
 	}
 
-	g_vars->scene31_plusMinus = sc->findAniObjectById(ANI_PLUSMINUS, -1);
+	g_vars->scene31_plusMinus = sc->findAniObjectByCopy(ANI_PLUSMINUS);
 
 	if (g_ngi->getStateId(sO_Guard_3) == g_ngi->getStateValue(sO_Guard_3, sO_Off))
 		g_vars->scene31_plusMinus->setCurStatics(g_vars->scene31_plusMinus->getStatic(ST_PMS_MINUS));
@@ -60,7 +60,7 @@ void scene31_initScene(Scene *sc) {
 }
 
 void sceneHandler31_testCactus(Command *cmd) {
-	if ((g_vars->scene31_cactus->_flags & 4) && g_vars->scene31_cactus->currStatics()->_staticsId == ST_CTS31_GROWN2) {
+	if ((g_vars->scene31_cactus->_flags & 4) && g_vars->scene31_cactus->currStatics()->_id == ST_CTS31_GROWN2) {
 		MessageQueue *mq = g_ngi->_globalMessageQueueList->getMessageQueueById(cmd->_parId);
 
 		if (mq) {
@@ -89,7 +89,7 @@ int sceneHandler31(Command *cmd) {
 		break;
 
 	case MSG_SC31_PULL:
-		if ( g_vars->scene31_plusMinus->currStatics()->_staticsId == ST_PMS_MINUS)
+		if (g_vars->scene31_plusMinus->currStatics()->_id == ST_PMS_MINUS)
 			g_vars->scene31_plusMinus->setCurStatics(g_vars->scene31_plusMinus->getStatic(ST_PMS_PLUS));
 		else
 			g_vars->scene31_plusMinus->setCurStatics(g_vars->scene31_plusMinus->getStatic(ST_PMS_MINUS));

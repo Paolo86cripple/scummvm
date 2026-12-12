@@ -26,10 +26,13 @@
 #include "common/system.h"
 
 #include "ngi/ngi.h"
+#include "ngi/pathmanager.h"
+#include "ngi/xmlwriter.h"
 #include "ngi/debugger.h"
 #include "ngi/gameloader.h"
 #include "ngi/objects.h"
 #include "ngi/anihandler.h"
+#include "ngi/scene.h"
 #include "ngi/xmlnode.h"
 #include "ngi/fullpipe/mobile/chaptermanager.h"
 #include "ngi/fullpipe/constants.h"
@@ -70,10 +73,9 @@ void splitWords(const Common::String &text, Common::StringArray &words) {
 
 } // End of anonymous namespace
 
-// CScene::Message to the notebook scene (CNotebookController::OnMessage)
+// FindScene(0x2715) and CScene::Message, as every sender of the original does
 void notifyNotebook(const char *message, const Common::String &param) {
-	if (g_ngi->_notebook)
-		g_ngi->_notebook->onMessage(message, param, nullptr);
+	g_ngi->findScene(SC_NOTEBOOK)->message(message, param, nullptr);
 }
 
 // CTask::CTask (15E47C)
@@ -201,7 +203,7 @@ void Task::enableHint(int index, bool enable) {
 		_hints[index].enabled = enable;
 }
 
-// CTask::SetState
+// CTask::SetState (15A434)
 void Task::setState(int newState) {
 	const int oldState = _state;
 	_state = newState;
@@ -222,11 +224,38 @@ void Task::setState(int newState) {
 	}
 
 	debugC(1, kDebugSceneLogic, "Task %s: state %d -> %d", _id.c_str(), oldState, newState);
-	if (_state != oldState && g_ngi->_taskManager)
+	if (_state != oldState)
 		g_ngi->_taskManager->onTaskStateChanged(_id);
 }
 
-// CTask::GetXmlData / SetXmlData (the original saves them as XML)
+// CTask::GetXmlData (158B20)
+void Task::getXmlData(Common::String &text) const {
+	xmlOpenNodeWithAttr(text, "TASK");
+	xmlSerializeU32(text, "curState", _state);
+	xmlSerializeInt(text, "number", _number);
+	xmlStartChildren(text);
+	for (const TaskHint &hint : _hints) {
+		xmlOpenNodeWithAttr(text, "HINT");
+		xmlSerializeInt(text, "showing", hint.showing);
+		xmlSerializeInt(text, "blocked", hint.blocked);
+		xmlSerializeInt(text, "enabled", hint.enabled);
+		xmlCloseNodeWithAttr(text);
+	}
+	xmlCloseNode(text, "TASK");
+}
+
+// CTask::SetXmlData (158C98): the children are the hints, in their order
+void Task::setXmlData(const XmlNode &node) {
+	_state = node.attrInt("curState", 0);
+	_number = node.attrInt("number", 0);
+	for (uint i = 0; i < node.childCount(); i++) {
+		_hints[i].showing = node[i].attrBool("showing", false);
+		_hints[i].blocked = node[i].attrBool("blocked", false);
+		_hints[i].enabled = node[i].attrBool("enabled", false);
+	}
+}
+
+// the part of the ScummVM savegame
 void Task::syncGame(Common::Serializer &s) {
 	s.syncAsSint32LE(_state);
 	s.syncAsSint32LE(_number);
@@ -262,7 +291,7 @@ bool TaskManager::init(const Common::Path &path, const ObjectIdList &objectIds) 
 	if (!document)
 		return false;
 
-	const XmlNode &tasks = document->first();
+	const XmlNode &tasks = *document->first();
 	for (uint i = 0; i < tasks.childCount(); i++) {
 		if (tasks[i].name() != "TASK")
 			continue;
@@ -329,14 +358,15 @@ Common::String TaskManager::getLastActiveTask() const {
 	return Common::String();
 }
 
-// CTaskManager::ActivateTask(CTask *)
+// CTaskManager::ActivateTask(CTask *) (15A958)
 void TaskManager::activateTask(Task *task) {
 	if (!task)
 		return;
 
 	if (isTaskActivated(task->_id)) {
-		// the original tells the notebook again when it lacks the task (IsExistTask)
-		warnOnce("CTaskManager::ActivateTask of an activated task: notebook list is not ported");
+		Notebook *notebook = static_cast<Notebook *>(g_ngi->findScene(SC_NOTEBOOK)->_controller.get());
+		if (notebook && !notebook->isExistTask(task))
+			onTaskStateChanged(task->_id);
 		return;
 	}
 
@@ -349,13 +379,13 @@ void TaskManager::activateTask(const Common::String &id) {
 	activateTask(findTask(id));
 }
 
-// CTaskManager::ActivateTask(uint): the task bound to a map object (objId of tasks.xml)
+// CTaskManager::ActivateTask(uint) (15AA1A): the task bound to a map object (objId of tasks.xml)
 void TaskManager::activateTaskByObject(uint objectId) {
 	if (_tasksByObject.contains(objectId))
 		activateTask(_tasksByObject[objectId]);
 }
 
-// CTaskManager::DeactivateTask: closes the task
+// CTaskManager::DeactivateTask (15AA68): closes the task
 void TaskManager::deactivateTask(const Common::String &id) {
 	Task *task = findTask(id);
 	if (task) {
@@ -377,19 +407,19 @@ void TaskManager::activateNextTask() {
 		return;
 
 	uint i = 0;
-	while (i < _tasks.size() && _tasks[i]->_state != Task::kStateInactive)
+	while (i < _tasks.size() && _tasks[i]->getState() != Task::kStateInactive)
 		i++;
 	if (i < _tasks.size()) {
 		g_ngi->_chapterManager->setActiveChapter(_tasks[i]->_enableChapter);
 		_tasks[i]->setState(Task::kStateActivated);
 	}
 	for (int j = (int)i - 1; j >= 0; j--) {
-		if (_tasks[j]->_state == Task::kStateSeen || _tasks[j]->_state == Task::kStateActivated)
+		if (_tasks[j]->getState() == Task::kStateSeen || _tasks[j]->getState() == Task::kStateActivated)
 			_tasks[j]->setState(Task::kStateClosed);
 	}
 }
 
-// CTaskManager::OnTaskStateChanged
+// CTaskManager::OnTaskStateChanged (1592D4)
 void TaskManager::onTaskStateChanged(const Common::String &id) {
 	debugC(1, kDebugSceneLogic, "Task %s changed its state", id.c_str());
 	notifyNotebook("TASK_STATE_CHANGED", id);
@@ -401,13 +431,13 @@ void TaskManager::startTimer() {
 		_curTime = 1000;
 	} else {
 		switch (_upgrade) {
-		case 0:
+		case kHintUpgradeNone:
 			_curTime = 2700000; // 45 minutes
 			break;
-		case 1:
+		case kHintUpgradeLevel1:
 			_curTime = 900000; // 15 minutes
 			break;
-		case 2:
+		case kHintUpgradeLevel2:
 			_curTime = 300000; // 5 minutes
 			break;
 		default:
@@ -423,9 +453,35 @@ void TaskManager::stopTimer() {
 	_timer = -1;
 }
 
-// CTaskManager::GetSystemTimeInMSeconds (wall clock there)
-uint32 TaskManager::getSystemTimeMs() const {
-	return g_system->getMillis();
+// PP_i64GetSecsFromDate (EBE30): the seconds since year 0 of the date, leap years as the original
+static int64 secsFromDate(int year, int month, int day, int hour, int minute, int second) {
+	int monthDays[11] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30 };
+	int64 centuries = 0;
+	int64 leapCenturies = 0;
+	if (year <= 1600) {
+		if ((year & 3) == 0)
+			monthDays[1] = 29;
+	} else {
+		centuries = (year - 1600) / 100;
+		leapCenturies = centuries >> 2;
+		if (year % 100 != 0) {
+			if ((year & 3) == 0)
+				monthDays[1] = 29;
+		} else if (year % 400 == 0) {
+			monthDays[1] = 29;
+		}
+	}
+	int64 secs = 86400 * (year / 4 + 365LL * year - centuries + leapCenturies);
+	for (int i = 0; i < month - 1; i++)
+		secs += 86400LL * monthDays[i];
+	return 60LL * minute + secs + 86400LL * day + 3600LL * hour + second;
+}
+
+// CTaskManager::GetSystemTimeInMSeconds (159400): PP_GetSystemTime (E8720) is local time, hour + 2
+int64 TaskManager::getSystemTimeMs() const {
+	TimeDate date;
+	g_system->getTimeAndDate(date, true);
+	return 1000 * secsFromDate(date.tm_year + 1900, date.tm_mon + 1, date.tm_mday, date.tm_hour + 2, date.tm_min, date.tm_sec);
 }
 
 void TaskManager::onUpdate(uint32 elapsed) {
@@ -456,8 +512,8 @@ void TaskManager::onShow() {
 }
 
 // Upgrade 3 is not stored
-void TaskManager::setUpgrade(int upgrade) {
-	if (upgrade != 3)
+void TaskManager::setUpgrade(HintUpgrade upgrade) {
+	if (upgrade != kHintUpgradeNotStored)
 		_upgrade = upgrade;
 }
 
@@ -501,16 +557,64 @@ int TaskManager::getHintUsedNumItem(int chapter, const Common::String &itemFind,
 
 // CTaskManager::ShowActiveTaskDialog
 void TaskManager::showActiveTaskDialog(bool tutorial) {
-	g_ngi->_notebook->setTutorial(tutorial);
+	static_cast<Notebook *>(g_ngi->findScene(SC_NOTEBOOK)->_controller.get())->setTutorial(tutorial);
 	g_ngi->pushScene(SC_NOTEBOOK);
 }
 
-// CTaskManager::GetXmlData / SetXmlData (tasks.sav of the original)
+// CTaskManager::GetSavePath (15BBC8)
+Common::String TaskManager::getSavePath(bool temp) {
+	return PathManager::savePath(temp) + "/tasks.sav";
+}
+
+// CTaskManager::GetXmlData (159854)
+void TaskManager::getXmlData(Common::String &text) {
+	xmlOpenNodeWithAttr(text, "TASKS");
+	xmlSerializeInt(text, "timer", _timer);
+	xmlSerializeInt(text, "bonuses", _bonuses);
+	xmlSerializeInt64(text, "waitTime", _waitTime);
+	xmlSerializeInt(text, "curTime", _curTime);
+	xmlSerializeInt(text, "upgrade", _upgrade);
+	xmlStartChildren(text);
+	for (const Task *task : _tasks)
+		task->getXmlData(text);
+	xmlOpenNodeWithAttr(text, "VISITED_SCENES");
+	xmlStartChildren(text);
+	for (int sceneId : _visitedScenes) {
+		xmlOpenNodeWithAttr(text, "SCENE");
+		xmlSerializeString(text, "sceneId", g_ngi->_gameProject->_objectIds.findName(sceneId));
+		xmlCloseNodeWithAttr(text);
+	}
+	xmlCloseNode(text, "VISITED_SCENES");
+	xmlCloseNode(text, "TASKS");
+}
+
+// CTaskManager::SetXmlData (15FC00): the TASK children are in the order of the tasks
+void TaskManager::setXmlData(const XmlNode &node) {
+	_timer = node.attrInt("timer", -1);
+	_bonuses = node.attrInt("bonuses", 5);
+	_curTime = node.attrInt("curTime", 2700000);
+	_waitTime = node.attrInt64("waitTime", -1);
+	_upgrade = static_cast<HintUpgrade>(node.attrInt("upgrade", kHintUpgradeNone));
+	for (uint i = 0; i < node.childCount(); i++) {
+		const XmlNode &child = node[i];
+		if (child.name() == "TASK") {
+			_tasks[i]->setXmlData(child);
+		} else if (child.name() == "VISITED_SCENES") {
+			for (uint j = 0; j < child.childCount(); j++)
+				visitScene(g_ngi->_gameProject->_objectIds.find(child[j].attrStr("sceneId", "")));
+		}
+	}
+	static_cast<Notebook *>(g_ngi->findScene(SC_NOTEBOOK)->_controller.get())->sortTasks();
+}
+
+// the part of the ScummVM savegame
 void TaskManager::syncGame(Common::Serializer &s) {
 	s.syncAsSint32LE(_timer);
 	s.syncAsSint32LE(_bonuses);
 	s.syncAsSint32LE(_curTime);
-	s.syncAsSint32LE(_upgrade);
+	int32 upgrade = _upgrade;
+	s.syncAsSint32LE(upgrade);
+	_upgrade = static_cast<HintUpgrade>(upgrade);
 	int32 waitLow = (int32)(_waitTime & 0xffffffff), waitHigh = (int32)(_waitTime >> 32);
 	s.syncAsSint32LE(waitLow);
 	s.syncAsSint32LE(waitHigh);
@@ -524,8 +628,8 @@ void TaskManager::syncGame(Common::Serializer &s) {
 		s.syncAsSint32LE(sceneId);
 
 	// CTaskManager::SetXmlData (15FC00) ends with CNotebookController::SortTasks
-	if (s.isLoading() && g_ngi->_notebook)
-		g_ngi->_notebook->sortTasks();
+	if (s.isLoading())
+		static_cast<Notebook *>(g_ngi->findScene(SC_NOTEBOOK)->_controller.get())->sortTasks();
 }
 
 } // End of namespace NGI

@@ -57,7 +57,7 @@ void runQueueForCopy(Scene *scene, int queueId, int copyId) {
 		return;
 	MessageQueue *copy = new MessageQueue(queue, 0, 0);
 	copy->_scene = scene;
-	copy->setObjectCopy(-1, copyId);
+	copy->setObjectCopyAll(copyId);
 	if (!copy->run(nullptr))
 		delete copy;
 }
@@ -121,11 +121,11 @@ bool Sc06Controller::moveLiquid() {
 	_liquidCopy->_windowBottom = 0.05f;
 
 	// CVisibleObject::GetY, CPictureObject::GetFullSize, CVisibleObject::GetSize
-	const float top = (float)_liquid->getPosition().y;
-	const float height = (float)_liquid->getFullSize().y * _liquid->_scaleY;
+	const float top = _liquid->getPositionF().y;
+	const float height = _liquid->getFullSize().y;
 	const float bottom = top + fraction * height;
-	const float surfaceHeight = ((float)_liquidCopy->getFullSize().y * _liquidCopy->_scaleY) * (_liquidCopy->_windowBottom - _liquidCopy->_windowTop);
-	_liquidCopy->setPosition(Common::Point(_liquidCopy->getPosition().x, (int)(bottom - surfaceHeight)));
+	const float surfaceHeight = _liquidCopy->getSizeF().y;
+	_liquidCopy->setPositionF(_liquidCopy->getPositionF().x, bottom - surfaceHeight);
 
 	if (fraction >= 1.0f) {
 		_liquid->_flags &= ~4;
@@ -156,7 +156,7 @@ void Sc06Controller::tryCreateNextBall() {
 		return;
 	}
 	_ballDrop->stopMovement();
-	_ballDrop->setStatic(ST_BDP_NORM);
+	_ballDrop->setStatic(ST_BDP_NORM, false);
 }
 
 // CSc06Controller::DoShootBall (16AFFC): the ball starts 60 pixels up and left of the hero
@@ -166,10 +166,8 @@ void Sc06Controller::doShootBall() {
 	_flyingBall = _ballInHands;
 	_ballInHands = nullptr;
 	_flyingBall->_flags |= 4;
-	const Common::Point position = hero()->getPosition();
-	const float x = (float)position.x - 60.0f;
-	const float y = (float)position.y - 60.0f;
-	_flyingBall->setOldAniPos((int)x, (int)y, 27);
+	const Vector2 position = hero()->getPositionF();
+	_flyingBall->setOldAniPos(position.x - 60.0f, position.y - 60.0f, 27);
 }
 
 // CSc06Controller::StartDragMan (16B064): the hero swings his arm back
@@ -187,7 +185,7 @@ void Sc06Controller::doInstHandle() {
 		// CLogger::WriteLog(1, ...)
 		warning("sc6::DoShowHandle: m_scene->RunQueue() returned false!");
 	}
-	_button->setStatic(ST_BTN6_ON);
+	_button->setStatic(ST_BTN6_ON, false);
 }
 
 // CSc06Controller::OnPushButton (16B150): the button knocks the plugged handle off
@@ -207,7 +205,7 @@ void Sc06Controller::checkTutorial() {
 		return;
 	const Common::String previous = _tutorial;
 	if (_tutorial == "PREV_ARCADE_TUTORIAL_06") {
-		if (g_ngi->getStateId(sO_BigMumsy) == g_ngi->getStateValue(sO_BigMumsy, sO_IsPlaying))
+		if (g_ngi->getState(sO_BigMumsy) == sO_IsPlaying)
 			_tutorial = "ARCADE_TUTORIAL_06";
 	} else {
 		_tutorial = "UNDEF";
@@ -219,7 +217,7 @@ void Sc06Controller::checkTutorial() {
 // CSc06Controller::DoUpdatePath (16B2E4): closes the exits (Mumsy away / arcade running)
 void Sc06Controller::doUpdatePath() {
 	MctlCompound *controller = _scene->_motionController.get();
-	const bool gone = g_ngi->getStateId(sO_BigMumsy) == g_ngi->getStateValue(sO_BigMumsy, sO_IsGone);
+	const bool gone = g_ngi->getState(sO_BigMumsy) == sO_IsGone;
 	controller->lockLink(sO_CloseThing, !gone);
 	controller->lockLink(sO_CloseThing2, _arcadeRunning);
 }
@@ -228,9 +226,9 @@ void Sc06Controller::doUpdatePath() {
 void Sc06Controller::doStartDrops() {
 	setSaving(false);
 	_scene->runQueue(QU_SC6_DROPS, 4);
-	_mumsy->setStatic(ST_MOM_SITS);
-	g_ngi->setState(sO_BigMumsy, g_ngi->getStateValue(sO_BigMumsy, sO_IsPlaying));
-	g_ngi->setState(sO_Hint_2_02, g_ngi->getStateValue(sO_Hint_2_02, sO_Enabled));
+	_mumsy->setStatic(ST_MOM_SITS, false);
+	g_ngi->setState(sO_BigMumsy, sO_IsPlaying);
+	g_ngi->setState(sO_Hint_2_02, sO_Enabled);
 	_scene->runQueue(QU_MOM_STANDUP, 2);
 	_scene->_behaviorController->getAniQueue(_mumsy->getKey(), QU_MOM_JUMPFW)->_delay = (int)((double)_momJumpDelay * 1000.0);
 	_scene->_behaviorController->getAniQueue(_mumsy->getKey(), QU_MOM_JUMPBK)->_delay = (int)((double)_momJumpDelay * 1000.0);
@@ -247,22 +245,22 @@ void Sc06Controller::doStartDrops() {
 
 // CSc06Controller::OnSpinHandle (16B528): the trampoline handle sets Mumsy's state and the arrow
 void Sc06Controller::onSpinHandle() {
-	if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsEating)) {
-		g_ngi->setState(sO_TummyTrampie, g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping));
-		_arrow->setStatic(ST_SC6_ARROW_4);
-	} else if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsDrinking)) {
-		g_ngi->setState(sO_TummyTrampie, g_ngi->getStateValue(sO_TummyTrampie, sO_IsScratchingBelly));
-		_arrow->setStatic(ST_SC6_ARROW_2);
-	} else if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsScratchingBelly)) {
-		g_ngi->setState(sO_TummyTrampie, g_ngi->getStateValue(sO_TummyTrampie, sO_IsEating));
-		_arrow->setStatic(ST_SC6_ARROW_3);
-	} else if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping)) {
-		g_ngi->setState(sO_TummyTrampie, g_ngi->getStateValue(sO_TummyTrampie, sO_IsDrinking));
-		_arrow->setStatic(ST_SC6_ARROW_1);
+	if (g_ngi->getState(sO_TummyTrampie) == sO_IsEating) {
+		g_ngi->setState(sO_TummyTrampie, sO_IsSleeping);
+		_arrow->setStatic(ST_SC6_ARROW_4, false);
+	} else if (g_ngi->getState(sO_TummyTrampie) == sO_IsDrinking) {
+		g_ngi->setState(sO_TummyTrampie, sO_IsScratchingBelly);
+		_arrow->setStatic(ST_SC6_ARROW_2, false);
+	} else if (g_ngi->getState(sO_TummyTrampie) == sO_IsScratchingBelly) {
+		g_ngi->setState(sO_TummyTrampie, sO_IsEating);
+		_arrow->setStatic(ST_SC6_ARROW_3, false);
+	} else if (g_ngi->getState(sO_TummyTrampie) == sO_IsSleeping) {
+		g_ngi->setState(sO_TummyTrampie, sO_IsDrinking);
+		_arrow->setStatic(ST_SC6_ARROW_1, false);
 	}
 
-	if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping)) {
-		if (g_ngi->getStateId(sO_TummyTrampie) != g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping))
+	if (g_ngi->getState(sO_TummyTrampie) == sO_IsSleeping) {
+		if (g_ngi->getState(sO_TummyTrampie) != sO_IsSleeping)
 			return;
 		g_ngi->_taskManager->deactivateTask("SLEEP_BATUTA_SC8");
 		g_ngi->_taskManager->activateTask("FIND_EXIT_BATUTA_SC8");
@@ -312,7 +310,7 @@ void Sc06Controller::manNextFunc(uint32 elapsed) {
 			CursorController *cursor = g_ngi->_inputController;
 			const float dx = cursor->_hotSceneX - (float)_dragX;
 			const float dy = cursor->_hotSceneY - (float)_dragY;
-			frame = (int)(sqrt((double)(dx * dx + dy * dy)) * 0.1);
+			frame = (int)(sqrt((double)dx * (double)dx + (double)(dy * dy)) * 0.1);
 			if (frame > 8)
 				frame = 8;
 			_aimAngle = ((float)frame * 2.2f) + 205.0f;
@@ -337,7 +335,7 @@ void Sc06Controller::manNextFunc(uint32 elapsed) {
 void Sc06Controller::onUTrubaClick() {
 	if (!canInterruptManQueue())
 		return;
-	if (_interactObjectId == PIC_SC6_LADDER)
+	if (_interactObject && _interactObject->getKey() == PIC_SC6_LADDER)
 		return;
 	if (getGameLoaderInteractionController()->_enabled) {
 		if (Interact *interact = getGameLoaderInteractionController()->findInteraction(_scene, PIC_SC6_LADDER, -1))
@@ -436,9 +434,9 @@ void Sc06Controller::doStopArcade() {
 		// CFlurryEventManager lose_count/game_..._lose, FlurryArcadeClean: analytics not ported
 	} else {
 		g_ngi->_achievementsManager->addActivatingCounter("ACHIEVEMENT_ARCADE_6", 100, "UNDEF");
-		g_ngi->setState(sO_BigMumsy, g_ngi->getStateValue(sO_BigMumsy, sO_IsGone));
-		if (g_ngi->getStateId(sO_ClockAxis) == g_ngi->getStateValue(sO_ClockAxis, sO_IsNotAvailable))
-			g_ngi->setState(sO_ClockAxis, g_ngi->getStateValue(sO_ClockAxis, sO_WithoutHandle));
+		g_ngi->setState(sO_BigMumsy, sO_IsGone);
+		if (g_ngi->getState(sO_ClockAxis) == sO_IsNotAvailable)
+			g_ngi->setState(sO_ClockAxis, sO_WithoutHandle);
 		queue->addCommandToEnd(movementCommand(ANI_MAMASHA, takeMovement));
 		if (_momPos >= -3) {
 			queue->addCommandToEnd(movementCommand(ANI_MAMASHA, MV_MOM_STARTBK));
@@ -447,7 +445,7 @@ void Sc06Controller::doStopArcade() {
 			queue->addCommandToEnd(movementCommand(ANI_MAMASHA, MV_MOM_STOPBK));
 		}
 		queue->addCommandToEnd(queueCommand(QU_MOM_TOLIFT, "QU_MOM_TOLIFT", "never"));
-		g_ngi->setState(sO_Hint_2_03, g_ngi->getStateValue(sO_Hint_2_03, sO_Enabled));
+		g_ngi->setState(sO_Hint_2_03, sO_Enabled);
 		g_ngi->_taskManager->deactivateTask("GET_DEVICE_SC6");
 		// CFPController::FlurryArcadeEnd("ANI_MAMASHA"): the analytics are not ported
 	}
@@ -501,7 +499,7 @@ void Sc06Controller::skipArcade() {
 		return;
 	}
 	if (_ballInHands) {
-		hero()->setStatic(ST_MAN_RIGHT);
+		hero()->setStatic(ST_MAN_RIGHT, false);
 		hero()->_flags |= 8;
 		_ballInHands->_flags &= ~4;
 		_balls.push_back(_ballInHands);
@@ -536,9 +534,9 @@ void Sc06Controller::skipArcade() {
 
 	MessageQueue *queue = new MessageQueue(_scene, true, 1);
 	queue->addCommandToEnd(pauseCommand(50));
-	g_ngi->setState(sO_BigMumsy, g_ngi->getStateValue(sO_BigMumsy, sO_IsGone));
-	if (g_ngi->getStateId(sO_ClockAxis) == g_ngi->getStateValue(sO_ClockAxis, sO_IsNotAvailable))
-		g_ngi->setState(sO_ClockAxis, g_ngi->getStateValue(sO_ClockAxis, sO_WithoutHandle));
+	g_ngi->setState(sO_BigMumsy, sO_IsGone);
+	if (g_ngi->getState(sO_ClockAxis) == sO_IsNotAvailable)
+		g_ngi->setState(sO_ClockAxis, sO_WithoutHandle);
 	if (takeMovement != 0)
 		queue->addCommandToEnd(movementCommand(ANI_MAMASHA, takeMovement));
 	if (_momPos >= -3) {
@@ -548,7 +546,7 @@ void Sc06Controller::skipArcade() {
 		queue->addCommandToEnd(movementCommand(ANI_MAMASHA, MV_MOM_STOPBK));
 	}
 	queue->addCommandToEnd(queueCommand(QU_MOM_TOLIFT, "QU_MOM_TOLIFT", "never"));
-	g_ngi->setState(sO_Hint_2_03, g_ngi->getStateValue(sO_Hint_2_03, sO_Enabled));
+	g_ngi->setState(sO_Hint_2_03, sO_Enabled);
 	g_ngi->_taskManager->deactivateTask("GET_DEVICE_SC6");
 	// CFPController::FlurryArcadeSkip("ANI_MAMASHA"): the analytics are not ported
 	_mumsy->stopMovementToPrev(false);
@@ -574,7 +572,7 @@ void Sc06Controller::doTakeLastDrop() {
 		return;
 	}
 	_ballDrop->stopMovement();
-	_ballDrop->setStatic(ST_BDP_NORM);
+	_ballDrop->setStatic(ST_BDP_NORM, false);
 }
 
 // CSc06Controller::DoFallBall (16CB38): the missed ball falls to y 475 and returns to the pool
@@ -598,7 +596,7 @@ void Sc06Controller::putBallToBag() {
 	_flyingBall = nullptr;
 	++_ballsCaught;
 	if (!_mumsy->currMovement() || (uint)((_mumsy->currMovement()->_id) - MV_MOM_JUMPFW) > 1) {
-		_mumsy->setStatic(ST_MOM_STANDS);
+		_mumsy->setStatic(ST_MOM_STANDS, false);
 	} else {
 		float moveX = 0.0f;
 		float moveY = 0.0f;
@@ -626,7 +624,7 @@ void Sc06Controller::putBallToBag() {
 		const Vector2 center = _mumsy->getCenterF();
 		const float x = center.x + moveX;
 		const float y = center.y + moveY;
-		_mumsy->setStatic(ST_MOM_STANDS);
+		_mumsy->setStatic(ST_MOM_STANDS, false);
 		_mumsy->setCenterF(x, y);
 	}
 	_scene->runQueue(QU_MOM_PUTBALL, 2);
@@ -653,13 +651,13 @@ void Sc06Controller::testBallFlight() {
 
 // CSc06Controller::DoWinArcade (16CEA0): MSG_CMN_WINARCADE (and key W)
 void Sc06Controller::doWinArcade() {
-	g_ngi->setState(sO_BigMumsy, g_ngi->getStateValue(sO_BigMumsy, sO_IsGone));
-	if (g_ngi->getStateId(sO_ClockAxis) == g_ngi->getStateValue(sO_ClockAxis, sO_IsNotAvailable))
-		g_ngi->setState(sO_ClockAxis, g_ngi->getStateValue(sO_ClockAxis, sO_WithoutHandle));
+	g_ngi->setState(sO_BigMumsy, sO_IsGone);
+	if (g_ngi->getState(sO_ClockAxis) == sO_IsNotAvailable)
+		g_ngi->setState(sO_ClockAxis, sO_WithoutHandle);
 	if (_arcadeRunning) {
 		_manActive = false;
 		_manTimer = 0;
-		hero()->setStatic(ST_MAN_RIGHT);
+		hero()->setStatic(ST_MAN_RIGHT, false);
 		hero()->_flags |= 8;
 		if (_spareBall) {
 			_spareBall->_flags &= ~4;
@@ -756,7 +754,7 @@ void Sc06Controller::onShow() {
 	_powerArrow->_rotation = 3.5779249668f;
 	_powerArrow->_scaleX = _aimScale;
 	_powerArrow->_scaleY = 1.0f;
-	_powerArrow->setPosition(Common::Point(980, 390));
+	_powerArrow->setPositionF(980.0f, 390.0f);
 	const Vector2 arrowCenter = _powerArrow->getCenterF();
 	_arrowX = arrowCenter.x;
 	_arrowY = arrowCenter.y;
@@ -776,27 +774,27 @@ void Sc06Controller::onShow() {
 	_eggieRight = true;
 	AniObject *ball = _scene->findAniObjectById(ANI_NEWBALL, 0);
 	ball->_flags &= ~4;
-	ball->setStatic(ST_NBL_NORM);
-	_ballDrop->setStatic(ST_BDP_NORM);
+	ball->setStatic(ST_NBL_NORM, false);
+	_ballDrop->setStatic(ST_BDP_NORM, false);
 	_ballDrop->setOldAniPos(1059, 162, 27);
 	_ballDrop->_flags |= 4;
 	_balls.push_back(ball);
 	for (int i = 3; i != 0; --i) {
 		AniObject *copy = new AniObject(ball);
 		copy->_flags &= ~4;
-		copy->setStatic(ST_NBL_NORM);
+		copy->setStatic(ST_NBL_NORM, false);
 		_scene->addAni(copy, true);
 		_balls.push_back(copy);
 	}
-	if (g_ngi->getStateId(sO_BigMumsy) == g_ngi->getStateValue(sO_BigMumsy, sO_IsPlaying))
-		g_ngi->setState(sO_BigMumsy, g_ngi->getStateValue(sO_BigMumsy, sO_IsSleeping));
-	if (g_ngi->getStateId(sO_BigMumsy) != g_ngi->getStateValue(sO_BigMumsy, sO_IsSleeping))
+	if (g_ngi->getState(sO_BigMumsy) == sO_IsPlaying)
+		g_ngi->setState(sO_BigMumsy, sO_IsSleeping);
+	if (g_ngi->getState(sO_BigMumsy) != sO_IsSleeping)
 		_mumsy->_flags &= ~4;
 	g_ngi->lift().enableButton(sO_Level3, projectId("ST_LBN_3N"));
 	g_ngi->lift().initLift(_scene, hero(), QU_SC6_ENTERLIFT, QU_SC6_EXITLIFT);
 	doUpdatePath();
-	_scene->findAniObjectById(ANI_MAMASHA, 0)->setStatic(ST_MOM_SITS);
-	_scene->findAniObjectById(ANI_MAMASHA, 0)->setPosition(Common::Point(660, 378));
+	_scene->findAniObjectById(ANI_MAMASHA, 0)->setStatic(ST_MOM_SITS, false);
+	_scene->findAniObjectById(ANI_MAMASHA, 0)->setPositionF(660.0f, 378.0f);
 	_scene->_behaviorController->getAniQueue(ANI_MAMASHA, QU_MOM_LOOKEMPTY)->setEnabled(true);
 	_scene->_behaviorController->getAniQueue(ANI_MAMASHA, QU_MOM_OPENEYE)->setEnabled(true);
 	unlockCatalogItem("ANI_MAMASHA");
@@ -861,7 +859,7 @@ bool Sc06Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	bool result;
 	bool onBall = false;
 	_touching = false;
-	GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (hit) {
 		if (_currentBall == hit) {
 			onBall = true;
@@ -1019,7 +1017,7 @@ void Sc06Controller::onMessage(const Common::String &message, const Common::Stri
 		return;
 	}
 	if (message == "MSG_SC6_STARTDROPS") {
-		if (g_ngi->getStateId(sO_BigMumsy) != g_ngi->getStateValue(sO_BigMumsy, sO_IsSleeping))
+		if (g_ngi->getState(sO_BigMumsy) != sO_IsSleeping)
 			return;
 		doStartDrops();
 		return;
@@ -1031,7 +1029,7 @@ void Sc06Controller::onMessage(const Common::String &message, const Common::Stri
 	if (message == "MSG_SC6_BEARDEDTAKEBALL") {
 		if (_dropsShown >= _numDrops) {
 			_ballDrop->stopMovement();
-			_ballDrop->setStatic(ST_BDP_NORM);
+			_ballDrop->setStatic(ST_BDP_NORM, false);
 		}
 		return;
 	}
@@ -1053,7 +1051,7 @@ void Sc06Controller::onMessage(const Common::String &message, const Common::Stri
 		return;
 	}
 	if (message == "MSG_SC6_SLEEP_MAMASHA") {
-		g_ngi->setState(sO_BigMumsy, g_ngi->getStateValue(sO_BigMumsy, sO_IsSleeping));
+		g_ngi->setState(sO_BigMumsy, sO_IsSleeping);
 		return;
 	}
 	if (message == "MSG_SC6_JUMPFW") {

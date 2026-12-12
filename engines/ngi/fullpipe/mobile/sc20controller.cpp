@@ -30,6 +30,7 @@
 #include "ngi/fullpipe/mobile/controllerhelpers.h"
 #include "ngi/fullpipe/mobile/sc20controller.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 
 namespace NGI {
 
@@ -112,7 +113,7 @@ void Sc20Controller::onShow() {
 	_stool = _scene->findAniObjectById(ANI_STOOL_20, 0);
 	_grandma->_flags |= 4;
 	if (isState(sO_Grandma, sO_OnFloor))
-		g_ngi->setState(sO_Grandma, g_ngi->getStateValue(sO_Grandma, sO_AtPipe));
+		g_ngi->setState(sO_Grandma, sO_AtPipe);
 	if (isState(sO_Grandma, sO_OnStool)) {
 		_grandma->moveToStaticChain(ST_GMA20_STOOL);
 	} else if (isState(sO_Grandma, sO_OnFloor)) {
@@ -126,7 +127,7 @@ void Sc20Controller::onShow() {
 	if (isState(sO_Grandma, sO_AtPipeWithStool))
 		_stool->_flags |= 4;
 	updateLockable();
-	_flyPack->init(g_ngi->getGameLoaderGameVar()->getSubVarByName("SC_20"));
+	_flyPack->init(g_ngi->_stateManager->getRootData("SC_20"), _scene);
 	for (int i = 0; i < 3; i++) {
 		const uint32 randomX = random31();
 		const int y = scaledRandom(50) + 175;

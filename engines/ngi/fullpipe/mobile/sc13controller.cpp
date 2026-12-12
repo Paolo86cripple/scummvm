@@ -28,6 +28,7 @@
 #include "ngi/messages.h"
 #include "ngi/motion.h"
 #include "ngi/scene.h"
+#include "ngi/soundmanager.h"
 #include "ngi/statics.h"
 #include "ngi/fullpipe/mobile/chaptermanager.h"
 #include "ngi/fullpipe/constants.h"
@@ -106,7 +107,7 @@ void Sc13Controller::doUneatGum() {
 
 // CSc13Controller::TestOpening (177BAC)
 void Sc13Controller::testOpening() {
-	switch (_handleR->currStatics()->_staticsId) {
+	switch (_handleR->currStatics()->_id) {
 	case ST_HDLR_DOWN:
 		_scene->runQueue(QU_SC13_OPENFAIL);
 		break;
@@ -141,7 +142,7 @@ void Sc13Controller::doCloseBridge() {
 
 // CSc13Controller::TestClosing (177CB8)
 void Sc13Controller::testClosing() {
-	const int staticsId = _handleL->currStatics()->_staticsId;
+	const int staticsId = _handleL->currStatics()->_id;
 	if (staticsId == ST_HDLL_UP)
 		_scene->runQueue(QU_SC13_CLOSEFAIL, 2);
 	else if (staticsId == ST_HDLL_FIRECAN || staticsId == ST_HDLL_HAMMER)
@@ -197,17 +198,17 @@ void Sc13Controller::doUpdateBridge() {
 // CSc13Controller::DoStopWhirlgig (177F18)
 void Sc13Controller::doStopWhirlgig() {
 	_whirligig->setCurFrame(_whirligig->getCurFrame(), false, false);
-	g_ngi->stopAllSoundInstances(SND_13_018);
-	g_ngi->playSound(SND_13_033, 0);
-	g_ngi->playSound(SND_13_037, 1);
+	g_ngi->_soundManager.stop(SND_13_018);
+	g_ngi->_soundManager.play(SND_13_033, 0, -1.0f, -1.0f, 0);
+	g_ngi->_soundManager.play(SND_13_037, 1, -1.0f, -1.0f, 0);
 }
 
 // CSc13Controller::DoStartWhirlgig (177F74)
 void Sc13Controller::doStartWhirlgig() {
 	_whirligig->setCurFrame(_whirligig->getCurFrame(), true, false);
-	g_ngi->playSound(SND_13_018, 1);
-	g_ngi->playSound(SND_13_034, 0);
-	g_ngi->stopAllSoundInstances(SND_13_037);
+	g_ngi->_soundManager.play(SND_13_018, 1, -1.0f, -1.0f, 0);
+	g_ngi->_soundManager.play(SND_13_034, 0, -1.0f, -1.0f, 0);
+	g_ngi->_soundManager.stop(SND_13_037);
 }
 
 // CSc13Controller::OnShow (177FD0)
@@ -299,7 +300,7 @@ void Sc13Controller::onMessage(const Common::String &message, const Common::Stri
 		doCloseFast();
 	} else if (message == "MSG_SC14_MOVEHANDLE") {
 		AniObject *handle = _scene->findAniObjectById(ANI_HANDLE_L, 0);
-		handle->setPosition(Common::Point(199, 471));
+		handle->setPositionF(199.0f, 471.0f);
 		handle->_z = 7;
 	} else if (message == "MSG_SC13_START_SOUND") {
 		if (isState(sO_Bridge, sO_Convoluted))

@@ -41,6 +41,7 @@
 #include "ngi/fullpipe/scenes.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 
 namespace NGI {
 
@@ -74,7 +75,7 @@ bool Sc02Controller::isInventoryEnabled() {
 void Sc02Controller::onClickLadder() {
 	if (!canInterruptManQueue())
 		return;
-	if (_interactObjectId == 0 || _interactObjectId != PIC_SC2_DTRUBA) {
+	if (!_interactObject || _interactObject->getKey() != PIC_SC2_DTRUBA) {
 		if (Interact *interact = getGameLoaderInteractionController()->findInteraction(_scene, PIC_SC2_DTRUBA, -1))
 			interact->run(_scene);
 	}
@@ -93,7 +94,7 @@ void Sc02Controller::onShow() {
 	_offsetY = 300;
 	_guvTheDrawer = _scene->findAniObjectById(ANI_DADAYASHIK, 0);
 	if (sceneLogic) {
-		if (g_ngi->getStateId(sO_GuvTheDrawer) == g_ngi->getStateValue(sO_GuvTheDrawer, sO_IsSleeping))
+		if (g_ngi->getState(sO_GuvTheDrawer) == sO_IsSleeping)
 			_guvTheDrawer->setStatic(ST_DYAS_LIES, false); // the original passes mirror 0 (163238: R2 = 0)
 		_scene->findPictureObjectById(PIC_SC2_LADDER, 0)->_flags |= 4;
 		_boxDelay = 0;
@@ -104,7 +105,7 @@ void Sc02Controller::onShow() {
 			_boxOpen = true;
 			_boxDelay = scaledRandom(8300) + 12450;
 		}
-		_flyPack->init(g_ngi->getGameLoaderGameVar()->getSubVarByName("SC_2"));
+		_flyPack->init(g_ngi->_stateManager->getRootData("SC_2"), _scene);
 	}
 	_eggInteracting = false;
 	_tutorial = "TUTORIAL_DO_EGG";

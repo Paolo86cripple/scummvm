@@ -24,6 +24,9 @@
 #include "common/serializer.h"
 
 #include "ngi/ngi.h"
+#include "ngi/xmlwriter.h"
+#include "ngi/xmlnode.h"
+#include "ngi/pathmanager.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/arcadeinterface.h"
 #include "ngi/fullpipe/mobile/inventorycontroller.h"
@@ -49,7 +52,20 @@ void InventoryController::setXmlData(const XmlNode &node) {
 	_stateHintNotebook = node.attrInt("stateHintNotebook", 0);
 }
 
-// CInventoryController::GetXmlData: stateHintMap, stateHintNotebook
+// CInventoryController::GetSavePath (199BC8)
+Common::String InventoryController::getSavePath(bool temp) {
+	return PathManager::savePath(temp) + "/" + "inv_controller.sav";
+}
+
+// CInventoryController::GetXmlData (199C68)
+void InventoryController::getXmlData(Common::String &text) {
+	xmlOpenNodeWithAttr(text, "INV_CONTROLLER");
+	xmlSerializeInt(text, "stateHintMap", _stateHintMap);
+	xmlSerializeInt(text, "stateHintNotebook", _stateHintNotebook);
+	xmlCloseNodeWithAttr(text);
+}
+
+// the same for the ScummVM savegames
 void InventoryController::syncGame(Common::Serializer &s) {
 	s.syncAsSint32LE(_stateHintMap);
 	s.syncAsSint32LE(_stateHintNotebook);
@@ -79,11 +95,11 @@ void InventoryController::updateTaskButtons(GuiElement *button, bool add) {
 	}
 }
 
-// CInventoryController::Hit (199EA4)
+// CInventoryController::Hit (199EA4): the arcade interface is hidden (state 3)
 bool InventoryController::hit(uint32 x, uint32 y) {
 	if ((float)y >= 60.0f)
 		return false;
-	return g_ngi->arcadeInterface().getState() == ArcadeInterface::kShown;
+	return g_ngi->arcadeInterface().getState() == ArcadeInterface::kHidden;
 }
 
 // CInventoryController::OnRenderBottom (199DA0): a transparent black band behind the bar
@@ -105,8 +121,8 @@ void InventoryController::onRenderTop(Common::Point scroll) {
 		static_cast<TutorialController *>(g_ngi->getCurrentScene()->_controller.get())->onRenderAfterInventory();
 	if (!_helperPicture)
 		_helperPicture = _scene->findPictureObjectById(PIC_SC_TUTORIAL_MARKER, 0);
-	if (_helperVisible && _helperPicture)
-		_helperPicture->render(Common::Point());
+	if (_helperVisible)
+		_helperPicture->renderScrolled(0.0f, 0.0f);
 }
 
 // CInventoryController::OnUpdate (199ECC). Not ported: the tutorials started from the hints
@@ -190,12 +206,8 @@ void InventoryController::onUpdate(uint32 elapsed) {
 // CInventoryController::OnShow: the buttons of the map, the menu and the notebook are 60 x 80
 void InventoryController::onShow() {
 	static const char *const buttons[] = { "PIC_INV_MAP", "PIC_INV_ESC", "PIC_INV_TASK", "PIC_INV_TASK_PRESSED" };
-	if (!_scene->_guiManager)
-		return;
-	for (const char *button : buttons) {
-		if (GuiElement *element = _scene->_guiManager->getElement(button))
-			element->_size = Vector2{ 60.0f, 80.0f };
-	}
+	for (const char *button : buttons)
+		_scene->_guiManager->getElement(button)->_size = Vector2{ 60.0f, 80.0f };
 }
 
 // CInventoryController::OnGuiEvent: the buttons that leave pop the tutorial scene first
@@ -222,8 +234,7 @@ void InventoryController::onGuiEvent(const Common::String &id, const Common::Str
 		return;
 	}
 	if (id == "PIC_INV_HELPER_ACTIONS" || id == "PIC_INV_HELPER_BUBBLE") {
-		if (g_ngi->_objHelperManager)
-			g_ngi->_objHelperManager->showObjHelperActionMessage();
+		g_ngi->_objHelperManager->showObjHelperActionMessage();
 		return;
 	}
 	if (id == "PIC_INV_TASK" || id == "PIC_INV_TASK_PRESSED") {
@@ -239,25 +250,15 @@ void InventoryController::onGuiEvent(const Common::String &id, const Common::Str
 		current = g_ngi->getCurrentScene();
 		if (current->_sceneId == SC_NOTEBOOK)
 			g_ngi->popScene();
-		else if (g_ngi->_taskManager)
+		else
 			g_ngi->_taskManager->showActiveTaskDialog(false);
 
 		// PIC_INV_TASK while the notebook is closed, PIC_INV_TASK_PRESSED while it is open
 		const bool pressed = id == "PIC_INV_TASK";
-		if (_scene->_guiManager) {
-			if (GuiElement *task = _scene->_guiManager->getElement("PIC_INV_TASK")) {
-				if (!pressed)
-					task->show();
-				else
-					task->hide();
-			}
-			if (GuiElement *taskPressed = _scene->_guiManager->getElement("PIC_INV_TASK_PRESSED")) {
-				if (pressed)
-					taskPressed->show();
-				else
-					taskPressed->hide();
-			}
-		}
+		GuiManager &gui = *g_ngi->_inventory->_guiManager;
+		gui.getElement("PIC_INV_TASK")->setVisible(!pressed);
+		gui.getElement("PIC_INV_TASK_PRESSED")->setVisible(pressed);
+		return;
 	}
 	// the skip buttons belong to the controller of the current scene (CScene::OnGuiEvent)
 	if (id == "BTN_SKIP") {

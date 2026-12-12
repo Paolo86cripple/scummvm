@@ -35,6 +35,7 @@
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/exitmanager.h"
 #include "ngi/fullpipe/mobile/help.h"
+#include "ngi/fullpipe/mobile/settings.h"
 #include "ngi/fullpipe/mobile/inventorycontroller.h"
 #include "ngi/fullpipe/lift.h"
 #include "ngi/fullpipe/objectnames.h"
@@ -74,7 +75,7 @@ void Sc01Controller::onUTrubaClick() {
 		return;
 	if (!canInterruptManQueue())
 		return;
-	if (_interactObjectId == 0 || _interactObjectId != PIC_SC1_LADDER) {
+	if (!_interactObject || _interactObject->getKey() != PIC_SC1_LADDER) {
 		if (Interact *interact = getGameLoaderInteractionController()->findInteraction(_scene, PIC_SC1_LADDER, -1))
 			interact->run(_scene);
 	}
@@ -86,8 +87,8 @@ void Sc01Controller::onShow() {
 	if (controllerRunsSceneLogic()) {
 		g_ngi->_help->setChapter(1);
 		g_ngi->_chapterManager->setActiveChapter(1);
-		// the byte +13 of the CBaseSettings of CGame (+112) is cleared when it is set
-		warning("STUB/untested: CSc01Controller::OnShow: the byte +13 of CBaseSettings is not ported (the settings are not ported)");
+		if (g_ngi->settings()._firstRun)
+			g_ngi->settings()._firstRun = false;
 		if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
 			g_ngi->_chapterManager->showChapterDialog("CHAPTER_1", true);
 			g_ngi->_taskManager->activateTask("FIND_BOOT_SC4");
@@ -105,7 +106,7 @@ void Sc01Controller::onShow() {
 		_osk2 = _scene->findPictureObjectById(PIC_SC1_OSK2, 0);
 		_osk2->_flags &= ~4;
 		if (PictureObject *heap = _scene->findPictureObjectById(PIC_SC1_KUCHKA, 0)) {
-			if (g_ngi->getStateId(sO_EggCracker) == g_ngi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg))
+			if (g_ngi->getState(sO_EggCracker) == sO_DidNotCrackEgg)
 				heap->_flags &= ~4;
 			else
 				heap->_flags |= 4;
@@ -138,19 +139,19 @@ void Sc01Controller::onGuiEvent(const Common::String &id, const Common::String &
 	for (uint i = 0; i < g_ngi->_exitManager->getNumExits(); i++) {
 		Exit *exit = g_ngi->_exitManager->getExitNum(i);
 		if (exit->getSceneId() == SC_1 || exit->getSceneId() == SC_3)
-			exit->setState(1);
+			exit->setState(kExitShown);
 	}
 }
 
 // CSc01Controller::IsInventoryEnabled: after the entrance queue; while it runs only the skip button
 bool Sc01Controller::isInventoryEnabled() {
-	GuiElement *skip = g_ngi->_inventory->_guiManager ? g_ngi->_inventory->_guiManager->getElement("BTN_SKIP") : nullptr;
+	GuiElement *skip = g_ngi->_inventory->_guiManager->getElement("BTN_SKIP");
 	CursorController *cursor = g_ngi->_inputController;
 	return !isEntranceQueueRunning() || (skip && skip->hit(cursor->_hotSceneX, cursor->_hotSceneY, 0.0f, 0.0f));
 }
 
 bool Sc01Controller::isEntranceQueueRunning() const {
-	return _scene->isQueueRunning(QU_SC1_ENTER);
+	return _scene->findMessageQueue(QU_SC1_ENTER)->_curIndex != -1;
 }
 
 // CSc01Controller::CheckTutorial (1625D8): FIRST, MOVE_MAN, SEE_TASK, USE_TRANSITION in turn
@@ -220,7 +221,7 @@ void Sc01Controller::onMessage(const Common::String &message, const Common::Stri
 		for (uint i = 0; i < g_ngi->_exitManager->getNumExits(); i++) {
 			Exit *exit = g_ngi->_exitManager->getExitNum(i);
 			if (exit->getSceneId() == _scene->_sceneId)
-				exit->setState(0);
+				exit->setState(kExitHidden);
 		}
 		g_ngi->_inventory->_guiManager->getElement("BTN_SKIP")->showAndActivate();
 		return;

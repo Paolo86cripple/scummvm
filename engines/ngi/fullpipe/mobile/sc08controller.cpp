@@ -44,6 +44,7 @@
 #include "ngi/fullpipe/mobile/sc08controller.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 
 namespace NGI {
 
@@ -86,8 +87,8 @@ void Sc08Controller::vmyatsControlFunc(uint32 elapsed) {
 	while (_vmyatsTimer > 25) {
 		_vmyatsTimer -= 25;
 		// CAniObject::GetCurFrame(_vmyats) and CVisibleObject::GetSize(_vmyats): the results are not used
-		const float top = hero()->getPosition().y;
-		int bottom = (int)(top + (float)hero()->getSize().y);
+		const float top = hero()->getPositionF().y;
+		int bottom = (int)(top + hero()->getSizeF().y);
 		if (hero()->getStaticsId() == ST_MAN8_FLYDOWN)
 			bottom = (int)((float)bottom - 25.0f);
 		const int depth = (bottom - 697) / 10 + 2;
@@ -135,8 +136,8 @@ void Sc08Controller::resumeFlight() {
 void Sc08Controller::doManDryg() {
 	const Vector2 center = hero()->getCenterF();
 	float centerY = center.y;
-	const Common::Point size = hero()->getSize();
-	if (!((697.0f - (centerY + (float)size.y * 0.5f)) < 150.0f)) {
+	const Vector2 size = hero()->getSizeF();
+	if (!((697.0f - (centerY + size.y * 0.5f)) < 150.0f)) {
 		const int state = hero()->getStaticsId();
 		if (state == ST_MAN8_FLYUP)
 			hero()->startMovement(MV_MAN8_DRYGUP, 0, -1);
@@ -147,7 +148,7 @@ void Sc08Controller::doManDryg() {
 			centerY = centerY - 25.0f;
 			hero()->setCenterF(center.x, centerY);
 		}
-		hero()->setStatic(ST_MAN8_STAND);
+		hero()->setStatic(ST_MAN8_STAND, false);
 		hero()->setCenterF(380.0f, centerY);
 		hero()->startMovement(MV_MAN8_JUMP, 0, -1);
 	}
@@ -155,8 +156,8 @@ void Sc08Controller::doManDryg() {
 
 // CSc08Controller::SwitchToArcadeNow (16EB9C): the baton sleeps, the stairway is locked
 void Sc08Controller::switchToArcadeNow() {
-	MovGraphLink *link = _scene->_motionController ? _scene->_motionController->getGraphLink(sO_Stairway) : nullptr;
-	g_ngi->setState(sO_TummyTrampie, g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping));
+	MovGraphLink *link = _scene->_motionController->getGraphLink(sO_Stairway);
+	g_ngi->setState(sO_TummyTrampie, sO_IsSleeping);
 	_batuta->moveToStaticChain(ST_BTT_SLEEPS);
 	if (link)
 		link->_flags |= 0x20000000;
@@ -173,7 +174,7 @@ void Sc08Controller::checkTutorial() {
 	const Common::String previous = _tutorial;
 	if (_tutorial == "PREV_ARCADE_TUTORIAL_08") {
 		bool ready = false;
-		if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping) && _targetY == 0.0f)
+		if (g_ngi->getState(sO_TummyTrampie) == sO_IsSleeping && _targetY == 0.0f)
 			ready = _scene->_y >= 200.0f;
 		if (ready)
 			_tutorial = "ARCADE_TUTORIAL_08";
@@ -185,15 +186,14 @@ void Sc08Controller::checkTutorial() {
 }
 
 // CSc08Controller::UpdateButtons (16EDC4): the up button slides in from the right while the arcade
-// runs (0.15 px per ms), out when it is over or skipped; GuiElement positions are integers here
+// runs (0.15 px per ms), out when it is over or skipped
 void Sc08Controller::updateButtons(uint32 elapsed) {
 	if (!_arrowUp)
 		return;
 
-	// CRender +36 (the width of the game) and +8 + +24 (the margin of the widescreen)
-	const float renderWidth = (float)g_ngi->gameWidth();
-	const float renderMargin = 0.0f + (float)g_ngi->_wideOfs;
-	const uint32 right = (uint32)(renderMargin + renderWidth);
+	// CRender +36 (the width of the game) and +8 + +24 (the margins)
+	const float renderWidth = static_cast<float>(static_cast<uint>(g_ngi->_render._width));
+	const uint32 right = static_cast<uint32>((g_ngi->_render._marginX + g_ngi->_render._offsetX) + renderWidth);
 
 	bool slideOut = false;
 	if (_arcadeRunning) {
@@ -232,10 +232,10 @@ void Sc08Controller::updateButtons(uint32 elapsed) {
 void Sc08Controller::doSitdown() {
 	g_ngi->arcadeInterface().setCounter(0);
 	const Vector2 center = hero()->getCenterF();
-	hero()->setStatic(ST_MAN8_FLYDOWN);
+	hero()->setStatic(ST_MAN8_FLYDOWN, false);
 	hero()->setCenterF(380.0f, center.y);
 	hero()->startMovement(MV_MAN8_SITDOWN, 0, -1);
-	_vmyats->setStatic(ST_VMT_MIN);
+	_vmyats->setStatic(ST_VMT_MIN, false);
 	_vmyats->_flags &= ~4;
 	_inAir = false;
 	_onBelly = true;
@@ -245,7 +245,7 @@ void Sc08Controller::doSitdown() {
 void Sc08Controller::doStep2() {
 	g_ngi->arcadeInterface().setCounter(5);
 	_scene->findPictureObjectById(PIC_SC8_LADDER, 0)->_flags &= ~4;
-	hero()->setStatic(ST_MAN8_HANDSUP);
+	hero()->setStatic(ST_MAN8_HANDSUP, false);
 	hero()->setOldAniPos(386, 236, 10);
 	hero()->_flags |= 4;
 	_scene->runQueue(QU_SC8_FINISH, 2);
@@ -333,7 +333,7 @@ void Sc08Controller::startBatut() {
 	if (_scene->_motionController)
 		_scene->_motionController->deactivate();
 	_batuta->stopMovement();
-	_vmyats->setStatic(ST_VMT_MIN);
+	_vmyats->setStatic(ST_VMT_MIN, false);
 	_vmyats->setCenterF(382.0f, 697.0f);
 	_vmyats->_z = 29;
 	_manSpeed = stepSpeed(1);
@@ -341,7 +341,7 @@ void Sc08Controller::startBatut() {
 	_scene->_behaviorController->enableAllQueuesForAni(ANI_MAN, 0);
 	_scene->_behaviorController->enableAllQueuesForAni(ANI_BATUTA, 0);
 	g_ngi->_hintManager->showHint(_scene, 0, 0);
-	if (g_ngi->getStateId(sO_WarmUp) == g_ngi->getStateValue(sO_WarmUp, sO_Fast))
+	if (g_ngi->getState(sO_WarmUp) == sO_Fast)
 		_step = (int)_stepSpeeds.size();
 	else
 		_step = 1;
@@ -377,7 +377,7 @@ void Sc08Controller::doStep1() {
 	if (!queue->run(nullptr)) // CScene::RunQueue(queue, 4, 0)
 		delete queue;
 
-	g_ngi->setState(sO_StairsUp_8, g_ngi->getStateValue(sO_StairsUp_8, sO_Broken));
+	g_ngi->setState(sO_StairsUp_8, sO_Broken);
 	_inAir = false;
 }
 
@@ -427,7 +427,7 @@ void Sc08Controller::countManFlight(uint32 elapsed) {
 					if (man->getStaticsId() == ST_MAN8_HANDSUP)
 						man->startMovement(MV_MAN8_HANDSDOWN, 0, -1);
 					else
-						man->setStatic(ST_MAN8_FLYDOWN);
+						man->setStatic(ST_MAN8_FLYDOWN, false);
 				}
 				if (centerY < 500.0f && !hero()->currMovement()) {
 					if (_manSpeed < 0.0f)
@@ -500,7 +500,7 @@ void Sc08Controller::onShow() {
 	if (tummyState == g_ngi->getStateValue(sO_TummyTrampie, sO_IsEating)) {
 		_batuta->moveToStaticChain(ST_BTT_SPOON);
 		_clock->stopMovement();
-		_clock->setStatic(ST_CLK8_NORM);
+		_clock->setStatic(ST_CLK8_NORM, false);
 	} else if (tummyState == g_ngi->getStateValue(sO_TummyTrampie, sO_IsDrinking)) {
 		_batuta->moveToStaticChain(ST_BTT_NOSPOON);
 		_clock->startMovement(MV_CLK8_GO, 0, -1);
@@ -518,27 +518,27 @@ void Sc08Controller::onShow() {
 		if (_scene->_currentEntranceId == 0) {
 			hero()->setCenterF(663.0f, 436.0f);
 			hero()->_z = 20;
-			hero()->setStatic(ST_MAN_RIGHT);
+			hero()->setStatic(ST_MAN_RIGHT, false);
 			hero()->_flags |= 8; // CVisibleObject +64: the man looks to the left (mirrored)
 		}
 	}
 
-	if (g_ngi->getStateId(sO_StairsUp_8) == g_ngi->getStateValue(sO_StairsUp_8, sO_Broken)) {
+	if (g_ngi->getState(sO_StairsUp_8) == sO_Broken) {
 		_stairsVisible = false;
 		_scene->findPictureObjectById(PIC_SC8_LADDER_D, 0)->_flags |= 4;
 	} else {
 		_stairsVisible = true;
 	}
 
-	_flyPack->init(g_ngi->getGameLoaderGameVar()->getSubVarByName("SC_8"));
+	_flyPack->init(g_ngi->_stateManager->getRootData("SC_8"), _scene);
 	_flyPack->addFly(_scene, 100, 100, 0, 0);
-	if (g_ngi->getStateId(sO_TummyTrampie) == g_ngi->getStateValue(sO_TummyTrampie, sO_IsSleeping))
+	if (g_ngi->getState(sO_TummyTrampie) == sO_IsSleeping)
 		_scene->_behaviorController->disableAllMusic();
 	_scene->_behaviorController->enableAllQueuesForAni(ANI_MAN, 1);
 	_scene->_behaviorController->enableAllQueuesForAni(ANI_BATUTA, 1);
 	_scrollY = false;
 	const int entranceId = _scene->_currentEntranceId;
-	if (g_ngi->_exitManager->getExitState(PIC_SC8_LADDERD) != 3 && entranceId == TrubaRight)
+	if (g_ngi->_exitManager->getExitState(PIC_SC8_LADDERD) != kExitRotating && entranceId == TrubaRight)
 		g_ngi->_exitManager->setExitAngle(PIC_SC8_LADDERD, 180.0f);
 	_vmyats->_flags &= ~4;
 	_upsellShown = false;
@@ -692,13 +692,13 @@ void Sc08Controller::onMessage(const Common::String &message, const Common::Stri
 			_scene->stopAllQueues();
 			endBatut();
 			_scene->_y = 352;
-			hero()->setStatic(ST_MAN_RIGHT);
+			hero()->setStatic(ST_MAN_RIGHT, true);
 			hero()->_flags |= 8; // SetStatic(ST_MAN_RIGHT, mirror 1)
 			hero()->setCenterF(663.0f, 436.0f);
 			PictureObject *ladder = _scene->findPictureObjectById(PIC_SC8_LADDER_D, 0);
-			ladder->setPosition(Common::Point(327, 110));
+			ladder->setPositionF(327.0f, 110.0f);
 			ladder->_flags |= 4;
-			g_ngi->setState(sO_WarmUp, g_ngi->getStateValue(sO_WarmUp, sO_Fast));
+			g_ngi->setState(sO_WarmUp, sO_Fast);
 			_upsellShown = false;
 		}
 	} else if (message == "MSG_COMPLTEUPSELL") {
@@ -721,7 +721,7 @@ void Sc08Controller::onMessage(const Common::String &message, const Common::Stri
 		doHideDestructedLadder();
 	} else if (message == "MSG_SC8_STANDUP") {
 		_manSpeed = -0.1f;
-		_vmyats->setStatic(ST_VMT_MIN);
+		_vmyats->setStatic(ST_VMT_MIN, false);
 		_vmyats->setCenterF(382.0f, 697.0f);
 		_vmyats->_z = 29;
 		_inAir = true;

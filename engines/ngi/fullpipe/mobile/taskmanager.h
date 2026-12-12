@@ -30,6 +30,8 @@
 #include "common/str.h"
 #include "common/str-array.h"
 
+#include "ngi/gobject.h"
+
 namespace Common {
 class Serializer;
 }
@@ -42,6 +44,14 @@ class XmlNode;
 
 // The task list of 2015 (CTask, CTaskManager, data/tasks.xml): tasks, hints and the hint timer.
 
+/** CHintUpgrade of CTaskManager::SetUpgrade (159398): the bought hint timer */
+enum HintUpgrade {
+	kHintUpgradeNone = 0,
+	kHintUpgradeLevel1 = 1, // 15 minutes
+	kHintUpgradeLevel2 = 2, // 5 minutes
+	kHintUpgradeNotStored = 3
+};
+
 // CTask::HINT
 struct TaskHint {
 	HyperText *text = nullptr; // +0: deleted by CTask::~CTask
@@ -51,7 +61,7 @@ struct TaskHint {
 	bool enabled = true;
 };
 
-// CScene::Message to the notebook scene (CNotebookController::OnMessage)
+// CScene::Message to the notebook scene (SC_NOTEBOOK)
 void notifyNotebook(const char *message, const Common::String &param = Common::String());
 
 class Task {
@@ -88,6 +98,9 @@ public:
 	void loadParam(const XmlNode &node);
 	void cleanXml() { _number = 0; }
 
+	/** CTask::GetState (158DD0) */
+	int getState() const { return _state; }
+
 	int getNumHints() const { return _hints.size(); }
 	int getAvailableHintNum() const;
 	int getNumHintsShowing() const;
@@ -105,20 +118,27 @@ public:
 	void enableHint(int index, bool enable);
 
 	void setState(int newState);
+	/** CTask::GetXmlData (158B20), SetXmlData (158C98) */
+	void getXmlData(Common::String &text) const;
+	void setXmlData(const XmlNode &node);
 	void syncGame(Common::Serializer &s);
 };
 
-class TaskManager {
+class TaskManager : public GObject {
 	friend struct XmlCheck;
 
 public:
 	TaskManager();
-	~TaskManager();
+	~TaskManager() override;
 
 	// CTaskManager::Init: loads tasks.xml, known tasks are reloaded, not duplicated
 	bool init(const Common::Path &path, const ObjectIdList &objectIds);
 	void clear();
-	void cleanXml();
+	void cleanXml() override;
+	/** CTaskManager::GetSavePath (15BBC8), GetXmlData (159854), SetXmlData (15FC00) */
+	Common::String getSavePath(bool temp) override;
+	void getXmlData(Common::String &text) override;
+	void setXmlData(const XmlNode &node) override;
 
 	uint getNumTasks() const { return _tasks.size(); }
 	Task *getTask(uint index) const;
@@ -148,8 +168,8 @@ public:
 	int getBonuses() const { return _bonuses; }
 	void setBonuses(int bonuses) { _bonuses = bonuses; }
 
-	int getUpgrade() const { return _upgrade; }
-	void setUpgrade(int upgrade);
+	HintUpgrade getUpgrade() const { return _upgrade; }
+	void setUpgrade(HintUpgrade upgrade);
 
 	void visitScene(int sceneId);
 	bool isSceneVisited(int sceneId) const;
@@ -171,10 +191,10 @@ private:
 	int _timer = -1;
 	int _curTime = 2700000; // 45 minutes
 	int64 _waitTime = -1;
-	int _upgrade = 0;
+	HintUpgrade _upgrade = kHintUpgradeNone;
 	int _bonuses = 5;
 
-	uint32 getSystemTimeMs() const;
+	int64 getSystemTimeMs() const;
 };
 
 } // End of namespace NGI

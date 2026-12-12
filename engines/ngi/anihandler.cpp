@@ -41,6 +41,13 @@ static Vector2 moveSize(Movement *mov, int idx, int dynidx) {
 	return size;
 }
 
+// the phases of a movement; the Windows ones count through the dynamic movement
+static int phaseCount(Movement *mov) {
+	if (g_ngi->_gameVersion < 201509 && mov->_currMovement)
+		return mov->_currMovement->_phases.size();
+	return mov->_phases.size();
+}
+
 void AniHandler::detachAllObjects() {
 	_items.clear();
 }
@@ -64,12 +71,12 @@ MessageQueue *AniHandler::makeQueue(AniObject *ani, int staticsIndex, int static
 
 	if (!staticsId) {
 		if (ani->currMovement()) {
-			stid = ani->currMovement()->_nextStatic->_staticsId;
+			stid = ani->currMovement()->_nextStatic->_id;
 		} else {
 			if (!ani->currStatics())
 				return nullptr;
 
-			stid = ani->currStatics()->_staticsId;
+			stid = ani->currStatics()->_id;
 		}
 	}
 
@@ -99,7 +106,11 @@ MessageQueue *AniHandler::makeQueue(AniObject *ani, int staticsIndex, int static
 	do {
 		subidx = startidx + endidx * _items[idx].statics.size();
 
-		point = _items[idx].transitions[subidx].movement->getMovementSize(0, -1);
+		// CAniHandler::MakeQueue (1A8548) calls CMovement::GetMovementSize and does not use the result
+		if (g_ngi->_gameVersion >= 201509)
+			moveSize(_items[idx].transitions[subidx].movement, 0, -1);
+		else
+			point = _items[idx].transitions[subidx].movement->getMovementSize(0, -1);
 
 #if 0
 		if (pointArr) {
@@ -185,7 +196,17 @@ void AniHandler::resetData(int objId) {
 	_items[idx].movements.clear();
 	_items[idx].visitedMovements.clear();
 
-	AniObject *obj = g_ngi->_currentScene->findAniObjectById(objId, -1);
+	AniObject *obj;
+	if (g_ngi->_gameVersion >= 201509) {
+		// FindAni (F7A08) in the scene of the handler (+8), copy 0
+		if (!_scene) {
+			warning("STUB/untested: CAniHandler::ResetData: the handler has no scene yet (the original reads it unchecked)");
+			return;
+		}
+		obj = _scene->findAniObjectById(objId, 0);
+	} else {
+		obj = g_ngi->_currentScene->findAniObjectByCopy(objId);
+	}
 
 	if (!obj)
 		return;
@@ -196,7 +217,7 @@ void AniHandler::resetData(int objId) {
 	if (g_ngi->_gameVersion >= 201509) {
 		// CAniObject keeps both in a std::map<id, ...> and CAniHandler::ResetData walks them in id order;
 		// seekWay keeps the first of two equal chains, so the order decides which movements are used
-		Common::sort(staticsList.begin(), staticsList.end(), [](Statics *a, Statics *b) { return (uint16)a->_staticsId < (uint16)b->_staticsId; });
+		Common::sort(staticsList.begin(), staticsList.end(), [](Statics *a, Statics *b) { return (uint16)a->_id < (uint16)b->_id; });
 		Common::sort(movements.begin(), movements.end(), [](Movement *a, Movement *b) { return (uint16)a->_id < (uint16)b->_id; });
 	}
 
@@ -239,9 +260,9 @@ MessageQueue *AniHandler::makeRunQueue(MakeQueueStruct *mkQueue) {
 
 	if (!(mkQueue->flags & 1)) {
 		if (mov)
-			mkQueue->staticsId1 = mov->_nextStatic->_staticsId;
+			mkQueue->staticsId1 = mov->_nextStatic->_id;
 		else
-			mkQueue->staticsId1 = mkQueue->ani->currStatics()->_staticsId;
+			mkQueue->staticsId1 = mkQueue->ani->currStatics()->_id;
 	}
 
 	Common::Point point;
@@ -276,8 +297,8 @@ MessageQueue *AniHandler::makeRunQueue(MakeQueueStruct *mkQueue) {
 		return nullptr;
 	}
 	int subIdx = getStaticIndex(itemIdx, mkQueue->staticsId1);
-	int st2idx = getStaticIndex(itemIdx, mov->_prevStatic->_staticsId);
-	int st1idx = getStaticIndex(itemIdx, mov->_nextStatic->_staticsId);
+	int st2idx = getStaticIndex(itemIdx, mov->_prevStatic->_id);
+	int st1idx = getStaticIndex(itemIdx, mov->_nextStatic->_id);
 	int subOffset = getStaticIndex(itemIdx, mkQueue->staticsId2);
 
 	debugC(3, kDebugPathfinding, "AniHandler::genMovement. (1) movements sz: %d visitedMovements sz: %d", _items[itemIdx].movements.size(), _items[itemIdx].visitedMovements.size());
@@ -307,7 +328,7 @@ MessageQueue *AniHandler::makeRunQueue(MakeQueueStruct *mkQueue) {
 	int len = -1;
 
 	if (mkQueue->flags & 0x40) {
-		mult = mkQueue->cycleCount;
+		mult = static_cast<int>(mkQueue->cycleCount);
 		len = -1;
 		n2x *= mult;
 		n2y *= mult;
@@ -392,7 +413,7 @@ MessageQueue *AniHandler::makeRunQueue(MakeQueueStruct *mkQueue) {
 		const MGMSubItem &s = _items[itemIdx].transitions[i + st2idx * _items[itemIdx].statics.size()];
 
 		ex2 = createCommand(s.movement, mkQueue->ani->_id, x1, y1, x2, y2, -1);
-		ex2->_parId = mq->_id;
+		ex2->_parId = mq->_listId;
 		ex2->_param = mkQueue->ani->_copyId;
 
 		mq->addCommandToEnd(ex2);
@@ -409,7 +430,7 @@ MessageQueue *AniHandler::makeRunQueue(MakeQueueStruct *mkQueue) {
 			plen = -1;
 
 		ex2 = createCommand(mov, mkQueue->ani->_id, x1, y1, x2, y2, plen);
-		ex2->_parId = mq->_id;
+		ex2->_parId = mq->_listId;
 		ex2->_param = mkQueue->ani->_copyId;
 
 		mq->addCommandToEnd(ex2);
@@ -419,7 +440,7 @@ MessageQueue *AniHandler::makeRunQueue(MakeQueueStruct *mkQueue) {
 		const MGMSubItem &s = _items[itemIdx].transitions[j + subOffset * _items[itemIdx].statics.size()];
 
 		ex2 = createCommand(s.movement, mkQueue->ani->_id, x1, y1, x2, y2, -1);
-		ex2->_parId = mq->_id;
+		ex2->_parId = mq->_listId;
 		ex2->_param = mkQueue->ani->_copyId;
 
 		mq->addCommandToEnd(ex2);
@@ -478,7 +499,7 @@ void AniHandler::putObjectToStatic(AniObject *ani, int staticsId) {
 	}
 
 	if (ani->currStatics()) {
-		const Vector2 size = getTransitionSize(ani->_id, ani->currStatics()->_staticsId, staticsId);
+		const Vector2 size = getTransitionSize(ani->_id, ani->currStatics()->_id, staticsId);
 
 		ani->setPos(ani->pivotX() + static_cast<int>(size.x), ani->pivotY() + static_cast<int>(size.y));
 
@@ -535,7 +556,7 @@ int AniHandler::getStaticIndex(int idx, int16 id) {
 		return -1;
 
 	for (uint i = 0; i < _items[idx].statics.size(); i++) {
-		if (_items[idx].statics[i]->_staticsId == id)
+		if (_items[idx].statics[i]->_id == id)
 			return i;
 	}
 
@@ -592,7 +613,7 @@ int AniHandler::seekWay(int idx, int st1idx, int st2idx, bool allowReverse, bool
 
 			int stidx = getStaticIndex(idx, mov->_nextStatic);
 			int recalc = seekWay(idx, stidx, st2idx, allowReverse, linkedOnly);
-			int sz = mov->_currMovement ? mov->_currMovement->_phases.size() : mov->_phases.size();
+			int sz = phaseCount(mov);
 			debugC(1, kDebugPathfinding, "AniHandler::seekWay, want idx: %d, off: %d (%d + %d), sz: %d", idx, stidx + st2idx * _items[idx].statics.size(), stidx, st2idx, item.transitions.size());
 
 			int newsz = sz + item.transitions[stidx + st2idx * _items[idx].statics.size()].frameCount;
@@ -632,7 +653,7 @@ int AniHandler::seekWay(int idx, int st1idx, int st2idx, bool allowReverse, bool
 				item.transitions[subIdx].staticsIndex = stidx;
 				item.transitions[subIdx].movementCount = recalc + 1;
 
-				int sz = mov->_currMovement ? mov->_currMovement->_phases.size() : mov->_phases.size();
+				int sz = phaseCount(mov);
 
 				item.transitions[subIdx].frameCount = sz + item.transitions[stidx + st2idx * _items[idx].statics.size()].frameCount;
 
@@ -751,8 +772,7 @@ Common::Point AniHandler::getNumCycles(Movement *mov, int x, int y, int *mult, i
 Vector2 AniHandler::getNumCyclesF(Movement *mov, float x, float y, int *mult, int *len, bool flag, bool mirror) {
 	const Vector2 size = mov->getCenterMovementSizeF(0, -1);
 	const bool vertical = fabsf(size.y) > fabsf(size.x);
-	// the phases of the original have no end statics
-	const int phases = (int)(mov->_currMovement ? mov->_currMovement->_phases.size() : mov->_phases.size()) - 1;
+	const int phases = phaseCount(mov);
 
 	int cycles = 0;
 	if (vertical) {
@@ -768,9 +788,12 @@ Vector2 AniHandler::getNumCyclesF(Movement *mov, float x, float y, int *mult, in
 	if (flag) {
 		int i = 0;
 		for (;; ++i) {
+			// i >= phases ends the loop anyway; the original reads the size of a frame past the end first
+			if (i >= phases)
+				break;
 			const Vector2 part = mov->getCenterMovementSizeF(0, i);
 			const float reached = vertical ? fabsf(part.y) + fabsf((float)cycles * size.y) : fabsf(part.x) + fabsf((float)cycles * size.x);
-			if (reached >= (vertical ? fabsf(y) : fabsf(x)) || i >= phases)
+			if (reached >= (vertical ? fabsf(y) : fabsf(x)))
 				break;
 		}
 		*len = i - 1;
@@ -799,21 +822,14 @@ Vector2 AniHandler::getNumCyclesF(Movement *mov, float x, float y, int *mult, in
 
 // CAniHandler::CreateCommand (1A8410)
 Command *AniHandler::createCommand(Movement *mov, bool mirror, int aniId, float stepX, float stepY, int stopFrame) {
-	Command *command = new Command();
-	command->_cmd = kCmdStartSliding;
-	command->_wait = 1;
-	command->_excFlags = 2;
+	Command *command = new Command(kCmdStartSliding, true);
 	command->setParamInt("aniId", aniId);
 	command->setParamInt("moveId", mov->_id);
-	command->_args["cycled"] = "0";
-	command->_args["mirror"] = mirror ? "1" : "0";
+	command->setParamBool("cycled", false);
+	command->setParamBool("mirror", mirror);
 	command->setParamFloat("stepX", stepX);
 	command->setParamFloat("stepY", stepY);
 	command->setParamInt("stopFrame", stopFrame);
-	command->_parentId = aniId;
-	command->_messageNum = mov->_id;
-	command->_mirror = mirror;
-	command->_z = stopFrame;
 	return command;
 }
 
@@ -870,11 +886,8 @@ MessageQueue *AniHandler::makeRunQueueAndroid(MakeQueueStruct *mkQueue) {
 
 	debugC(4, kDebugPathfinding, "CAniHandler::MakeRunQueue-: Src=(%d,%d),Dest=(%d,%d)", (int)mkQueue->x2, (int)mkQueue->y2, (int)mkQueue->x1, (int)mkQueue->y1);
 
-	if (!ani->currMovement() && !ani->currStatics())
-		return nullptr;
-
 	if (!(mkQueue->flags & 1))
-		mkQueue->staticsId1 = ani->currMovement() ? ani->currMovement()->_nextStatic->_staticsId : ani->getStaticsId();
+		mkQueue->staticsId1 = ani->currMovement() ? ani->currMovement()->_nextStaticId : ani->getStaticsId();
 
 	if ((mkQueue->flags & 0x30) != 0x30) {
 		Vector2 center = ani->getCenterF();
@@ -901,8 +914,8 @@ MessageQueue *AniHandler::makeRunQueueAndroid(MakeQueueStruct *mkQueue) {
 		return nullptr;
 	}
 	int startIdx = getStaticIndex(itemIdx, mkQueue->staticsId1);
-	const int movePrevIdx = getStaticIndex(itemIdx, mov->_prevStatic->_staticsId);
-	int moveNextIdx = getStaticIndex(itemIdx, mov->_nextStatic->_staticsId);
+	const int movePrevIdx = getStaticIndex(itemIdx, mov->_prevStatic->_id);
+	int moveNextIdx = getStaticIndex(itemIdx, mov->_nextStatic->_id);
 	const int endIdx = getStaticIndex(itemIdx, mkQueue->staticsId2);
 
 	clearVisitsList(itemIdx);
@@ -928,7 +941,7 @@ MessageQueue *AniHandler::makeRunQueueAndroid(MakeQueueStruct *mkQueue) {
 	float cyclesX;
 	float cyclesY;
 	if (mkQueue->flags & 0x40) {
-		cycles = mkQueue->cycleCount;
+		cycles = static_cast<int>(mkQueue->cycleCount);
 		stopFrame = -1;
 		cyclesX = size.x * (float)cycles;
 		cyclesY = size.y * (float)cycles;
@@ -984,7 +997,6 @@ MessageQueue *AniHandler::makeRunQueueAndroid(MakeQueueStruct *mkQueue) {
 		const MGMSubItem &sub = _items[itemIdx].transitions[startIdx + movePrevIdx * staticsCount];
 		Command *command = createCommand(sub.movement, false, ani->_id, stepX, stepY, -1);
 		command->setParamInt("copy", copy);
-		command->_parId = mq->_id;
 		mq->addCommandToEnd(command);
 		startIdx = sub.staticsIndex;
 	}
@@ -992,7 +1004,6 @@ MessageQueue *AniHandler::makeRunQueueAndroid(MakeQueueStruct *mkQueue) {
 	for (int i = 0; i < cycles; i++) {
 		Command *command = createCommand(mov, false, ani->_id, stepX, stepY, i == cycles - 1 ? stopFrame : -1);
 		command->setParamInt("copy", copy);
-		command->_parId = mq->_id;
 		mq->addCommandToEnd(command);
 	}
 
@@ -1000,30 +1011,19 @@ MessageQueue *AniHandler::makeRunQueueAndroid(MakeQueueStruct *mkQueue) {
 		const MGMSubItem &sub = _items[itemIdx].transitions[moveNextIdx + endIdx * staticsCount];
 		Command *command = createCommand(sub.movement, false, ani->_id, stepX, stepY, -1);
 		command->setParamInt("copy", copy);
-		command->_parId = mq->_id;
 		mq->addCommandToEnd(command);
 		moveNextIdx = sub.staticsIndex;
 	}
 
-	// the final SHOW: x, y, z only when set, the mirror stays
-	Command *show = new Command();
-	show->_cmd = kCmdShow;
-	show->_excFlags = 2;
+	Command *show = new Command(kCmdShow);
 	show->setParamInt("aniId", ani->_id);
 	show->setParamInt("copy", copy);
-	show->_x = -1;
-	show->_y = -1;
-	show->_z = -1;
-	show->_auxParam = -1;
 	if (mkQueue->x1 != -1.0f)
 		show->setParamFloat("x", mkQueue->x1);
 	if (mkQueue->y1 != -1.0f)
 		show->setParamFloat("y", mkQueue->y1);
-	if ((float)mkQueue->destZ != -1.0f)
-		show->setParamFloat("z", (float)mkQueue->destZ);
-	show->_parentId = ani->_id;
-	show->_messageNum = -1;
-	show->_parId = mq->_id;
+	if (static_cast<float>(mkQueue->destZ) != -1.0f)
+		show->setParamFloat("z", static_cast<float>(mkQueue->destZ));
 	mq->addCommandToEnd(show);
 
 	return mq;

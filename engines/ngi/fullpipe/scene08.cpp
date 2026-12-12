@@ -45,9 +45,9 @@ void scene08_initScene(Scene *sc) {
 	g_vars->scene08_inAir = false;
 	g_vars->scene08_flyingUp = false;
 	g_vars->scene08_onBelly = false;
-	g_vars->scene08_batuta = sc->findAniObjectById(ANI_BATUTA, -1);
-	g_vars->scene08_vmyats = sc->findAniObjectById(ANI_VMYATS, -1);
-	g_vars->scene08_clock = sc->findAniObjectById(ANI_CLOCK_8, -1);
+	g_vars->scene08_batuta = sc->findAniObjectByCopy(ANI_BATUTA);
+	g_vars->scene08_vmyats = sc->findAniObjectByCopy(ANI_VMYATS);
+	g_vars->scene08_clock = sc->findAniObjectByCopy(ANI_CLOCK_8);
 	g_vars->scene08_stairsOffset = -37;
 	g_vars->scene08_snoringCountdown = -1;
 
@@ -194,7 +194,7 @@ int sceneHandler08_calcOffset(int off, int flag) {
 void sceneHandler08_pushCallback(int *par) {
 	int y = g_ngi->_aniMan->pivotY() + g_ngi->_aniMan->getSomeXY().y;
 
-	if (g_ngi->_aniMan->currStatics() && g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_FLYDOWN)
+	if (g_ngi->_aniMan->currStatics() && g_ngi->_aniMan->currStatics()->_id == ST_MAN8_FLYDOWN)
 		y -= 25;
 
 	*par = (y - 703) / 10;
@@ -235,7 +235,7 @@ void sceneHandler08_startArcade() {
 	g_vars->scene08_vmyats->_z = 29;
 	g_vars->scene08_vmyats->_callback2 = sceneHandler08_pushCallback;
 
-	g_ngi->_aniMan = g_ngi->_currentScene->findAniObjectById(ANI_MAN, -1);
+	g_ngi->_aniMan = g_ngi->_currentScene->findAniObjectByCopy(ANI_MAN);
 
 	g_vars->scene08_manOffsetY = 15;
 
@@ -251,7 +251,7 @@ void sceneHandler08_airMoves() {
 
 		if (703 - g_ngi->_aniMan->getSomeXY().y - y < 150) {
 			if (g_ngi->_aniMan->currStatics()) {
-				if (g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_FLYDOWN) {
+				if (g_ngi->_aniMan->currStatics()->_id == ST_MAN8_FLYDOWN) {
 					y -= 25;
 
 					g_ngi->_aniMan->setPos(x, y);
@@ -263,10 +263,10 @@ void sceneHandler08_airMoves() {
 			g_ngi->_aniMan->startMovement(MV_MAN8_JUMP, 0, -1);
 
 		} else if (g_ngi->_aniMan->currStatics()) {
-			if (g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_FLYUP) {
+			if (g_ngi->_aniMan->currStatics()->_id == ST_MAN8_FLYUP) {
 				g_ngi->_aniMan->startMovement(MV_MAN8_DRYGUP, 0, -1);
 
-			} else if (g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_FLYDOWN) {
+			} else if (g_ngi->_aniMan->currStatics()->_id == ST_MAN8_FLYDOWN) {
 				g_ngi->_aniMan->startMovement(MV_MAN8_DRYGDOWN, 0, -1);
 			}
 		}
@@ -288,7 +288,7 @@ void sceneHandler08_jumpOff(Command *cmd) {
 
 	g_ngi->_globalMessageQueueList->addMessageQueue(mq);
 
-	g_ngi->_aniMan->startMovement(MV_MAN8_JUMPOFF, mq->_id, -1);
+	g_ngi->_aniMan->startMovement(MV_MAN8_JUMPOFF, mq->_listId, -1);
 
 	sceneHandler08_finishArcade();
 }
@@ -355,7 +355,7 @@ void sceneHandler08_calcFlight() {
 
 	y = y + g_ngi->_aniMan->getSomeXY().y;
 
-	if (g_ngi->_aniMan->currStatics() && g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_FLYDOWN)
+	if (g_ngi->_aniMan->currStatics() && g_ngi->_aniMan->currStatics()->_id == ST_MAN8_FLYDOWN)
 		y -= 25;
 
 	if (y <= g_vars->scene08_vmyats->pivotY()) {
@@ -368,21 +368,21 @@ void sceneHandler08_calcFlight() {
 	}
 
 	if (g_ngi->_aniMan->pivotY() <= 280 && g_vars->scene08_stairsVisible
-		&& g_ngi->_aniMan->currStatics() && g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_HANDSUP) {
+		&& g_ngi->_aniMan->currStatics() && g_ngi->_aniMan->currStatics()->_id == ST_MAN8_HANDSUP) {
 		sceneHandler08_badLuck();
 	} else if (g_ngi->_aniMan->pivotY() > 236 || g_vars->scene08_stairsVisible
-				|| !g_ngi->_aniMan->currStatics() || g_ngi->_aniMan->currStatics()->_staticsId != ST_MAN8_HANDSUP) {
+				|| !g_ngi->_aniMan->currStatics() || g_ngi->_aniMan->currStatics()->_id != ST_MAN8_HANDSUP) {
 		if (g_ngi->_aniMan->currMovement() || g_ngi->_aniMan->pivotY() < 660
 			|| (g_vars->scene08_vmyats->currMovement() && g_vars->scene08_vmyats->currMovement()->_curFrame > 0)
 			|| abs(g_vars->scene08_manOffsetY) > 2) {
 			if (g_vars->scene08_manOffsetY >= 0 && !g_ngi->_aniMan->currMovement()) {
-				if (g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_HANDSUP)
+				if (g_ngi->_aniMan->currStatics()->_id == ST_MAN8_HANDSUP)
 					g_ngi->_aniMan->startMovement(MV_MAN8_HANDSDOWN, 0, -1);
 				else
 					g_ngi->_aniMan->setStatic(ST_MAN8_FLYDOWN);
 			}
 
-			if (g_ngi->_aniMan->pivotY() < 500 && !g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN8_FLYUP && g_vars->scene08_manOffsetY < 0)
+			if (g_ngi->_aniMan->pivotY() < 500 && !g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currStatics()->_id == ST_MAN8_FLYUP && g_vars->scene08_manOffsetY < 0)
 				g_ngi->_aniMan->startMovement(MV_MAN8_HANDSUP, 0, -1);
 		} else {
 			sceneHandler08_sitDown();

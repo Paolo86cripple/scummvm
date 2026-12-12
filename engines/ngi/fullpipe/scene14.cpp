@@ -36,7 +36,7 @@
 namespace NGI {
 
 void scene14_initScene(Scene *sc) {
-	g_vars->scene14_grandma = sc->findAniObjectById(ANI_GRANDMA, -1);
+	g_vars->scene14_grandma = sc->findAniObjectByCopy(ANI_GRANDMA);
 	g_vars->scene14_sceneDeltaX = 200;
 	g_vars->scene14_sceneDeltaY = 200;
 	g_vars->scene14_arcadeIsOn = false;
@@ -52,7 +52,7 @@ void scene14_initScene(Scene *sc) {
 	if (g_ngi->getStateId(sO_Grandma) == g_ngi->getStateValue(sO_Grandma, sO_In_14)) {
 		g_vars->scene14_grandmaIsHere = true;
 
-		AniObject *ball = sc->findAniObjectById(ANI_BALL14, -1);
+		AniObject *ball = sc->findAniObjectByCopy(ANI_BALL14);
 
 		ball->_flags &= 0xFFFB;
 		g_vars->scene14_balls.push_back(ball);
@@ -388,7 +388,7 @@ void sceneHandler14_kickAnimation() {
 		sceneHandler14_clearCallback();
 
 		if (g_vars->scene14_flyingBall && g_vars->scene14_dudeX - g_vars->scene14_flyingBall->pivotX() < 180) {
-			g_ngi->_aniMan->setStatic(g_ngi->_aniMan->currMovement()->_nextStatic->_staticsId);
+			g_ngi->_aniMan->setStatic(g_ngi->_aniMan->currMovement()->_nextStatic->_id);
 			g_ngi->_aniMan->startMovement(MV_MAN14_KICK, 0, -1);
 
 			g_vars->scene14_ballIsFlying = false;
@@ -396,7 +396,7 @@ void sceneHandler14_kickAnimation() {
 			g_vars->scene14_flyingBall->stopMovement();
 			g_vars->scene14_flyingBall->hide();
 		} else {
-			g_ngi->_aniMan->setStatic(g_ngi->_aniMan->currMovement()->_nextStatic->_staticsId);
+			g_ngi->_aniMan->setStatic(g_ngi->_aniMan->currMovement()->_nextStatic->_id);
 			g_ngi->_aniMan->startMovement(MV_MAN14_KICKAIR, 0, -1);
 		}
 	}

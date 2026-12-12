@@ -19,17 +19,18 @@
  *
  */
 
-#include "math/utils.h"
-
 #include "common/serializer.h"
 
 #include "ngi/ngi.h"
+#include "ngi/pathmanager.h"
+#include "ngi/xmlwriter.h"
 #include "ngi/utils.h"
 #include "ngi/font.h"
 #include "ngi/objects.h"
 #include "ngi/gfx.h"
 #include "ngi/scene.h"
-#include "ngi/sound.h"
+#include "ngi/sceneobjects.h"
+#include "ngi/soundmanager.h"
 #include "ngi/statics.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/exitmanager.h"
@@ -38,11 +39,13 @@ namespace NGI {
 
 namespace {
 
-// CGame::FindVis for the pictures of the scenes that are loaded
-Scene *findSceneOfPicture(int pictureId) {
+// FindVis (F7BB4): the first scene that has the object
+PictureObject *findVis(int id) {
 	for (SceneTag &tag : *g_ngi->_gameProject->_sceneTagList) {
-		if (tag._scene && tag._scene->findPictureObjectById(pictureId, 0))
-			return tag._scene;
+		if (tag._scene) {
+			if (VisibleObject *object = tag._scene->findVisibleObject(id, 0))
+				return static_cast<PictureObject *>(object);
+		}
 	}
 	return nullptr;
 }
@@ -63,7 +66,7 @@ int Exit::getSceneId() const {
 }
 
 bool Exit::hitPicture(float x, float y) const {
-	return _picture->hit(x, y);
+	return _picture->visibleHit(x, y);
 }
 
 // CExit::GetVisId (143ECE)
@@ -73,12 +76,8 @@ int Exit::getVisId() const {
 
 // center of the hit region, else of the picture (CHitregionObject / CVisibleObject::GetCenter)
 Vector2 Exit::pictureCenter() const {
-	if (!_picture->_hitRegion.isEmpty()) {
-		Vector2 center;
-		center.x = _picture->_x + _picture->_hitRegion.left + _picture->_hitRegion.width() * 0.5f;
-		center.y = _picture->_y + _picture->_hitRegion.top + _picture->_hitRegion.height() * 0.5f;
-		return center;
-	}
+	if (_picture->_hitregion)
+		return _picture->_hitregion->getCenter();
 	return _picture->getCenterF();
 }
 
@@ -96,10 +95,6 @@ void Exit::createAndAddInScene() {
 	}
 	AniObject *arrow = common->findAniObjectById(arrowId, 0);
 	PictureObject *picture = common->findPictureObjectById(pictureId, 0);
-	if (!arrow || !picture) {
-		warning("Missing Full Pipe exit artwork");
-		return;
-	}
 	_arrow = new AniObject(arrow);
 	_scene->addAni(_arrow, false);
 	_arrowCopyId = _arrow->_copyId;
@@ -108,20 +103,18 @@ void Exit::createAndAddInScene() {
 }
 
 // CExit::Init (144688)
-bool Exit::init(const XmlNode &node, Scene &scene) {
-	_picture = scene.findPictureObjectById(g_ngi->_gameProject->_objectIds.find(node.attrStr("vis_dst", "")), 0);
+bool Exit::init(const XmlNode &node) {
+	_picture = findVis(g_ngi->_gameProject->_objectIds.find(node.attrStr("vis_dst", "")));
 	_angle = node.attrFloat("angle", 0.0f);
-	const int state = node.attrInt("state", 1);
+	const ExitState state = static_cast<ExitState>(node.attrInt("state", kExitShown));
 	_type = node.attrInt("type", 0);
 	_offsetX = node.attrFloat("offsetX", 0.0f);
 	_offsetY = node.attrFloat("offsetY", 0.0f);
 	_intersect = node.attrBool("intersect", false);
-	if (!_picture)
+	if (!_picture || !_picture->_scene)
 		return false;
-	_scene = &scene;
+	_scene = _picture->_scene;
 	createAndAddInScene();
-	if (!_arrow)
-		return false;
 	setAngle(_angle);
 	if (node.checkAttr("z")) {
 		_fixedZ = true;
@@ -138,10 +131,10 @@ bool Exit::init(const XmlNode &node, Scene &scene) {
 }
 
 // CExit::LoadParam (1447DC)
-void Exit::loadParam(const XmlNode &node, Scene &scene) {
-	_picture = scene.findPictureObjectById(g_ngi->_gameProject->_objectIds.find(node.attrStr("vis_dst", "")), 0);
+void Exit::loadParam(const XmlNode &node) {
+	_picture = findVis(g_ngi->_gameProject->_objectIds.find(node.attrStr("vis_dst", "")));
 	_angle = node.attrFloat("angle", 0.0f);
-	const int state = node.attrInt("state", 1);
+	const ExitState state = static_cast<ExitState>(node.attrInt("state", kExitShown));
 	_offsetX = node.attrFloat("offsetX", 0.0f);
 	_offsetY = node.attrFloat("offsetY", 0.0f);
 	_type = node.attrInt("type", 0);
@@ -174,27 +167,27 @@ void Exit::onHide() {
 
 // CExit::OnShow (143F6C)
 void Exit::onShow() {
-	if (_state == 1) {
+	if (_state == kExitShown) {
 		_arrow->_flags |= 4;
 		if (_type == 0)
-			_arrow->startMovement(MOV_ARROW_UP, 0, -1);
+			_arrow->startMovement(MOV_ARROW_UP, 0, -1, false, true);
 		else if (_type == 1)
-			_arrow->startMovement(MOV_ARROW_CHAPTER, 0, -1);
-	} else if (_state == 2) {
-		setState(1);
+			_arrow->startMovement(MOV_ARROW_CHAPTER, 0, -1, false, true);
+	} else if (_state == kExitPressed) {
+		setState(kExitShown);
 		_pressed->_flags &= ~4;
 	}
 }
 
 // CExit::SetState (143F40)
-void Exit::setState(int state) {
+void Exit::setState(ExitState state) {
 	_state = state;
-	if (state == 1) {
+	if (state == kExitShown) {
 		onShow();
-	} else if (state == 2) {
+	} else if (state == kExitPressed) {
 		onHide();
 		initPicPressed();
-	} else if (state == 0) {
+	} else if (state == kExitHidden) {
 		onHide();
 	}
 }
@@ -202,7 +195,7 @@ void Exit::setState(int state) {
 // CExit::SetAngle (143E40)
 void Exit::setAngle(float angle) {
 	_angle = angle;
-	_arrow->_rotation = Math::deg2rad(angle);
+	_arrow->_rotation = static_cast<float>(angle * M_PI / 180.0);
 }
 
 // CExit::SetNewAngle (143E8C)
@@ -215,7 +208,7 @@ void Exit::setNewAngle(float angle) {
 void Exit::initPicPressed() {
 	const Vector2 center = _arrow->getCenterF();
 	_pressed->setCenterF(center.x, center.y);
-	_pressed->_rotation = Math::deg2rad(_angle);
+	_pressed->_rotation = static_cast<float>(_angle * M_PI / 180.0);
 	_pressed->_z = _arrow->_z;
 	_pressed->_flags |= 4;
 }
@@ -223,7 +216,7 @@ void Exit::initPicPressed() {
 // CExit::StopRotate (14401C)
 void Exit::stopRotate() {
 	setAngle(_newAngle);
-	setState(1);
+	setState(kExitShown);
 	_newAngle = 0;
 	_turnAngle = 0;
 }
@@ -257,7 +250,7 @@ void Exit::deleteArrow() {
 
 // CExit::OnUpdate (144038)
 void Exit::onUpdate(uint32 elapsed, float heroZ) {
-	if (_state == 3) {
+	if (_state == kExitRotating) {
 		bool up;
 		float angle;
 		if (_newAngle <= _turnAngle) {
@@ -291,7 +284,7 @@ void Exit::onUpdate(uint32 elapsed, float heroZ) {
 		_releaseTime += elapsed;
 		if (_releaseTime > 82) {
 			_releaseTime = -1;
-			setState(1);
+			setState(kExitShown);
 			_pressed->_flags &= ~4;
 		}
 	}
@@ -309,25 +302,24 @@ void Exit::onRender(float scrollX, float scrollY) {
 	} else if (_angle == -90.0f) {
 		offsetX = -25.0f;
 	}
-	if ((_arrow->pivotY() - scrollY) + offsetY < 50.0f)
+	if ((_arrow->topLeftYF() - scrollY) + offsetY < 50.0f)
 		offsetY = 100.0f;
 	const BitmapFont *font = g_ngi->getFont("impact_20.fnt");
 	if (font)
-		font->print(g_ngi->_backgroundSurface, _hint, (_arrow->pivotX() - scrollX) + offsetX, (_arrow->pivotY() - scrollY) + offsetY, 120.0f, 0, BitmapFont::kAlignCenter, 0, XmlColor(), 0);
+		font->print(g_ngi->_backgroundSurface, _hint, (_arrow->topLeftXF() - scrollX) + offsetX, (_arrow->topLeftYF() - scrollY) + offsetY, 120.0f, 0, BitmapFont::kAlignCenter, 0, XmlColor(), 0);
 }
 
 // CExit::OnMouseLKeyDown (144150)
 void Exit::onMouseLKeyDown(float x, float y) {
-	if (_state == 0)
+	if (_state == kExitHidden)
 		return;
-	if (_state == 3)
+	if (_state == kExitRotating)
 		stopRotate();
-	if (_picture->hit(x, y)) {
-		if (Sound *sound = g_ngi->findSound(SND_CMN_080))
-			sound->play(0, 0);
-		setState(2);
+	if (_picture->visibleHit(x, y)) {
+		g_ngi->_soundManager.play(SND_CMN_080, 0, -1.0f, -1.0f, 0);
+		setState(kExitPressed);
 	}
-	if (_arrow->hit(x, y) && _type == 1) {
+	if (_arrow->visibleHit(x, y) && _type == 1) {
 		_hint = g_ngi->_textContainer->getText("STR_HINTS_NEWLEVEL");
 		_hintTime = 0;
 	}
@@ -335,18 +327,18 @@ void Exit::onMouseLKeyDown(float x, float y) {
 
 // CExit::OnMouseLKeyUp (143E28)
 void Exit::onMouseLKeyUp(float x, float y) {
-	if (_state == 2)
+	if (_state == kExitPressed)
 		_releaseTime = 0;
 }
 
 // CExit::OnMouseMove (143FE0)
 void Exit::onMouseMove(float x, float y) {
-	if (_state == 0)
+	if (_state == kExitHidden)
 		return;
-	if (_picture->hit(x, y)) {
-		setState(2);
-	} else if (_state == 2) {
-		setState(1);
+	if (_picture->visibleHit(x, y)) {
+		setState(kExitPressed);
+	} else if (_state == kExitPressed) {
+		setState(kExitShown);
 		_pressed->_flags &= ~4;
 	}
 }
@@ -377,19 +369,17 @@ void ExitManager::init(const char *path) {
 			return;
 		}
 	}
-	const XmlNode &root = _document->first();
+	const XmlNode &root = *_document->first();
 	for (uint i = 0; i < root.childCount(); i++) {
 		if (root[i].name() != "EXIT")
 			continue;
 		const int pictureId = g_ngi->_gameProject->_objectIds.find(root[i].attrStr("vis_dst", ""));
-		Scene *owner = findSceneOfPicture(pictureId);
 		Exit *exit = find(pictureId);
 		if (exit) {
-			if (owner)
-				exit->loadParam(root[i], *owner);
-		} else if (owner) {
+			exit->loadParam(root[i]);
+		} else {
 			exit = new Exit();
-			if (exit->init(root[i], *owner)) {
+			if (exit->init(root[i])) {
 				_exits.push_back(exit);
 				// the state of a loaded game (CExitManager::SetXmlData) is applied when the exit exists
 				if (_saved.contains(pictureId)) {
@@ -410,12 +400,12 @@ void ExitManager::onUpdate(uint32 elapsed, float heroZ) {
 }
 
 // CExitManager::GetState (1443B0): 2 when an exit is pressed
-int ExitManager::getState() const {
+ExitState ExitManager::getState() const {
 	for (uint i = 0; i < _sceneExits.size(); i++) {
-		if (_sceneExits[i]->getState() == 2)
-			return 2;
+		if (_sceneExits[i]->getState() == kExitPressed)
+			return kExitPressed;
 	}
-	return 0;
+	return kExitHidden;
 }
 
 // CExitManager::OnRender (1443D6)
@@ -456,10 +446,10 @@ Exit *ExitManager::find(uint pictureId) const {
 }
 
 // CExitManager::GetExitState (14453A)
-int ExitManager::getExitState(uint pictureId) const {
+ExitState ExitManager::getExitState(uint pictureId) const {
 	if (Exit *exit = find(pictureId))
 		return exit->getState();
-	return 0;
+	return kExitHidden;
 }
 
 // CExitManager::GetExitAngle (14454C)
@@ -483,7 +473,7 @@ void ExitManager::resetExitIntersect(uint pictureId, bool intersect) {
 }
 
 // CExitManager::SetExitState (144590)
-void ExitManager::setExitState(uint pictureId, int state) {
+void ExitManager::setExitState(uint pictureId, ExitState state) {
 	if (Exit *exit = find(pictureId))
 		exit->setState(state);
 }
@@ -523,7 +513,7 @@ void ExitManager::rotateArrow(uint pictureId, const Common::String &where) {
 	}
 	if (angle != exit->getAngle()) {
 		exit->setNewAngle(angle);
-		exit->setState(3);
+		exit->setState(kExitRotating);
 	}
 }
 
@@ -565,7 +555,7 @@ void ExitManager::setXmlData(const XmlNode &node) {
 		if (node[i].name() != "EXIT")
 			continue;
 		const int id = g_ngi->_gameProject->_objectIds.find(node[i].attrStr("vis_dst", ""));
-		setExitState(id, node[i].attrInt("curState", 1));
+		setExitState(id, static_cast<ExitState>(node[i].attrInt("curState", kExitShown)));
 		setExitAngle(id, node[i].attrFloat("angle", 0.0f));
 		resetExitIntersect(id, node[i].attrBool("intersect", false));
 		const XmlVector2 offset = node[i].attrVector2("offset", 0, 0);
@@ -574,13 +564,41 @@ void ExitManager::setXmlData(const XmlNode &node) {
 }
 
 void ExitManager::applySaved(uint pictureId, const SavedExit &saved) {
-	setExitState(pictureId, saved.state);
+	setExitState(pictureId, static_cast<ExitState>(saved.state));
 	setExitAngle(pictureId, saved.angle);
 	resetExitIntersect(pictureId, saved.intersect);
 	setExitOffset(pictureId, saved.offsetX, saved.offsetY);
 }
 
-// CExit::GetXmlData (144940), CExitManager::GetXmlData (144A68): the exits in their order
+// CExit::GetXmlData (144940)
+void Exit::getXmlData(Common::String &text) const {
+	xmlOpenNodeWithAttr(text, "EXIT");
+	xmlSerializeString(text, "vis_dst", g_ngi->_gameProject->_objectIds.findName(getVisId()));
+	xmlSerializeU32(text, "curState", _state);
+	xmlSerializeFloat(text, "angle", _angle);
+	xmlSerializeU32(text, "intersect", _intersect);
+	Vector2 offset;
+	offset.x = _offsetX;
+	offset.y = _offsetY;
+	xmlSerializeVector2(text, "offset", offset);
+	xmlCloseNodeWithAttr(text);
+}
+
+// CExitManager::GetSavePath (144C40)
+Common::String ExitManager::getSavePath(bool temp) {
+	return PathManager::savePath(temp) + "/exits.sav";
+}
+
+// CExitManager::GetXmlData (144A68)
+void ExitManager::getXmlData(Common::String &text) {
+	xmlOpenNodeWithAttr(text, "EXITS");
+	xmlStartChildren(text);
+	for (const Exit *exit : _exits)
+		exit->getXmlData(text);
+	xmlCloseNode(text, "EXITS");
+}
+
+// the part of the ScummVM savegame
 void ExitManager::syncGame(Common::Serializer &s) {
 	uint32 count = _exits.size();
 	if (s.isSaving()) {

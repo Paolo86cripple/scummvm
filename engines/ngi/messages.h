@@ -23,6 +23,7 @@
 #define NGI_MESSAGEQUEUE_H
 
 #include "ngi/utils.h"
+#include "ngi/gobject.h"
 #include "ngi/inventory.h"
 #include "ngi/gfx.h"
 #include "ngi/sound.h"
@@ -90,8 +91,8 @@ enum CommandKind {
 
 /** Messages of kCmdMessage (_messageNum) that the engine handles itself, not the scene MSG_* ids */
 enum MessageKind {
-	kMsgAniMovementStarted = 23,  // posted by AniObject::startMovement / startSliding
-	kMsgAniMovementEnded = 24,    // posted by AniObject::stopMovement
+	kMsgAniMovementStarted = 23,  // Windows only: posted by AniObject::startMovement / startSliding
+	kMsgAniMovementEnded = 24,    // Windows only: posted by AniObject::stopMovement
 	kMsgSetAniCallback = 25,
 	kMsgClearPhaseMessage = 26,
 	kMsgSetAniZ = 28,
@@ -111,7 +112,7 @@ enum MessageKind {
 class Message : public CObject {
  public:
 	int _cmd;
-	int16 _parentId;
+	int _parentId;
 	int _x;
 	int _y;
 	int _z;
@@ -127,14 +128,19 @@ class Message : public CObject {
  public:
 	Message();
 
-	Message(int16 parentId, int messageKind, int x, int y, int a6, int a7, int sceneClickX, int sceneClickY, int a10);
+	Message(int parentId, int messageKind, int x, int y, int a6, int a7, int sceneClickX, int sceneClickY, int a10);
 };
+
+class XmlNode;
+
+/** CCommand +4: std::map<std::string, std::string>, the names are compared with case */
+typedef Common::HashMap<Common::String, Common::String> CommandParams;
 
 class Command : public Message {
  public:
 	Common::String _messageName;
 	// Android: every attribute of the XML command (the original keeps them as named parameters).
-	Common::StringMap _args;
+	CommandParams _args;
 	bool _mirror = false;
 	/** START_MOVEMENT "reverse": the movement plays backwards (CAniObject::StartMovement a6) */
 	bool _reverse = false;
@@ -145,7 +151,13 @@ class Command : public Message {
 
 	Command();
 	Command(Command *src);
-	Command(int16 parentId, int messageKind, int messageNum, int x, int y, int a7, int a8, int sceneClickX, int sceneClickY, int a11);
+	/** CCommand::CCommand(CmdCommand, bool) (10CA08) */
+	Command(int kind, bool wait);
+	/** CCommand::CCommand(CmdCommand) (10CA38) */
+	explicit Command(int kind);
+	/** CCommand::CCommand(CXmlNode &) (10EDBC) */
+	explicit Command(const XmlNode &node);
+	Command(int parentId, int messageKind, int messageNum, int x, int y, int a7, int a8, int sceneClickX, int sceneClickY, int a11);
 	~Command() override {}
 
 	bool load(MfcArchive &file) override;
@@ -177,7 +189,7 @@ class Command : public Message {
 	int getParamInt(const char *name, int defaultValue) const;
 	/** CCommand::SetParamInt (10F384): sets the attribute and the matching fields */
 	void setParamInt(const char *name, int value);
-	/** CCommand::SetObjectCopy (10F45C): the parameter "copy", and the field of the copy */
+	/** CCommand::SetObjectCopy (10F45C): the parameter "copy" */
 	void setObjectCopy(int copyId);
 	bool handleMessage();
 	/** CMessageQueue::Execute: the handlers get the command, a scene message goes to its controller
@@ -191,11 +203,8 @@ class Command : public Message {
 	void setf3c(int val);
 };
 
-class XmlNode;
 /** The kind of ours for the kind of the Android CCommand (+32), 0 for none */
 int commandKindFromOriginal(int originalKind);
-/** The command of an XML node (CCommand::CCommand 10EDBC) */
-Command *createCommandFromXml(const XmlNode &node);
 
 class ExCommand2 : public Command {
  public:
@@ -221,12 +230,11 @@ class ObjstateCommand : public Command {
 	ObjstateCommand *createClone() override;
 };
 
-class MessageQueue : public CObject {
+/** CMessageQueue: a CGameObject (class id 6); ids above 32767 exist (QU_SC16_GIRLDRINK) */
+class MessageQueue : public GameObject {
   public:
-	int _id;
-	int _flags;
-	Common::String _title;
-	int16 _queueId;
+	/** the number in the list of the running queues (Windows: compact() of the global list) */
+	int _listId;
 	/** key in the queue map of the scene (CScene +212): the queue id, or the counter of AddQueue */
 	uint _sceneKey = 0;
 	CObject *_field_14;
@@ -235,8 +243,6 @@ class MessageQueue : public CObject {
 	int _isFinished;
 	int _parId;
 	int _flag1;
-	/** CMessageQueue +20: the scene of the queue (null for Windows queues made without one) */
-	Scene *_scene = nullptr;
 	/** +68: the interaction of the queue (CScene::AddInteractionQueue), else null */
 	Interact *_interact = nullptr;
 	/** +60: CScene::DeleteObjAfter when the queue stops */
@@ -247,9 +253,6 @@ class MessageQueue : public CObject {
 	int _state = 0;
 	/** +56: the current command, -1 when not running; the commands stay in the queue */
 	int _curIndex = -1;
-	/** CGObject +4, XML "serializable", and CGameObject +36, XML "locale" */
-	bool _serializable = true;
-	bool _locale = false;
 
   private:
 	Common::List<Command *> _commands;
@@ -260,7 +263,7 @@ class MessageQueue : public CObject {
 	/** CMessageQueue::CMessageQueue(scene, deleteAfter, interruptState) (10C900) */
 	MessageQueue(Scene *scene, bool deleteAfter, int interruptState);
 	/** CMessageQueue::Init (10FFE0) */
-	void init(const XmlNode &node);
+	void init(const XmlNode &node) override;
 	/** CMessageQueue::CheckId (10C72A): a queue without an id takes this one */
 	void checkId(uint id);
 	MessageQueue(MessageQueue *src, int parId, int field_38);
@@ -270,8 +273,8 @@ class MessageQueue : public CObject {
 	/** Android model: the state +52 is not 0 */
 	bool isRunning() const { return _state != 0; }
 
-	int getFlags() { return _flags; }
-	void setFlags(int flags) { _flags = flags; }
+	int getFlags() { return _objectFlags; }
+	void setFlags(int flags) { _objectFlags = flags; }
 
 	uint getCount() { return _commands.size(); }
 

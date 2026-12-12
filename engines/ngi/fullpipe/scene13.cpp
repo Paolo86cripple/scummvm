@@ -40,11 +40,11 @@ void scene13_whirlgigCallback(int *phase) {
 }
 
 void scene13_initScene(Scene *sc) {
-	g_vars->scene13_whirlgig = sc->findAniObjectById(ANI_WHIRLGIG_13, -1);
-	g_vars->scene13_guard = sc->findAniObjectById(ANI_STOROZH, -1);
-	g_vars->scene13_handleR = sc->findAniObjectById(ANI_HANDLE_R, -1);
-	g_vars->scene13_handleL = sc->findAniObjectById(ANI_HANDLE_L, -1);
-	g_vars->scene13_bridge = sc->findAniObjectById(ANI_BRIDGE, -1);
+	g_vars->scene13_whirlgig = sc->findAniObjectByCopy(ANI_WHIRLGIG_13);
+	g_vars->scene13_guard = sc->findAniObjectByCopy(ANI_STOROZH);
+	g_vars->scene13_handleR = sc->findAniObjectByCopy(ANI_HANDLE_R);
+	g_vars->scene13_handleL = sc->findAniObjectByCopy(ANI_HANDLE_L);
+	g_vars->scene13_bridge = sc->findAniObjectByCopy(ANI_BRIDGE);
 	g_vars->scene13_guardDirection = true;
 
 	MovGraphLink *lnk = getSc2MctlCompoundBySceneId(sc->_sceneId)->getGraphLink(sO_Bridge);
@@ -105,7 +105,7 @@ void sceneHandler13_openBridge() {
 }
 
 void sceneHandler13_testClose() {
-	int id = g_vars->scene13_handleL->currStatics()->_staticsId;
+	int id = g_vars->scene13_handleL->currStatics()->_id;
 
 	if (id == ST_HDLL_UP)
 		runQueue(QU_SC13_CLOSEFAIL, 1);
@@ -114,7 +114,7 @@ void sceneHandler13_testClose() {
 }
 
 void sceneHandler13_testOpen() {
-	switch (g_vars->scene13_handleR->currStatics()->_staticsId) {
+	switch (g_vars->scene13_handleR->currStatics()->_id) {
 	case ST_HDLR_DOWN:
 		runQueue(QU_SC13_OPENFAIL, 1);
 		break;

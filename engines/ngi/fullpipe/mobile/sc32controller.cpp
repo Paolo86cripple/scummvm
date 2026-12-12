@@ -20,6 +20,10 @@
  */
 
 #include "ngi/ngi.h"
+#include "ngi/xmlwriter.h"
+#include "ngi/objects.h"
+#include "ngi/xmlnode.h"
+#include "ngi/pathmanager.h"
 #include "ngi/behavior.h"
 #include "ngi/gameloader.h"
 #include "ngi/input.h"
@@ -70,7 +74,7 @@ bool Sc32Controller::canSwipeMan(float x, float y) {
 bool Sc32Controller::isCactusEnabled() const {
 	if (_cactusStarted)
 		return false;
-	return !_cactus->currMovement() && _cactus->currStatics()->_staticsId == ST_CTS_EMPTY && _cactusCounter <= 0x801;
+	return !_cactus->currMovement() && _cactus->currStatics()->_id == ST_CTS_EMPTY && _cactusCounter <= 0x801;
 }
 
 // CSc32Controller::OnSpin (190750): the spin repeats while the cactus is not grown
@@ -82,7 +86,7 @@ void Sc32Controller::onSpin(MessageQueue *queue) {
 			queue->removeCommand(queue->getCurCommandNum() + 1, true);
 	}
 	Command *next = queue->getCommandByIndex(queue->getCurCommandNum() + 1);
-	const bool growing = _cactus->currMovement() ? _cactus->currMovement()->_id == MV_CTS_DEFAULT : _cactus->currStatics()->_staticsId == ST_CTS_GROWUP;
+	const bool growing = _cactus->currMovement() ? _cactus->currMovement()->_id == MV_CTS_DEFAULT : _cactus->currStatics()->_id == ST_CTS_GROWUP;
 	if (_cactus->currMovement() && !growing)
 		return;
 	if (growing) {
@@ -96,7 +100,7 @@ void Sc32Controller::onSpin(MessageQueue *queue) {
 			g_ngi->_taskManager->activateTask("USE_CACTUS_SC32");
 		else
 			g_ngi->_taskManager->activateTask("GET_MUG_FULL_SC33");
-	} else if (_cactus->currStatics()->_staticsId == ST_CTS_EMPTY && _cactusCounter < 0) {
+	} else if (_cactus->currStatics()->_id == ST_CTS_EMPTY && _cactusCounter < 0) {
 		for (int i = 0; i < 2; i++)
 			queue->addCommand(queue->getCurCommandNum() + 1, new Command(next));
 		_scene->runQueue(QU_KDK_DRIZZLE, 4);
@@ -170,7 +174,7 @@ void Sc32Controller::doShowHandle() {
 
 // CSc32Controller::DoStartCactus (190C68)
 void Sc32Controller::doStartCactus() {
-	if (hero()->currStatics()->_staticsId != ST_MAN32_SIT || !_sitting) {
+	if (hero()->currStatics()->_id != ST_MAN32_SIT || !_sitting) {
 		g_ngi->_taskManager->activateTask("USE_DEVICE_SC32");
 		if (!_scene->runQueue(QU_CTS_GROW, 2))
 			warning("sc32::DoStartCactus: m_scene->RunQueue() returned false!");
@@ -201,7 +205,7 @@ bool Sc32Controller::onTryStandup() {
 }
 
 // CSc32Controller::TryLeaveLadder (190EB0)
-void Sc32Controller::tryLeaveLadder(float x, float y, GameObject *hit) {
+void Sc32Controller::tryLeaveLadder(float x, float y, VisibleObject *hit) {
 	MessageQueue *queue = copyQueue(_scene, QU_SC32_FROMLADDER);
 	queue->setIntState(2);
 	if (hit && hit->_id != PIC_SC32_LADDER)
@@ -259,7 +263,7 @@ void Sc32Controller::onShow() {
 		_button->setStatic(ST_BTN32_ON, false);
 	}
 	if (isState(sO_Cube, sO_In_32))
-		_scene->runQueueObject(copyQueue(_scene, QU_KBK32_START), nullptr, 3);
+		_scene->runQueue(copyQueue(_scene, QU_KBK32_START), 3);
 	if (isState(sO_Cactus, sO_NotGrown))
 		_cactus->moveToStaticChain(ST_CTS_EMPTY);
 	g_ngi->lift().enableButton(sO_Level9, 23094);
@@ -292,7 +296,7 @@ int Sc32Controller::getCursorType(float x, float y) {
 		if (movementId == MV_MAN32_POUR || movementId == MV_MAN32_SPIN)
 			return 119;
 	}
-	GameObject *hit = cursor->getInteractHitObject();
+	VisibleObject *hit = cursor->getInteractHitObject();
 	if (hit && (uint16)hit->_id == ANI_INV_HANDLE)
 		return 1;
 	return FPController::getCursorType(x, y);
@@ -328,7 +332,7 @@ bool Sc32Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 		return true;
 	if (controllerRunsSceneLogic()) {
 		bool result = false;
-		GameObject *hit = g_ngi->_inputController->getInteractHitObject();
+		VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 		if (_onLadder && !hero()->currMovement() && !hero()->_queue)
 			tryLeaveLadder(x, y, hit);
 		if (_sitting && !hero()->currMovement() && !_cactusStarted)
@@ -389,6 +393,28 @@ void Sc32Controller::onMessage(const Common::String &message, const Common::Stri
 void Sc32Controller::updateScroll() {
 	if (_follow)
 		FPController::updateScroll();
+}
+
+// CSc32Controller::GetSavePath (19049C)
+Common::String Sc32Controller::getSavePath(bool temp) {
+	const Common::String scene = g_ngi->_gameProject->_objectIds.findName(static_cast<uint16>(_scene->_sceneId));
+	return PathManager::savePath(temp) + "/" + scene + "_controller.sav";
+}
+
+// CSc32Controller::GetXmlData (1905DC)
+void Sc32Controller::getXmlData(Common::String &text) {
+	xmlOpenNodeWithAttr(text, "SC32_CONTROLLER");
+	xmlSerializeInt(text, "sitting", _sitting ? 1 : 0);
+	xmlSerializeInt(text, "CactusStarted", _cactusStarted ? 1 : 0);
+	xmlSerializeInt(text, "OnLadder", _onLadder ? 1 : 0);
+	xmlCloseNodeWithAttr(text);
+}
+
+// CSc32Controller::SetXmlData (190404)
+void Sc32Controller::setXmlData(const XmlNode &node) {
+	_sitting = node.attrBool("sitting", false);
+	_cactusStarted = node.attrBool("CactusStarted", false);
+	_onLadder = node.attrBool("OnLadder", false);
 }
 
 } // End of namespace NGI

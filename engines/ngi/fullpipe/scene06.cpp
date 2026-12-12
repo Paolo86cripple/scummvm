@@ -53,7 +53,7 @@ int scene06_updateCursor() {
 			return PIC_CSR_ARCADE2_D;
 		}
 		if (g_ngi->_aniMan == g_ngi->_objectAtCursor) {
-			if (g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN6_BALL && g_ngi->_cursorId == PIC_CSR_DEFAULT) {
+			if (g_ngi->_aniMan->currStatics()->_id == ST_MAN6_BALL && g_ngi->_cursorId == PIC_CSR_DEFAULT) {
 				g_ngi->_cursorId = PIC_CSR_ITN;
 
 				return PIC_CSR_ITN;
@@ -251,12 +251,12 @@ void sceneHandler06_uPipeClick() {
 }
 
 void sceneHandler06_buttonPush() {
-	g_vars->scene06_invHandle = g_ngi->_currentScene->findAniObjectById(ANI_INV_HANDLE, -1);
+	g_vars->scene06_invHandle = g_ngi->_currentScene->findAniObjectByCopy(ANI_INV_HANDLE);
 
 	if (g_vars->scene06_invHandle)
 		if (g_vars->scene06_invHandle->_flags & 4)
 			if (g_vars->scene06_invHandle->currStatics())
-				if (g_vars->scene06_invHandle->currStatics()->_staticsId == ST_HDL_PLUGGED)
+				if (g_vars->scene06_invHandle->currStatics()->_id == ST_HDL_PLUGGED)
 					runQueue(QU_SC6_FALLHANDLE, 1);
 }
 
@@ -308,11 +308,11 @@ void sceneHandler06_startAiming() {
 }
 
 void sceneHandler06_takeBall() {
-	if (g_vars->scene06_currentBall && !g_vars->scene06_currentBall->currMovement() && g_vars->scene06_currentBall->currStatics()->_staticsId == ST_NBL_NORM) {
+	if (g_vars->scene06_currentBall && !g_vars->scene06_currentBall->currMovement() && g_vars->scene06_currentBall->currStatics()->_id == ST_NBL_NORM) {
 		if (abs(1158 - g_ngi->_aniMan->pivotX()) > 1
 			|| abs(452 - g_ngi->_aniMan->pivotY()) > 1
 			|| g_ngi->_aniMan->currMovement()
-			|| g_ngi->_aniMan->currStatics()->_staticsId != (0x4000 | ST_MAN_RIGHT)) {
+			|| g_ngi->_aniMan->currStatics()->_id != (0x4000 | ST_MAN_RIGHT)) {
 			MessageQueue *mq = getCurrSceneSc2MotionController()->startMove(g_ngi->_aniMan, 1158, 452, 1, (0x4000 | ST_MAN_RIGHT));
 
 			if (mq) {
@@ -384,7 +384,7 @@ void sceneHandler06_throwBall() {
 
 void sceneHandler06_eggieWalk() {
 	if (15 - g_vars->scene06_numBallsGiven >= 4 && !g_ngi->_rnd.getRandomNumber(9)) {
-		AniObject *ani = g_ngi->_currentScene->findAniObjectById(ANI_EGGIE, -1);
+		AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(ANI_EGGIE);
 
 		if (!ani || !(ani->_flags & 4)) {
 			if (g_vars->scene06_eggieDirection)
@@ -487,11 +487,11 @@ void sceneHandler06_checkBallTarget(int par) {
 }
 
 void scene06_initScene(Scene *sc) {
-	g_vars->scene06_mumsy = sc->findAniObjectById(ANI_MAMASHA, -1);
+	g_vars->scene06_mumsy = sc->findAniObjectByCopy(ANI_MAMASHA);
 	g_vars->scene06_someBall = nullptr;
-	g_vars->scene06_invHandle = sc->findAniObjectById(ANI_INV_HANDLE, -1);
-	g_vars->scene06_liftButton = sc->findAniObjectById(ANI_BUTTON_6, -1);
-	g_vars->scene06_ballDrop = sc->findAniObjectById(ANI_BALLDROP, -1);
+	g_vars->scene06_invHandle = sc->findAniObjectByCopy(ANI_INV_HANDLE);
+	g_vars->scene06_liftButton = sc->findAniObjectByCopy(ANI_BUTTON_6);
+	g_vars->scene06_ballDrop = sc->findAniObjectByCopy(ANI_BALLDROP);
 	g_vars->scene06_arcadeEnabled = false;
 	g_vars->scene06_aimingBall = false;
 	g_vars->scene06_currentBall = nullptr;
@@ -503,7 +503,7 @@ void scene06_initScene(Scene *sc) {
 	g_vars->scene06_eggieTimeout = 0;
 	g_vars->scene06_eggieDirection = true;
 
-	AniObject *ball = sc->findAniObjectById(ANI_NEWBALL, -1);
+	AniObject *ball = sc->findAniObjectByCopy(ANI_NEWBALL);
 
 	ball->hide();
 	ball->setCurStatics(ball->getStatic(ST_NBL_NORM));
@@ -653,7 +653,7 @@ int sceneHandler06(Command *ex) {
 						sceneHandler06_takeBall();
 
 					ex->_cmd = kCmdNone;
-				} else if (g_vars->scene06_ballInHands && g_ngi->_aniMan == st && !g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currStatics()->_staticsId == ST_MAN6_BALL) {
+				} else if (g_vars->scene06_ballInHands && g_ngi->_aniMan == st && !g_ngi->_aniMan->currMovement() && g_ngi->_aniMan->currStatics()->_id == ST_MAN6_BALL) {
 					g_vars->scene06_sceneClickX = ex->_sceneClickX;
 					g_vars->scene06_sceneClickY = ex->_sceneClickY;
 

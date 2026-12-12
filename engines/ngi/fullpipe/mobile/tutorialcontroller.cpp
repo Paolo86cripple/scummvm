@@ -50,14 +50,6 @@ namespace NGI {
 
 namespace {
 
-void warnOnce(const char *what) {
-	static Common::HashMap<Common::String, bool> reported;
-	if (!reported.contains(what)) {
-		reported[what] = true;
-		warning("STUB/untested: %s", what);
-	}
-}
-
 InventoryController *inventoryController() {
 	return static_cast<InventoryController *>(g_ngi->_inventory->_controller.get());
 }
@@ -106,10 +98,13 @@ void TutorialController::onKeyUp(uint32 key) {
 // CTutorialController::UnloadArrays (1A2F08): copied arrows leave the scene, its own one is hidden
 void TutorialController::unloadArrays() {
 	for (uint i = 0; i < _arrows.size(); i++) {
-		if (_arrows[i]->_copyId)
+		if (_arrows[i]->_copyId) {
+			// CAniObject::RemoveThis
 			_scene->removeAni(_arrows[i]);
-		else
+			delete _arrows[i];
+		} else {
 			_arrows[i]->_flags &= ~4;
+		}
 	}
 	_arrows.clear();
 }
@@ -123,18 +118,20 @@ void TutorialController::unloadLayout() {
 	}
 	_text.clear();
 	if (_button) {
-		_button->hideAndDeactivate();
+		_button->deactivate();
+		_button->hide();
 		_button = nullptr;
 	}
 	if (_buttonNo) {
-		_buttonNo->hideAndDeactivate();
+		_buttonNo->deactivate();
+		_buttonNo->hide();
 		_buttonNo = nullptr;
 	}
 	_font = nullptr;
 }
 
 // CTutorialController::SetTransmitCoord (1A2F00)
-void TutorialController::setTransmitCoord(float x, float y, GameObject *object) {
+void TutorialController::setTransmitCoord(float x, float y, VisibleObject *object) {
 	_transmitX = x;
 	_transmitY = y;
 	_transmitObject = object;
@@ -172,7 +169,7 @@ bool TutorialController::mouseActionsZone(float x, float y, int action, const Co
 // CTutorialController::MouseActions (1A39D0): touch on the object below; finger up finishes
 bool TutorialController::mouseActions(float x, float y, int action, uint pictureId) {
 	Scene *scene = g_ngi->getSceneInStack(0);
-	GameObject *object = scene->findVisibleObject(pictureId, 0);
+	VisibleObject *object = scene->findVisibleObject(pictureId, 0);
 	if (!object)
 		return false;
 	const bool hit = object->_objtype == kObjTypePictureObject ? static_cast<PictureObject *>(object)->hit(x + scene->_x, y + scene->_y) :
@@ -195,8 +192,9 @@ void TutorialController::setNotebookItemsActivity() {
 		if (scene->_sceneId == SC_NOTEBOOK) {
 			if (AniObject *mark = scene->findAniObjectById(ANI_MARK_CATALOG, 0))
 				mark->_flags &= ~4;
-			g_ngi->_notebook->showGiveButtonHint(false);
-			g_ngi->_notebook->clearHints();
+			Notebook *notebook = static_cast<Notebook *>(scene->_controller.get());
+			notebook->showGiveButtonHint(false);
+			notebook->clearHints();
 		}
 	}
 }
@@ -220,12 +218,12 @@ void TutorialController::setExitManagerActivity() {
 	for (uint i = 0; i < exits.getNumExits(); i++) {
 		const int sceneId = exits.getExitNum(i)->getSceneId();
 		if (sceneId == SC_1 || sceneId == SC_2 || sceneId == SC_3)
-			exits.getExitNum(i)->setState(0);
+			exits.getExitNum(i)->setState(kExitHidden);
 	}
 	if (tutorial->_id == "TUTORIAL_USE_TRANSITION")
-		exits.setExitState(PIC_SC1_RTRUBA, 1);
+		exits.setExitState(PIC_SC1_RTRUBA, kExitShown);
 	else if (tutorial->_id == "TUTORIAL_USE_LADDER")
-		exits.setExitState(PIC_SC3_LADDER, 1);
+		exits.setExitState(PIC_SC3_LADDER, kExitShown);
 }
 
 // CTutorialController::ResetExitManagerActivity (1A4140)
@@ -236,7 +234,7 @@ void TutorialController::resetExitManagerActivity() {
 	for (uint i = 0; i < exits.getNumExits(); i++) {
 		const int sceneId = exits.getExitNum(i)->getSceneId();
 		if (sceneId == SC_1 || sceneId == SC_2 || sceneId == SC_3)
-			exits.getExitNum(i)->setState(1);
+			exits.getExitNum(i)->setState(kExitShown);
 	}
 }
 
@@ -257,7 +255,7 @@ void TutorialController::setInventoryItemsActivity() {
 			inventoryButton("PIC_INV_TASK")->deactivate();
 		}
 	}
-	g_ngi->_exitManager->setExitState(PIC_SC1_RTRUBA, 0);
+	g_ngi->_exitManager->setExitState(PIC_SC1_RTRUBA, kExitHidden);
 }
 
 // CTutorialController::ResetInventoryItemsActivity (1A45FC)
@@ -278,7 +276,7 @@ void TutorialController::start() {
 		return;
 	}
 	_man = _scene->findAniObjectById(ANI_SC_TUTORIAL_BEARDED, 0);
-	_man->setPosition(Common::Point(tutorial->_beardedX, tutorial->_beardedY));
+	_man->setPositionF(tutorial->_beardedX, tutorial->_beardedY);
 	_man->_flags |= 4;
 	Movement *fall = _man->getMovement(MOV_SC_TUTORIAL_BEARDED_FALL);
 	fall->_phases[0]->_delayMs = tutorial->_isArcade ? 1000 : 0;
@@ -342,7 +340,7 @@ void TutorialController::onHide() {
 		if (tutorial->_id == "TUTORIAL_USE_MAP")
 			g_ngi->_tutorialManager->finishTutorial("EXTRA_TUTORIAL_USE_MAP");
 	}
-	// CAniObject::UnloadMovements of the man: the textures are loaded for good here
+	_man->unloadMovements();
 	g_ngi->_tutorialManager->finishActiveTutorial();
 	resetExitManagerActivity();
 	resetInventoryItemsActivity();
@@ -372,8 +370,8 @@ void TutorialController::checkArrowPos() {
 	for (uint i = 0; i < _arrows.size(); i++) {
 		const TutorialArrow &arrow = tutorial->getArrowData(i);
 		if (arrow.shown && arrow.sceneId == scene->_sceneId) {
-			GameObject *object = scene->findVisibleObject(arrow.objectId, 0);
-			_arrows[i]->setPosition(Common::Point((object->getPosition().x - scene->_x) + arrow.offsetX, (object->getPosition().y - scene->_y) + arrow.offsetY));
+			VisibleObject *object = scene->findVisibleObject(arrow.objectId, 0);
+			_arrows[i]->setPositionF((object->getPositionF().x - scene->_x) + arrow.offsetX, (object->getPositionF().y - scene->_y) + arrow.offsetY);
 		}
 	}
 }
@@ -395,7 +393,7 @@ void TutorialController::onRender(Common::Point scroll) {
 	if (g_ngi->_sceneStack.size() > 1) {
 		Scene *below = sceneBelow();
 		Tutorial *tutorial = g_ngi->_tutorialManager->findActiveTutorial();
-		if (tutorial && tutorial->_id == "TUTORIAL_USE_LADDER" && below->_controller)
+		if (tutorial && tutorial->_id == "TUTORIAL_USE_LADDER")
 			below->_controller->onRender(scroll);
 	}
 }
@@ -445,9 +443,9 @@ void TutorialController::loadLayout() {
 		_state = 2;
 		return;
 	}
-	const Common::Point manPos = _man->getPosition();
-	const Common::Point manSize = _man->getSize();
-	const Common::Point cloudSize = _cloud->getSize();
+	const Vector2 manPos = _man->getPositionF();
+	const Vector2 manSize = _man->getSizeF();
+	const Vector2 cloudSize = _cloud->getSizeF();
 	float cloudY = manPos.y + manSize.y;
 	if (tutorial->_view <= 3)
 		cloudY -= cloudSize.y;
@@ -478,7 +476,7 @@ void TutorialController::loadLayout() {
 		break;
 	}
 	if (pictureId) {
-		const Common::Point size = _scene->findPictureObjectById(pictureId, 0)->getSize();
+		const Vector2 size = _scene->findPictureObjectById(pictureId, 0)->getSizeF();
 		buttonWidth = size.x;
 		buttonHeight = size.y;
 	}
@@ -531,7 +529,7 @@ void TutorialController::loadLayout() {
 			}
 		}
 		if (ani) {
-			ani->setPosition(Common::Point(arrow.x, arrow.y));
+			ani->setPositionF(arrow.x, arrow.y);
 			ani->_rotation = Math::deg2rad((float)arrow.angle);
 			ani->startMovement(MV_SC_TUTORIAL_ARROW, 0, -1, false, true);
 			_arrows.push_back(ani);
@@ -561,7 +559,7 @@ void TutorialController::addContinueBtnIfNeed(float x, float y, int action) {
 			return;
 		// finger up on the motion graph of the scene below: the man was sent there
 		if (tutorial->_id == "TUTORIAL_MOVE_MAN" && action == 3 && g_ngi->_sceneStack.size() == 2) {
-			if (sceneBelow()->_motionController->checkPoint((int)x, (int)y))
+			if (sceneBelow()->_motionController->checkPoint(x, y))
 				finish();
 		}
 	} else if (!tutorial) {
@@ -602,7 +600,7 @@ void TutorialController::onGuiEvent(const Common::String &id, const Common::Stri
 		if (tutorial)
 			tutorial->setState(1);
 		g_ngi->pushScene(SC_NOTEBOOK);
-		warnOnce("CNotebookController::SetAutoFoil: the notebook is not opened with the foil");
+		static_cast<Notebook *>(g_ngi->getCurrentScene()->_controller.get())->setAutoFoil();
 	}
 	if (id == "BTN_SKIP") {
 		finish();
@@ -685,7 +683,7 @@ bool TutorialController::passMouseActions(float x, float y, int action) {
 	} else if (id == "TUTORIAL_MOVE_MAN") {
 		// no interaction under the finger and the point is on the motion graph of the scene below
 		if (g_ngi->_sceneStack.size() >= 2 && !getGameLoaderInteractionController()->findInteractionUnderCursor())
-			pass = sceneBelow()->_motionController->checkPoint((int)x, (int)y);
+			pass = sceneBelow()->_motionController->checkPoint(x, y);
 	} else if (id == "TUTORIAL_USE_TRANSITION") {
 		// (the exits of a scene that was not visited are not made yet, see ExitManager::init)
 		Exit *exit = g_ngi->_exitManager->find(PIC_SC1_RTRUBA);
@@ -700,7 +698,7 @@ bool TutorialController::passMouseActions(float x, float y, int action) {
 	} else if (id == "TUTORIAL_SEE_COMPLETE_TASK") {
 		// the bookmarks of the notebook, the scene over the one of the game
 		ISceneController *notebook = g_ngi->getSceneInStack(1)->_controller.get();
-		if (notebook && static_cast<Notebook *>(notebook)->isBookMarksHit(Common::Point((int)x, (int)y))) {
+		if (notebook && static_cast<Notebook *>(notebook)->isBookMarksHit(x, y)) {
 			if (action == 3)
 				finish();
 			pass = true;
@@ -727,7 +725,7 @@ bool TutorialController::passMouseActions(float x, float y, int action) {
 			pass = true;
 		}
 	} else if (id == "EXTRA_TUTORIAL_SEE_LIFT") {
-		GameObject *lift = g_ngi->getSceneInStack(0)->findVisibleObject(GD_SC38_LIFT, 0);
+		VisibleObject *lift = g_ngi->getSceneInStack(0)->findVisibleObject(GD_SC38_LIFT, 0);
 		if (lift && static_cast<PictureObject *>(lift)->hit(x, y)) {
 			if (action == 3) {
 				finish();
@@ -738,7 +736,7 @@ bool TutorialController::passMouseActions(float x, float y, int action) {
 	} else if (id == "EXTRA_TUTORIAL_SEE_HELP") {
 		// finger down on a foil of the notebook (the scene over the game) finishes
 		Notebook *notebook = static_cast<Notebook *>(g_ngi->getSceneInStack(1)->_controller.get());
-		if (notebook->isFoilHit(Common::Point((int)x, (int)y))) {
+		if (notebook->isFoilHit(x, y)) {
 			if (action == 2)
 				finish();
 			pass = true;
@@ -773,7 +771,7 @@ bool TutorialController::passMouseActions(float x, float y, int action) {
 		Scene *map = g_ngi->getSceneInStack(1);
 		PictureObject *picture = map->findPictureObjectById(PIC_MAP_S03, 0);
 		MapWindowController *controller = static_cast<MapWindowController *>(map->_controller.get());
-		if (!picture || !picture->hit((int)(x + map->_x), (int)(y + map->_y))) {
+		if (!picture || !picture->visibleHit(x + map->_x, y + map->_y)) {
 			controller->setHitObject(nullptr);
 		} else if (action == 2) {
 			controller->setHitObject(picture);

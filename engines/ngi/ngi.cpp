@@ -481,19 +481,22 @@ bool NGIEngine::splashWanted() const {
 	return usesXMLProject() && _gameVersion >= 201509 && (!ConfMan.getInt("boot_param") || debugChannelSet(-1, kDebugSplash));
 }
 
+// CGame::Create: CRender::Init, the window of the 201509 builds is 16:9 unless the option is off
+void NGIEngine::initRender(int width, int height) {
+	const bool screenFit = usesXMLProject() && _gameVersion >= 201509;
+	const bool wide = screenFit && (!ConfMan.hasKey("widescreen") || ConfMan.getBool("widescreen"));
+	_render.init(width, height, width + (wide ? 2 * kWideMargin : 0), height, screenFit, false, 2);
+	_wideOfs = static_cast<int>(floorf(_render._offsetX + 0.5f));
+}
+
 // The 800x600 area stays in the middle, the margins show more scenery (up to 159 pixels beyond it)
 Common::Error NGIEngine::initScreen(int width, int height) {
-	_wideOfs = 0;
-	if (usesXMLProject() && _gameVersion >= 201509 && (!ConfMan.hasKey("widescreen") || ConfMan.getBool("widescreen")))
-		_wideOfs = kWideMargin;
+	initRender(width, height);
 	initGraphics(width + 2 * _wideOfs, height, nullptr);
 	const Graphics::PixelFormat format = _system->getScreenFormat();
 	if (format.isCLUT8())
 		return Common::kUnsupportedColorMode;
 	_backgroundSurface.create(width + 2 * _wideOfs, height, format);
-	// CRender::SetSrcRect: the margin of the screen (CCursorController::AdjustCursor)
-	if (_inputController)
-		_inputController->adjustCursor(-_wideOfs, 0, 1.0f, 1.0f);
 	_isSaveAllowed = false;
 	return Common::kNoError;
 }
@@ -543,6 +546,8 @@ Common::Error NGIEngine::startXmlGame() {
 }
 
 Common::Error NGIEngine::run() {
+	if (determinismActive())
+		determinismSeed();
 	// CGame::Destroy (FD124) clears +100 when the game ends
 	struct RunningFlag {
 		bool &_flag;
@@ -561,7 +566,7 @@ Common::Error NGIEngine::run() {
 		_gameLoader.reset(new GameLoader());
 		_floaters.reset(new FlyPack);
 		// the wide screen margin is needed while the data loads (CInventory::Init, GUI elements)
-		_wideOfs = _gameVersion >= 201509 && (!ConfMan.hasKey("widescreen") || ConfMan.getBool("widescreen")) ? kWideMargin : 0;
+		initRender(width, height);
 		splash = splashWanted();
 		if (splash) {
 			// CGame::Create: the graphics, then the splash that loads and starts the game
@@ -616,6 +621,8 @@ Common::Error NGIEngine::run() {
 	byte brightness = 255;
 	if (usesXMLProject() && !shouldQuit()) {
 		_currentScene->render();
+		if (DebugMan.isDebugChannelEnabled(kDebugBounds))
+			_currentScene->renderDebug();
 		_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, height);
 		_system->updateScreen();
 		debugC(1, kDebugDrawing, "Presented first Full Pipe frame for scene %d", _currentScene->_sceneId);
@@ -642,6 +649,12 @@ Common::Error NGIEngine::run() {
 	const bool deterministic = determinismActive();
 	if (deterministic)
 		determinismStart();
+	// CSplashScreenController::StartGame (1A7588): the game, the cursor and the debugger are drawn
+	if (_gameVersion >= 201509) {
+		_render.addRenderableObject(this);
+		_render.addRenderableObject(_gameLoader->_inputController);
+		_render.addRenderableObject(&debugger());
+	}
 	testShotsStart();
 	frameTimesStart();
 	while (!shouldQuit()) {
@@ -745,6 +758,7 @@ Common::Error NGIEngine::run() {
 		_aniMan = _aniMan2 = nullptr;
 		_currentScene = nullptr;
 		_gameProject = nullptr;
+		_soundManager.stopAll();
 		_gameLoader.reset();
 	} else {
 		delete _modalObject;
@@ -961,17 +975,15 @@ void NGIEngine::deleteModalObject() {
 	_modalObject = tmp;
 }
 
-// CGame::OnStartQueue (FCD3C). CGame +4 (game is saved) is taken as set, +5 is the state the next
-// queue finds. The XML save (CGame::SaveXml(true)) when it goes up is not ported
+// CGame::OnStartQueue (FCD3C); +4 (the game is serializable) is taken as set
 void NGIEngine::onStartQueue(uint32 queueId, uint32 sceneId) {
-	if (!_queueStarted) {
-		static bool reported = false;
-		if (!reported) {
-			reported = true;
-			warning("STUB/untested: CGame::SaveXml(true) (CGame::OnStartQueue) is not ported");
-		}
-	}
-	_queueStarted = true;
+	if (!_serializable)
+		return;
+
+	// CGObject::SaveXml, not the CGame one
+	if (!_snapshotTaken && _gameVersion >= 201509)
+		GObject::saveXml(true);
+	_snapshotTaken = true;
 	if (_gameLoader && _gameLoader->_interactionController)
 		_gameLoader->_interactionController->onStartQueue();
 	if (_inventory)
@@ -985,7 +997,7 @@ void NGIEngine::onStartQueue(uint32 queueId, uint32 sceneId) {
 
 // CGame::OnStopQueue (FCD96)
 void NGIEngine::onStopQueue() {
-	_queueStarted = false;
+	_snapshotTaken = false;
 	if (_gameLoader && _gameLoader->_interactionController)
 		_gameLoader->_interactionController->onStopQueue();
 	if (_inventory)
@@ -996,36 +1008,42 @@ void NGIEngine::onStopQueue() {
 	}
 }
 
-// CGame::Render (scene stack or scene, inventory), CCursorController::Render, CRender::Present
-void NGIEngine::drawFrame(byte brightness) {
+// CGame::Render (FC56C): scene stack or scene, inventory, dialog text, wide bars
+void NGIEngine::renderObject() {
 	if (_sceneStack.size() > 1) {
 		renderSceneStack();
-		if (brightness < 255)
-			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, brightness);
+		if (_frameBrightness < 255)
+			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, _frameBrightness);
 	} else if (_currentScene) {
 		_currentScene->render();
-		// CGame::Render: the scene says whether the inventory is drawn (not in the intro)
+		if (DebugMan.isDebugChannelEnabled(kDebugBounds))
+			_currentScene->renderDebug();
+		// the scene says whether the inventory is drawn (not in the intro)
 		if (isInventoryRendered())
 			_inventory->render();
 		if (_updateScreenCallback)
 			_updateScreenCallback();
-		if (brightness < 255)
-			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, brightness);
+		if (_frameBrightness < 255)
+			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, _frameBrightness);
 	}
-	// CGame::Render ends with the dialog text, before the wide bars
 	dialogController().render(0, 0);
-	frameTimesMark(kFramePartDraw);
-	drawWidescreenBars();
-	if (_inputController)
-		_inputController->render();
+	_render.drawWidescreenOfs();
+}
+
+// CRender::RenderScene and Present of the 201509 builds
+void NGIEngine::drawFrame(byte brightness) {
+	_frameBrightness = brightness;
+	_render.renderScene();
 	frameTimesMark(kFramePartDraw);
 	_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, _backgroundSurface.h);
 }
 
 Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool redraw) {
 	const bool timedUpdates = _gameVersion >= 201509;
-	_mouseVirtX = _mouseScreenPos.x + _sceneRect.left;
-	_mouseVirtY = _mouseScreenPos.y + _sceneRect.top;
+	if (!timedUpdates) {
+		_mouseVirtX = _mouseScreenPos.x + _sceneRect.left;
+		_mouseVirtY = _mouseScreenPos.y + _sceneRect.top;
+	}
 
 	// CGame::Update (FE5C4): every call draws and presents first, then UpdateContent runs;
 	// redraw is false for the extra updates of --debugflags=fast: they draw only when the update asks
@@ -1068,8 +1086,6 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	if (timedUpdates && scene != _currentScene) {
 		if (scene->_guiManager)
 			scene->_guiManager->onHide();
-		if (_tremble)
-			_tremble->onHide();
 		stopAllSounds(Sound::kSpeech);
 		stopAllSounds(Sound::kEffect);
 		if (_currentScene->_behaviorController)
@@ -1081,7 +1097,6 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	if (timedUpdates && _gameLoader->_preloadSceneId) {
 		if (!_gameLoader->setScene(_gameLoader->_preloadSceneId, _gameLoader->_preloadEntranceId))
 			return Common::Error(Common::kNoGameDataFoundError, "Could not enter the requested scene");
-		_gameLoader->_preloadSceneId = _gameLoader->_preloadEntranceId = 0;
 		brightness = 255;
 		redraw = true;
 	}
@@ -1090,15 +1105,22 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	if (_modalObject) {
 		if (timedUpdates || _flgGameIsRunning)
 			_modalObject->update();
+		if (timedUpdates && redraw && !drawn) {
+			dialogController().render(0, 0);
+			_render.drawWidescreenOfs();
+			if (usesXMLProject() && _inputController)
+				_inputController->render();
+			_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, _backgroundSurface.h);
+		}
 	} else if (drawn) {
 		// drawn at the start of the call
-	} else if (timedUpdates && _sceneStack.size() > 1) {
-		// CGame::Render over the stack of scenes
-		renderSceneStack();
-		if (brightness < 255)
-			drawAlphaRectangle(0, 0, _backgroundSurface.w, _backgroundSurface.h, brightness);
-	} else if (_currentScene && (timedUpdates ? redraw : renderScene)) {
+	} else if (timedUpdates) {
+		if (redraw)
+			drawFrame(brightness);
+	} else if (_currentScene && renderScene) {
 		_currentScene->render();
+		if (DebugMan.isDebugChannelEnabled(kDebugBounds))
+			_currentScene->renderDebug();
 		// CGame::Render: the scene says whether the inventory is drawn (not in the intro)
 		if (usesXMLProject() ? isInventoryRendered() : _inventoryScene != nullptr) {
 			if (usesXMLProject())
@@ -1113,20 +1135,8 @@ Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool red
 	}
 
 	frameTimesMark(kFramePartDraw);
-	if (timedUpdates) {
-		if (redraw && !drawn) {
-			dialogController().render(0, 0);
-			drawWidescreenBars();
-			// CCursorController::Render comes after CGame::Render
-			if (usesXMLProject() && _inputController)
-				_inputController->render();
-			frameTimesMark(kFramePartDraw);
-			_system->copyRectToScreen(_backgroundSurface.getPixels(), _backgroundSurface.pitch, 0, 0, _backgroundSurface.w, _backgroundSurface.h);
-		}
-	} else {
-		if (!determinismActive())
-			_inputController->render(_mouseScreenPos.x, _mouseScreenPos.y);
-	}
+	if (!timedUpdates && !determinismActive())
+		_inputController->render(_mouseScreenPos.x, _mouseScreenPos.y);
 	++_updateTicks;
 	return Common::kNoError;
 }
@@ -1165,7 +1175,6 @@ int NGIEngine::getStateId(const Common::String &objname) {
 
 void NGIEngine::setState(const Common::String &name, int state) {
 	if (_stateManager) {
-		// CStateManager::SetState (it keeps the GameVar in step, see StateManager::mirrorToGameVar)
 		_stateManager->setState(name, state);
 		return;
 	}
@@ -1177,6 +1186,13 @@ void NGIEngine::setState(const Common::String &name, int state) {
 	}
 
 	var->setSubVarAsInt(name, state);
+}
+
+void NGIEngine::setState(const Common::String &name, const Common::String &stateTitle) {
+	if (_stateManager)
+		_stateManager->setState(name, stateTitle);
+	else
+		setState(name, getStateValue(name, stateTitle.c_str()));
 }
 
 Common::String NGIEngine::getState(const Common::String &name) {
@@ -1202,8 +1218,8 @@ void NGIEngine::disableSaves(Command *ex) {
 
 		if (_globalMessageQueueList->size() && (*_globalMessageQueueList)[0] != 0) {
 			for (uint i = 0; i < _globalMessageQueueList->size(); i++) {
-				if ((*_globalMessageQueueList)[i]->_flags & 1)
-					if ((*_globalMessageQueueList)[i]->_id != ex->_parId && !(*_globalMessageQueueList)[i]->_isFinished)
+				if ((*_globalMessageQueueList)[i]->_objectFlags & 1)
+					if ((*_globalMessageQueueList)[i]->_listId != ex->_parId && !(*_globalMessageQueueList)[i]->_isFinished)
 						return;
 			}
 		}

@@ -42,7 +42,7 @@ struct Hanger {
 };
 
 void scene09_setupGrit(Scene *sc) {
-	if (g_vars->scene09_grit->currStatics()->_staticsId == ST_GRT9_GRIT) {
+	if (g_vars->scene09_grit->currStatics()->_id == ST_GRT9_GRIT) {
 		if (!(g_ngi->usesXMLProject() ? g_ngi->_inventory->getItemByName("ANI_INV_COIN")->_counter : getGameLoaderInventory()->getCountItemsWithId(ANI_INV_COIN))) {
 			if (g_ngi->getStateId(sO_CoinSlot_1) == g_ngi->getStateValue(sO_CoinSlot_1, sO_Empty)
 				&& (g_vars->swallowedEgg1->_value.intValue == ANI_INV_EGGBOOT || g_vars->swallowedEgg2->_value.intValue == ANI_INV_EGGBOOT || g_vars->swallowedEgg3->_value.intValue == ANI_INV_EGGBOOT)) {
@@ -58,9 +58,9 @@ void scene09_setupGrit(Scene *sc) {
 void scene09_initScene(Scene *sc) {
 	g_vars->scene09_flyingBall = nullptr;
 	g_vars->scene09_numSwallenBalls = 0;
-	g_vars->scene09_gulper = sc->findAniObjectById(ANI_GLOTATEL, -1);
-	g_vars->scene09_spitter = sc->findAniObjectById(ANI_PLEVATEL, -1);
-	g_vars->scene09_grit = sc->findAniObjectById(ANI_GRIT_9, -1);
+	g_vars->scene09_gulper = sc->findAniObjectByCopy(ANI_GLOTATEL);
+	g_vars->scene09_spitter = sc->findAniObjectByCopy(ANI_PLEVATEL);
+	g_vars->scene09_grit = sc->findAniObjectByCopy(ANI_GRIT_9);
 	g_vars->scene09_gulperIsPresent = true;
 	g_vars->scene09_dudeIsOnLadder = false;
 	g_vars->scene09_interactingHanger = -1;
@@ -76,7 +76,7 @@ void scene09_initScene(Scene *sc) {
 
 	g_vars->scene09_numMovingHangers = 4;
 
-	AniObject *hanger = sc->findAniObjectById(ANI_VISUNCHIK, -1);
+	AniObject *hanger = sc->findAniObjectByCopy(ANI_VISUNCHIK);
 	Hanger *hng = new Hanger;
 
 	hng->ani = hanger;
@@ -104,7 +104,7 @@ void scene09_initScene(Scene *sc) {
 
 	g_vars->scene09_sceneBalls.clear();
 
-	AniObject *newball1 = new AniObject(sc->findAniObjectById(ANI_BALL9, -1));
+	AniObject *newball1 = new AniObject(sc->findAniObjectByCopy(ANI_BALL9));
 	newball1->setAlpha(0xc8);
 
 	for (int i = 0; i < 4; i++) {

@@ -41,11 +41,11 @@ PreloadManager::~PreloadManager() {
 
 // CPreloadManager::AddItem (11AA40)
 bool PreloadManager::addItem(uint sceneId, uint aniId, uint movementId) {
-	for (const PreloadEntry &item : _items) {
+	for (const PreloadItem &item : _items) {
 		if (item.sceneId == sceneId && item.movementId == movementId)
 			return false;
 	}
-	PreloadEntry item;
+	PreloadItem item;
 	item.sceneId = sceneId;
 	item.aniId = aniId;
 	item.movementId = movementId;
@@ -76,7 +76,7 @@ void PreloadManager::pushToPreload(Scene *scene, uint aniId, uint movementId) {
 
 // CPreloadManager::IsPreloaded (11A530)
 bool PreloadManager::isPreloaded(uint movementId) const {
-	for (const PreloadEntry &item : _loaded) {
+	for (const PreloadItem &item : _loaded) {
 		if (item.movementId == movementId)
 			return true;
 	}
@@ -85,7 +85,7 @@ bool PreloadManager::isPreloaded(uint movementId) const {
 
 // CPreloadManager::NeedInScene (11A4F0)
 bool PreloadManager::needInScene(uint movementId, uint sceneId) const {
-	for (const PreloadEntry &item : _items) {
+	for (const PreloadItem &item : _items) {
 		if (item.sceneId == sceneId && item.movementId == movementId)
 			return true;
 	}
@@ -271,21 +271,12 @@ void PreloadManager::unloadInventory() {
 }
 
 // CPreloadManager::LoadFonts (11A590) and UnloadFonts (11A5AC)
-// CFontController::Load: every font of the language, kept; BitmapFont::load sends the progress
 void PreloadManager::loadFonts() {
-	const Common::Path directory = Common::Path("data/res_").appendInPlace(g_ngi->getResourceLocale()).join("Fonts");
-	Common::ArchiveMemberList members;
-	SearchMan.listMatchingMembers(members, directory.join("*.fnt"));
-	Common::StringArray names;
-	for (const Common::ArchiveMemberPtr &member : members)
-		names.push_back(member->getFileName());
-	Common::sort(names.begin(), names.end());
-	for (const Common::String &name : names)
-		g_ngi->getFont(name);
+	_fonts += g_ngi->loadFonts();
 }
 
 void PreloadManager::unloadFonts() {
-	warning("STUB/untested: CFontController::Unload: the fonts are loaded when they are first used and kept");
+	warning("STUB/untested: CFontController::Unload: the fonts stay loaded");
 }
 
 // CPreloadManager::LoadRoamings (11A5C8)

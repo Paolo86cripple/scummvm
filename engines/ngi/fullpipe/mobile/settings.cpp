@@ -131,7 +131,7 @@ void Settings::setXmlData(const XmlNode &node) {
 
 	// the profile has the index of the child node, as in the original
 	for (uint i = 0; i < node.childCount(); i++) {
-		if (node[i].name() == "PLAYER" && i < _players.size())
+		if (node[i].name() == "PLAYER")
 			_players[i]->setXmlData(node[i]);
 	}
 
@@ -167,7 +167,7 @@ Common::String Settings::getCurSavePath(bool temp) {
 
 // CSettings::GetPlayerSavePath (19E590)
 Common::String Settings::getPlayerSavePath(int index) {
-	if (index >= 0 && index < static_cast<int>(_players.size()) && !static_cast<Player *>(_players[index])->_time.empty())
+	if (index < static_cast<int>(_players.size()) && !static_cast<Player *>(_players[index])->_time.empty())
 		return PathManager::projectPathInMyDoc(static_cast<Player *>(_players[index])->_time, "");
 
 	return Common::String();
@@ -195,6 +195,39 @@ void Settings::setReviewedOnScene(uint sceneId) {
 	while (position < _reviewedScenes.size() && _reviewedScenes[position] < sceneId)
 		position++;
 	_reviewedScenes.insert_at(position, sceneId);
+}
+
+// CSettings::GetUnlockId (19DFDC)
+Common::String Settings::getUnlockId() const {
+	return "com.absolutist.fullpipepremium.unlock";
+}
+
+// CSettings::GetAdditionalUnlockId (19E00C)
+Common::String Settings::getAdditionalUnlockId(int num) const {
+	Common::String id("com.absolutist.fullpipepremium.");
+	switch (num) {
+	case 1:
+		id += "in15";
+		break;
+	case 2:
+		id += "in5";
+		break;
+	case 3:
+		id += "hint1consumable";
+		break;
+	default:
+		break;
+	}
+	return id;
+}
+
+// CSettings::GetAdditionalPurchaseNum (19E070)
+int Settings::getAdditionalPurchaseNum(const Common::String &productId) const {
+	for (int num = 1; num != 4; num++) {
+		if (getAdditionalUnlockId(num) == productId)
+			return num;
+	}
+	return -1;
 }
 
 // CSettings::IsChapterUnlocked (19E0C4)

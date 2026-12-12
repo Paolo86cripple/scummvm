@@ -71,6 +71,10 @@ public:
 	enum VerticalAlign { kVerticalCenter = 2, kVerticalTop = 4, kVerticalBottom = 5 };
 
 	bool load(const Common::Path &path);
+	/** CFont::CFont (FB720): reads the file, no textures */
+	bool create(const Common::Path &path);
+	/** CFont::Load (FAA08): the page textures; adds the bytes of the glyphs loaded first now */
+	bool loadPages(uint *size = nullptr);
 	void drawCentered(Graphics::ManagedSurface &target, const Common::Rect &bounds, const Common::String &text) const;
 	/** CFont::Print with the vertical alignment; color and z as the original (white, 0) */
 	void print(Graphics::ManagedSurface &target, const Common::String &text, float x, float y, float width, float height, int align, int verticalAlign, const XmlColor &color = XmlColor(), float z = 0) const;
@@ -96,7 +100,7 @@ public:
 
 	// not in the original (CFont has no line height); the interface of Graphics::Font asks for one
 	int getFontHeight() const override { return _size; }
-	int getMaxCharWidth() const override { return _maxWidth; }
+	int getMaxCharWidth() const override;
 	int getCharWidth(uint32 chr) const override;
 	// CFont::GetSize: the outline makes the width fractional
 	float getCharAdvance(uint32 chr) const;
@@ -131,7 +135,7 @@ private:
 		int page = 0;
 	};
 	bool init(const XmlNode &document, const Common::Path &path);
-	bool loadPages();
+	void clearGlyphs();
 	const Glyph &glyph(uint32 chr) const;
 	Vector2 getSize(byte chr) const;
 	Vector2 printChar(Graphics::ManagedSurface &target, const XmlColor &color, float x, float y, float z, byte chr, float kerning) const;
@@ -157,7 +161,7 @@ private:
 	float _strokeHeight = 0.3f; // +124
 	float _outline = 0;
 	float _extraLineSpacing = 0; // +128 (info add_spacing)
-	int _maxWidth = 0;
+	bool _noScale = false; // +132, read by PrintCharRotate
 };
 
 } // End of namespace NGI
