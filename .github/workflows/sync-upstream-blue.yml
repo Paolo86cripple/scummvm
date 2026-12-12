@@ -1,0 +1,51 @@
+name: Sync upstream and Blue
+
+# Tiene master allineato con scummvm/scummvm (master) e con
+# Alexbeav/scummvm-blue (master, motori aggiuntivi). In caso di conflitto
+# il job fallisce senza pushare nulla: il merge va risolto a mano.
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-blue
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Paolo86cripple/scummvm'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Configura git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/scummvm/scummvm.git
+          git remote add blue https://github.com/Alexbeav/scummvm-blue.git
+
+      - name: Merge upstream/master
+        run: |
+          git fetch --no-tags upstream master
+          git merge --no-edit upstream/master
+
+      - name: Merge blue/master
+        run: |
+          git fetch --no-tags blue master
+          git merge --no-edit blue/master
+
+      - name: Push
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ]; then
+            echo "Già aggiornato."
+          else
+            git push origin HEAD:master
+          fi
