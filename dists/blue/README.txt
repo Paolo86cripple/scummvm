@@ -12,6 +12,8 @@ Added in this fork
                                  (English DVD edition)
   Under a Killing Moon (1994)    new "texmurphy" engine, plays to the ending
                                  (English DOS CD version 1.97)
+  Tex Murphy: Overseer (1998)    "texmurphy" engine, plays to the ending
+                                 (English Windows version, GOG copy)
 
 No game data is included. You need your own copy of each game.
 
@@ -60,7 +62,15 @@ Setting up the games
     interactive mode, the mouse steers while walking, the right button
     stops, P opens the main menu.
 
-All four games are new work and are marked unstable. Please report bugs at
+  Tex Murphy: Overseer
+    Add the folder that holds OVERSEER.EXE, SOS9505.DLL and the .LS files
+    (the GOG install folder). Only that English Windows version is
+    recognised. Controls: as in the original. The arrow keys or the right
+    mouse button walk, Shift runs, Home and End look up and down, Page Up
+    and Page Down crouch; the system, inventory and travel panels open at
+    the top, right and left edges of the screen.
+
+All five games are new work and are marked unstable. Please report bugs at
 https://github.com/Alexbeav/scummvm-blue/issues with a save from just before
 the problem and a screenshot.
 
