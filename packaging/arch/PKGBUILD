@@ -4,21 +4,21 @@
 #
 # Varianti (variabile d'ambiente SCUMMVM_VARIANT, default "avx2"):
 #   avx2   -> pacchetto Arch normale, ottimizzato AVX2 (scummvm-git)
-#   znver3 -> pacchetto CachyOS per CPU AMD Zen 3 (scummvm-git-znver3)
+#   znver4 -> pacchetto CachyOS per CPU AMD Zen 4 (scummvm-git-znver4)
 _variant="${SCUMMVM_VARIANT:-avx2}"
 case "$_variant" in
   avx2)
     pkgname=scummvm-git
     _desc="AVX2"
-    _conflicts=(scummvm scummvm-git-znver3)
+    _conflicts=(scummvm scummvm-git-znver4)
     ;;
-  znver3)
-    pkgname=scummvm-git-znver3
-    _desc="znver3"
+  znver4)
+    pkgname=scummvm-git-znver4
+    _desc="znver4"
     _conflicts=(scummvm scummvm-git)
     ;;
   *)
-    echo "SCUMMVM_VARIANT non valida: $_variant (usa avx2 o znver3)" >&2
+    echo "SCUMMVM_VARIANT non valida: $_variant (usa avx2 o znver4)" >&2
     return 1
     ;;
 esac
@@ -48,11 +48,11 @@ pkgver() {
 build() {
   cd scummvm
 
-  if [ "$_variant" = znver3 ]; then
+  if [ "$_variant" = znver4 ]; then
     # I flag di makepkg.conf contengono -march=x86-64: vanno messi PRIMA dei
-    # nostri, altrimenti (ultimo vince) annullerebbero -march=znver3.
-    export CFLAGS="${CFLAGS} -O3 -march=znver3 -mtune=znver3"
-    export CXXFLAGS="${CXXFLAGS} -O3 -march=znver3 -mtune=znver3"
+    # nostri, altrimenti (ultimo vince) annullerebbero -march=znver4.
+    export CFLAGS="${CFLAGS} -O3 -march=znver4 -mtune=znver4"
+    export CXXFLAGS="${CXXFLAGS} -O3 -march=znver4 -mtune=znver4"
   else
     export CFLAGS="-O3 -msse4.2 -mpopcnt -mavx -mavx2 -mfma -mbmi -mbmi2 -mmovbe ${CFLAGS}"
     export CXXFLAGS="-O3 -msse4.2 -mpopcnt -mavx -mavx2 -mfma -mbmi -mbmi2 -mmovbe ${CXXFLAGS}"

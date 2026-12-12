@@ -214,8 +214,8 @@ jobs:
           retention-days: 7
 
   # ---------------------------------------------------------------------
-  # Pacchetti Arch/CachyOS (.pkg.tar.zst): avx2 (Arch normale) e znver3
-  # (CachyOS per CPU AMD Zen 3). La variante è scelta dalla variabile
+  # Pacchetti Arch/CachyOS (.pkg.tar.zst): avx2 (Arch normale) e znver4
+  # (CachyOS per CPU AMD Zen 4). La variante è scelta dalla variabile
   # SCUMMVM_VARIANT letta da packaging/arch/PKGBUILD.
   # ---------------------------------------------------------------------
   build-arch-pkg:
@@ -228,8 +228,8 @@ jobs:
         include:
           - variant: avx2
             asset: scummvm-avx2.pkg.tar.zst
-          - variant: znver3
-            asset: scummvm-znver3.pkg.tar.zst
+          - variant: znver4
+            asset: scummvm-znver4.pkg.tar.zst
     steps:
       - name: Installa dipendenze (git deve esserci PRIMA del checkout)
         run: |
@@ -303,7 +303,7 @@ jobs:
           for asset in \
             ScummVM-generic.AppImage ScummVM-avx2.AppImage \
             ScummVM-generic-compat.txt ScummVM-avx2-compat.txt \
-            scummvm-x86_64.pkg.tar.zst scummvm-znver3-x86_64.pkg.tar.zst
+            scummvm-x86_64.pkg.tar.zst scummvm-znver4-x86_64.pkg.tar.zst scummvm-znver3.pkg.tar.zst
           do
             if gh release delete-asset nightly "$asset" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null; then
               echo "Eliminato asset obsoleto: $asset"
@@ -328,4 +328,4 @@ jobs:
             artifacts/**/scummvm-avx2.AppImage
             artifacts/**/scummvm-*-compat.txt
             artifacts/**/scummvm-avx2.pkg.tar.zst
-            artifacts/**/scummvm-znver3.pkg.tar.zst
+            artifacts/**/scummvm-znver4.pkg.tar.zst

@@ -250,8 +250,8 @@ jobs:
             scummvm-*-compat.txt
 
   # ---------------------------------------------------------------------
-  # 3) Pacchetti Arch/CachyOS (.pkg.tar.zst): avx2 (Arch normale) e znver3
-  #    (CachyOS per CPU AMD Zen 3). La variante è scelta dalla variabile
+  # 3) Pacchetti Arch/CachyOS (.pkg.tar.zst): avx2 (Arch normale) e znver4
+  #    (CachyOS per CPU AMD Zen 4). La variante è scelta dalla variabile
   #    SCUMMVM_VARIANT letta da packaging/arch/PKGBUILD.
   # ---------------------------------------------------------------------
   build-arch-pkg:
@@ -266,8 +266,8 @@ jobs:
         include:
           - variant: avx2
             asset: scummvm-avx2.pkg.tar.zst
-          - variant: znver3
-            asset: scummvm-znver3.pkg.tar.zst
+          - variant: znver4
+            asset: scummvm-znver4.pkg.tar.zst
     steps:
       - name: Checkout repo (per il PKGBUILD)
         uses: actions/checkout@v4
@@ -353,13 +353,21 @@ jobs:
             echo
             echo "Pacchetti Arch/CachyOS:"
             echo "- \`scummvm-avx2.pkg.tar.zst\`: Arch normale, ottimizzato AVX2 (pacchetto \`scummvm-git\`)."
-            echo "- \`scummvm-znver3.pkg.tar.zst\`: CachyOS, compilato con \`-march=znver3\` per CPU AMD Zen 3 o successive (pacchetto \`scummvm-git-znver3\`)."
+            echo "- \`scummvm-znver4.pkg.tar.zst\`: CachyOS, compilato con \`-march=znver4\` per CPU AMD Zen 4 o successive (pacchetto \`scummvm-git-znver4\`)."
             echo "I due pacchetti sono in conflitto tra loro: installarne uno solo."
             echo
             echo "Commit sorgente: ${{ needs.check-updates.outputs.upstream_sha }}"
           } > release-body.md
           cat release-body.md
           cat release-body.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Elimina il vecchio pacchetto znver3 dalla release "continuous"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete-asset "$RELEASE_TAG" scummvm-znver3.pkg.tar.zst \
+            --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null \
+            && echo "Eliminato asset obsoleto" || echo "Asset non presente, salto"
 
       - name: Pubblica/aggiorna release "continuous"
         uses: ncipollo/release-action@v1
