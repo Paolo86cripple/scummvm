@@ -69,6 +69,10 @@ build() {
   )
 
   ./configure "${CONFIGURE_ARGS[@]}"
+  # configure aggiunge -O2 dopo i nostri flag (e makepkg.conf ha già -O2):
+  # ultimo vince, quindi -O3 va forzato in config.mk.
+  sed -i 's/ -O2 -Wuninitialized/ -O3 -Wuninitialized/' config.mk
+  grep -q -- ' -O3 -Wuninitialized' config.mk
   make -j"$(nproc)"
 }
 

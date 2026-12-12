@@ -124,6 +124,12 @@ jobs:
             ${{ matrix.configure_extra }} \
             --prefix=/usr
 
+      - name: Forza -O3 (configure aggiunge -O2 dopo i flag e lo annullerebbe)
+        working-directory: scummvm
+        run: |
+          sed -i 's/ -O2 -Wuninitialized/ -O3 -Wuninitialized/' config.mk
+          grep -q -- ' -O3 -Wuninitialized' config.mk
+
       - name: Build
         working-directory: scummvm
         run: make -j"$(nproc)"
