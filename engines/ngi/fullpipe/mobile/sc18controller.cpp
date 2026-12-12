@@ -38,6 +38,7 @@
 #include "ngi/fullpipe/mobile/exitmanager.h"
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/mobile/sc18controller.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
 
 namespace NGI {
@@ -60,11 +61,9 @@ static void setPos(AniObject *ani, float x, float y, int z) {
 	ani->setOldAniPos((int)x, (int)y, z);
 }
 
-// CScene::AddAni(ani, 0); Scene::addAni(true) would clear the state of a copy 0
+// CScene::AddAni(ani, 0)
 static void addAniKeepState(Scene *scene, AniObject *ani) {
-	ani->assignCopyId(&scene->_aniObjects);
 	scene->addAni(ani, false);
-	scene->_renderableAnis.push_back(ani);
 }
 
 // CSc18Controller::CSc18Controller (17D710)
@@ -107,15 +106,15 @@ void Sc18Controller::saveState() {
 	_state.flag303 = _flag303;
 	_state.flag308 = _flag308;
 	_state.girlWaiting = _girlWaiting;
-	if (_boy->_movement) {
-		_state.boyMovementId = _boy->_movement->_id;
+	if (_boy->currMovement()) {
+		_state.boyMovementId = _boy->currMovement()->_id;
 		_state.boyFrame = _boy->getCurFrame();
 	} else {
 		_state.boyMovementId = -1;
 		_state.boyFrame = -1;
 	}
-	if (_girl->_movement) {
-		_state.girlMovementId = _girl->_movement->_id;
+	if (_girl->currMovement()) {
+		_state.girlMovementId = _girl->currMovement()->_id;
 		_state.girlFrame = _girl->getCurFrame();
 	} else {
 		_state.girlMovementId = -1;
@@ -154,7 +153,7 @@ void Sc18Controller::prepareManTo() {
 void Sc18Controller::tickCellsNoswing() {
 	for (uint i = 0; i < _cells.size(); i++) {
 		AniObject *ani = _cells[i].ani;
-		if (ani->_movement)
+		if (ani->currMovement())
 			continue;
 		const int kind = _cells[i].kind;
 		if (kind & 2)
@@ -163,7 +162,7 @@ void Sc18Controller::tickCellsNoswing() {
 			ani->startMovement(MV_KSL_SWINGGIRL, 0, -1);
 		else if (kind & 0x20)
 			ani->startMovement(MV_KSL_SWINGMAN, 0, -1);
-		if (!_cells[i].ani->_movement)
+		if (!_cells[i].ani->currMovement())
 			warning("STUB/untested: CSc18Controller::TickCellsNoswing (CMovement +24 of the last movement of a still swing); not called by the original");
 	}
 }
@@ -325,14 +324,14 @@ void Sc18Controller::tickCells() {
 		cell.x = x;
 		cell.y = y;
 		AniObject *ani = _cells[i].ani;
-		if (ani->_movement && ani->_movement->_curFrame != -1) {
+		if (ani->currMovement() && ani->currMovement()->_curFrame != -1) {
 			float stepX;
 			float stepY;
-			ani->_movement->getStepToFrame(ani->_movement->_curFrame, stepX, stepY);
+			ani->currMovement()->getStepToFrame(ani->currMovement()->_curFrame, stepX, stepY);
 			x += stepX;
 			y += stepY;
 		}
-		if (ani->_movement) {
+		if (ani->currMovement()) {
 			const int movementId = ani->_lastMovementId;
 			if ((movementId & ~2) == MV_KSL_JUMPBOY) {
 				x -= 5.0f;
@@ -386,9 +385,9 @@ void Sc18Controller::tickCells() {
 		if (_manOnWheel) {
 			if ((int)i == _manCell) {
 				const double a = _cells[i].angle;
-				if (a >= 2.9670597283903573 && prev < 2.9670597283903573)
+				if (a >= 2.9670597283903573 && prev < 2.9670597283903573) {
 					g_ngi->_gameLoader->preloadScene(SC_19, TrubaRight); // CGame::SetScene
-				if (a < 0.43633231299858194 || prev >= 0.43633231299858194) {
+				} else if (a < 0.43633231299858194 || prev >= 0.43633231299858194) {
 					if (a >= 4.188790204786387 && prev < 4.188790204786387)
 						_scene->_x += 1200;
 				} else {
@@ -467,18 +466,20 @@ void Sc18Controller::doShowManJumpto() {
 	_smooth = true;
 }
 
-// CSc18Controller::UpdateNumRides (17E850)
+// CSc18Controller::UpdateNumRides (17E850). "Дядя_катался" has no states in objstates.xml, so the
+// count stays 0: both calls go by state title, as in the original
 void Sc18Controller::updateNumRides() {
 	debugC(1, kDebugInfo, "INFO t %u SC18 num rides", g_system->getMillis());
-	int rides = atoi(g_ngi->getState(sO_DudeSwinged).c_str());
+	StateManager &states = *g_ngi->_stateManager;
+	int rides = atoi(states.getState(sO_DudeSwinged).c_str());
 	rides++;
 	if (rides > 1) {
-		g_ngi->setState(sO_Girl, g_ngi->getStateValue(sO_Girl, sO_IsRiding));
+		states.setState(sO_Girl, states.getStateValue(sO_Girl, sO_IsRiding));
 		_girlRides++;
 		_riderKind = 1;
 		rides = 0;
 	}
-	g_ngi->setState(sO_DudeSwinged, rides);
+	states.setState(sO_DudeSwinged, Common::String::format("%d", rides));
 }
 
 // CSc18Controller::OnBoardClick (17E978)
@@ -548,8 +549,8 @@ void Sc18Controller::createCells(AniObject *chair) {
 			movementId = MV_KSL_SWING;
 		}
 		cell.ani->startMovement(movementId, 0, -1);
-		if (cell.ani->_movement)
-			cell.ani->_movement->_loopDelay = 83;
+		if (cell.ani->currMovement())
+			cell.ani->currMovement()->_loopDelay = 83;
 		int frame;
 		if (_keepCells) {
 			frame = _cells[i].frame;
@@ -755,7 +756,7 @@ void Sc18Controller::onHide() {
 	_girl = nullptr;
 	_wheel = nullptr;
 	_chair = nullptr;
-	_scene->_behaviorController->enableAllQueuesForAni(hero(), true);
+	_scene->_behaviorController->enableAllQueuesForAni(hero()->getKey(), true);
 }
 
 // CSc18Controller::GetCursorType (17F6C4)
@@ -784,7 +785,7 @@ void Sc18Controller::onUpdate(uint32 elapsed) {
 
 	for (uint i = 0; i < _cells.size(); i++) {
 		AniObject *ani = _cells[i].ani;
-		if (ani->_movement)
+		if (ani->currMovement())
 			continue;
 		const int kind = _cells[i].kind;
 		if (kind & 2) {
@@ -800,8 +801,8 @@ void Sc18Controller::onUpdate(uint32 elapsed) {
 		} else if (kind & 1) {
 			ani->startMovement(MV_KSL_SWING, 0, -1);
 		}
-		if (ani->_movement)
-			ani->_movement->_loopDelay = 83;
+		if (ani->currMovement())
+			ani->currMovement()->_loopDelay = 83;
 	}
 	if (_wheelRuns && _lastAngle != _angle) {
 		if (_wheel->_rotation == 0.0f)
@@ -813,16 +814,16 @@ void Sc18Controller::onUpdate(uint32 elapsed) {
 		_manReady = false;
 	if (!_manReady && getManDist() < 17.0f)
 		_manReady = true;
-	_scene->_behaviorController->enableAllQueuesForAni(hero(), !_manReady);
+	_scene->_behaviorController->enableAllQueuesForAni(hero()->getKey(), !_manReady);
 	if ((_cells[0].kind & 1) && _manReady && _cells[0].ani->isOnScreen(_scene))
 		_scene->_motionController->deactivate();
 	else
 		_scene->_motionController->activate();
 	if (_wheelRuns) {
-		double angle = (double)_lastAngle + (double)elapsed * 0.013962634224014083 / 83.0;
-		if (angle > kTwoPi)
-			angle -= kTwoPi;
-		_angle = (float)angle;
+		float angle = (float)((double)_lastAngle + (double)elapsed * 0.013962634224014083 / 83.0);
+		if ((double)angle > kTwoPi)
+			angle = (float)((double)angle - kTwoPi);
+		_angle = angle;
 		_wheel->_rotation = _angle;
 	}
 }
@@ -848,14 +849,14 @@ bool Sc18Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	bool handled = FPController::onMouseLKeyUp(id, x, y);
 	if (!handled) {
 		Interact *interact = findInteractionUnderCursor();
-		if (interact && canInterruptManQueue() && _interactObjectId != interact->_objectId) {
+		if (interact && canInterruptManQueue() && _interactObject != interact->getObject()) {
 			const Common::String &name = interact->_actionName;
 			bool turnedDown = false;
 			if (name == "INT_295" || name == "INT_102")
 				turnedDown = g_ngi->_exitManager->getExitDestAngle(PIC_SC18_LADDER1) == 180.0f;
 			if (turnedDown) {
 				runInteractionWithMouse("INT_108", x, y);
-				_interactObjectId = interact->_objectId;
+				_interactObject = interact->getObject();
 				handled = true;
 			} else {
 				bool turnedUp = false;
@@ -863,7 +864,7 @@ bool Sc18Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 					turnedUp = g_ngi->_exitManager->getExitDestAngle(PIC_SC18_LADDER1) == 0.0f;
 				if (turnedUp) {
 					runInteractionWithMouse("INT_103", x, y);
-					_interactObjectId = interact->_objectId;
+					_interactObject = interact->getObject();
 					handled = true;
 				}
 			}

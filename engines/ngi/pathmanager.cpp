@@ -20,11 +20,14 @@
  */
 
 #include "common/archive.h"
+#include "common/ptr.h"
 #include "common/str.h"
 
 #include "ngi/ngi.h"
 #include "ngi/objects.h"
 #include "ngi/pathmanager.h"
+#include "ngi/xmlnode.h"
+#include "ngi/fullpipe/mobile/settings.h"
 
 namespace NGI {
 
@@ -76,12 +79,41 @@ Common::String PathManager::globalSavePath() {
 	return projectPathInMyDoc("Saves", "");
 }
 
+// CPathManager::GetSavePath (113320)
+Common::String PathManager::savePath(bool temp) {
+	return g_ngi->settings().getCurSavePath(temp);
+}
+
 Common::Path PathManager::makeVideoPath(const Common::String &file, bool locale) {
 	return resFilePath("Video/" + file, locale);
 }
 
 Dims textureSize(const Common::Path &path) {
 	return g_ngi->_gameProject->_textureSizes.getValOrDefault(path);
+}
+
+// CRenderResources::LoadSizeInfo (11E950)
+void loadTextureSizes(GameProject &project) {
+	Common::ScopedPtr<XmlNode> main(loadXmlDocument(Common::Path("data/tex_data_main.xml")));
+	if (!main)
+		return;
+
+	Common::Array<Common::Path> files;
+	const XmlNode &list = main->child("FILES");
+	for (uint i = 0; i < list.childCount(); i++)
+		files.push_back(Common::Path(list[i].attrStr("path", ""), '\\'));
+
+	for (const Common::Path &file : files) {
+		Common::ScopedPtr<XmlNode> document(loadXmlDocument(Common::Path("data").join(file)));
+		if (!document)
+			continue;
+		const XmlNode &sizes = document->child("TEX_DATA");
+		for (uint i = 0; i < sizes.childCount(); i++) {
+			const Common::Path path = Common::Path("data").join(Common::Path(sizes[i].attrStr("path", ""), '\\'));
+			if (!project._textureSizes.contains(path))
+				project._textureSizes[path] = Dims(sizes[i].attrInt("w", 0), sizes[i].attrInt("h", 0));
+		}
+	}
 }
 
 void createTexture(Texture &texture, const Common::Path &path) {

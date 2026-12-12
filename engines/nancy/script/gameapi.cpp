@@ -1789,9 +1789,10 @@ static int sceneBeginStream(lua_State *L) {
 	const bool isNew = !streams.isRunning(name);
 	streams.begin(name, sceneName, (uint16)frame, flags);
 
-	// Resorting to Danger loads the scene of the new stream right away: the
-	// scripts send a message to it by the name Streams:GetScene() gives next
-	if (isNew && g_nancy->getGameType() == kGameTypeNancyDossier2) {
+	// Nancy19 to Nancy25 load the scene of the new stream right away, as the
+	// scripts send messages to it next. Nancy20 scene 2299 shows the view of
+	// its astrolabe that way.
+	if (isNew && g_nancy->getGameType() < kGameTypeNancy26) {
 		streams.loadNow(name);
 	}
 
@@ -2403,6 +2404,22 @@ void showPlayerEntries() {
 
 	for (const ScriptJournalData::Task &task : data->tasks[character]) {
 		ui->addTasklistEntry(task.text, findFlag(task.flagName));
+	}
+}
+
+void hidePlayerEntries(uint character) {
+	UI::NDUI::Manager *ui = NancySceneState.getNDUI();
+	ScriptJournalData *data = getJournalData(character);
+	if (!ui || !data) {
+		return;
+	}
+
+	for (const ScriptJournalData::JournalEntry &entry : data->journalEntries[character]) {
+		ui->removeJournalEntry(entry.text);
+	}
+
+	for (const ScriptJournalData::Task &task : data->tasks[character]) {
+		ui->removeTasklistEntry(task.text);
 	}
 }
 

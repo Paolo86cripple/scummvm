@@ -32,7 +32,10 @@ class AniObject;
 /** CWaitScreen: the loading screen scene (sc_waitscreen.xml), constructed as a CScene */
 class WaitScreen : public Scene {
 public:
+	/** CWaitScreen::CWaitScreen (128510): CScene::CScene with the scene 1 and its document; owned */
+	explicit WaitScreen(XmlNode *document);
 	/** CWaitScreen::Init (128622): CScene::Init */
+	using GameObject::init;
 	void init();
 	/** CWaitScreen::Update (128448): only the controller, with the loading percent in thousandths */
 	bool update(int percent) override;

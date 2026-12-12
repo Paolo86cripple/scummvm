@@ -42,9 +42,11 @@ void AchievementsPage::addAchievement(Achievement *achievement) {
 	_drawables.push_back(drawable);
 }
 
-// CAchievementsPage::OnShow (196C18): CFont::Load (the textures) is done by getFont
+// CAchievementsPage::OnShow (196C18)
 void AchievementsPage::onShow() {
-	_font = g_ngi->getFont("impact_24.fnt");
+	BitmapFont *font = g_ngi->getFont("impact_24.fnt");
+	font->loadPages(); // CFont::Load
+	_font = font;
 	for (uint i = 0; i < _drawables.size(); i++) {
 		Drawable &drawable = _drawables[i];
 		PictureObject *picture;
@@ -87,11 +89,11 @@ void AchievementsPage::onHide() {
 		Drawable &drawable = _drawables[i];
 		if (drawable._icon) {
 			drawable._icon->unload();
-			_scene->removePicture(drawable._icon); // CPictureObject::RemoveThis
+			drawable._icon->removeThis();
 		}
 		if (drawable._fbIcon) {
 			drawable._fbIcon->unload();
-			_scene->removePicture(drawable._fbIcon);
+			drawable._fbIcon->removeThis();
 		}
 	}
 }

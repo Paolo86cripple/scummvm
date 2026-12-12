@@ -31,29 +31,8 @@
 
 namespace NGI {
 
-namespace {
-
-// CCommand::CCommand(CXmlNode &) (10EDBC): the texts of the game only have user commands
-Command *createCommand(const Common::StringMap &attributes) {
-	Common::String kind = attributes.getValOrDefault("cmd");
-	kind.toUppercase();
-	if (kind != "USER" && kind != "12")
-		warning("STUB/untested: CHyperText::Parse: the command '%s' of a text is not a user command", kind.c_str());
-
-	const Common::String wait = attributes.getValOrDefault("wait");
-	Command *command = new Command();
-	command->_cmd = kCmdUser;
-	command->_messageName = attributes.getValOrDefault("type", kind);
-	command->_args = attributes;
-	command->_excFlags = 2;
-	command->_wait = wait == "1" || wait == "true" || wait == "yes";
-	return command;
-}
-
-} // End of anonymous namespace
-
 // CHyperText::CHyperText (153894)
-HyperText::HyperText(const Common::String &font, const Common::String &redFont, const Common::String &text, const TextContainer::NodeList &node) {
+HyperText::HyperText(const Common::String &font, const Common::String &redFont, const Common::String &text, const XmlNode *node) {
 	_font = g_ngi->getFont(font);
 	_redFont = g_ngi->getFont(redFont);
 	parse(text, node);
@@ -66,7 +45,7 @@ HyperText::~HyperText() {
 }
 
 // CHyperText::Parse (153750): the pieces between the markers are plain text and links in turn
-void HyperText::parse(const Common::String &text, const TextContainer::NodeList &node) {
+void HyperText::parse(const Common::String &text, const XmlNode *node) {
 	_text = text;
 	uint32 position = 0;
 	uint commandIndex = 0;
@@ -88,10 +67,7 @@ void HyperText::parse(const Common::String &text, const TextContainer::NodeList 
 			position = found;
 		}
 		if (link) {
-			// CXmlNode::operator[]: a link without its child gets a command without parameters
-			if (commandIndex >= node.size())
-				warning("STUB/untested: CHyperText::Parse: the text '%s' has no command %u", text.c_str(), commandIndex);
-			item.command = createCommand(commandIndex < node.size() ? node[commandIndex] : Common::StringMap());
+			item.command = new Command((*node)[commandIndex]);
 			++commandIndex;
 		} else {
 			item.command = nullptr;
@@ -125,8 +101,8 @@ void HyperText::onMouseUp(float x, float y) {
 	for (uint i = 0; i < _items.size(); i++) {
 		const Item &item = _items[i];
 		if (item.command && item.hit) {
-			debugC(1, kDebugInfo, "INFO t %u HYPERTEXT link %u: %s %s", g_system->getMillis(), i, item.command->_messageName.c_str(),
-				item.command->_args.getValOrDefault("persId").c_str());
+			debugC(1, kDebugInfo, "INFO t %u HYPERTEXT link %u: %s %s", g_system->getMillis(), i, item.command->getParamString("type", "").c_str(),
+				item.command->getParamString("persId", "").c_str());
 			g_ngi->getSceneInStack(0)->execCmd(item.command, 1);
 			g_ngi->playSound(SND_CMN_078, 0);
 			return;

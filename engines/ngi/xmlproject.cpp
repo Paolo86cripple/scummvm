@@ -26,28 +26,24 @@
 #include "common/file.h"
 #include "common/formats/xmlparser.h"
 #include "common/fs.h"
-#include "common/tokenizer.h"
 
 #include "ngi/ngi.h"
 #include "ngi/dialogcontroller.h"
 #include "ngi/debugger.h"
 #include "ngi/fullpipe/mobile/fpcontroller.h"
-#include "ngi/fullpipe/mobile/fpobjectbuilder.h"
 #include "ngi/fullpipe/mobile/map.h"
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/gameloader.h"
 #include "ngi/input.h"
 #include "ngi/inventory.h"
-#include "ngi/behavior.h"
-#include "ngi/physics.h"
 #include "ngi/sceneobjects.h"
 #include "ngi/fullpipe/mobile/tremble.h"
-#include "ngi/zcontroller.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/detection.h"
 #include "ngi/messages.h"
 #include "ngi/motion.h"
 #include "ngi/ngiarchive.h"
+#include "ngi/pathmanager.h"
 #include "ngi/objects.h"
 #include "ngi/utils.h"
 #include "ngi/xmlnode.h"
@@ -120,115 +116,14 @@ Common::String ObjectIdList::findName(uint32 id) const {
 		if (entry._value == id && (name.empty() || entry._key < name))
 			name = entry._key;
 	}
+	if (name.empty())
+		debugC(4, kDebugXML, "Name not found in ID list: %i", static_cast<int>(id));
 	return name;
 }
 
 namespace {
 
-class XMLWalkParser : public Common::XMLParser {
-public:
-	explicit XMLWalkParser(GameVar &walkData) : _walkData(walkData) {}
-
-private:
-	GameVar &_walkData;
-	GameVar *_object = nullptr;
-	GameVar *_ladder = nullptr;
-
-	CUSTOM_XML_PARSER(XMLWalkParser) {
-		XML_KEY(DATA)
-		KEY_END()
-	} PARSER_END()
-
-	bool parserCallback_DATA(ParserNode *) { return true; }
-
-	bool handleUnknownKey(ParserNode *node) override {
-		const ParserNode *parent = getParentNode(node);
-		if (!parent)
-			return false;
-		node->layout = parent->layout;
-		node->ignore = parent->ignore;
-		if (node->ignore || node->depth == 1)
-			return true;
-
-		if (node->depth == 2 && (node->name == "Test_walk" || node->name == "Test_Ladder")) {
-			// One variable per object: ANI_MAN has Test_Ladder (CMctlLadder) and then Test_walk (CMctlGraph)
-			GameVar *object = _walkData.getSubVarByName(parent->name);
-			if (!object)
-				object = _walkData.addSubVarAsInt(parent->name, 0);
-			if (!object)
-				return false;
-			if (node->name == "Test_Ladder") {
-				_ladder = object->addSubVarAsInt("Test_Ladder", 0);
-				return _ladder != nullptr;
-			}
-			_object = object;
-			return true;
-		}
-		if (node->depth == 3 && parent->name == "Test_Ladder") {
-			GameVar *direction = _ladder->addSubVarAsInt(node->name, 0); // Up / Down
-			if (!direction)
-				return false;
-			for (const auto &attr : node->values)
-				direction->setSubVarAsInt(attr._key, atoi(attr._value.c_str()));
-		}
-		if (node->depth == 3 && parent->name == "Test_walk") {
-			GameVar *direction = _object->addSubVarAsInt(node->name, 0);
-			if (!direction)
-				return false;
-			for (const auto &attr : node->values)
-				direction->setSubVarAsInt(attr._key, atoi(attr._value.c_str()));
-		}
-		node->ignore = true;
-		return true;
-	}
-};
-
-// data.xml PASSAGES (CLift::OnGo): kept as preload items of the Windows game
-class XMLPassageParser : public Common::XMLParser {
-public:
-	XMLPassageParser(PreloadItems &items, const ObjectIdList &ids) : _items(items), _ids(ids) {}
-
-private:
-	PreloadItems &_items;
-	const ObjectIdList &_ids;
-
-	CUSTOM_XML_PARSER(XMLPassageParser) {
-		XML_KEY(DATA)
-		KEY_END()
-	} PARSER_END()
-
-	bool parserCallback_DATA(ParserNode *) { return true; }
-
-	bool handleUnknownKey(ParserNode *node) override {
-		const ParserNode *parent = getParentNode(node);
-		node->layout = _XMLkeys;
-		if (!parent)
-			return false;
-		if (node->name == "PASSAGE" && parent->name == "PASSAGES") {
-			uint32 source = 0;
-			uint32 button = 0;
-			uint32 destination = 0;
-			uint32 hint = 0;
-			if (_ids.findId(node->values.getValOrDefault("srcScene"), source) && _ids.findId(node->values.getValOrDefault("srcHint"), button) &&
-					_ids.findId(node->values.getValOrDefault("destScene"), destination) && _ids.findId(node->values.getValOrDefault("destHint"), hint)) {
-				PreloadItem item;
-				item.preloadId1 = source;
-				item.preloadId2 = button;
-				item.sceneId = destination;
-				item.param = hint;
-				_items.push_back(item);
-			} else {
-				warning("Unknown id in PASSAGE %s -> %s", node->values.getValOrDefault("srcScene").c_str(), node->values.getValOrDefault("destScene").c_str());
-			}
-			return true;
-		}
-		// everything but the PASSAGES of data.xml is read by XMLSceneDataParser
-		node->ignore = node->name != "PASSAGES";
-		return true;
-	}
-};
-
-// data.xml: per-scene data (flies, cursors, scroll borders), in the Windows variable layout
+// data.xml before 201509: flies, cursors and scroll borders in the Windows variable layout
 class XMLSceneDataParser : public Common::XMLParser {
 public:
 	explicit XMLSceneDataParser(GameVar &root) : _root(root) {}
@@ -238,8 +133,6 @@ private:
 	GameVar *_scene = nullptr;
 	GameVar *_group = nullptr;
 	Common::String _section;
-	/** the node ANI_MAN: the movement lists that CUtils::SetManSpeed speeds up */
-	bool _isMan = false;
 
 	CUSTOM_XML_PARSER(XMLSceneDataParser) {
 		XML_KEY(DATA)
@@ -272,8 +165,7 @@ private:
 			return true;
 
 		if (node->depth == 1) {
-			_isMan = node->name == "ANI_MAN";
-			if (!_isMan && !node->name.hasPrefix("SC_")) {
+			if (!node->name.hasPrefix("SC_")) {
 				node->ignore = true;
 				return true;
 			}
@@ -282,17 +174,10 @@ private:
 		}
 		if (node->depth == 2) {
 			_section = node->name;
-			if (_isMan)
-				node->ignore = _section != "SpeedUp" && _section != "SpeedUpDouble" && _section != "SpeedUpHalf";
-			else
-				node->ignore = _section != "FLIES" && _section != "CURSORS" && _section != "BORDER";
+			node->ignore = _section != "FLIES" && _section != "CURSORS" && _section != "BORDER";
 			return true;
 		}
 		if (node->depth == 3) {
-			if (_isMan) {
-				addVar(*findOrAddVar(*_scene, _section), node->name, atoi(node->values.getValOrDefault("id").c_str()));
-				return true;
-			}
 			if (_section == "FLIES") {
 				const bool region = node->name == "FlyIdleRegion";
 				if (!region && node->name != "FlyPoints") {
@@ -348,887 +233,6 @@ private:
 	}
 };
 
-class XMLTextureSizeParser : public Common::XMLParser {
-public:
-	explicit XMLTextureSizeParser(GameProject &project) : _project(project) {}
-
-	void loadSizes() {
-		if (!read("tex_data_main.xml"))
-			return;
-		Common::Array<Common::Path> files;
-		files.swap(_files);
-		for (const Common::Path &path : files)
-			read(path);
-	}
-
-private:
-	GameProject &_project;
-	Common::Array<Common::Path> _files;
-
-	bool read(const Common::Path &name) {
-		const Common::Path path = Common::Path("data").join(name);
-		close();
-		return loadFile(path) && parse();
-	}
-
-	CUSTOM_XML_PARSER(XMLTextureSizeParser) {
-		XML_KEY(FILES)
-			XML_KEY(FLIE)
-				XML_PROP(path, true)
-			KEY_END()
-		KEY_END()
-		XML_KEY(TEX_DATA)
-			XML_KEY(DATA)
-				XML_PROP(path, true)
-				XML_PROP(w, true)
-				XML_PROP(h, true)
-			KEY_END()
-		KEY_END()
-	} PARSER_END()
-
-	bool parserCallback_FILES(ParserNode *) { return true; }
-	bool parserCallback_TEX_DATA(ParserNode *) { return true; }
-
-	bool parserCallback_FLIE(ParserNode *node) {
-		_files.push_back(Common::Path(node->values["path"], '\\'));
-		return true;
-	}
-
-	bool parserCallback_DATA(ParserNode *node) {
-		const Common::Path path = Common::Path("data").join(Common::Path(node->values["path"], '\\'));
-		if (!_project._textureSizes.contains(path))
-			_project._textureSizes[path] = Dims(atoi(node->values["w"].c_str()), atoi(node->values["h"].c_str()));
-		return true;
-	}
-};
-
-static bool intFlag(const Common::String &value) {
-	return value == "1" || value == "true" || value == "yes";
-}
-
-static int intValue(const Common::StringMap &values, const char *key) {
-	return atoi(values.getValOrDefault(key).c_str());
-}
-
-static bool boolValue(const Common::StringMap &values, const char *key) {
-	return intFlag(values.getValOrDefault(key));
-}
-
-template<typename T>
-static bool readCommandId(const Common::String &name, T &id) {
-	uint32 value;
-	if (!g_ngi->_gameProject->_objectIds.findId(name, value) || value > 0xffff)
-		return false;
-	id = static_cast<T>(value);
-	return true;
-}
-
-static Command *failCommand(Common::String &failure, const Common::String &text) {
-	failure = text;
-	return nullptr;
-}
-
-// CCommand::CCommand (10EDBC): the kind is the index, the names are compared in upper case
-static const char *const kCommandNames[] = {
-	"", "SHOW", "HIDE", "START_MOVEMENT", "TALK", "MESSAGE", "SETSCENE", "SOUND", "MOVIE", "START_SLIDING",
-	"SET_VES_INTERACTION", "SET_ACTIVE_INTERACTION", "USER", "MOVETO", "ADD_INV_ITEM", "REMOVE_INV_ITEM", "FADE",
-	"SET_IMPORTANCE_INTERACTION", "REMOVE_ALL_INV", "ENABLE_BHVR", "SET_FLAGS", "POP_SCENE", "PAUSE", "STOP_MOVEMENT",
-	"QUEUE", "SET_STATIC"
-};
-
-enum {
-	kOrigShow = 1,
-	kOrigHide = 2,
-	kOrigStartMovement = 3,
-	kOrigMessage = 5,
-	kOrigSetScene = 6,
-	kOrigSound = 7,
-	kOrigSetActiveInteraction = 11,
-	kOrigUser = 12,
-	kOrigMoveTo = 13,
-	kOrigAddInvItem = 14,
-	kOrigRemoveInvItem = 15,
-	kOrigPause = 22,
-	kOrigQueue = 24,
-	kOrigSetStatic = 25,
-	kOrigKinds = 26
-};
-
-// CCommand::CCommand (10EDBC): nullptr without a failure for a command that is dropped
-static Command *buildCommand(const XmlNode &node, Common::String &failure) {
-	Common::ScopedPtr<Command> cmd(new Command());
-	const bool wait = node.attrBool("wait", false);
-	int origKind = node.attrInt("cmd", 0);
-	Common::String kindName = node.attrStr("cmd", "");
-	if (origKind == 0) {
-		kindName.toUppercase();
-		for (int i = 1; i < kOrigKinds; i++) {
-			if (kindName == kCommandNames[i])
-				origKind = i;
-		}
-	}
-	// A command whose "cmd" was renamed to "cmd_temp" is disabled in the data.
-	if (origKind == 0 && kindName.empty() && node.checkAttr("cmd_temp"))
-		return nullptr;
-	// every attribute but cmd and wait is a named parameter
-	Common::StringMap values;
-	for (uint i = 0; i < node.attrCount(); i++) {
-		const Common::String name = node.attrName(i);
-		if (name != "cmd" && name != "wait")
-			values[name] = node.attrValue(i);
-	}
-	cmd->_args = values;
-	cmd->_excFlags = 2;
-	cmd->_wait = wait;
-	cmd->_param = atoi(values.getValOrDefault("copy").c_str());
-
-	const char *idProperty = nullptr;
-	if (origKind == kOrigShow) {
-		cmd->_cmd = kCmdShow;
-		if (!readCommandId(values.getValOrDefault("ani"), cmd->_parentId))
-			return failCommand(failure, "Unknown animation in SHOW");
-		cmd->_messageNum = -1;
-		if (!values.getValOrDefault("mov").empty())
-			idProperty = "mov";
-		cmd->_x = atoi(values.getValOrDefault("x", "-1").c_str());
-		cmd->_y = atoi(values.getValOrDefault("y", "-1").c_str());
-		cmd->_z = atoi(values.getValOrDefault("z", "-1").c_str());
-		cmd->_auxParam = values.contains("mirror") ? (int)boolValue(values, "mirror") : -1;
-	} else if (origKind == kOrigSetScene) {
-		cmd->_cmd = kCmdSetScene;
-		if (!readCommandId(values.getValOrDefault("scene"), cmd->_parentId))
-			return failCommand(failure, "Unknown destination scene");
-		idProperty = "entr";
-	} else if (origKind == kOrigAddInvItem || origKind == kOrigRemoveInvItem) {
-		cmd->_cmd = origKind == kOrigAddInvItem ? kCmdAddInvItem : kCmdRemoveInvItem;
-		if (!readCommandId(values.getValOrDefault("id"), cmd->_parentId)) {
-			// ANI_INV_FIRECAN and ANI_INV_STOPPER are used by interactions but defined nowhere.
-			warning("Dropping %s command with unknown item '%s'", kCommandNames[origKind], values.getValOrDefault("id").c_str());
-			return nullptr;
-		}
-	} else if (origKind == kOrigUser && values.getValOrDefault("type") == "SET_LOGIC") {
-		cmd->_cmd = kCmdSetLogic;
-		cmd->_messageName = values.getValOrDefault("title");
-		cmd->_messageNum = intValue(values, "state");
-	} else if (origKind == kOrigUser && values.getValOrDefault("type") == "MOVE_TO_STATIC") {
-		cmd->_cmd = kCmdMoveToStatic;
-		cmd->_auxParam = !values.contains("needShow") || boolValue(values, "needShow");
-		if (!readCommandId(values.getValOrDefault("ani"), cmd->_parentId))
-			return failCommand(failure, "Unknown object in MOVE_TO_STATIC");
-		if (!values.getValOrDefault("static").empty())
-			idProperty = "static";
-	} else if (origKind == kOrigSetStatic) {
-		// CMessageQueue::ExecuteCmdStatic (10E514)
-		cmd->_cmd = kCmdSetStatic;
-		if (!readCommandId(values.getValOrDefault("ani"), cmd->_parentId))
-			return failCommand(failure, "Unknown animation in SET_STATIC");
-		cmd->_auxParam = values.contains("mirror") ? (int)boolValue(values, "mirror") : -1;
-		idProperty = "stat";
-	} else if (origKind == kOrigUser || origKind == kOrigSetActiveInteraction) {
-		cmd->_cmd = kCmdUser;
-		cmd->_messageName = values.getValOrDefault("type", kCommandNames[origKind]);
-	} else if (origKind == kOrigStartMovement) {
-		cmd->_cmd = kCmdStartMovement;
-		cmd->_mirror = boolValue(values, "mirror");
-		cmd->_reverse = boolValue(values, "reverse");
-		if (!readCommandId(values.getValOrDefault("ani"), cmd->_parentId))
-			return failCommand(failure, "Unknown animation in START_MOVEMENT");
-		idProperty = "mov";
-	} else if (origKind == kOrigHide) {
-		cmd->_cmd = kCmdHide;
-		if (!readCommandId(values.getValOrDefault("vis"), cmd->_parentId))
-			return failCommand(failure, "Unknown object in HIDE");
-	} else if (origKind == kOrigQueue) {
-		cmd->_cmd = kCmdQueue;
-		idProperty = "id";
-	} else if (origKind == kOrigSound) {
-		if (cmd->_wait)
-			return failCommand(failure, "Waiting for an XML sound is not implemented");
-		cmd->_cmd = kCmdSound;
-		cmd->_param = boolValue(values, "cycled");
-		cmd->_z = boolValue(values, "stop") ? 2 : 1;
-		if (!readCommandId(values.getValOrDefault("id"), cmd->_messageNum))
-			return failCommand(failure, "Unknown sound in SOUND");
-	} else if (origKind == kOrigMessage) {
-		cmd->_cmd = kCmdMessage;
-		cmd->_messageName = values.getValOrDefault("msg");
-		uint32 id;
-		if (g_ngi->_gameProject->_objectIds.findId(cmd->_messageName, id))
-			cmd->_messageNum = id;
-	} else if (origKind == kOrigMoveTo) {
-		cmd->_cmd = kCmdMoveTo;
-	} else if (origKind == kOrigPause) {
-		cmd->_cmd = kCmdPause;
-		cmd->_messageNum = MAX(0, atoi(values.getValOrDefault("delay").c_str()));
-	} else {
-		return failCommand(failure, "Unsupported XML command " + kindName);
-	}
-	if (idProperty) {
-		int16 id;
-		if (!readCommandId(values.getValOrDefault(idProperty), id)) {
-			// the data names movements that exist nowhere (MV_MAN6_PUSHBUTTON ...); the original uses id 0
-			warning("Dropping %s command with unknown %s '%s'", kCommandNames[origKind], idProperty, values.getValOrDefault(idProperty).c_str());
-			return nullptr;
-		}
-		cmd->_messageNum = id;
-	}
-	return cmd.release();
-}
-
-class XMLSceneParser : public Common::XMLParser {
-public:
-	XMLSceneParser(const GameProject &project, Scene &scene, Inventory *inventory = nullptr)
-		: _project(project), _scene(scene), _inventory(inventory) {
-		setAllowText();
-	}
-
-private:
-	const GameProject &_project;
-	Scene &_scene;
-	/** inventory.xml: the INVENTORY node is kept as a tree for CInventory::Init */
-	Inventory *_inventory;
-	Common::Array<XmlNode *> _inventoryNodes;
-	/** PHYSICS, PHYSOBJ, PHYSGROUND: the subtree is kept as XmlNode for their Init */
-	Common::ScopedPtr<XmlNode> _physRoot;
-	Common::Array<XmlNode *> _physNodes;
-	int _physDepth = 0;
-	/** the subtree of an object that loads itself from the XmlNode (D14) */
-	XmlCapture _capture;
-	AniObject *_captureAni = nullptr;
-	uint _objectOrder = 0;
-
-	CUSTOM_XML_PARSER(XMLSceneParser) {
-		XML_KEY(SCENE)
-			XML_PROP(interruptQueue, false) // TODO
-			XML_PROP(entrance, false) // TODO
-			XML_PROP(id, true)
-			XML_PROP(title, false)
-			XML_PROP(width, false)
-			XML_PROP(height, false)
-			XML_PROP(hero, false)
-			XML_PROP(drawOffset, false)
-			XML_PROP(serializable, false)
-			XML_PROP(waitscreen, false)
-			XML_PROP(putPrev, false)
-			XML_PROP(scrollX, false)
-			XML_PROP(scrollY, false)
-			XML_KEY(GUIMNGR)
-			KEY_END()
-			XML_KEY(MCTL_COMPOUND)
-			KEY_END()
-			XML_KEY(ADDPIC)
-				XML_PROP(copy, false)
-				XML_PROP(flags, false)
-				XML_PROP(id, false)
-				XML_PROP(scene, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(GRIDOBJECT)
-				XML_PROP(serializable, false)
-				XML_PROP(filter, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(flags, false)
-				XML_PROP(height, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(id, false)
-				XML_PROP(locale, false)
-				XML_PROP(mirror, false)
-				XML_PROP(rot, false)
-				XML_PROP(title, false)
-				XML_PROP(width, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(SELECTION)
-				XML_PROP(serializable, false)
-				XML_PROP(color, false)
-				XML_PROP(copy, false)
-				XML_PROP(filter, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(flags, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(id, false)
-				XML_PROP(intensity, false)
-				XML_PROP(locale, false)
-				XML_PROP(mirror, false)
-				XML_PROP(parent, false)
-				XML_PROP(radius, false)
-				XML_PROP(rot, false)
-				XML_PROP(sigma, false)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(MOVEANI)
-				XML_PROP(serializable, false)
-				XML_PROP(filter, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(flags, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(id, false)
-				XML_PROP(locale, false)
-				XML_PROP(mirror, false)
-				XML_PROP(movement, false)
-				XML_PROP(rot, false)
-				XML_PROP(static, false)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(MOVELINEANI)
-				XML_PROP(serializable, false)
-				XML_PROP(filter, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(flags, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(id, false)
-				XML_PROP(locale, false)
-				XML_PROP(mirror, false)
-				XML_PROP(movement, false)
-				XML_PROP(rot, false)
-				XML_PROP(static, false)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(PHYSOBJ)
-				XML_PROP(catbits, false)
-				XML_PROP(filter, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(flags, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(id, false)
-				XML_PROP(locale, false)
-				XML_PROP(maskbits, false)
-				XML_PROP(material, false)
-				XML_PROP(mirror, false)
-				XML_PROP(physflags, false)
-				XML_PROP(rot, false)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(PHYSGROUND)
-				XML_PROP(catbits, false)
-				XML_PROP(filter, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(flags, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(id, false)
-				XML_PROP(locale, false)
-				XML_PROP(maskbits, false)
-				XML_PROP(mirror, false)
-				XML_PROP(rot, false)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-			KEY_END()
-			XML_KEY(PRELOAD)
-			KEY_END()
-			XML_KEY(ZCONTROLLER)
-			KEY_END()
-			XML_KEY(MOTIONCONTROLLER)
-			KEY_END()
-			XML_KEY(DIALOGCONTROLLER)
-				XML_PROP(render, false)
-				XML_PROP(font, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(w, false)
-				XML_PROP(h, false)
-				XML_PROP(space_enabled, false)
-				XML_PROP(stop_if_sound_stopped, false)
-				XML_PROP(play_sound, false)
-				XML_PROP(bgr_scene, false)
-				XML_PROP(bgr_pic, false)
-			KEY_END()
-			XML_KEY(PHYSICS)
-			KEY_END()
-			XML_KEY(ADDANI)
-				XML_PROP(static, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-				XML_PROP(flags, false)
-				XML_PROP(mirror, false)
-				XML_PROP(id, true)
-				XML_PROP(scene, true)
-				XML_PROP(copy, false)
-				XML_KEY(ROAMING_PARAMS)
-					XML_PROP(flags, false)
-					XML_PROP(id, false)
-					XML_PROP(mirror, false)
-					XML_PROP(static, false)
-					XML_PROP(z, false)
-				KEY_END()
-			KEY_END()
-			XML_KEY(ENTRANCE)
-				XML_PROP(id, true)
-				XML_PROP(scene, false)
-				XML_PROP(queue, true)
-				XML_PROP(hero, false)
-				XML_PROP(serializable, false)
-				XML_PROP(flags, false)
-				XML_PROP(title, false)
-				XML_PROP(locale, false)
-			KEY_END()
-			XML_KEY(SOUND)
-				XML_PROP(id, true)
-				XML_PROP(file, true)
-				XML_PROP(title, false)
-				XML_PROP(flags, false)
-			KEY_END()
-			XML_KEY(BEHAVIORCONTROLLER)
-			KEY_END()
-			XML_KEY(QUEUE)
-				XML_PROP(id, true)
-				XML_PROP(title, false)
-				XML_PROP(serializable, false)
-				XML_PROP(flags, false)
-				XML_PROP(locale, false)
-				XML_PROP(uninterruptable, false)
-				XML_PROP(interupt_state, false)
-			KEY_END()
-			XML_KEY(PICTURE)
-				XML_PROP(fitTo, false)
-				XML_PROP(mirror, false)
-				XML_PROP(rot, false)
-				XML_PROP(scene, false)
-				XML_PROP(visible, false)
-				XML_PROP(texture, false)
-				XML_PROP(hitAlpha, false)
-				XML_PROP(filter, false)
-				XML_PROP(serializable, false)
-				XML_PROP(id, true)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-				XML_PROP(flags, false)
-				XML_PROP(locale, false)
-			KEY_END()
-			XML_KEY(OLDANI)
-				XML_PROP(isUnlock, false) // TODO
-				XML_PROP(hitAlpha, false)
-				XML_PROP(fitTo, false)
-				XML_PROP(filter, false)
-				XML_PROP(mirror, false)
-				XML_PROP(serializable, false)
-				XML_PROP(id, true)
-				XML_PROP(title, false)
-				XML_PROP(x, false)
-				XML_PROP(y, false)
-				XML_PROP(z, false)
-				XML_PROP(flags, false)
-				XML_PROP(locale, false)
-				XML_PROP(static, false)
-				XML_PROP(movement, false)
-				XML_PROP(rot, false)
-			KEY_END()
-			layout.top()->children["ANI"] = layout.top()->children["OLDANI"];
-		KEY_END()
-		XML_KEY(INVENTORY)
-			XML_PROP(x, false)
-			XML_PROP(y, false)
-			XML_PROP(w, false)
-			XML_PROP(h, false)
-			XML_PROP(interval, false)
-			XML_PROP(cursorOfs, false)
-			XML_PROP(mode, false)
-			XML_PROP(fitTo, false)
-			XML_PROP(waitscreen, false)
-			XML_PROP(fontCounter, false)
-			XML_PROP(fontText, false)
-			XML_PROP(colorCounter, false)
-			XML_PROP(colorText, false)
-			XML_PROP(auto_combine, false)
-			XML_PROP(clear_on_hide, false)
-			XML_PROP(scene, false)
-			XML_PROP(pic_item, false)
-		KEY_END()
-	} PARSER_END()
-
-	bool parserCallback_SCENE(ParserNode *node) {
-		int16 id;
-		if (!readId(node->values["id"], id) || id != _scene._sceneId)
-			return parserError("Scene ID does not match the project");
-		if (node->values.contains("hero") && !node->values["hero"].empty() && !readId(node->values["hero"], _scene._heroId))
-			return parserError("Unknown scene hero");
-		_scene._sceneName = node->values.getValOrDefault("title");
-		_scene._drawOffset = node->values.contains("drawOffset") ? atoi(node->values["drawOffset"].c_str()) : -1;
-		_scene._putPrev = node->values.getValOrDefault("putPrev") == "true" || node->values.getValOrDefault("putPrev") == "1";
-		if (node->values.contains("waitscreen"))
-			_scene._waitscreen = node->values["waitscreen"] == "true" || node->values["waitscreen"] == "1";
-		_scene._dims = Dims(atoi(node->values.getValOrDefault("width", Common::String::format("%d", g_ngi->gameWidth())).c_str()),
-			atoi(node->values.getValOrDefault("height", Common::String::format("%d", g_ngi->_backgroundSurface.h)).c_str()));
-		_scene._x = strtod(node->values.getValOrDefault("scrollX").c_str(), nullptr);
-		_scene._y = strtod(node->values.getValOrDefault("scrollY").c_str(), nullptr);
-		return true;
-	}
-
-	bool parserCallback_INVENTORY(ParserNode *node) {
-		if (_inventory) {
-			// CInventory::Init reads the node of the document (CScene +76)
-			_inventory->_xmlDocument.reset(new XmlNode());
-			XmlNode *root = _inventory->_xmlDocument->append(node->name);
-			copyAttributes(*root, *node);
-			_inventoryNodes.clear();
-			_inventoryNodes.push_back(root);
-			return true;
-		}
-		Common::Rect area(atoi(node->values.getValOrDefault("w", "1024").c_str()),
-			atoi(node->values.getValOrDefault("h", "100").c_str()));
-		// CInventory::Init: "fitTo" moves the item area by the widescreen margin
-		int x = intProperty(*node, "x");
-		Common::StringTokenizer fitTo(node->values.getValOrDefault("fitTo"), " ");
-		while (!fitTo.empty()) {
-			const Common::String side = fitTo.nextToken();
-			if (side == "left")
-				x -= g_ngi->_wideOfs;
-			else if (side == "right")
-				x += g_ngi->_wideOfs;
-		}
-		area.translate(x, intProperty(*node, "y"));
-		getGameLoaderInventory()->setItemArea(_scene._sceneId, area, atoi(node->values.getValOrDefault("interval", "10").c_str()));
-		return true;
-	}
-
-	static void copyAttributes(XmlNode &target, const ParserNode &node) {
-		for (const auto &attribute : node.values)
-			target.appendAttr(attribute._key, attribute._value);
-	}
-
-	// The children of the INVENTORY node: kept as XmlNode for CInventory::Init
-	void addInventoryNode(ParserNode *node) {
-		if (!_inventory || node->depth < 1 || (uint)node->depth > _inventoryNodes.size())
-			return;
-		XmlNode *child = _inventoryNodes[node->depth - 1]->append(node->name);
-		copyAttributes(*child, *node);
-		_inventoryNodes.resize(node->depth);
-		_inventoryNodes.push_back(child);
-	}
-
-	// CScene::SetXmlData ADDPIC: a picture of another scene; given attributes override on entry
-	bool parserCallback_ADDPIC(ParserNode *node) {
-		PicAniInfo ref;
-		ref.type = 2;
-		if (!readId(node->values["id"], ref.objectId) || !readId(node->values["scene"], ref.sceneId))
-			return parserError("Unknown roaming picture or scene");
-		ref.copyId = atoi(node->values.getValOrDefault("copy").c_str());
-		ref.ox = atoi(node->values.getValOrDefault("x", "-1").c_str());
-		ref.oy = atoi(node->values.getValOrDefault("y", "-1").c_str());
-		ref.priority = atoi(node->values.getValOrDefault("z", "-1").c_str());
-		ref.objectFlags = atoi(node->values.getValOrDefault("flags", "-1").c_str());
-		_scene._roamingObjects.push_back(ref);
-		return true;
-	}
-
-	bool parserCallback_GRIDOBJECT(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	// IObjectBuilder::CreateBaseObjects GRIDOBJECT: CGridObject(scene), Init, CScene::AddGameObject
-	bool createGrid(const XmlNode &node) {
-		GridObject *grid = _scene.createGrid(node);
-		grid->_cnum = _objectOrder++;
-		_scene.addPicture(grid);
-		return true;
-	}
-
-	bool parserCallback_SELECTION(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	// IObjectBuilder::CreateBaseObjects SELECTION: CSelection(scene), Init, CScene::AddGameObject
-	bool createSelection(const XmlNode &node) {
-		Selection *selection = _scene.createSelection(node);
-		selection->_cnum = _objectOrder++;
-		_scene._selections.push_back(selection);
-		return true;
-	}
-
-	// IObjectBuilder::CreateBaseObjects MOVEANI / MOVELINEANI, the same way as ANI
-	bool parserCallback_MOVEANI(ParserNode *node) {
-		return startAni(node);
-	}
-
-	bool parserCallback_MOVELINEANI(ParserNode *node) {
-		return startAni(node);
-	}
-
-	// addAni clears the flags, so the object joins the scene before its init sets them
-	bool startAni(ParserNode *node) {
-		_captureAni = _scene.createAni(node->name);
-		_scene.addAni(_captureAni, true);
-		return startCapture(node);
-	}
-
-	// CScene::Init PHYSOBJ / PHYSGROUND of the scene itself: made by CScene::CreateObjects, which adds
-	// them to the physics listener; the original has none yet at this point and fails
-	bool parserCallback_PHYSOBJ(ParserNode *node) {
-		return startPhysics(node);
-	}
-
-	bool parserCallback_PHYSGROUND(ParserNode *node) {
-		return startPhysics(node);
-	}
-
-	// CScene::Init PHYSICS: the Box2D world of the scene and its objects, made when the node is closed
-	bool parserCallback_PHYSICS(ParserNode *node) {
-		if (!_scene._physListener)
-			_scene._physListener.reset(new PhysListener(&_scene));
-		return startPhysics(node);
-	}
-
-	bool startPhysics(ParserNode *node) {
-		if (node->name != "PHYSICS" && !_scene._physListener)
-			return parserError("<" + node->name + "> without <PHYSICS> before it");
-		_physRoot.reset(new XmlNode());
-		XmlNode *root = _physRoot->append(node->name);
-		copyAttributes(*root, *node);
-		_physNodes.clear();
-		_physNodes.push_back(root);
-		_physDepth = node->depth;
-		return true;
-	}
-
-	bool addPhysicsNode(ParserNode *node) {
-		if (!_physRoot || node->depth <= _physDepth || static_cast<uint>(node->depth - _physDepth) > _physNodes.size())
-			return false;
-		XmlNode *child = _physNodes[node->depth - _physDepth - 1]->append(node->name);
-		copyAttributes(*child, *node);
-		_physNodes.resize(node->depth - _physDepth);
-		_physNodes.push_back(child);
-		return true;
-	}
-
-	void finishPhysics(const XmlNode &root) {
-		if (root.name() == "PHYSICS") {
-			// CPhysListener::Init: the materials and the settings, then CScene::CreateObjects
-			_scene._physListener->init(root);
-			_scene._physListener->createObjects(root);
-		} else {
-			_scene._physListener->createObject(root);
-		}
-	}
-
-	bool parserCallback_ROAMING_PARAMS(ParserNode *node) {
-		warning("STUB: XML <ROAMING_PARAMS>");
-		node->ignore = true;
-		return true;
-	}
-
-	bool parserCallback_PRELOAD(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_ZCONTROLLER(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_MOTIONCONTROLLER(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_DIALOGCONTROLLER(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_ADDANI(ParserNode *node) {
-		PicAniInfo ref;
-		if (!readId(node->values["id"], ref.objectId) || !readId(node->values["scene"], ref.sceneId))
-			return parserError("Unknown roaming animation or scene");
-		ref.copyId = atoi(node->values.getValOrDefault("copy").c_str());
-		ref.ox = atoi(node->values.getValOrDefault("x", "-1").c_str());
-		ref.oy = atoi(node->values.getValOrDefault("y", "-1").c_str());
-		ref.priority = atoi(node->values.getValOrDefault("z", "-1").c_str());
-		ref.objectFlags = atoi(node->values.getValOrDefault("flags", "-1").c_str());
-		ref.flags = node->values.contains("mirror") ? boolProperty(*node, "mirror") : -1;
-		if (node->values.contains("static") && !readId(node->values["static"], ref.staticsId))
-			return parserError("Unknown roaming static");
-		_scene._roamingObjects.push_back(ref);
-		return true;
-	}
-
-	bool parserCallback_ENTRANCE(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	// CScene::Init ENTRANCE: CEntrance(scene), Init, CScene::AddGameObject
-	bool createEntrance(const XmlNode &node) {
-		_scene._entrances.push_back(_scene.createEntrance(node));
-		return true;
-	}
-
-	static int intProperty(const ParserNode &node, const char *key) {
-		return atoi(node.values.getValOrDefault(key).c_str());
-	}
-
-	bool parserCallback_GUIMNGR(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_MCTL_COMPOUND(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_PICTURE(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	// the object is made when its node closes: the subtree is an XmlNode then
-	bool startCapture(ParserNode *node) {
-		_capture.start(node->name, node->depth, node->values);
-		node->layout = _XMLkeys; // the children come to handleUnknownKey
-		return true;
-	}
-
-	bool finishCapture() {
-		const XmlNode &root = _capture.root();
-		bool result = true;
-		if (root.name() == "PICTURE")
-			result = createPicture(root);
-		else if (root.name() == "GRIDOBJECT")
-			result = createGrid(root);
-		else if (root.name() == "SOUND")
-			_scene.createSound(root);
-		else if (root.name() == "QUEUE")
-			result = createQueue(root);
-		else if (root.name() == "BEHAVIORCONTROLLER")
-			_scene.createBehavior(root);
-		else if (root.name() == "GUIMNGR")
-			_scene.createGuiManager(root);
-		else if (root.name() == "MCTL_COMPOUND")
-			_scene.createMctl(root);
-		else if (root.name() == "ZCONTROLLER")
-			_scene.createZController(root);
-		else if (root.name() == "PRELOAD")
-			_scene.createPreload(root);
-		else if (root.name() == "MOTIONCONTROLLER")
-			_scene.createMotion8Controller(root);
-		else if (root.name() == "DIALOGCONTROLLER")
-			_scene.createDialogController(root);
-		else if (root.name() == "ENTRANCE")
-			result = createEntrance(root);
-		else if (root.name() == "SELECTION")
-			result = createSelection(root);
-		else if (root.name() == "OLDANI" || root.name() == "ANI" || root.name() == "MOVEANI" || root.name() == "MOVELINEANI")
-			result = finishAni(root);
-		_capture.clear();
-		return result;
-	}
-
-	// IObjectBuilder::CreateBaseObjects PICTURE: CPictureObject(scene), Init, CScene::AddGameObject
-	bool createPicture(const XmlNode &node) {
-		PictureObject *picture = _scene.createPicture(node);
-		picture->_cnum = _objectOrder++;
-		_scene.addPicture(picture);
-		return true;
-	}
-
-	bool parserCallback_SOUND(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	bool parserCallback_QUEUE(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	// CScene::Init QUEUE: CMessageQueue(scene, 0, 1), Init, CScene::AddGameObject (the key is the id)
-	bool createQueue(const XmlNode &node) {
-		MessageQueue *queue = _scene.createQueue(node);
-		queue->_sceneKey = (uint16)queue->_queueId; // the ids go up to 65535
-		_scene._messageQueues.push_back(queue);
-		return true;
-	}
-
-	bool parserCallback_BEHAVIORCONTROLLER(ParserNode *node) {
-		return startCapture(node);
-	}
-
-	static bool boolProperty(const ParserNode &node, const char *name) {
-		const Common::String &value = node.values.getValOrDefault(name);
-		return value == "1" || value == "true" || value == "yes";
-	}
-
-	// IObjectBuilder::CreateBaseObjects ANI, CFPObjectBuilder::CreateObjects OLDANI
-	bool parserCallback_OLDANI(ParserNode *node) {
-		return startAni(node);
-	}
-
-	bool finishAni(const XmlNode &node) {
-		_captureAni->init(node);
-		_captureAni->_cnum = _objectOrder++;
-		return true;
-	}
-
-	bool closedKeyCallback(ParserNode *node) override {
-		if (_capture.isRootClosing(node->depth) && node->name == _capture.root().name())
-			return finishCapture();
-		if (_physRoot && node->depth == _physDepth && (node->name == "PHYSICS" || node->name == "PHYSOBJ" || node->name == "PHYSGROUND")) {
-			finishPhysics(_physRoot->first());
-			_physRoot.reset();
-			_physNodes.clear();
-		}
-		return true;
-	}
-
-	template<typename T>
-	bool readId(const Common::String &name, T &id) const {
-		uint32 value;
-		if (!_project._objectIds.findId(name, value) || value > 0xffff)
-			return false;
-		id = static_cast<T>(value);
-		return true;
-	}
-
-	static bool isLocalized(const ParserNode &node) {
-		return boolProperty(node, "locale");
-	}
-
-	bool handleUnknownKey(ParserNode *node) override {
-		const ParserNode *parent = getParentNode(node);
-		if (!parent)
-			return false;
-		if (_capture.add(node->name, node->depth, node->values)) {
-			node->layout = _XMLkeys;
-			return true;
-		}
-		if (addPhysicsNode(node)) {
-			node->layout = _XMLkeys;
-			return true;
-		}
-		addInventoryNode(node);
-		if (parent->name == "INVENTORY") {
-			node->layout = _XMLkeys;
-			if (node->name == "GUIMNGR")
-				return parserCallback_GUIMNGR(node);
-			if (node->name == "PICTURE")
-				return parserCallback_PICTURE(node);
-			if (node->name == "ITEM" && !_inventory) {
-				InventoryPoolItem item = {};
-				readId(node->values.getValOrDefault("visSel"), item.pictureObjectSelected);
-				if (readId(node->values.getValOrDefault("id"), item.id) && readId(node->values.getValOrDefault("vis"), item.pictureObjectNormal))
-					getGameLoaderInventory()->addPoolItem(item);
-			}
-		}
-		// Scene nodes outside the supported object types are ignored for now.
-		node->ignore = true;
-		node->layout = _XMLkeys;
-		return true;
-	}
-
-	bool textCallback(const Common::String &text) override { return true; }
-};
-
 } // End of anonymous namespace
 
 GameProject::~GameProject() {
@@ -1240,7 +244,7 @@ bool GameProject::loadInteractions(const Common::Path &path) {
 	Common::ScopedPtr<XmlNode> document(loadXmlDocument(path));
 	if (!document)
 		return false;
-	const XmlNode &root = document->first();
+	const XmlNode &root = *document->first();
 	for (uint i = 0; i < root.childCount(); i++) {
 		const XmlNode &node = root[i];
 		if (node.name() != "INTERACTION")
@@ -1249,15 +253,6 @@ bool GameProject::loadInteractions(const Common::Path &path) {
 			getGameLoaderInteractionController()->addInteract(node, scene);
 	}
 	return true;
-}
-
-// CCommand::CCommand (10EDBC): nullptr for a command that is dropped
-Command *createCommandFromXml(const XmlNode &node) {
-	Common::String failure;
-	Command *cmd = buildCommand(node, failure);
-	if (!failure.empty())
-		error("%s", failure.c_str());
-	return cmd;
 }
 
 const char *NGIEngine::getResourceLocale() const {
@@ -1275,27 +270,6 @@ const char *NGIEngine::getResourceLocale() const {
 	}
 }
 
-// CScene::Init (123748) loads the scenes; --debugflags=saxload keeps the SAX parser until D14 13e
-static bool docLoad() {
-	return !DebugMan.isDebugChannelEnabled(kDebugSaxLoad);
-}
-
-bool loadSceneXmlFile(const GameProject &project, Scene &scene, const Common::String &path) {
-	Common::FSNode file(Common::Path(path, '/'));
-	if (docLoad()) {
-		scene._xmlDocument.reset(loadXmlDocument(file.createReadStream(), path));
-		if (!scene._xmlDocument)
-			return false;
-		// the test scene has no controller: the builder of CFPController stands in for it
-		if (!scene._objectBuilder)
-			scene.setObjectBuilder(new FPObjectBuilder(&scene));
-		scene.initFromDocument();
-		return true;
-	}
-	XMLSceneParser parser(project, scene);
-	return parser.loadStream(file.createReadStream(), path) && parser.parse();
-}
-
 // CGame::CreateContent (FD88C): ParseFile and CScene::CScene (12137C); the parse is not checked,
 // a scene without a document fails in initScene
 void SceneTag::createScene() {
@@ -1308,83 +282,50 @@ void SceneTag::createScene() {
 void SceneTag::initScene(const GameProject &project) {
 	const uint32 start = g_system->getMillis(true); // not through the event recorder
 	Scene *scene = _scene;
-	const Common::Path path = Common::Path("data/res").join(_tag);
-	const bool documents = docLoad();
-	bool loaded;
-	if (documents) {
-		// CScene +76: the document, then CScene::Init walks it
-		loaded = scene->_xmlDocument && _sceneId == static_cast<int16>(project._objectIds.find(scene->_xmlDocument->first().attrStr("id", "")));
-		if (loaded)
-			scene->initFromDocument();
-	} else {
-		XMLSceneParser parser(project, *scene);
-		loaded = parser.loadStream(SearchMan.createReadStreamForMember(path), path.toString()) && parser.parse();
-	}
+	// CScene +76: the document, then CScene::Init walks it
+	const bool loaded = scene->_xmlDocument && _sceneId == static_cast<int16>(project._objectIds.find(scene->_xmlDocument->first()->attrStr("id", "")));
 	if (!loaded) {
 		warning("Could not load Full Pipe scene %s", _tag.c_str());
 		delete _scene;
 		_scene = nullptr;
 		return;
 	}
+	scene->initFromDocument();
 	_initialized = true;
 
 	debugC(1, kDebugXML, "Loaded Full Pipe scene %s with %u pictures and %u animations",
 		_tag.c_str(), scene->_pictureObjects.size(), scene->_aniObjects.size());
-	if (!documents) {
-		scene->addRoamingPictures(); // CScene::Init: CScene::AddRoamingObjects
-		scene->updateLoadingTotal();
-		scene->repopulateRenderables(); // CScene::Init
-	}
-	debug(1, "LOADTIME %s %u ms (%s)", _tag.c_str(), g_system->getMillis(true) - start, documents ? "docload" : "sax");
+	debug(1, "LOADTIME %s %u ms", _tag.c_str(), g_system->getMillis(true) - start);
 }
 
-// CGame::CreateContent "create_waitscreen": scene id 1, its controller is kept in +120
-static bool createWaitScreen(GameProject &project) {
-	Common::ScopedPtr<WaitScreen> scene(new WaitScreen());
-	scene->_sceneId = SC_LDR;
-	XMLSceneParser parser(project, *scene);
-	if (!parser.loadFile("data/res/sc_waitscreen.xml") || !parser.parse())
-		return false;
-	scene->init();
-	project._sceneTagList->emplace_back();
-	SceneTag &tag = project._sceneTagList->back();
-	tag._sceneId = 1;
-	g_ngi->_waitScreen = scene.release();
-	tag._scene = g_ngi->_waitScreen;
-	tag._initialized = true;
-	new WaitScreenController(1);
-	return true;
+// CGame::CreateContent (FD88C), create_waitscreen: CWaitScreen::CWaitScreen (128510); no file, none
+static void createWaitScreen() {
+	XmlNode *document = loadXmlDocument(Common::Path("data/res/sc_waitscreen.xml"));
+	if (document)
+		g_ngi->_waitScreen.reset(new WaitScreen(document));
 }
 
-// CGame::CreateContent: the inventory is the scene 0, read from inventory.xml for create_inv
-static bool createInventory(GameProject &project) {
-	Common::ScopedPtr<Inventory> inventory(new Inventory());
-	XMLSceneParser parser(project, *inventory, inventory.get());
-	if (!parser.loadFile("data/res/inventory.xml") || !parser.parse())
-		return false;
-	g_ngi->_inventory = inventory.release(); // the pictures of the buttons without a scene are in it
-	g_ngi->_inventory->init();
-	createSceneController(0); // CInventoryController: CGame::FindScene(0) is the inventory
-	return true;
+// CGame::CreateContent (FD88C), create_inv: CInventory::CInventory (108CC8); no file, none
+static void createInventory() {
+	XmlNode *document = loadXmlDocument(Common::Path("data/res/inventory.xml"));
+	if (document)
+		g_ngi->_inventory = new Inventory(document);
 }
 
 // CUtils::SetManSpeed (14FD94): the hero is the ANI_MAN of SC_COMMON
-static void setManSpeed(GameVar *gameVar, float speed) {
+static void setManSpeed(float speed) {
 	Scene *common = g_ngi->findScene(SC_COMMON);
 	AniObject *hero = common ? common->findAniObjectById(ANI_MAN, 0) : nullptr;
-	GameVar *data = gameVar->getSubVarByName("ANI_MAN");
-	if (!hero || !data)
+	if (!hero)
 		return;
+	const XmlNode &data = g_ngi->_stateManager->getRootData("ANI_MAN");
 	static const char *const lists[] = { "SpeedUp", "SpeedUpDouble", "SpeedUpHalf" };
 	for (int i = 0; i < 3; i++) {
-		const GameVar *list = data->getSubVarByName(lists[i]);
-		if (!list)
-			continue;
-		for (const GameVar *item = list->_subVars; item; item = item->_nextVarObj) {
-			Movement *movement = hero->getMovement(item->_value.intValue);
-			if (!movement)
-				continue;
-			movement->_loopDelay = i == 0 ? (int)(83.0f / speed) : (i == 1 ? 20 : 41);
+		const XmlNode &list = data.child(lists[i]);
+		for (uint j = 0; j < list.childCount(); j++) {
+			Movement *movement = hero->getMovement(list[j].attrInt("id", 0));
+			if (movement)
+				movement->_loopDelay = i == 0 ? static_cast<int>(83.0f / speed) : (i == 1 ? 20 : 41);
 		}
 	}
 }
@@ -1415,20 +356,22 @@ Common::Error GameLoader::openProject(const Common::Path &projectPath, int &widt
 		g_ngi->_preloadManager.reset(new PreloadManager); // before the scenes
 		g_ngi->_exitManager.reset(new ExitManager); // before the scenes
 	}
-	XMLTextureSizeParser(project).loadSizes();
+	loadTextureSizes(project);
 
 	delete project._document;
 	project._document = loadXmlDocument(SearchMan.createReadStreamForMember(projectPath), projectPath.toString());
 	if (!project._document)
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe project");
 	project.initFromDocument(project._document->child("PROJECT"));
+	if (g_ngi->_gameVersion >= 201509)
+		g_ngi->loadTexts(); // CGame::Create (FDD50)
 	width = project._width;
 	height = project._height;
 	return Common::kNoError;
 }
 
-// CGame::CreateContent (FD88C): the debug font, obj.h, the children of PROJECT; the scenes
-// load on demand, the inventory and the wait screen come with createControllers
+// CGame::CreateContent (FD88C): the debug font, obj.h, the children of PROJECT with the scene
+// shells, the inventory and the wait screen
 Common::Error GameLoader::createContent() {
 	GameProject &project = *_gameProject;
 	const XmlNode &node = project._document->child("PROJECT");
@@ -1442,6 +385,13 @@ Common::Error GameLoader::createContent() {
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe object IDs");
 	g_ngi->incrementLoadingPercent(1);
 	project.createContent(node);
+	if (g_ngi->_gameVersion >= 201509) {
+		// after start and entrance; their controllers and Init come later
+		if (project._createInventory)
+			createInventory();
+		if (project._createWaitScreen)
+			createWaitScreen();
+	}
 	return Common::kNoError;
 }
 
@@ -1497,8 +447,8 @@ void GameProject::createContent(const XmlNode &project) {
 	}
 }
 
-// CSplashScreenController::CreateControllers (1A6B8C): the controllers in its order, -1 is a unit;
-// the ones of the inventory and the wait screen (around the 16th unit) come with their scenes (O2b)
+// CSplashScreenController::CreateControllers (1A6B8C): the controllers in its order, -1 is a unit,
+// 0 and 1 are the inventory and the wait screen
 static void createSceneControllers(SplashScreenController *splash) {
 	static const int order[] = {
 		-1, SC_DBGMENU, SC_COMMON, SC_CATALOG,
@@ -1514,9 +464,9 @@ static void createSceneControllers(SplashScreenController *splash) {
 		-1, SC_35, SC_36, SC_37, SC_38,
 		-1, SC_FINAL1, SC_FINAL2, SC_FINAL3, SC_FINAL4,
 		-1, SC_INTRO1, SC_INTRO2, SC_MAINMENU, SC_SAVELOAD,
-		-1, SC_YESNO, SC_MAP, SC_TEST, SC_TITLES,
+		-1, SC_YESNO, SC_MAP, SC_TEST, SC_TITLES, 0,
 		-1,
-		SC_HELP, SC_NOTEBOOK, SC_TUTORIAL, SC_CHAPTER,
+		1, SC_HELP, SC_NOTEBOOK, SC_TUTORIAL, SC_CHAPTER,
 		-1, SC_LIFT, SC_REVIEW, SC_UPSELL, SC_CONFIRMATION, SC_OPTIONS, SC_FB_FRIENDS, SC_INFO
 	};
 	for (int sceneId : order) {
@@ -1531,7 +481,7 @@ static void createSceneControllers(SplashScreenController *splash) {
 		splash->incPercent(5);
 }
 
-// CGame::OnShow (FCE28); the inventory and the wait screen are made here until O2b
+// CGame::OnShow (FCE28)
 Common::Error GameLoader::onShow() {
 	GameProject &project = *_gameProject;
 	for (SceneTag &tag : *project._sceneTagList) {
@@ -1541,11 +491,11 @@ Common::Error GameLoader::onShow() {
 	}
 	g_ngi->_inputController->initPointers(); // CCursorController::Init (F556C)
 	g_ngi->incrementLoadingPercent(1);
-	if (project._createInventory && !createInventory(project))
-		return Common::Error(Common::kNoGameDataFoundError, "Could not read the inventory");
+	if (g_ngi->_inventory)
+		g_ngi->_inventory->init(); // CInventory::Init (10B408)
 	g_ngi->incrementLoadingPercent(1);
-	if (project._createWaitScreen && !createWaitScreen(project))
-		return Common::Error(Common::kNoGameDataFoundError, "Could not read the wait screen");
+	if (g_ngi->_waitScreen)
+		g_ngi->_waitScreen->init(); // CWaitScreen::Init (128622)
 	g_ngi->incrementLoadingPercent(1);
 	_interactionController->init(); // the list is empty here, only the quest files are read
 	g_ngi->incrementLoadingPercent(1);
@@ -1563,38 +513,38 @@ Common::Error GameLoader::createControllers(SplashScreenController *splash) {
 	if (xml2015)
 		createSceneControllers(splash);
 
-	// CStateManager::InitData (19F814): data.xml
-	if (project._startSceneId == SC_INTRO1) {
-		XMLWalkParser walkParser(project._walkData);
-		if (!walkParser.loadFile("data/data.xml") || !walkParser.parse())
-			return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe walking movements");
-	}
-
 	_gameVar = new GameVar();
 	GameVar *states = _gameVar->addSubVarAsInt("OBJSTATES", 0);
-	XMLObjectStateParser stateParser(*states);
-	if (!stateParser.loadFile("data/objstates.xml") || !stateParser.parse())
-		return Common::Error(Common::kNoGameDataFoundError, "Could not read the object states");
-	if (!xml2015)
-		g_ngi->setState(sO_EggCracker, g_ngi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg));
-	XMLSceneDataParser sceneDataParser(*_gameVar);
-	if (!sceneDataParser.loadFile("data/data.xml") || !sceneDataParser.parse())
-		return Common::Error(Common::kNoGameDataFoundError, "Could not read the scene data");
-	if (xml2015) {
-		XMLPassageParser passageParser(_preloadItems, project._objectIds);
-		if (!passageParser.loadFile("data/data.xml") || !passageParser.parse())
-			return Common::Error(Common::kNoGameDataFoundError, "Could not read the lift passages");
-	} else {
-		g_ngi->lift_resetButtons(); // CStateManager::SetStartStates does it from 201509 on
-	}
-
 	if (!xml2015) {
-		if (project._createInventory && !createInventory(project))
-			return Common::Error(Common::kNoGameDataFoundError, "Could not read the inventory");
+		// from 201509 on CStateManager holds the object states, OBJSTATES keeps SAVEGAME only
+		XMLObjectStateParser stateParser(*states);
+		if (!stateParser.loadFile("data/objstates.xml") || !stateParser.parse())
+			return Common::Error(Common::kNoGameDataFoundError, "Could not read the object states");
+		g_ngi->setState(sO_EggCracker, g_ngi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg));
+	}
+	if (!xml2015) {
+		// from 201509 on the readers of data.xml take the nodes of CStateManager::GetRootData
+		XMLSceneDataParser sceneDataParser(*_gameVar);
+		if (!sceneDataParser.loadFile("data/data.xml") || !sceneDataParser.parse())
+			return Common::Error(Common::kNoGameDataFoundError, "Could not read the scene data");
+		g_ngi->lift_resetButtons(); // CStateManager::SetStartStates does it from 201509 on
+
+		// before 201509 the inventory is made, initialised and given its controller here
+		if (project._createInventory) {
+			createInventory();
+			if (!g_ngi->_inventory)
+				return Common::Error(Common::kNoGameDataFoundError, "Could not read the inventory");
+			g_ngi->_inventory->init();
+			createSceneController(0);
+		}
 		_gameVar->addSubVarAsInt("CHAPTERS", 0);
 		return Common::kNoError;
 	}
 
+	// CStateManager::InitData (19F814): data.xml, before the objects are read
+	g_ngi->_stateManager.reset(new StateManager);
+	if (!g_ngi->_stateManager->initData("data/data.xml"))
+		return Common::Error(Common::kNoGameDataFoundError, "Could not read the scene data");
 	Common::Error result = onShow();
 	if (result.getCode() != Common::kNoError)
 		return result;
@@ -1605,8 +555,7 @@ Common::Error GameLoader::createControllers(SplashScreenController *splash) {
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the interactions");
 	if (splash)
 		splash->incPercent(5);
-	// CStateManager::Init (objstates.xml), SetStartStates, SetActivity; GameVar stays the save store
-	g_ngi->_stateManager.reset(new StateManager);
+	// CStateManager::Init (objstates.xml), SetStartStates, SetActivity
 	if (!g_ngi->_stateManager->init("data/objstates.xml"))
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the object states");
 	if (splash)
@@ -1656,7 +605,7 @@ Common::Error GameLoader::createControllers(SplashScreenController *splash) {
 	g_ngi->_preloadManager->loadFonts(); // CPreloadManager::LoadFonts
 	if (splash)
 		splash->incPercent(5);
-	setManSpeed(_gameVar, 4.0f); // CUtils::SetManSpeed
+	setManSpeed(4.0f); // CUtils::SetManSpeed
 	return Common::kNoError;
 }
 

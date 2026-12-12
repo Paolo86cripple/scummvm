@@ -560,8 +560,8 @@ void NGIEngine::sceneAutoScrolling() {
 void NGIEngine::updateSceneLogic(uint32 elapsed) {
 	testmode_update(elapsed);
 
-	// the controller is updated by Scene::update; it is made here at the first use of the scene
-	if (_currentScene)
+	// before 201509 the controller is made here at the first use of the scene
+	if (_currentScene && _gameVersion < 201509)
 		ensureSceneController(*_currentScene);
 
 	const MessageHandler *handler = getMessageHandlerById(2);
@@ -593,67 +593,13 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_inventoryScene = nullptr;
 		Scene *common = findScene(SC_COMMON);
 		scene->_commonQueueScene = common == scene ? nullptr : common;
-		// the roaming objects stay between visits (CScene::RemoveRoamingObjects 121682: destructor)
-		for (const PicAniInfo &ref : scene->_roamingObjects) {
-			Scene *source = findScene(ref.sceneId);
-			if (!source)
-				return false;
-			if (ref.type & 2) {
-				PictureObject *picture = scene->findPictureObjectById(ref.objectId, ref.copyId);
-				if (!picture)
-					return false;
-				picture->setPos(ref.ox == -1 ? picture->_x : ref.ox, ref.oy == -1 ? picture->_y : ref.oy);
-				if (ref.priority != -1)
-					picture->_z = ref.priority;
-				if (ref.objectFlags != -1) {
-					picture->_objectFlags = ref.objectFlags;
-					picture->_flags = (picture->_flags & ~4) | ((ref.objectFlags & 1) << 2);
-				}
-				continue;
-			}
-			AniObject *actor = nullptr;
-			for (AniObject *owned : source->_aniObjects) {
-				if (owned->_id == ref.objectId && owned->_copyId == ref.copyId)
-					actor = owned;
-			}
-			if (!actor && ref.copyId) {
-				AniObject *original = source->findAniObjectById(ref.objectId, 0);
-				if (original) {
-					actor = new AniObject(original);
-					source->addAni(actor, false);
-					actor->_copyId = ref.copyId;
-				}
-			}
-			if (!actor)
-				return false;
-			if (!scene->findAniObjectById(ref.objectId, ref.copyId)) {
-				scene->_renderableAnis.push_back(actor);
-				scene->_roamingAnis.push_back(actor);
-			}
-			const int pivotX = ref.ox == -1 ? actor->pivotX() : ref.ox;
-			const int pivotY = ref.oy == -1 ? actor->pivotY() : ref.oy;
-			if (ref.staticsId)
-				actor->_statics = actor->getStatic(ref.staticsId);
-			if (ref.priority != -1)
-				actor->_z = ref.priority;
-			if (ref.objectFlags != -1) {
-				actor->_objectFlags = ref.objectFlags;
-				actor->_flags = (actor->_flags & ~4) | ((ref.objectFlags & 1) << 2);
-			}
-			if (ref.flags != -1)
-				actor->_flags = (actor->_flags & ~8) | (ref.flags ? 8 : 0);
-			actor->setPos(pivotX, pivotY);
-		}
-		_aniMan = scene->findAniObjectById(scene->_heroId, 0);
+		_aniMan = scene->_hero;
 		// CFPController::OnSceneInit (14F9C8): the hero is the ANI_MAN of SC_COMMON, a "hero" is optional
 		if (!_aniMan && !scene->_heroId && usesXMLProject() && common)
 			_aniMan = common->findAniObjectById(ANI_MAN, 0);
 		_aniMan2 = _aniMan;
 		if (scene->_heroId && !_aniMan)
 			return false;
-
-		scene->repopulateRenderables(); // CScene::AddRoamingObject, once for all (D53)
-		scene->updateLoadingTotal(); // CScene::Init sums the objects after AddRoamingObjects
 
 		clearGlobalMessageQueueList1();
 		removeMessageHandler(2, -1);
@@ -672,8 +618,10 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 			_currSoundList1[_currSoundListCount++] = common->_soundList.get();
 
 		if (usesXMLProject()) {
-			// CGame::DoSetScene: every scene of the stack is hidden (CScene::OnHide), bottom first
+			// CGame::DoSetScene: the inventory and every scene of the stack are hidden, bottom first
 			scene->resetCurrLoadingObj();
+			if (_gameVersion >= 201509 && _inventory)
+				_inventory->onHide();
 			for (uint i = 0; i < _sceneStack.size(); i++)
 				_sceneStack[i]->onHide();
 			if (_preloadManager) {
@@ -694,22 +642,32 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_sceneStack.clear();
 		_sceneStack.push_back(scene);
 		dialogController().onSetScene(scene->_sceneId);
-		scene->_currentEntranceId = entrance._id;
-		ISceneController &controller = ensureSceneController(*scene);
-		scene->_shown = true; // CScene::OnShow
-		if (scene->_behaviorController)
-			scene->_behaviorController->attachAnimations(*scene);
-		controller.initScene();
-		controller.onShow();
-		// CScene::OnShow: the behaviors after the controller, with the sound lists of the scene
-		if (scene->_behaviorController)
-			scene->_behaviorController->onShow(*scene);
+		// the pending scene ends here (+92), what OnShow sets stays for the next pass
+		if (_gameVersion >= 201509 && _gameLoader->_preloadSceneId == scene->_sceneId)
+			_gameLoader->_preloadSceneId = _gameLoader->_preloadEntranceId = 0;
+		scene->setupRoamingObjects();
+		if (_gameVersion >= 201509)
+			_render.setSrcRect(scene->_dims.x, scene->_dims.y, scene->_align, scene->_drawOffset);
+		// CGame::DoSetScene (FE430): a scene entered by entrance 0 keeps the entrance its file gave it
+		if (_gameVersion < 201509 || entrance._id)
+			scene->_currentEntranceId = entrance._id;
+		if (_gameVersion >= 201509)
+			addSceneInLoadList(scene);
+		if (_gameVersion >= 201509) {
+			scene->onShow();
+		} else {
+			ISceneController &controller = ensureSceneController(*scene);
+			scene->_shown = true;
+			controller.onShow();
+			if (scene->_behaviorController)
+				scene->_behaviorController->onShow(*scene);
+		}
 		if (_aniMan && scene->_motionController) {
 			scene->_motionController->attachObject(_aniMan);
 			scene->_motionController->activate();
 		}
 		if (isAndroidFullPipe())
-			sceneController_initInventory();
+			_inventoryScene = _inventory;
 		_floaters->deleteAllFlies();
 		// the OnShow of every controller but the intro's ends with CTaskManager::VisitScene
 		if (_taskManager && scene->_sceneId != SC_INTRO1 && scene->_sceneId != SC_INTRO2)
@@ -765,10 +723,10 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 
 	getGameLoaderInteractionController()->sortInteractions(scene->_sceneId);
 	_currentScene = scene;
-	scene->addAni(_aniMan, 1);
+	scene->addStaticAni(_aniMan, 1);
 	_scene2 = scene;
-	_aniMan->_movement = nullptr;
-	_aniMan->_statics = _aniMan->getStatic(ST_MAN_EMPTY);
+	_aniMan->setCurMovement(nullptr);
+	_aniMan->setCurStatics(_aniMan->getStatic(ST_MAN_EMPTY));
 	_aniMan->setPos(0, 0);
 
 	_aniMan2 = _aniMan;
@@ -1321,7 +1279,7 @@ void NGIEngine::updateMapPiece(int mapId, int update) {
 	}
 }
 
-void NGIEngine::updateMap(PreloadItem *pre) {
+void NGIEngine::updateMap(WinPreloadItem *pre) {
 	switch (pre->sceneId) {
 	case SC_1:
 		updateMapPiece(PIC_MAP_S01, 1);

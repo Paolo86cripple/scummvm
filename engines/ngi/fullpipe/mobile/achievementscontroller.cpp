@@ -109,19 +109,19 @@ void AchievementsController::onUpdate(uint32 elapsed) {
 	FPGuiController::onUpdate(elapsed);
 }
 
-// CAchievementsController::OnShow (1977C8): the positions are floats there, the GUI has ints (D23)
+// CAchievementsController::OnShow (1977C8)
 void AchievementsController::onShow() {
 	FPGuiController::onShow();
 	_showAll = false;
 	_curPage = 0;
 	repopulatePages(true);
 	GuiManager *gui = _scene->_guiManager.get();
-	const float wide = static_cast<float>(g_ngi->_wideOfs);
-	gui->getElement("BTN_SC_ACHIEVEMENTS_LEFT")->setPos(Common::Point(static_cast<int>(25.0f - wide * 0.5f), 270));
-	gui->getElement("BTN_SC_ACHIEVEMENTS_RIGHT")->setPos(Common::Point(static_cast<int>(wide * 0.5f + 725.0f), 270));
-	gui->getElement("BTN_SC_ACHIEVEMENTS_MENU")->setPos(Common::Point(static_cast<int>(-wide * 0.5f), 500));
-	gui->getElement("BTN_SC_ACHIEVEMENTS_SHOW_ALL")->setPos(Common::Point(static_cast<int>(wide * 0.5f + 630.0f), 30));
-	gui->getElement("BTN_SC_ACHIEVEMENTS_SHOW_REACHED")->setPos(Common::Point(static_cast<int>(wide * 0.5f + 630.0f), 30));
+	const float wide = g_ngi->_render._offsetX;
+	gui->getElement("BTN_SC_ACHIEVEMENTS_LEFT")->setPos(25.0f - wide * 0.5f, 270);
+	gui->getElement("BTN_SC_ACHIEVEMENTS_RIGHT")->setPos(wide * 0.5f + 725.0f, 270);
+	gui->getElement("BTN_SC_ACHIEVEMENTS_MENU")->setPos(-wide * 0.5f, 500);
+	gui->getElement("BTN_SC_ACHIEVEMENTS_SHOW_ALL")->setPos(wide * 0.5f + 630.0f, 30);
+	gui->getElement("BTN_SC_ACHIEVEMENTS_SHOW_REACHED")->setPos(wide * 0.5f + 630.0f, 30);
 }
 
 // CAchievementsController::OnHide (196C0E)

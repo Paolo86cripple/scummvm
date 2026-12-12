@@ -37,7 +37,7 @@ class Scene;
 class XmlNode;
 
 /** ISceneController, the logic of a scene (CFPController and the scene controllers derive it) */
-class ISceneController : public GObject, public PhysController {
+class ISceneController : public PhysController {
 public:
 	/** CScene::SetController; the original logs an error for a wrong scene */
 	explicit ISceneController(int sceneId);
@@ -54,8 +54,6 @@ public:
 	virtual void onShow() {}
 	virtual void onHide() {}
 	virtual void onSceneInit() {}
-	/** CScene::Init: OnSceneInit once before the first OnShow (the scenes load on first use here) */
-	virtual void initScene() {}
 	virtual void onKeyDown(uint32 key) {}
 	virtual void onChar(char ch) {}
 	virtual void onKeyUp(uint32 key) {}
@@ -95,7 +93,6 @@ public:
 	virtual void onRemoveCopies() {}
 
 	Scene *_scene = nullptr; // +8, set by CScene::SetController
-	bool _field5 = false; // +5
 };
 
 } // End of namespace NGI

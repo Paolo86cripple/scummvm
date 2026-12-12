@@ -130,7 +130,7 @@ public:
 	// Nancy19 panels are made by scripts, which fill them in afterwards. They have to
 	// be taken down before the scripts go away, since their controls call into them.
 	Panel *addPanel(byte kind);
-	void clearPanels();
+	void removePanels(const void *owner);
 
 	// The control whose event is being handled by a script
 	const Common::String &getEventSender() const { return _eventSender; }
@@ -172,6 +172,8 @@ public:
 	void onSceneChange(uint16 sceneID);
 	void addJournalEntry(const Common::String &pageName, const Common::String &textKey);
 	void addTasklistEntry(const Common::String &textKey, int16 flag);
+	void removeJournalEntry(const Common::String &textKey);
+	void removeTasklistEntry(const Common::String &textKey);
 	void startConversation(const Common::String &caption, const Common::Array<Common::String> &responses);
 	void endConversation();
 	// Once the player has picked a response, the others can't be picked anymore

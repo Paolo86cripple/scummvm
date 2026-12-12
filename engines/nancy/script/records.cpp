@@ -24,6 +24,7 @@
 #include "common/random.h"
 #include "common/textconsole.h"
 
+#include "engines/achievements.h"
 #include "engines/metaengine.h"
 
 #include "image/png.h"
@@ -96,7 +97,8 @@ static const RecordKindNames kRecordKindNames[kNumRecordTypes] = {
 	{ "CheckBox", "ND.CheckBox" },
 	{ "Slider", "ND.Slider" },
 	{ "OverlayCombiner", "ND.OverlayCombiner" },
-	{ "Flashlight", "ND.FlashlightAR" }
+	{ "Flashlight", "ND.FlashlightAR" },
+	{ "Achievement", "Steam.Achievement" }
 };
 
 const char *getRecordKindName(RecordType type) {
@@ -183,6 +185,8 @@ Record *makeRecord(RecordType type, SceneContext &context) {
 		return new TransformerRecord(context);
 	case kRecordTimer:
 		return new TimerRecord(context);
+	case kRecordAchievement:
+		return new AchievementRecord(context);
 	default:
 		return nullptr;
 	}
@@ -268,18 +272,22 @@ void RecordGraphic::setScriptZ(double z, const SceneContext &context, uint32 rec
 		g_nancy->_graphics->reorderObject(this);
 	}
 
-	setLayer(getScriptLayer(context.getZOffset()));
+	placeAmongRecords(*this, z, context.getZOffset());
+	setViewTransform(context.getViewTransform());
+}
+
+void RecordGraphic::placeAmongRecords(RenderObject &object, double z, int32 zOffset) {
+	object.setLayer(getScriptLayer(zOffset));
 	// The games sort the records by their z as a double. Dossier2 scene 3500 puts
 	// the fish at 1e-10, under the floor at 1e-5. Nancy26 gives each record a z
 	// order of its own from that sort, by its rank, so it doesn't need this.
 	if (hasStreamLayers()) {
-		setExactZ(z);
+		object.setExactZ(z);
 	} else if (g_nancy->getGameType() < kGameTypeNancy26) {
-		setExactZ(z + context.getZOffset());
+		object.setExactZ(z + zOffset);
 	}
 
-	setZOrder(getScriptZOrder(z, context.getZOffset()));
-	setViewTransform(context.getViewTransform());
+	object.setZOrder(getScriptZOrder(z, zOffset));
 }
 
 Common::Rect getTransformedDest(const ScriptRect &dest, const ScriptMatrix &transform, int width, int height) {
@@ -3558,13 +3566,11 @@ bool MovieRecord::getField(const Common::String &key) {
 	} else if (key == "Pause") {
 		lua_pushcfunction(L, moviePause);
 	} else if (key == "paused") {
-		// Up to Nancy20, a movie that hasn't started yet isn't paused: Dossier1
-		// scene 3010 shows its pillars until a light movie stops on its last frame
-		if (g_nancy->getGameType() < kGameTypeNancyDossier2) {
-			lua_pushboolean(L, _isPaused || _hasCalledOnPause);
-		} else {
-			lua_pushboolean(L, _isPaused || !_player.isRangePlaying());
-		}
+		// A movie that hasn't started yet isn't paused: Dossier1 scene 3010
+		// shows its pillars until a light movie stops on its last frame, and
+		// the logos of Nancy21 scene 0 fade out only once the Her Interactive
+		// logo stops on its last frame
+		lua_pushboolean(L, _isPaused || _hasCalledOnPause);
 	} else if (key == "pauseOnLastFrame") {
 		lua_pushboolean(L, _pausesOnLastFrame);
 	} else if (key == "visible") {
@@ -3631,6 +3637,32 @@ bool MovieRecord::setField(const Common::String &key) {
 	}
 
 	return true;
+}
+
+void AchievementRecord::readTable(int tableIndex) {
+	lua_State *L = getLua();
+	readField(L, tableIndex, "id", _id);
+	readField(L, tableIndex, "clear", _isCleared);
+
+	if (_id.empty()) {
+		luaL_error(L, "STEAM: An Achievement must have an Id field");
+	}
+}
+
+void AchievementRecord::runOnce() {
+	if (!AchMan.isReady()) {
+		AchMan.setActiveDomain(g_engine->getMetaEngine()->getAchievementsInfo(ConfMan.getActiveDomainName()));
+	}
+
+	if (!AchMan.isReady()) {
+		return;
+	}
+
+	if (_isCleared) {
+		AchMan.clearAchievement(_id);
+	} else {
+		AchMan.setAchievement(_id);
+	}
 }
 
 } // End of namespace Script

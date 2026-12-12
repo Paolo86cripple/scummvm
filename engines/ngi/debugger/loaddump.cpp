@@ -43,6 +43,7 @@
 #include "ngi/zcontroller.h"
 #include "ngi/fullpipe/mobile/splashscreen.h"
 #include "ngi/fullpipe/mobile/statemanager.h"
+#include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/debugger/testmode.h"
 
 namespace NGI {
@@ -63,8 +64,8 @@ struct LoadDump {
 	void line(const Common::String &text);
 	void dumpCommand(const Command *cmd, int index);
 	void dumpQueue(const char *kind, MessageQueue *queue);
-	void dumpObject(const GameObject &object);
-	void dumpHitregion(const GameObject &object);
+	void dumpObject(const VisibleObject &object);
+	void dumpHitregion(const VisibleObject &object);
 	void dumpPicture(PictureObject *picture);
 	void dumpPhase(const Phase *phase, int index, const Movement *movement);
 	void dumpStatics(const Statics *statics);
@@ -75,6 +76,7 @@ struct LoadDump {
 	void dumpReact(const MovGraphReact *react, const char *indent);
 	void dumpMotionController(const MotionController *controller, const char *indent);
 	void dumpGui(const GuiManager *gui);
+	void dumpRoamingState(const Scene &scene);
 	void dumpScene(Scene &scene, const Common::String &tag);
 	void dumpInventory(Inventory &inventory);
 	void dumpProject(const GameProject &project);
@@ -142,13 +144,13 @@ void LoadDump::dumpCommand(const Command *cmd, int index) {
 
 void LoadDump::dumpQueue(const char *kind, MessageQueue *queue) {
 	line(Common::String::format("QUEUE %s queue %s title %s flags %d key %u interrupt %d state %d cur %d flag1 %d finished %d parId %d deleteAfter %d interact %s commands %u",
-		kind, idName(queue->_queueId).c_str(), quoted(queue->_title).c_str(), queue->_flags, queue->_sceneKey, queue->_interruptState, queue->_state, queue->_curIndex, queue->_flag1,
+		kind, idName(queue->_id).c_str(), quoted(queue->_title).c_str(), queue->_objectFlags, queue->_sceneKey, queue->_interruptState, queue->_state, queue->_curIndex, queue->_flag1,
 		queue->_isFinished, queue->_parId, queue->_deleteAfter, queue->_interact ? idName(queue->_interact->_objectId).c_str() : "-", queue->getCount()));
 	for (uint i = 0; i < queue->getCount(); i++)
 		dumpCommand(queue->getCommandByIndex(i), i);
 }
 
-void LoadDump::dumpObject(const GameObject &object) {
+void LoadDump::dumpObject(const VisibleObject &object) {
 	line(Common::String::format("\tbase id %s copy %d title %s flags %d objflags %d z %s rot %s scale %s,%s window %s,%s,%s,%s hitAlpha %d filter %d",
 		idName(object._id).c_str(), object._copyId, quoted(object._title).c_str(), object._flags, object._objectFlags, fl(object._z).c_str(), fl(object._rotation).c_str(),
 		fl(object._scaleX).c_str(), fl(object._scaleY).c_str(), fl(object._windowLeft).c_str(), fl(object._windowTop).c_str(), fl(object._windowRight).c_str(),
@@ -156,7 +158,7 @@ void LoadDump::dumpObject(const GameObject &object) {
 	dumpHitregion(object);
 }
 
-void LoadDump::dumpHitregion(const GameObject &object) {
+void LoadDump::dumpHitregion(const VisibleObject &object) {
 	if (!object._hitregion)
 		return;
 	const HitregionObject &region = *object._hitregion;
@@ -168,7 +170,6 @@ void LoadDump::dumpPicture(PictureObject *picture) {
 	dumpObject(*picture);
 	if (picture->_picture)
 		line(Common::String::format("\ttexture %s xy %d,%d", textureText(*picture->_picture).c_str(), picture->_picture->_x, picture->_picture->_y));
-	line(Common::String::format("\tregion %s", rectText(picture->_hitRegion).c_str()));
 }
 
 void LoadDump::dumpPhase(const Phase *phase, int index, const Movement *movement) {
@@ -177,7 +178,7 @@ void LoadDump::dumpPhase(const Phase *phase, int index, const Movement *movement
 		shared = " prev-statics";
 	else if (phase == movement->_nextStatic)
 		shared = " next-statics";
-	line(Common::String::format("\t\tPHASE %d xy %d,%d some %d,%d delay %d relative %d sound %u loop %d flags %d rect %s tex %s delayTicks %d msg %d%s", index, phase->_x, phase->_y, phase->_someX,
+	line(Common::String::format("\t\tPHASE %d xy %s,%s some %d,%d delay %d relative %d sound %u loop %d flags %d rect %s tex %s delayTicks %d msg %d%s", index, num(phase->getX()).c_str(), num(phase->getY()).c_str(), phase->_someX,
 		phase->_someY, phase->_delayMs, phase->_delayRelative, (uint)phase->_soundId, phase->_loopSound, phase->_flags, rectText(phase->_rect).c_str(), textureText(*phase->getTexture()).c_str(), phase->_delay,
 		phase->_messageNum, shared));
 	if (phase->_command)
@@ -186,16 +187,16 @@ void LoadDump::dumpPhase(const Phase *phase, int index, const Movement *movement
 
 void LoadDump::dumpStatics(const Statics *statics) {
 	line(Common::String::format("\tSTATICS %s name %s xy %d,%d some %d,%d delay %d relative %d sound %u loop %d flags %d rect %s tex %s picture %s",
-		idName(statics->_staticsId).c_str(), quoted(statics->_staticsName).c_str(), statics->_x, statics->_y, statics->_someX, statics->_someY, statics->_delayMs, statics->_delayRelative,
+		idName(statics->_id).c_str(), quoted(statics->_title).c_str(), statics->_x, statics->_y, statics->_someX, statics->_someY, statics->_delayMs, statics->_delayRelative,
 		(uint)statics->_soundId, statics->_loopSound, statics->_flags, rectText(statics->_rect).c_str(), textureText(*statics->getTexture()).c_str(), textureText(statics->_picture).c_str()));
 }
 
 void LoadDump::dumpMovement(const Movement *movement) {
 	line(Common::String::format("\tMOVEMENT %s title %s flags %d objflags %d xyz %s,%s,%s rot %s hitAlpha %d filter %d", idName(movement->_id).c_str(), quoted(movement->_title).c_str(),
-		movement->_flags, movement->_objectFlags, fl(movement->_x).c_str(), fl(movement->_y).c_str(), fl(movement->_z).c_str(), fl(movement->_rotation).c_str(), movement->_hitAlpha,
-		movement->_filter));
+		movement->_flags, movement->_objectFlags, fl(movement->_x).c_str(), fl(movement->_y).c_str(), fl(movement->_z).c_str(), fl(0.0f).c_str(), 128,
+		0));
 	line(Common::String::format("\t\tlink prev %s next %s mirrorPrev %d mirrorNext %d dxt %d cycled %d reverse %d prevStep %d,%d nextStep %d,%d link %d loopDelay %d some %d,%d phases %u",
-		movement->_prevStatic ? idName(movement->_prevStatic->_staticsId).c_str() : "-", movement->_nextStatic ? idName(movement->_nextStatic->_staticsId).c_str() : "-",
+		movement->_prevStatic ? idName(movement->_prevStatic->_id).c_str() : "-", movement->_nextStatic ? idName(movement->_nextStatic->_id).c_str() : "-",
 		movement->_mirrorPrev, movement->_mirrorNext, movement->_dxt, movement->_cycled, movement->_reverse, movement->_prevStepX, movement->_prevStepY, movement->_nextStepX,
 		movement->_nextStepY, movement->_link, movement->_loopDelay, movement->_somePoint.x, movement->_somePoint.y, movement->_phases.size()));
 	Common::String offsets;
@@ -209,7 +210,7 @@ void LoadDump::dumpMovement(const Movement *movement) {
 void LoadDump::dumpAni(AniObject *ani) {
 	line(Common::String::format("ANI %s copy %d cnum %u tl %s,%s pivot %s,%s oldAni %d scene %d statics %s movement %s lastMovement %s", idName(ani->_id).c_str(), ani->_copyId, ani->_cnum,
 		fl(ani->topLeftXF()).c_str(), fl(ani->topLeftYF()).c_str(), fl(ani->pivotXF()).c_str(), fl(ani->pivotYF()).c_str(), ani->_oldAni, ani->_sceneId,
-		ani->_statics ? idName(ani->_statics->_staticsId).c_str() : "-", ani->_movement ? idName(ani->_movement->_id).c_str() : "-", idName(ani->_lastMovementId).c_str()));
+		ani->currStatics() ? idName(ani->currStatics()->_id).c_str() : "-", ani->currMovement() ? idName(ani->currMovement()->_id).c_str() : "-", idName(ani->_lastMovementId).c_str()));
 	dumpObject(*ani);
 	for (const Statics *statics : ani->_staticsList)
 		dumpStatics(statics);
@@ -217,16 +218,23 @@ void LoadDump::dumpAni(AniObject *ani) {
 		dumpMovement(movement);
 }
 
+// the id of a queue key (copy << 16 | queue) as name or name#copy
+static Common::String queueKeyName(int key) {
+	const uint copy = static_cast<uint>(key) >> 16;
+	Common::String name = LoadDump::idName(key & 0xFFFF);
+	return copy ? Common::String::format("%s#%u", name.c_str(), copy) : name;
+}
+
 void LoadDump::dumpBehavior(const BehaviorController *controller) {
 	line(Common::String::format("BEHAVIOR anis %u sounds %u music %u", controller->_behaviors.size(), controller->_sounds.size(), controller->_music.size()));
 	for (const BehaviorAni &ani : controller->_behaviors) {
-		line(Common::String::format("\tBHVR_ANI ani %s object %s sourceScene %d statics %s flags %d counterMax %d anims %u", ani._ani ? idName(ani._ani->_id).c_str() : "-",
-			idName(ani._objectId).c_str(), ani._sourceSceneId, idName(ani._staticsId).c_str(), ani._flags, ani._counterMax, ani._behaviorAnims.size()));
-		for (const BehaviorAnim &anim : ani._behaviorAnims) {
-			line(Common::String::format("\t\tANIM statics %s flags %d moves %u", idName(anim._staticsId).c_str(), anim._flags, anim._behaviorMoves.size()));
-			for (const BehaviorMove &move : anim._behaviorMoves) {
-				line(Common::String::format("\t\t\tMOVE movement %s queue %s hasQueue %d delay %d percent %u flags %d mirror %d", idName(move._movementId).c_str(), idName(move._queueId).c_str(),
-					move._messageQueue != nullptr, move._delay, move._percent, move._flags, move._mirror));
+		line(Common::String::format("\tBHVR_ANI flags %d items %u", ani._flags, ani._items.size()));
+		for (uint i = 0; i < ani._items.size(); i++) {
+			const BehaviorAniItem &item = ani._items[i];
+			line(Common::String::format("\t\tITEM %u ani %s copy %d active %d moves %u", i, idName(item._ani->_id).c_str(), item._ani->_copyId, item._active, item._moves.size()));
+			for (const BehaviorMove &move : item._moves) {
+				line(Common::String::format("\t\t\tMOVE static %s movement %s queue %s delay %d percent %u enabled %d mirror %d timer %u", idName(move._staticId).c_str(), idName(move._movementId).c_str(),
+					queueKeyName(move._queueId).c_str(), move._delay, move._percent, move.isEnabled(), move._mirror, move._timer));
 			}
 		}
 	}
@@ -314,7 +322,7 @@ void LoadDump::dumpMotionController(const MotionController *controller, const ch
 			dumpReact(link->_movGraphReact, (more + "\t").c_str());
 		}
 	} else if (const MctlLadder *ladder = dynamic_cast<const MctlLadder *>(controller)) {
-		line(Common::String::format("%sLADDER xyz %d,%d,%d step %d,%d entry %d,%d anis %u", indent, ladder->_x, ladder->_y, ladder->_z, ladder->_stepX, ladder->_stepY, ladder->_entryOffsetX,
+		line(Common::String::format("%sLADDER xyz %g,%g,%d step %g,%g entry %g,%g anis %u", indent, ladder->_x, ladder->_y, ladder->_z, ladder->_stepX, ladder->_stepY, ladder->_entryOffsetX,
 			ladder->_entryOffsetY, ladder->_ladmovements.size()));
 	} else if (controller) {
 		line(Common::String(indent) + "OTHER controller");
@@ -337,10 +345,17 @@ void LoadDump::dumpGui(const GuiManager *gui) {
 			type = "GuiProgressBar";
 		else if (dynamic_cast<const GuiText *>(element))
 			type = "GuiText";
-		line(Common::String::format("\t%s id %s pos %d,%d size %d,%d z %d cursor %d hitAlpha %d active %d visible %d scrolling %d filter %d", type, quoted(element->_id).c_str(),
-			element->_pos.x, element->_pos.y, element->_size.x, element->_size.y, element->_z, element->_cursor, element->_hitAlpha, element->_active, element->_visible, element->_scrolling,
+		line(Common::String::format("\t%s id %s pos %g,%g size %g,%g z %g cursor %d hitAlpha %d active %d visible %d scrolling %d filter %d", type, quoted(element->_id).c_str(),
+			element->_pos.x, element->_pos.y, element->_size.x, element->_size.y, element->_z, element->_cursor, element->_hitAlpha, element->isActive(), element->isVisible(), element->_scrolling,
 			element->_filter));
 	}
+}
+
+static uint countRoaming(const Scene &scene, int type) {
+	uint count = 0;
+	for (const VisibleObject *object : scene._roamingObjects)
+		count += object->_objtype == type;
+	return count;
 }
 
 void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
@@ -350,8 +365,8 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 		scene._waitscreen, scene._drawOffset, scene._currentEntranceId, idName(scene._heroId).c_str(), scene._loadingTotal));
 	line(Common::String::format("scene2 serializable %d align %s printTextOnCursor %d cursorFont %d textOnCursorOfs %s,%s",
 		scene._serializable, quoted(scene._align).c_str(), scene._printTextOnCursor, scene._cursorFont != nullptr, fl(scene._textOnCursorOfsX).c_str(), fl(scene._textOnCursorOfsY).c_str()));
-	line(Common::String::format("counts pictures %u anis %u renderables %u roamingPictures %u roamingAnis %u roamingObjects %u queues %u made %u interactionQueues %u entrances %u selections %u",
-		scene._pictureObjects.size(), scene._aniObjects.size(), scene._renderables.size(), scene._roamingPictures.size(), scene._roamingAnis.size(), scene._roamingObjects.size(),
+	line(Common::String::format("counts pictures %u anis %u renderables %u roamingPictures %u roamingAnis %u queues %u made %u interactionQueues %u entrances %u selections %u",
+		scene._pictureObjects.size(), scene._aniObjects.size(), scene._renderables.size(), countRoaming(scene, kObjTypePictureObject), countRoaming(scene, kObjTypeStaticANIObject),
 		scene._messageQueues.size(), scene._madeQueues.size(), scene._interactionQueues.size(), scene._entrances.size(), scene._selections.size()));
 	line(Common::String::format("parts physics %d motion8 %d zcontroller %d motionController %d behavior %d sounds %d gui %d", scene._physListener != nullptr, scene._motion8Controller != nullptr,
 		scene._zController != nullptr, scene._motionController != nullptr, scene._behaviorController != nullptr, scene._soundList != nullptr, scene._guiManager != nullptr));
@@ -365,8 +380,13 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 		dumpObject(*selection);
 	}
 
+	for (const GridObject *grid : scene._gridObjects) {
+		line(Common::String::format("GRID %s copy %d xy %s,%s size %s,%s", idName(grid->_id).c_str(), grid->_copyId, fl(grid->_x).c_str(), fl(grid->_y).c_str(), fl(grid->_width).c_str(), fl(grid->_height).c_str()));
+		dumpObject(*grid);
+	}
+
 	Common::String order;
-	for (const GameObject *object : scene._renderables)
+	for (const VisibleObject *object : scene._renderables)
 		order += Common::String::format(" %d/%d", object->_id, object->_copyId);
 	line("RENDERORDER" + order);
 
@@ -409,7 +429,7 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 	}
 
 	if (g_ngi->_preloadManager) {
-		for (const PreloadEntry &entry : g_ngi->_preloadManager->_items) {
+		for (const PreloadItem &entry : g_ngi->_preloadManager->_items) {
 			if (static_cast<int>(entry.sceneId) == scene._sceneId)
 				line(Common::String::format("PRELOAD scene %u ani %s movement %s", entry.sceneId, idName(entry.aniId).c_str(), idName(entry.movementId).c_str()));
 		}
@@ -418,15 +438,100 @@ void LoadDump::dumpScene(Scene &scene, const Common::String &tag) {
 	if (scene._guiManager)
 		dumpGui(scene._guiManager.get());
 
-	for (const PicAniInfo &info : scene._roamingObjects) {
-		line(Common::String::format("ROAMING type %u object %s copy %d scene %d ox,oy %d,%d priority %d statics %s movement %s frame %d flags %d objflags %d targetFrame %d", info.type,
-			idName(info.objectId).c_str(), info.copyId, info.sceneId, info.ox, info.oy, info.priority, idName(info.staticsId).c_str(), idName(info.movementId).c_str(), info.curFrame, info.flags,
-			info.objectFlags, info.targetFrame));
+	for (const VisibleObject *object : scene._roamingObjects) {
+		if (object->_objtype == kObjTypePictureObject)
+			line(Common::String::format("ROAMINGPIC %s copy %d", idName(object->_id).c_str(), object->_copyId));
 	}
-	for (const PictureObject *picture : scene._roamingPictures)
-		line(Common::String::format("ROAMINGPIC %s copy %d", idName(picture->_id).c_str(), picture->_copyId));
-	for (const AniObject *ani : scene._roamingAnis)
-		line(Common::String::format("ROAMINGANI %s copy %d", idName(ani->_id).c_str(), ani->_copyId));
+	for (const VisibleObject *object : scene._roamingObjects) {
+		if (object->_objtype == kObjTypeStaticANIObject)
+			line(Common::String::format("ROAMINGANI %s copy %d", idName(object->_id).c_str(), object->_copyId));
+	}
+	dumpRoamingState(scene);
+}
+
+// the key of the roaming map of CScene (+156): id | copy << 16
+static uint32 roamingKey(const VisibleObject &object) {
+	return static_cast<uint16>(object._id) | static_cast<uint32>(object._copyId) << 16;
+}
+
+struct RoamingEntry {
+	uint32 _key;
+	const VisibleObject *_object;
+	const AniObject *_ani;
+};
+
+static bool roamingEntryLess(const RoamingEntry &a, const RoamingEntry &b) {
+	return a._key < b._key;
+}
+
+// the roaming pictures and animations as one list in key order, like the map +156
+static Common::Array<RoamingEntry> roamingList(const Scene &scene) {
+	Common::Array<RoamingEntry> list;
+	for (const VisibleObject *object : scene._roamingObjects) {
+		if (object->_objtype == kObjTypePictureObject)
+			list.push_back({roamingKey(*object), object, nullptr});
+		else
+			list.push_back({roamingKey(*object), object, static_cast<const AniObject *>(object)});
+	}
+	Common::sort(list.begin(), list.end(), roamingEntryLess);
+	return list;
+}
+
+// D14 13f-0: the lines that the roaming rewrite changes, after the lines above
+void LoadDump::dumpRoamingState(const Scene &scene) {
+	line(Common::String::format("ROAMPARAMS count %u", scene._roamingParams.size()));
+	for (const RoamingParamItem &item : scene._roamingParams) {
+		const uint key = item._key;
+		const RoamingObjectParam &param = item._param;
+		line(Common::String::format("\tROAMPARAM key %u center %s,%s z %s static %s mirror %d flags %d", key, fl(param._center.x).c_str(), fl(param._center.y).c_str(), fl(param._z).c_str(),
+			idName(param._staticId).c_str(), param._mirror, param._flags));
+	}
+
+	// the hero as CScene::Init finds it: own animations, then roaming ones (121F54)
+	const AniObject *hero = nullptr;
+	const char *where = "none";
+	for (const AniObject *ani : scene._aniObjects) {
+		if (ani->_id == scene._heroId && ani->_copyId == 0) {
+			hero = ani;
+			where = "own";
+			break;
+		}
+	}
+	if (!hero) {
+		for (const VisibleObject *object : scene._roamingObjects) {
+			if (object->_objtype == kObjTypeStaticANIObject && object->_id == scene._heroId && object->_copyId == 0) {
+				hero = static_cast<const AniObject *>(object);
+				where = "roaming";
+				break;
+			}
+		}
+	}
+	line(Common::String::format("HEROPTR id %s found %s object-scene %d", idName(scene._heroId).c_str(), where, hero ? hero->_sceneId : -1));
+
+	// the roaming list as the map +156
+	const Common::Array<RoamingEntry> list = roamingList(scene);
+	line(Common::String::format("ROAMLIST count %u", list.size()));
+	for (const RoamingEntry &entry : list) {
+		line(Common::String::format("\tROAMKEY %u id %s copy %d class %s scene %d", entry._key, idName(entry._object->_id).c_str(), entry._object->_copyId,
+			entry._ani ? (entry._ani->_oldAni ? "OLDANI" : "ANI") : "PIC", entry._ani ? entry._ani->_sceneId : -1));
+	}
+
+	// the behavior items: one per animation and copy
+	uint total = 0;
+	if (scene._behaviorController) {
+		for (const BehaviorAni &beh : scene._behaviorController->_behaviors)
+			total += beh._items.size();
+	}
+	line(Common::String::format("BHVR_ITEMS count %u", total));
+	if (scene._behaviorController) {
+		const BehaviorController &controller = *scene._behaviorController;
+		for (uint i = 0; i < controller._behaviors.size(); i++) {
+			for (uint j = 0; j < controller._behaviors[i]._items.size(); j++) {
+				const BehaviorAniItem &item = controller._behaviors[i]._items[j];
+				line(Common::String::format("\tBHVR_ITEM %u.%u ani %s copy %d scene %d active %d", i, j, idName(item._ani->_id).c_str(), item._ani->_copyId, item._ani->_sceneId, item._active));
+			}
+		}
+	}
 }
 
 void LoadDump::dumpInventory(Inventory &inventory) {
@@ -466,20 +571,18 @@ void LoadDump::dumpProject(const GameProject &project) {
 	line(Common::String::format("WINDOW screen %d,%d fullscreen %d trueFullscreen %d adjust %d koef %s,%s title %s", project._screenWidth, project._screenHeight, project._fullscreen,
 		project._trueFullscreen, project._adjust, fl(project._minKoef).c_str(), fl(project._maxKoef).c_str(), quoted(project._title).c_str()));
 	line(Common::String::format("START entrance %d", project._startEntranceId));
-	for (const SceneTag &tag : *project._sceneTagList) {
-		if (!tag._tag.empty())
-			line(Common::String::format("SCENE id %s file %s", idName(tag._sceneId).c_str(), quoted(tag._tag).c_str()));
-	}
+	for (const SceneTag &tag : *project._sceneTagList)
+		line(Common::String::format("SCENE id %s file %s", idName(tag._sceneId).c_str(), quoted(tag._tag).c_str()));
 	if (g_ngi->_inputController) {
-		const Common::Array<CursorController::Pointer> &pointers = g_ngi->_inputController->_pointers;
+		const CursorsArray &pointers = g_ngi->_inputController->_cursorsArray;
 		for (uint i = 0; i < pointers.size(); i++) {
-			const CursorController::Pointer &spec = pointers[i];
-			line(Common::String::format("CURSOR %u type %d ofs %s,%s scene %s id %s move %s", i, spec.type, fl(spec.offsetX).c_str(), fl(spec.offsetY).c_str(), quoted(spec.sceneName).c_str(),
-				quoted(spec.pictureName).c_str(), quoted(spec.move).c_str()));
+			const Cursor &spec = *pointers[i];
+			line(Common::String::format("CURSOR %u type %d ofs %s,%s scene %s id %s move %s", i, spec._type, fl(spec._offsetX).c_str(), fl(spec._offsetY).c_str(), quoted(spec._sceneName).c_str(),
+				quoted(spec._objectName).c_str(), quoted(spec._move).c_str()));
 		}
 		for (uint i = 0; i < pointers.size(); i++)
-			line(Common::String::format("POINTER %u type %d picture %s copy %d ofs %s,%s frame %d", i, pointers[i].type, pointers[i].picture ? idName(pointers[i].picture->_id).c_str() : "-",
-				pointers[i].picture ? pointers[i].picture->_copyId : 0, fl(pointers[i].offsetX).c_str(), fl(pointers[i].offsetY).c_str(), pointers[i].frame));
+			line(Common::String::format("POINTER %u type %d picture %s copy %d ofs %s,%s frame %d", i, pointers[i]->_type, pointers[i]->_object ? idName(pointers[i]->_object->_id).c_str() : "-",
+				pointers[i]->_object ? pointers[i]->_object->_copyId : 0, fl(pointers[i]->_offsetX).c_str(), fl(pointers[i]->_offsetY).c_str(), pointers[i]->_frame));
 	}
 	const DialogControllerParams &dialog = g_ngi->dialogController()._defaultParams;
 	line(Common::String::format("DIALOG render %d font %s color %s,%s,%s,%s xywh %s,%s,%s,%s space %d stopIfSoundStopped %d playSound %d scene %u bgrScene %u bgrPicture %u", dialog._render,
@@ -500,6 +603,110 @@ bool LoadDump::write(const Common::String &dir, const Common::String &name) {
 	file.close();
 	_text.clear();
 	return true;
+}
+
+// --start-movie=dumpentry=FILE: roaming objects and hero right after CGame::DoSetScene (13f-0)
+static Common::String entryAniText(const char *kind, const AniObject &ani) {
+	return Common::String::format("%s %s copy %d scene %d class %s tl %s,%s pivot %s,%s z %s flags %d objflags %d statics %s mirror %d movement %s frame %d", kind,
+		LoadDump::idName(ani._id).c_str(), ani._copyId, ani._sceneId, ani._oldAni ? "OLDANI" : "ANI", LoadDump::fl(ani.topLeftXF()).c_str(), LoadDump::fl(ani.topLeftYF()).c_str(),
+		LoadDump::fl(ani.pivotXF()).c_str(), LoadDump::fl(ani.pivotYF()).c_str(), LoadDump::fl(ani._z).c_str(), ani._flags, ani._objectFlags,
+		ani.currStatics() ? LoadDump::idName(ani.currStatics()->_id).c_str() : "-", (ani._flags & 8) != 0, ani.currMovement() ? LoadDump::idName(ani.currMovement()->_id).c_str() : "-",
+		ani.currMovement() ? ani.currMovement()->_curFrame : -1);
+}
+
+// the state of the hero and of the roaming list of the current scene, as runEntryDump writes it
+static Common::String entryDumpText(const Scene &scene) {
+	LoadDump dump;
+	dump.line(Common::String::format("ENTRY scene %s entrance %d camera %s,%s hero %s", LoadDump::idName(scene._sceneId).c_str(), scene._currentEntranceId, LoadDump::fl(scene._x).c_str(),
+		LoadDump::fl(scene._y).c_str(), LoadDump::idName(scene._heroId).c_str()));
+	// the hero of the game, and the animations of the roaming list in key order (pictures with them)
+	if (g_ngi->_aniMan)
+		dump.line(entryAniText("HERO", *g_ngi->_aniMan));
+	else
+		dump.line("HERO none");
+	const Common::Array<RoamingEntry> list = roamingList(scene);
+	dump.line(Common::String::format("ROAMLIST count %u", list.size()));
+	for (const RoamingEntry &entry : list) {
+		if (entry._ani) {
+			dump.line(entryAniText("ROAMANI", *entry._ani));
+		} else {
+			const PictureObject &picture = static_cast<const PictureObject &>(*entry._object);
+			dump.line(Common::String::format("ROAMPIC %s copy %d tl %s,%s z %s flags %d objflags %d", LoadDump::idName(picture._id).c_str(), picture._copyId, LoadDump::fl(picture._x).c_str(),
+				LoadDump::fl(picture._y).c_str(), LoadDump::fl(picture._z).c_str(), picture._flags, picture._objectFlags));
+		}
+	}
+	Common::String order;
+	for (const VisibleObject *object : scene._renderables)
+		order += Common::String::format(" %d/%d", object->_id, object->_copyId);
+	dump.line("RENDERORDER" + order);
+	return dump._text;
+}
+
+static bool writeEntryDump(const Common::String &file, const Scene &scene) {
+	const Common::String text = entryDumpText(scene);
+	Common::DumpFile out;
+	if (!out.open(Common::Path(file, '/'), true)) {
+		warning("ENTRYDUMP: cannot write %s", file.c_str());
+		return false;
+	}
+	out.write(text.c_str(), text.size());
+	out.close();
+	warning("ENTRYDUMP: scene %d written to %s", scene._sceneId, file.c_str());
+	return true;
+}
+
+void runEntryDump(const Common::String &file) {
+	Scene *scene = g_ngi->_currentScene;
+	if (!scene) {
+		warning("ENTRYDUMP: no current scene");
+		g_ngi->quitGame();
+		return;
+	}
+	writeEntryDump(file, *scene);
+	g_ngi->quitGame();
+}
+
+// dumprevisit=DIR (13f-3): entry dump of the boot scene (first), when no queue runs (leave),
+// then another scene and the boot scene again by the same entrance (second)
+static Common::String *g_revisitDir = nullptr;
+static int g_revisitScene = 0;
+static int g_revisitEntrance = 0;
+static bool g_revisitLeft = false;
+static bool g_revisitDone = false;
+
+void startRevisitDump(const Common::String &dir) {
+	Scene *scene = g_ngi->_currentScene;
+	if (!scene) {
+		warning("REVISITDUMP: no current scene");
+		g_ngi->quitGame();
+		return;
+	}
+	g_revisitDir = new Common::String(dir);
+	g_revisitScene = scene->_sceneId;
+	g_revisitEntrance = scene->_currentEntranceId;
+	writeEntryDump(dir + Common::String::format("/scene_%d_first.txt", g_revisitScene), *scene);
+}
+
+void updateRevisitDump(int frame) {
+	if (!g_revisitDir || frame < 2 || g_revisitDone)
+		return;
+	GameLoader *loader = g_ngi->_gameLoader.get();
+	if (!g_revisitLeft) {
+		// leave when no queue runs (+5 clear: OnHide stores the parameters), at update 80 at the latest
+		if (g_ngi->_currentScene->_snapshotTaken && frame < 80)
+			return;
+		writeEntryDump(*g_revisitDir + Common::String::format("/scene_%d_leave.txt", g_revisitScene), *g_ngi->_currentScene);
+		const int other = g_revisitScene == 301 ? 303 : 301;
+		if (!loader->setScene(other, 0))
+			warning("REVISITDUMP: cannot enter the scene %d", other);
+		g_revisitLeft = true;
+		return;
+	}
+	if (!loader->setScene(g_revisitScene, g_revisitEntrance))
+		warning("REVISITDUMP: cannot enter the scene %d again", g_revisitScene);
+	writeEntryDump(*g_revisitDir + Common::String::format("/scene_%d_second.txt", g_revisitScene), *g_ngi->_currentScene);
+	g_revisitDone = true;
+	g_ngi->quitGame();
 }
 
 void runLoadDump(const Common::String &dirArg, bool clean) {
@@ -527,8 +734,13 @@ void runLoadDump(const Common::String &dirArg, bool clean) {
 		}
 		dump.line("dumpload 1");
 		dump.dumpScene(*tag._scene, tag._tag);
-		const Common::String name = tag._tag.empty() ? Common::String("waitscreen.txt") : Common::String::format("scene_%d.txt", tag._sceneId);
-		if (dump.write(dir, name))
+		if (dump.write(dir, Common::String::format("scene_%d.txt", tag._sceneId)))
+			written++;
+	}
+	if (g_ngi->_waitScreen) {
+		dump.line("dumpload 1");
+		dump.dumpScene(*g_ngi->_waitScreen, "");
+		if (dump.write(dir, "waitscreen.txt"))
 			written++;
 	}
 	if (g_ngi->_inventory) {

@@ -31,6 +31,7 @@
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/mobile/sc12controller.h"
 #include "ngi/fullpipe/mobile/taskmanager.h"
+#include "ngi/fullpipe/mobile/statemanager.h"
 
 namespace NGI {
 
@@ -66,7 +67,7 @@ void Sc12Controller::onShow() {
 	if (!controllerRunsSceneLogic())
 		return;
 
-	_flyPack->init(g_ngi->getGameLoaderGameVar()->getSubVarByName("SC_12"));
+	_flyPack->init(g_ngi->_stateManager->getRootData("SC_12"), _scene);
 	_flyPending = g_ngi->getStateId(sO_Fly_12) != 0;
 	if (_flyPending)
 		_flyTimer = scaledRandom(49800) + 49800;
@@ -85,7 +86,7 @@ void Sc12Controller::onMessage(const Common::String &message, const Common::Stri
 		return;
 	}
 	if (message == "MSG_SC12_CHANGE_SLONIK") {
-		g_ngi->setState(sO_Elephantine, g_ngi->getStateValue(sO_Elephantine, sO_IsSleeping));
+		g_ngi->setState(sO_Elephantine, sO_IsSleeping);
 		getGameLoaderInteractionController()->setActive("INT_052", SC_12, ANI_SLONIK, 0.0f, 0.0f);
 		getGameLoaderInteractionController()->setActive("INT_053", SC_12, ANI_SLONIK, 0.0f, 0.0f);
 	} else {
@@ -100,7 +101,7 @@ void Sc12Controller::onHide() {
 		return;
 	}
 	if (isState(sO_Elephantine, sO_WithJug))
-		g_ngi->setState(sO_Elephantine, g_ngi->getStateValue(sO_Elephantine, sO_IsSleeping));
+		g_ngi->setState(sO_Elephantine, sO_IsSleeping);
 	_flyPack->deleteAllFlies();
 	FPController::onHide();
 }

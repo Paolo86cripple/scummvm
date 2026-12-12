@@ -22,7 +22,6 @@
 #include "common/formats/xmlparser.h"
 #include "common/memstream.h"
 #include "common/ptr.h"
-#include "common/tokenizer.h"
 
 #include "ngi/xmlnode.h"
 
@@ -36,20 +35,30 @@ const XmlNode &emptyNode() {
 	return node;
 }
 
-// PP_Split(string, 32): the numbers of the attribute, a missing one is 0 (CXmlNode::AttrVector2)
-Common::Array<Common::String> splitBySpace(const Common::String &text) {
+// PP_Split (EBF98) at a separator: every part, the empty ones too (an empty number is 0)
+Common::Array<Common::String> splitBy(const Common::String &text, char separator) {
 	Common::Array<Common::String> parts;
-	Common::StringTokenizer tokenizer(text, " ");
-	while (!tokenizer.empty())
-		parts.push_back(tokenizer.nextToken());
+	uint start = 0;
+	for (uint i = 0; i < text.size(); i++) {
+		if (text[i] == separator) {
+			parts.push_back(Common::String(text.c_str() + start, i - start));
+			start = i + 1;
+		}
+	}
+	parts.push_back(Common::String(text.c_str() + start, text.size() - start));
 	return parts;
 }
 
+// sub_128666 is strtod, the number is stored as a float
 float numberOf(const Common::Array<Common::String> &parts, uint index) {
-	return index < parts.size() ? strtof(parts[index].c_str(), nullptr) : 0.0f;
+	return index < parts.size() ? static_cast<float>(strtod(parts[index].c_str(), nullptr)) : 0.0f;
 }
 
 } // End of anonymous namespace
+
+Common::Array<Common::String> splitBySpace(const Common::String &text) {
+	return splitBy(text, ' ');
+}
 
 XmlNode::~XmlNode() {
 	for (uint i = 0; i < _children.size(); i++)
@@ -86,8 +95,98 @@ const XmlNode &XmlNode::child(const char *name) const {
 	return emptyNode();
 }
 
-const XmlNode &XmlNode::first() const {
-	return _children.empty() ? emptyNode() : *_children[0];
+// CXmlNode::operator[] (129B3C): the node itself when there is no such child
+const XmlNode &XmlNode::operator[](uint index) const {
+	if (_children.empty())
+		return *this;
+	if (index >= _children.size()) {
+		warning("xml_node: cannot found node 'No %u'.", index);
+		return *this;
+	}
+	return *_children[index];
+}
+
+// CXmlNode::operator[] (129ACC): the node itself when it has no children or none of the name
+const XmlNode &XmlNode::operator[](const char *name) const {
+	if (_children.empty())
+		return *this;
+	for (uint i = 0; i < _children.size(); i++) {
+		if (_children[i]->_name == name)
+			return *_children[i];
+	}
+	warning("xml_node: cannot found node '%s'.", name);
+	return *this;
+}
+
+const XmlNode *XmlNode::first() const {
+	return _children.empty() ? nullptr : _children[0];
+}
+
+// CXmlNode::Last (128D2E)
+const XmlNode *XmlNode::last() const {
+	return _children.empty() ? nullptr : _children.back();
+}
+
+int XmlNode::siblingIndex() const {
+	if (!_parent)
+		return -1;
+	for (uint i = 0; i < _parent->_children.size(); i++) {
+		if (_parent->_children[i] == this)
+			return static_cast<int>(i);
+	}
+	return -1;
+}
+
+// CXmlNode::Next (128D02)
+const XmlNode *XmlNode::next() const {
+	const int index = siblingIndex();
+	if (index < 0 || static_cast<uint>(index) + 1 >= _parent->_children.size())
+		return nullptr;
+	return _parent->_children[index + 1];
+}
+
+// CXmlNode::Prev (128D06)
+const XmlNode *XmlNode::prev() const {
+	const int index = siblingIndex();
+	return index <= 0 ? nullptr : _parent->_children[index - 1];
+}
+
+// CXmlNode::Next (129CD8)
+const XmlNode *XmlNode::next(const char *name) const {
+	const int index = siblingIndex();
+	if (index >= 0) {
+		for (uint i = index + 1; i < _parent->_children.size(); i++) {
+			if (_parent->_children[i]->_name == name)
+				return _parent->_children[i];
+		}
+	}
+	warning("xml_node: cannot found node '%s'.", name);
+	return nullptr;
+}
+
+// CXmlNode::Prev (129D3C)
+const XmlNode *XmlNode::prev(const char *name) const {
+	int index = siblingIndex();
+	while (index > 0) {
+		index--;
+		if (_parent->_children[index]->_name == name)
+			return _parent->_children[index];
+	}
+	warning("xml_node: cannot found node '%s'.", name);
+	return nullptr;
+}
+
+// CXmlNode::Parent (128D0A)
+const XmlNode *XmlNode::parent() const {
+	return _parent;
+}
+
+// CXmlNode::Root (128D0E)
+const XmlNode &XmlNode::root() const {
+	const XmlNode *node = this;
+	while (node->_parent)
+		node = node->_parent;
+	return *node;
 }
 
 const char *XmlNode::attrStr(const char *name, const char *defaultValue) const {
@@ -100,6 +199,23 @@ int XmlNode::attrInt(const char *name, int defaultValue) const {
 	return value ? atoi(value->c_str()) : defaultValue;
 }
 
+// CXmlNode::AttrInt64 (128C34): atoll
+int64 XmlNode::attrInt64(const char *name, int64 defaultValue) const {
+	const Common::String *value = findAttr(name);
+	if (!value)
+		return defaultValue;
+
+	// atoll is missing on some ports
+	const char *str = value->c_str();
+	while (Common::isSpace(*str))
+		str++;
+	const bool negative = *str == '-';
+	if (*str == '-' || *str == '+')
+		str++;
+	const int64 result = (int64)Common::String(str).asUint64();
+	return negative ? -result : result;
+}
+
 bool XmlNode::attrBool(const char *name, bool defaultValue) const {
 	const Common::String *value = findAttr(name);
 	if (!value)
@@ -109,9 +225,10 @@ bool XmlNode::attrBool(const char *name, bool defaultValue) const {
 	return c == '1' || c == 't' || c == 'T' || c == 'y' || c == 'Y';
 }
 
+// CXmlNode::AttrFloat (128CC0): sub_128666 is strtod, the double is stored as a float
 float XmlNode::attrFloat(const char *name, float defaultValue) const {
 	const Common::String *value = findAttr(name);
-	return value ? strtof(value->c_str(), nullptr) : defaultValue;
+	return value ? static_cast<float>(strtod(value->c_str(), nullptr)) : defaultValue;
 }
 
 XmlVector2 XmlNode::attrVector2(const char *name, float defaultX, float defaultY) const {
@@ -125,6 +242,41 @@ XmlVector2 XmlNode::attrVector2(const char *name, float defaultX, float defaultY
 	const Common::Array<Common::String> parts = splitBySpace(text);
 	result.x = numberOf(parts, 0);
 	result.y = numberOf(parts, 1);
+	return result;
+}
+
+// CXmlNode::AttrVector3 (12A744)
+XmlVector3 XmlNode::attrVector3(const char *name, float defaultX, float defaultY, float defaultZ) const {
+	XmlVector3 result;
+	const Common::String text = attrStr(name, "");
+	if (text.empty()) {
+		result.x = defaultX;
+		result.y = defaultY;
+		result.z = defaultZ;
+		return result;
+	}
+	const Common::Array<Common::String> parts = splitBySpace(text);
+	result.x = numberOf(parts, 0);
+	result.y = numberOf(parts, 1);
+	result.z = numberOf(parts, 2);
+	return result;
+}
+
+// CXmlNode::AttrArrVector2 (12AA48): the original reads the second number of a pair without a
+// check (a one-number pair reads past the vector); a missing number is 0 here
+Common::Array<XmlVector2> XmlNode::attrArrVector2(const char *name, const Common::Array<XmlVector2> &defaultValue) const {
+	const Common::String text = attrStr(name, "");
+	if (text.empty())
+		return defaultValue;
+	Common::Array<XmlVector2> result;
+	const Common::Array<Common::String> pairs = splitBy(text, ',');
+	for (uint i = 0; i < pairs.size(); i++) {
+		const Common::Array<Common::String> parts = splitBySpace(pairs[i]);
+		XmlVector2 point;
+		point.x = numberOf(parts, 0);
+		point.y = numberOf(parts, 1);
+		result.push_back(point);
+	}
 	return result;
 }
 
@@ -191,6 +343,7 @@ XmlColor XmlNode::attrColor(const char *name, float defaultR, float defaultG, fl
 
 XmlNode *XmlNode::append(const Common::String &name) {
 	XmlNode *node = new XmlNode(name);
+	node->_parent = this;
 	_children.push_back(node);
 	return node;
 }
@@ -198,36 +351,6 @@ XmlNode *XmlNode::append(const Common::String &name) {
 void XmlNode::appendAttr(const Common::String &name, const Common::String &value) {
 	_attrNames.push_back(name);
 	_attrValues.push_back(value);
-}
-
-void XmlCapture::start(const Common::String &name, int depth, const Common::StringMap &values) {
-	_document.reset(new XmlNode());
-	XmlNode *node = _document->append(name);
-	for (const auto &attribute : values)
-		node->appendAttr(attribute._key, attribute._value);
-	_stack.clear();
-	_stack.push_back(node);
-	_rootDepth = depth;
-}
-
-bool XmlCapture::add(const Common::String &name, int depth, const Common::StringMap &values) {
-	if (!active() || depth <= _rootDepth || static_cast<uint>(depth - _rootDepth) > _stack.size())
-		return false;
-	XmlNode *node = _stack[depth - _rootDepth - 1]->append(name);
-	for (const auto &attribute : values)
-		node->appendAttr(attribute._key, attribute._value);
-	_stack.resize(depth - _rootDepth);
-	_stack.push_back(node);
-	return true;
-}
-
-const XmlNode &XmlCapture::root() const {
-	return active() ? _document->first() : emptyNode();
-}
-
-void XmlCapture::clear() {
-	_document.reset();
-	_stack.clear();
 }
 
 // Every node and attribute of the file goes into the tree

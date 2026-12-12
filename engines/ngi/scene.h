@@ -57,23 +57,34 @@ struct RoamingObjectParam {
 	int _flags = 0; // +28
 };
 
+/** an item of the map of the parameters */
+struct RoamingParamItem {
+	uint _key;
+	RoamingObjectParam _param;
+};
+
 class Scene : public Background {
  public:
+	/** CScene +40, +44: the scroll position */
+	float _x = 0.0f;
+	float _y = 0.0f;
 	/** list items are owned */
 	Common::Array<AniObject *> _aniObjects;
 
 	// Includes non-owning references to roaming XML actors from other scenes.
 	Common::Array<AniObject *> _renderableAnis;
 	/** CScene +176 (201509): every object in render order, kept between the frames */
-	Common::Array<GameObject *> _renderables;
+	Common::Array<VisibleObject *> _renderables;
 	void repopulateRenderables();
 	void sortRenderablesPersistent();
-	void renderableAdded(GameObject *object) override;
-	// Non-owning references to pictures of other scenes (XML ADDPIC, CScene roaming pictures).
-	Common::Array<PictureObject *> _roamingPictures;
-	PicAniInfoList _roamingObjects;
-	/** Non-owning: animations of other scenes that this scene shows (ADDANI), CScene +156 */
-	Common::Array<AniObject *> _roamingAnis;
+	void renderableAdded(VisibleObject *object) override;
+	/** CScene +152 (map +156): the roaming objects, key id | copy << 16, unique, not owned */
+	Common::Array<VisibleObject *> _roamingObjects;
+	/** the roaming animations (key order) that the scene does not own */
+	Common::Array<AniObject *> getRoamingAnis() const;
+	VisibleObject *findRoamingObject(uint key) const;
+	/** AddRoamingObjects (12300C), AddRoamingObject (123D0C): nothing when the key is taken */
+	void insertRoamingObject(VisibleObject *object);
 	/** CScene +309, the attribute "picNotLoad": the pictures are not loaded with the scene */
 	bool _picNotLoad = false;
 	/** CScene +356, +360: the objects a load goes through and how many are done */
@@ -90,27 +101,33 @@ class Scene : public Background {
 	uint unloadAnis();
 	uint loadRoamings(bool all);
 	uint unloadRoamings(bool all);
-	/** CScene::AddRoamingObject / RemoveRoamingObject: a picture of another scene (CCatalogManager) */
-	void addRoamingObject(PictureObject *picture, bool load);
-	void addRoamingPictures();
-	void removeRoamingObject(int id);
+	/** AddRoamingObject 123DF0, RemoveRoamingObject 121E8A, RemoveRoamingObjectAnyCopes 121EBC */
+	void addRoamingObject(VisibleObject *object, bool load);
+	/** CScene::AddRoamingObjects (12300C), run by Init: the ADDANI and ADDPIC nodes */
+	void addRoamingObjects();
+	/** CScene::SetupRoamingObjects (1221D0): the ADDANI and ADDPIC nodes, or the stored parameters */
+	void setupRoamingObjects();
+	void removeRoamingObject(uint key);
+	void removeRoamingObjectAnyCopies(uint id);
 	uint loadMovement(int aniId, int movementId);
 	uint unloadMovement(int aniId, int movementId);
 	uint loadAdditional();
 	uint unloadAdditional();
 	Common::Array<Entrance> _entrances;
 	int16 _heroId = 0;
+	/** CScene +388: the hero, found at Init (own animations, then the roaming map) */
+	AniObject *_hero = nullptr;
 	/** CScene::GetSceneDims (+312): SCENE width and height, the screen size when missing */
 	Dims _dims;
 	/** +348 (drawOffset): 0 draws into the widescreen margins, else black bars; -1 decides by width */
 	int _drawOffset = -1;
-	/** The widescreen flag of CRender::SetSrcRect (CRender +32): black bars over the margins */
-	bool hasWidescreenBars() const;
 	Common::ScopedPtr<GuiManager> _guiManager;
 	/** XML PHYSICS (+56): the Box2D world and the physical objects (physics.h) */
 	Common::ScopedPtr<PhysListener> _physListener;
 	/** XML SELECTION, owned (stubs, sceneobjects.h) */
 	Common::Array<Selection *> _selections;
+	/** CScene +188 (201509): the grid objects by id | copy << 16, owned; not in the picture list */
+	Common::Array<GridObject *> _gridObjects;
 	/** XML MOTIONCONTROLLER (CScene+68, stub) */
 	Common::ScopedPtr<Motion8Controller> _motion8Controller;
 	/** XML ZCONTROLLER (CScene+72) */
@@ -120,9 +137,23 @@ class Scene : public Background {
 	/** CScene +80: SetObjectBuilder (11F694) replaces the builder, owned */
 	Common::ScopedPtr<ObjectBuilder> _objectBuilder;
 	void setObjectBuilder(ObjectBuilder *builder);
-	/** CScene +364: the parameters of the roaming objects by id; ClearRoamingParams (12172C) */
-	Common::HashMap<uint, RoamingObjectParam> _roamingParams;
+	/** CScene +364: the parameters of the roaming objects, a map kept in key order (12172C) */
+	Common::Array<RoamingParamItem> _roamingParams;
 	void clearRoamingParams();
+	const RoamingObjectParam *findRoamingParam(uint key) const;
+	/** _M_insert_unique: a parameter of a key that is there stays */
+	void insertRoamingParam(uint key, const RoamingObjectParam &param);
+	/** CScene::AddRoamingObjectParam (121BB2): where the animation stands, when it is serializable */
+	void addRoamingObjectParam(AniObject *ani);
+	/** CScene::UpdateRoamingsParams (121D7E): clear, then a parameter per roaming animation */
+	void updateRoamingsParams();
+	/** CScene::GetSavePath (120088): the profile folder (temp for a snapshot) and the scene name */
+	Common::String getSavePath(bool temp) override;
+	/** CScene::SaveXml (11F508) and LoadXml (11F522): the scene, then its controller */
+	void saveXml(bool temp) override;
+	void loadXml(bool temp) override;
+	/** CScene::GetXmlData (1201A4): the scene node with its serializable objects */
+	void getXmlData(Common::String &text) override;
 	/** CScene::SetXmlData (123E10): the scene node with its objects */
 	void setXmlData(const XmlNode &node) override;
 	/** CScene::CleanXml (121770): the design node again */
@@ -142,6 +173,9 @@ class Scene : public Background {
 	bool _soundPaused = false;
 	bool isSoundPaused() const { return _soundPaused; }
 	void setSoundPause(bool paused) { _soundPaused = paused; }
+	/** CScene::Suspend (11FF76), Resume (120E84) */
+	void suspend();
+	void resume();
 	/** CScene +37 (SCENE putPrev): the scene is drawn over the one below it instead of replacing it */
 	bool _putPrev = false;
 	/** CScene +352 ("waitscreen", default true): show the wait screen while the textures load */
@@ -151,11 +185,15 @@ class Scene : public Background {
 	void onStopQueue();
 	/** CScene::IsEntranceQueue (11FFCC): the queue is the one of an entrance of the scene */
 	bool isEntranceQueue(uint32 queueId) const;
+	/** CScene::Entrance (1225FA): runs the queue of the entrance of the scene (+392) */
+	void entrance();
 	/** CScene +340: id of the last started queue; +5 is GObject::_snapshotTaken */
 	int _runningQueueId = -1;
-	/** CScene::OnShow / OnHide: the parts that the controllers, the behaviors and the GUI need */
+	/** CScene::OnShow (12129C) / OnHide (121C12) */
 	virtual void onShow();
 	virtual void onHide();
+	/** the +5 branch of OnShow and OnHide */
+	void loadSnapshots();
 	/** CScene::OnMouseLKeyDown ...: controller (Top), GUI, controller */
 	virtual bool onMouseLKeyDown(uint32 id, float x, float y);
 	virtual bool onMouseLKeyUp(uint32 id, float x, float y);
@@ -180,7 +218,6 @@ class Scene : public Background {
 	bool isTalked(uint partId) const;
 	uint getCurTalkId() const;
 	DialogPart *findDialogPart(uint partId) const;
-	void (*_guiEventHandler)(Scene &, const Common::String &, const Common::String &) = nullptr;
 	void onGuiEvent(const Common::String &id, const Common::String &event);
 	// CScene +212: the XML queues, owned. From >= 201509 they run in place and Update polls them;
 	// the queues of SC_COMMON are copied in by CFPController::OnSceneInit (shared before 201509)
@@ -190,12 +227,20 @@ class Scene : public Background {
 	Common::Array<MessageQueue *> _madeQueues;
 	/** Made queues whose key was taken: the original's map did not take them, they are never polled */
 	Common::Array<MessageQueue *> _unmappedQueues;
-	/** CScene +264: key of the next made queue; initFromDocument sets 0, the SAX load keeps 0x10000 */
+	/** the further entries in the map +212 of a queue added again */
+	struct QueueEntry {
+		uint _key;
+		MessageQueue *_queue;
+	};
+	Common::Array<QueueEntry> _requeued;
+	/** CScene +264: key of the next made queue; initFromDocument sets 0 */
 	uint _queueCounter = 0x10000;
 	/** CScene +38: set by OnShow, the objects and queues are updated only after it */
 	bool _shown = false;
 	/** The queue of the map after the key (the map of the original is ordered by key) */
-	MessageQueue *nextQueueByKey(bool first, uint key) const;
+	MessageQueue *nextQueueByKey(bool first, uint &key) const;
+	bool isEnteredQueue(const MessageQueue *queue) const;
+	void insertQueue(MessageQueue *queue, uint key);
 	/** CScene +236 (>= 201509): the interaction queues (AddInteractionQueue), owned, polled too */
 	Common::Array<MessageQueue *> _interactionQueues;
 	/** CScene +260: key of the next interaction queue (AddInteractionQueue), 0 after CScene::Init */
@@ -227,13 +272,17 @@ class Scene : public Background {
 	bool load(MfcArchive &file) override;
 
 	void initStaticANIObjects();
+	using GameObject::init;
 	void init();
 	virtual void render(bool clear = true);
 	void renderMiddleLayer();
+	void renderShown(VisibleObject *object);
 	/** CScene::RenderDbg: outlines, enabled with --debugflags=bounds */
 	void renderDebug();
 	void drawContent(int minPri, int maxPri, bool drawBG);
 	void updateScrolling();
+	/** the camera in whole pixels, as the rasterizer places the float CScene +40, +44 (D800) */
+	Common::Point getPixelScroll() const;
 	void updateScrolling2();
 
 	/** Returns true if the scene may need redrawing. */
@@ -245,12 +294,16 @@ class Scene : public Background {
 	bool updateObjects(int counterdiff);
 
 	AniObject *getAniMan();
-	AniObject *findAniObjectById(int obj, int a3);
+	AniObject *findAniObjectById(int obj, int copyId);
+	/** copy -1: any copy (not in CScene::FindAniObject) */
+	AniObject *findAniObjectByCopy(int obj, int copyId = -1);
 	AniObject *getStaticANIObject1ByName(const Common::String &name, int a3);
 	MessageQueue *findMessageQueue(int messageId);
 	// CScene::RunQueue (1225A4): false without such a queue; interruptState 4 keeps the queue's own;
 	// from >= 201509 the queue itself runs (again if running), before that a copy of the template
 	bool runQueue(int queueId, int interruptState = 4, bool setHero = false);
+	/** CScene::RunQueue (12287E): a queue the code made */
+	bool runQueue(MessageQueue *queue, int interruptState = 4, bool setHero = false);
 	/** CScene::AddQueue (12285A): the scene owns the queue from now on and Update polls it */
 	void addQueue(MessageQueue *queue);
 	/** CScene::AddQueue (122934): with the key of the queue (CFPController::CopyCommonQeueus) */
@@ -283,7 +336,7 @@ class Scene : public Background {
 	/** CScene::IsQueuesProcessed (11FB98): copies of the template queues run in the global list */
 	bool isQueuesProcessed(bool ignoreInterruptState3) const;
 	/** the order of CScene::RepopulateRenderables (123688), without selections and grids */
-	void getRenderables(Common::Array<GameObject *> &result) const;
+	void getRenderables(Common::Array<VisibleObject *> &result) const;
 	/** CScene::IsAnyoneMoves (11FD24) */
 	bool isAnyoneMoves() const;
 	MessageQueue *getMessageQueueByName(const Common::String &name);
@@ -291,8 +344,10 @@ class Scene : public Background {
 	void removeAni(AniObject *obj);
 	/** CScene::RemoveCopies: the copies of the objects (copy id != 0) are removed and destroyed */
 	void removeCopies();
-	/** takes ownership of the passed obj */
-	void addAni(AniObject *obj, bool addList2);
+	/** CScene::AddAni (122E60), takes ownership: a3 false = next free copy number, true = keeps it */
+	void addAni(AniObject *obj, bool a3);
+	/** the Windows games: addList2 also lists the animation in _renderableAnis */
+	void addStaticAni(AniObject *obj, bool addList2);
 	/** CScene::AddGameObject for a CPhysicalObject: the copy id, then the physics listener keeps it */
 	void addPhysicalObject(PhysicalObject *object);
 	/** CScene::FindPhysicalObject (11F896) */
@@ -304,6 +359,7 @@ class Scene : public Background {
 	void addGameObject(PictureObject *picture);
 	void addGameObject(AniObject *ani);
 	void addGameObject(Selection *selection);
+	void addGameObject(GridObject *grid);
 	void addGameObject(MessageQueue *queue);
 	void addGameObject(Entrance &entrance);
 	uint _objectOrder = 0;
@@ -314,22 +370,31 @@ class Scene : public Background {
 	PictureObject *getFirstPictureObject() const;
 	PictureObject *getNextPictureObject(const PictureObject *picture) const;
 	/** CScene::FindVisibleObject: a picture, selection or animation by id and copy id */
-	GameObject *findVisibleObject(int objectId, int copyId);
+	VisibleObject *findVisibleObject(int objectId, int copyId);
+	/** CScene::FindVisibleObjectAnyCopy (11F7EC): the first object of the id, whatever the copy */
+	VisibleObject *findVisibleObjectAnyCopy(int objectId);
+	/** CScene::FindGridObject (1220DC): the grid, else the object of the visible map */
+	VisibleObject *findGridObject(int objectId, int copyId);
 	PictureObject *getPictureObjectByName(const Common::String &name, int keyCode);
 	void removePicture(PictureObject *obj);
+	/** CScene::RemoveSelection (122D88): out of the map and the render list, the object stays */
+	void removeSelection(Selection *obj);
+	void addPicture(PictureObject *picture);
 	void preloadMovements(GameVar *var);
 
 	/** CScene::GetVisObjsVHitInteract (122A9C): hit objects without flag 8, lowest z first */
-	void getVisObjsVHitInteract(Common::Array<GameObject *> &result, float x, float y);
+	void getVisObjsVHitInteract(Common::Array<VisibleObject *> &result, float x, float y);
 	/** CScene::GetVisObjVHitInteract (11FE6C): the first of them */
-	GameObject *getVisObjVHitInteract(float x, float y);
+	VisibleObject *getVisObjVHitInteract(int x, int y);
+	/** CScene::GetVisObjVHit (11FDE0) */
+	VisibleObject *getVisObjVHit(float x, float y);
 	/** CScene::FindAniObject (11F8A8): the hit object of the lowest z, no flag test */
-	GameObject *findAniObjectAt(float x, float y);
+	VisibleObject *findAniObjectAt(float x, float y);
 	AniObject *findAniObjectAtPos(int x, int y);
 	PictureObject *findPictureObjectAtPos(int x, int y);
 	int getPictureObjectIdAtPos(int x, int y);
 	/** The object under a point: the animation unless a picture is in front of it */
-	GameObject *findGameObjectAtPos(int x, int y);
+	VisibleObject *findGameObjectAtPos(int x, int y);
 
 	void initObjectCursors(const char *name);
 
@@ -364,9 +429,6 @@ class Scene : public Background {
 	template<typename T>
 	void sortRenderables(Common::Array<T*> &list, uint startIndex = 0);
 };
-
-/** The test mode (physics): the XML scene file at this path of the file system into the scene */
-bool loadSceneXmlFile(const GameProject &project, Scene &scene, const Common::String &path);
 
 class SceneTag : public CObject {
  public:

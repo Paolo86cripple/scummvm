@@ -37,7 +37,6 @@ struct WalkingBearder;
 
 int defaultUpdateCursor();
 class BaseModalObject;
-void sceneController_initInventory();
 class Chapter;
 
 int sceneIntro_updateCursor();
@@ -69,6 +68,7 @@ bool scene04_click(Common::Point pos);
 /** CSc04Controller::SkipArcade */
 void scene04_skipArcade();
 void scene04_initScene(Scene *sc);
+void scene04_readSettingsXml();
 int sceneHandler04(Command *cmd);
 
 void scene05_initScene(Scene *sc);
@@ -267,7 +267,7 @@ public:
 	Common::Point scene04_jumpRotateKozyawki[20];
 
 	Common::List<AniObject *> scene04_kozyawkiObjList;
-	Common::List<GameObject *> scene04_bottleObjList;
+	Common::List<VisibleObject *> scene04_bottleObjList;
 	Common::List<AniObject *> scene04_kozyawkiAni;
 
 	MctlLadder *scene04_ladder;

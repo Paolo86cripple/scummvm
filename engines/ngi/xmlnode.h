@@ -46,12 +46,21 @@ struct XmlVector4 {
 	float w = 0;
 };
 
+struct XmlVector3 {
+	float x = 0;
+	float y = 0;
+	float z = 0;
+};
+
 struct XmlColor {
 	float r = 1;
 	float g = 1;
 	float b = 1;
 	float a = 1;
 };
+
+// PP_Split (EBF98) at a space: every part, the empty ones too
+Common::Array<Common::String> splitBySpace(const Common::String &text);
 
 /** CXmlNode (rapidxml node): original names and defaults (missing attribute: default) */
 class XmlNode {
@@ -70,21 +79,38 @@ public:
 	bool checkChild(const char *name) const;
 	/** CXmlNode::Child and operator[] with a name: first child with the name, else an empty node */
 	const XmlNode &child(const char *name) const;
-	/** CXmlNode::operator[] with an index */
-	const XmlNode &operator[](uint index) const { return *_children[index]; }
-	const XmlNode &operator[](const char *name) const { return child(name); }
+	/** CXmlNode::operator[] with an index (129B3C): the node itself when it has no such child */
+	const XmlNode &operator[](uint index) const;
+	/** CXmlNode::operator[] with a name (129ACC): the node itself (log line) when none is there */
+	const XmlNode &operator[](const char *name) const;
 	/** CXmlNode::ChildCount, AttrCount */
 	uint childCount() const { return _children.size(); }
 	uint attrCount() const { return _attrNames.size(); }
-	/** CXmlNode::First: the first child (an empty node when there is none) */
-	const XmlNode &first() const;
+	/** CXmlNode::First (128D2A), Last (128D2E): the first and the last child, or nullptr */
+	const XmlNode *first() const;
+	const XmlNode *last() const;
+	/** CXmlNode::Next (128D02), Prev (128D06): the sibling or nullptr */
+	const XmlNode *next() const;
+	const XmlNode *prev() const;
+	/** CXmlNode::Next (129CD8), Prev (129D3C) with a name: the sibling of the name, else a log line */
+	const XmlNode *next(const char *name) const;
+	const XmlNode *prev(const char *name) const;
+	/** CXmlNode::Parent (128D0A), Root (128D0E) */
+	const XmlNode *parent() const;
+	const XmlNode &root() const;
 
 	const char *attrStr(const char *name, const char *defaultValue) const;
 	int attrInt(const char *name, int defaultValue) const;
+	/** CXmlNode::AttrInt64 (128C34) */
+	int64 attrInt64(const char *name, int64 defaultValue) const;
 	bool attrBool(const char *name, bool defaultValue) const;
 	float attrFloat(const char *name, float defaultValue) const;
 	/** CXmlNode::AttrVector2: "x y", the numbers are separated by one space, a missing one is 0 */
 	XmlVector2 attrVector2(const char *name, float defaultX, float defaultY) const;
+	/** CXmlNode::AttrVector3 (12A744): "x y z", a missing number is 0 */
+	XmlVector3 attrVector3(const char *name, float defaultX, float defaultY, float defaultZ) const;
+	/** CXmlNode::AttrArrVector2 (12AA48): "x y, x y, ...", the default list when it is missing */
+	Common::Array<XmlVector2> attrArrVector2(const char *name, const Common::Array<XmlVector2> &defaultValue) const;
 	/** CXmlNode::AttrVector4 (12A830): "x y z w", a missing number is 0 */
 	XmlVector4 attrVector4(const char *name, float defaultX, float defaultY, float defaultZ, float defaultW) const;
 	/** CXmlNode::Attr(index) (129C50): out of range gives the first attribute and a log line;
@@ -101,33 +127,15 @@ public:
 private:
 	Common::String _name;
 	bool _valid = false;
+	XmlNode *_parent = nullptr;
 	Common::Array<XmlNode *> _children;
 	Common::Array<Common::String> _attrNames;
 	Common::Array<Common::String> _attrValues;
 
 	const Common::String *findAttr(const char *name) const;
 	bool attrSlot(uint index, uint &slot) const;
-};
-
-/** The subtree of a node while a SAX parser walks it (D14, design 3.2): the first node is the
-    root, deeper ones go below their parent, the owner reads root() when the root closes */
-class XmlCapture {
-public:
-	/** The node at this depth opens and starts the capture (the capture before it is dropped) */
-	void start(const Common::String &name, int depth, const Common::StringMap &values);
-	/** A node opens: false when no capture runs or the node is not below its root */
-	bool add(const Common::String &name, int depth, const Common::StringMap &values);
-	bool active() const { return _document != nullptr; }
-	/** The node that closes at this depth is the root of the capture */
-	bool isRootClosing(int depth) const { return active() && depth == _rootDepth; }
-	/** The captured root node (an empty node without a capture) */
-	const XmlNode &root() const;
-	void clear();
-
-private:
-	Common::ScopedPtr<XmlNode> _document;
-	Common::Array<XmlNode *> _stack;
-	int _rootDepth = 0;
+	/** the position among the siblings, -1 for a node without a parent */
+	int siblingIndex() const;
 };
 
 /** CXmlDocument::ParseFile: the file as a tree, the document node has the root as its only child */

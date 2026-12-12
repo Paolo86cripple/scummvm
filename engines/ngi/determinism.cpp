@@ -32,6 +32,7 @@
 
 namespace NGI {
 
+static const uint32 kSeed = 0x4E4749;
 static uint32 g_updates = 0;
 static uint32 g_freezeAfter = 0;
 // shot=N,M: screenshots after the N-th update (noRandom); shotms=N,M: N ms after the loop starts
@@ -47,6 +48,7 @@ static uint32 g_nextShotUpdate = 0;
 static uint32 g_nextShotTime = 0;
 static uint32 g_shotStart = 0;
 static bool g_shotQuit = false;
+static bool g_shotSave = false;
 static bool g_shotNext = false;
 
 static void parseList(const Common::String &list, Common::Array<uint32> &out) {
@@ -59,8 +61,12 @@ bool determinismActive() {
 	return DebugMan.isDebugChannelEnabled(kDebugNoRandom);
 }
 
+void determinismSeed() {
+	g_ngi->_rnd.setSeed(kSeed);
+}
+
 void determinismStart() {
-	g_ngi->_rnd.setSeed(0x4E4749);
+	determinismSeed();
 	g_ngi->_mouseScreenPos = Common::Point(400, 300);
 	g_updates = 0;
 	g_freezeAfter = 0;
@@ -88,6 +94,7 @@ void testShotsStart() {
 	shotTimes().clear();
 	g_nextShotUpdate = g_nextShotTime = 0;
 	g_shotQuit = false;
+	g_shotSave = false;
 	g_shotNext = false;
 	g_shotStart = g_system->getMillis();
 	if (!ConfMan.hasKey("start_movie"))
@@ -101,6 +108,8 @@ void testShotsStart() {
 			parseList(action.substr(7), shotTimes());
 		else if (action == "shotquit")
 			g_shotQuit = true;
+		else if (action == "savequit")
+			g_shotQuit = g_shotSave = true;
 	}
 }
 
@@ -121,8 +130,12 @@ void testShotsCheck() {
 	if (!taken)
 		return;
 	g_system->saveScreenshot();
-	if (g_shotQuit && g_nextShotUpdate >= shotUpdates().size() && g_nextShotTime >= shotTimes().size())
+	if (g_shotQuit && g_nextShotUpdate >= shotUpdates().size() && g_nextShotTime >= shotTimes().size()) {
+		// the synthetic quit does not poll the EVENT_QUIT that writes the quit save
+		if (g_shotSave)
+			g_ngi->autosaveOnQuit();
 		g_ngi->quitGame();
+	}
 }
 
 void testShotNow() {

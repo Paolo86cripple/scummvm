@@ -28,6 +28,8 @@
 
 namespace NGI {
 
+class GameProject;
+
 /** CPathManager: the names of the resources of the XML objects */
 class PathManager {
 public:
@@ -47,6 +49,8 @@ public:
 	static Common::String projectPathInMyDoc(const Common::String &directory, const Common::String &subdirectory);
 	/** CPathManager::GetGlobalSavePath (1136A4) */
 	static Common::String globalSavePath();
+	/** CPathManager::GetSavePath (113320): the folder of the current profile, "temp" for a snapshot */
+	static Common::String savePath(bool temp);
 };
 
 /** CRender::CreateTexture: the file and the size of a texture of its own (statics, phases) */
@@ -56,6 +60,8 @@ void createTexture(Texture &texture, const Common::Path &path);
 Texture *createTexture(const Common::Path &path);
 /** The size that tex_data_*.xml gives for the file */
 Dims textureSize(const Common::Path &path);
+/** CRenderResources::LoadSizeInfo (11E950): the first size of a path stays */
+void loadTextureSizes(GameProject &project);
 
 } // End of namespace NGI
 

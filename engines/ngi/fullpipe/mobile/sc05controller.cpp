@@ -42,7 +42,7 @@ Sc05Controller::~Sc05Controller() {
 
 // CSc05Controller::UpdateLastpush (169BB0)
 void Sc05Controller::updateLastpush() {
-	if (hero()->_movement && (uint)(hero()->getLastMovementId() - MV_MANHDL_HANDLEDOWN) <= 1)
+	if (hero()->currMovement() && (uint)(hero()->getLastMovementId() - MV_MANHDL_HANDLEDOWN) <= 1)
 		_pushTime = g_system->getMillis();
 	else
 		_pushTime = 0;
@@ -81,14 +81,14 @@ void Sc05Controller::hideHandle() {
 void Sc05Controller::makeManFlight() {
 	g_ngi->_taskManager->deactivateTask("FIND_EXIT_SWING_SC11");
 	MessageQueue *queue;
-	if (_hatch->_statics->_staticsId == ST_BLK_OPEN) {
+	if (_hatch->currStatics()->_id == ST_BLK_OPEN) {
 		queue = copyQueue(_scene, QU_SC5_MANFLY);
 	} else {
 		if (!g_ngi->_taskManager->isTaskClosed("GET_VANTUZ_SC11"))
 			g_ngi->_taskManager->activateTask("GET_VANTUZ_SC11");
 		queue = copyQueue(_scene, QU_SC5_MANBUMP);
 	}
-	_scene->runQueueObject(queue, nullptr, 2);
+	_scene->runQueue(queue, 2);
 }
 
 // CSc05Controller::OpenLuke (169DE4)
@@ -120,17 +120,17 @@ void Sc05Controller::doOtmFeedback() {
 	int movementId;
 	if (isState(sO_WeirdWacko, sO_InGlasses)) {
 		staticsId = ST_OTM_GLS_LEFT;
-		movementId = _handle->_statics->_staticsId == ST_HDL_DOWN ? MV_OTM_HANDLEUP : MV_OTM_HANDLEDOWN;
+		movementId = _handle->currStatics()->_id == ST_HDL_DOWN ? MV_OTM_HANDLEUP : MV_OTM_HANDLEDOWN;
 	} else if (isState(sO_WeirdWacko, sO_WithDrawer)) {
 		staticsId = ST_OTM_BOX_LEFT;
-		movementId = _handle->_statics->_staticsId == ST_HDL_DOWN ? MV_OTM_BOXHANDLEUP : MV_OTM_BOXHANDLEDOWN;
+		movementId = _handle->currStatics()->_id == ST_HDL_DOWN ? MV_OTM_BOXHANDLEUP : MV_OTM_BOXHANDLEDOWN;
 	} else {
 		return;
 	}
-	if (_wacko->_movement)
+	if (_wacko->currMovement())
 		_wacko->stopMovement();
 	MessageQueue *queue = new MessageQueue(_scene, true, 1); // CMessageQueue(scene, 1, 1)
-	if (staticsId == _wacko->_statics->_staticsId) {
+	if (staticsId == _wacko->currStatics()->_id) {
 		queue->addCommandToEnd(movementCommand(_wacko->_id, movementId));
 	} else {
 		queue->addCommandToEnd(moveToStaticCommand(_wacko->_id, _wacko->_copyId, staticsId));
@@ -203,14 +203,14 @@ void Sc05Controller::onKeyUp(uint32 key) {
 
 // CSc05Controller::DoTestLuke (16A504): the hero leaves for the pipe; the frozen man goes with him
 void Sc05Controller::doTestLuke(MessageQueue *queue) {
-	if (_scene->findAniObjectById(ANI_BIGLUK, 0)->_statics->_staticsId == ST_BLK_CLOSED) {
+	if (_scene->findAniObjectById(ANI_BIGLUK, 0)->currStatics()->_id == ST_BLK_CLOSED) {
 		Command *command = setSceneCommand(SC_4, TrubaRight, "SC_4", "TrubaRight");
 		_scene->execCmd(command, 1);
 		delete command;
 		return;
 	}
-	if (_wacko->_movement) {
-		const int nextStatic = _wacko->_movement->_nextStatic->_staticsId;
+	if (_wacko->currMovement()) {
+		const int nextStatic = _wacko->currMovement()->_nextStatic->_id;
 		_wacko->stopMovement();
 		_wacko->moveToStaticChain(nextStatic);
 	}
@@ -228,14 +228,14 @@ void Sc05Controller::doTestLuke(MessageQueue *queue) {
 		delete command;
 		return;
 	}
-	if (_wacko->_statics->_staticsId != staticsId) {
+	if (_wacko->currStatics()->_id != staticsId) {
 		_wacko->stopMovement();
 		_wacko->moveToStaticChain(staticsId);
 	}
 	MessageQueue *newQueue = new MessageQueue(_scene, true, 1);
 	newQueue->addCommandToEnd(movementCommand(ANI_OTMOROZ, movementId));
 	newQueue->addCommandToEnd(setSceneCommand(SC_4, TrubaRight, "SC_4", "TrubaRight"));
-	_scene->runQueueObject(newQueue, nullptr, 4);
+	_scene->runQueue(newQueue, 4);
 }
 
 // CSc05Controller::OnMessage (16A8D0)
@@ -261,7 +261,7 @@ void Sc05Controller::onMessage(const Common::String &message, const Common::Stri
 	} else if (message == "MSG_SC5_MAKEMANFLIGHT") {
 		makeManFlight();
 	} else if (message == "MSG_SC5_MAKEOTMFEEDBACK") {
-		if (!hero()->_movement || (uint)(hero()->getLastMovementId() - MV_MANHDL_HANDLEDOWN) > 1) {
+		if (!hero()->currMovement() || (uint)(hero()->getLastMovementId() - MV_MANHDL_HANDLEDOWN) > 1) {
 			doOtmFeedback();
 			_pushTime = 0;
 		}
@@ -270,7 +270,7 @@ void Sc05Controller::onMessage(const Common::String &message, const Common::Stri
 	} else if (message == "MSG_SC5_BGRSOUNDOFF") {
 		g_ngi->stopAllSoundInstances(SND_5_026);
 	} else if (message == "MSG_SC5_MOVEOTMOROZ") {
-		_wacko->setPosition(Common::Point(217, 360));
+		_wacko->setPositionF(217.0f, 360.0f);
 		_wacko->_z = 20;
 	} else {
 		FPController::onMessage(message, param, queue);
@@ -286,7 +286,7 @@ void Sc05Controller::onUpdate(uint32 elapsed) {
 	FPController::onUpdate(elapsed);
 	if (_pushTime != 0) {
 		if (g_system->getMillis() - _pushTime > 62 &&
-				((!hero()->_movement && !hero()->getMessageQueue()) || (uint)(hero()->getLastMovementId() - MV_MANHDL_HANDLEDOWN) > 1)) {
+				((!hero()->currMovement() && !hero()->getMessageQueue()) || (uint)(hero()->getLastMovementId() - MV_MANHDL_HANDLEDOWN) > 1)) {
 			if (_feedbackCount & 1)
 				doOtmFeedback();
 			_pushTime = 0;

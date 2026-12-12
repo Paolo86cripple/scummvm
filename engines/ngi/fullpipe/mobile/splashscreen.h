@@ -32,7 +32,8 @@ class PictureObject;
 /** CSplashScreen (scene 2, size 0x194): the logos and the progress bar of the start */
 class SplashScreen : public Scene {
 public:
-	SplashScreen();
+	/** CSplashScreen::CSplashScreen (128534): CScene::CScene (2, document), the scene owns it */
+	explicit SplashScreen(XmlNode *document);
 
 	void onShow() override;
 	void onHide() override;
@@ -73,6 +74,7 @@ public:
 private:
 	void showPicture(int index, bool show);
 
+	int _field12 = -1; // +12: set to 0 by OnShow, never read
 	PictureObject *_pictures[4]; // +16: the dev logo, the publisher logo, the progress bar, the background of the progress
 	int _phase = 1; // +32: 1 publisher, 0 dev, 2 progress faded in, 3 loading, 4 faded out
 	int _percent = 0; // +36
@@ -85,6 +87,8 @@ private:
 
 /** CGame::CreateSplashScreen (FD580): the scene from splash.xml, false when the file is missing */
 bool createSplashScreen();
+/** the same for a parsed document (the document is taken over) */
+bool createSplashScreen(XmlNode *document);
 
 /** CGame::Run for the splash: the start sequence, until the game starts (or the engine quits) */
 Common::Error runSplash();

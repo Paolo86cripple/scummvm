@@ -28,6 +28,7 @@
 #include "ngi/messages.h"
 #include "ngi/motion.h"
 #include "ngi/scene.h"
+#include "ngi/soundmanager.h"
 #include "ngi/statics.h"
 #include "ngi/fullpipe/mobile/chaptermanager.h"
 #include "ngi/fullpipe/constants.h"
@@ -50,14 +51,14 @@ Sc13Controller::~Sc13Controller() {
 
 // CSc13Controller::EnableSwitchToL (177A98)
 void Sc13Controller::enableSwitchToL(bool enable) {
-	BehaviorMove *queue = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_RTOL);
+	BehaviorMove *queue = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_RTOL);
 	queue->setEnabled(enable);
 	queue->_percent = enable;
 }
 
 // CSc13Controller::EnableSwitchToR (177AB8)
 void Sc13Controller::enableSwitchToR(bool enable) {
-	BehaviorMove *queue = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_LTOR);
+	BehaviorMove *queue = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_LTOR);
 	queue->setEnabled(enable);
 	queue->_percent = enable;
 }
@@ -69,7 +70,7 @@ void Sc13Controller::doShowGum() {
 
 // CSc13Controller::DoEatGum (177AEC)
 void Sc13Controller::doEatGum() {
-	BehaviorMove *chew = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_CHEW);
+	BehaviorMove *chew = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_CHEW);
 	if (chew) {
 		chew->_percent = 715827882;
 		chew->_delay = 0;
@@ -78,12 +79,12 @@ void Sc13Controller::doEatGum() {
 
 // CSc13Controller::DoPluuGum (177B18)
 void Sc13Controller::doPluuGum() {
-	BehaviorMove *chew = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_CHEW);
+	BehaviorMove *chew = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_CHEW);
 	if (chew) {
 		chew->_percent = 0;
 		chew->_delay = 36;
 	}
-	BehaviorMove *spit = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_PLUU);
+	BehaviorMove *spit = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_PLUU);
 	if (spit) {
 		spit->_percent = 214748364;
 		spit->_delay = 10;
@@ -92,12 +93,12 @@ void Sc13Controller::doPluuGum() {
 
 // CSc13Controller::DoUneatGum (177B64)
 void Sc13Controller::doUneatGum() {
-	BehaviorMove *chew = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_CHEW);
+	BehaviorMove *chew = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_CHEW);
 	if (chew) {
 		chew->_percent = 0;
 		chew->_delay = 36;
 	}
-	BehaviorMove *spit = _scene->_behaviorController->getAniQueue(_guard->_id, QU_STR_PLUU);
+	BehaviorMove *spit = _scene->_behaviorController->getAniQueue(_guard->getKey(), QU_STR_PLUU);
 	if (spit) {
 		spit->_percent = 0;
 		spit->_delay = 36;
@@ -106,7 +107,7 @@ void Sc13Controller::doUneatGum() {
 
 // CSc13Controller::TestOpening (177BAC)
 void Sc13Controller::testOpening() {
-	switch (_handleR->_statics->_staticsId) {
+	switch (_handleR->currStatics()->_id) {
 	case ST_HDLR_DOWN:
 		_scene->runQueue(QU_SC13_OPENFAIL);
 		break;
@@ -124,8 +125,8 @@ void Sc13Controller::testOpening() {
 
 // CSc13Controller::DoCloseBridge (177C00): a running opening is turned round at the same frame
 void Sc13Controller::doCloseBridge() {
-	if (_bridge->_movement && _bridge->getLastMovementId() == MV_BDG_OPEN) {
-		const Movement *movement = _bridge->_movement;
+	if (_bridge->currMovement() && _bridge->getLastMovementId() == MV_BDG_OPEN) {
+		const Movement *movement = _bridge->currMovement();
 		const int count = movement->_currMovement ? movement->_currMovement->_phases.size() : movement->_phases.size();
 		const int frame = _bridge->getCurFrame();
 		_bridge->stopMovement();
@@ -141,7 +142,7 @@ void Sc13Controller::doCloseBridge() {
 
 // CSc13Controller::TestClosing (177CB8)
 void Sc13Controller::testClosing() {
-	const int staticsId = _handleL->_statics->_staticsId;
+	const int staticsId = _handleL->currStatics()->_id;
 	if (staticsId == ST_HDLL_UP)
 		_scene->runQueue(QU_SC13_CLOSEFAIL, 2);
 	else if (staticsId == ST_HDLL_FIRECAN || staticsId == ST_HDLL_HAMMER)
@@ -150,8 +151,8 @@ void Sc13Controller::testClosing() {
 
 // CSc13Controller::DoOpenBridge (177D00): a running closing is turned round at the same frame
 void Sc13Controller::doOpenBridge() {
-	if (_bridge->_movement && _bridge->getLastMovementId() == MV_BDG_CLOSE) {
-		const Movement *movement = _bridge->_movement;
+	if (_bridge->currMovement() && _bridge->getLastMovementId() == MV_BDG_CLOSE) {
+		const Movement *movement = _bridge->currMovement();
 		const int count = movement->_currMovement ? movement->_currMovement->_phases.size() : movement->_phases.size();
 		const int frame = _bridge->getCurFrame();
 		_bridge->stopMovement();
@@ -197,17 +198,17 @@ void Sc13Controller::doUpdateBridge() {
 // CSc13Controller::DoStopWhirlgig (177F18)
 void Sc13Controller::doStopWhirlgig() {
 	_whirligig->setCurFrame(_whirligig->getCurFrame(), false, false);
-	g_ngi->stopAllSoundInstances(SND_13_018);
-	g_ngi->playSound(SND_13_033, 0);
-	g_ngi->playSound(SND_13_037, 1);
+	g_ngi->_soundManager.stop(SND_13_018);
+	g_ngi->_soundManager.play(SND_13_033, 0, -1.0f, -1.0f, 0);
+	g_ngi->_soundManager.play(SND_13_037, 1, -1.0f, -1.0f, 0);
 }
 
 // CSc13Controller::DoStartWhirlgig (177F74)
 void Sc13Controller::doStartWhirlgig() {
 	_whirligig->setCurFrame(_whirligig->getCurFrame(), true, false);
-	g_ngi->playSound(SND_13_018, 1);
-	g_ngi->playSound(SND_13_034, 0);
-	g_ngi->stopAllSoundInstances(SND_13_037);
+	g_ngi->_soundManager.play(SND_13_018, 1, -1.0f, -1.0f, 0);
+	g_ngi->_soundManager.play(SND_13_034, 0, -1.0f, -1.0f, 0);
+	g_ngi->_soundManager.stop(SND_13_037);
 }
 
 // CSc13Controller::OnShow (177FD0)
@@ -299,7 +300,7 @@ void Sc13Controller::onMessage(const Common::String &message, const Common::Stri
 		doCloseFast();
 	} else if (message == "MSG_SC14_MOVEHANDLE") {
 		AniObject *handle = _scene->findAniObjectById(ANI_HANDLE_L, 0);
-		handle->setPosition(Common::Point(199, 471));
+		handle->setPositionF(199.0f, 471.0f);
 		handle->_z = 7;
 	} else if (message == "MSG_SC13_START_SOUND") {
 		if (isState(sO_Bridge, sO_Convoluted))
