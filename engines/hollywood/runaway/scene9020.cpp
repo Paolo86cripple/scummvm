@@ -19,11 +19,12 @@
  *
  */
 
-#include "common/file.h"
 #include "common/textconsole.h"
 #include "common/util.h"
+#include "engines/achievements.h"
 #include "hollywood/runaway/scene9020.h"
 #include "hollywood/runaway/strings.h"
+#include "hollywood/runaway/video.h"
 
 namespace Hollywood {
 namespace {
@@ -100,6 +101,7 @@ const Common::U32String &Scene9020::subtitle() const {
 }
 
 void Scene9020::skipVideo() {
+	AchMan.setAchievement("com.bulkypix.runaway.032");
 	_sequence.skip();
 	_sequence.update(_now);
 	_narrator.skip(_now);
@@ -153,6 +155,7 @@ void Scene9020::update(uint32 now, int scrollDirection, bool inventoryOpen) {
 		_sequence.start(kBankSequence, _text, now, 'I');
 		break;
 	case kBankFilm: // Explain how the recordings implicated the gangsters.
+		AchMan.setAchievement("com.bulkypix.runaway.032");
 		_step = kGangstersNarration;
 		startNarration(8);
 		break;
@@ -174,7 +177,7 @@ void Scene9020::update(uint32 now, int scrollDirection, bool inventoryOpen) {
 }
 
 void Scene9020::startGangstersFilm() {
-	if (!Common::File::exists("DATAVC00.000")) {
+	if (!RunawayVideo::usesGogLayout()) {
 		_sequence.start(kGangstersSequence, _text, _now, 'I');
 		return;
 	}

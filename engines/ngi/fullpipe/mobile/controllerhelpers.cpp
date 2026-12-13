@@ -24,6 +24,7 @@
 #include "ngi/ngi.h"
 #include "ngi/behavior.h"
 #include "ngi/gameloader.h"
+#include "ngi/guimanager.h"
 #include "ngi/interaction.h"
 #include "ngi/messages.h"
 #include "ngi/scene.h"
@@ -128,12 +129,14 @@ MessageQueue *copyQueue(Scene *scene, int queueId) {
 	return copy;
 }
 
+// CFPController::HideAction (1490B0): the visible bit is _objectFlags 1 and _flags 4 (D85)
 void hideAction(Scene *scene, int objectId, int copyId) {
 	AniObject *ani;
 	do {
 		ani = scene->findAniObjectById(objectId, copyId);
 		if (ani) {
 			ani->stopMovement();
+			ani->_objectFlags &= ~1;
 			ani->_flags &= ~4;
 		}
 		copyId++;
@@ -192,6 +195,11 @@ void setSaving(bool allowed) {
 // CCatalogManager::UnlockItem
 void unlockCatalogItem(const char *item) {
 	g_ngi->_catalogManager->unlockItem(item);
+}
+
+// CGuiManager::GetElement (1469C6)
+GuiElement *sceneGuiElement(Scene *scene, const char *id) {
+	return scene && scene->_guiManager ? scene->_guiManager->getElement(id) : nullptr;
 }
 
 // CBehaviorController::EnableSound (F3696) of the scene of the caller: the current scene

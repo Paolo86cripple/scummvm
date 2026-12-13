@@ -19,11 +19,12 @@
  *
  */
 
-#include "common/file.h"
 #include "common/textconsole.h"
 #include "common/util.h"
+#include "engines/achievements.h"
 #include "hollywood/runaway/presentation.h"
 #include "hollywood/runaway/scene8100.h"
+#include "hollywood/runaway/video.h"
 
 namespace Hollywood {
 namespace {
@@ -452,6 +453,7 @@ void Scene8100::finishCustomFilm() {
 	if (_seanceFilm) {
 		_seanceFilm = false;
 		_finale.seanceComplete = 1;
+		AchMan.setAchievement("com.bulkypix.runaway.029");
 		_finale.gangsters = 1;
 		_audio.stopMusic();
 		deferAction(440);
@@ -491,7 +493,7 @@ void Scene8100::startSeance() {
 		{S::kTalk, 20, 26, 1, 0, 34}, {S::kPlay, 1558, 1615}, {S::kEnd}
 	};
 	_seanceFilm = true;
-	if (!Common::File::exists("DATAVC00.000")) {
+	if (!RunawayVideo::usesGogLayout()) {
 		_sequence.start(commands, _text, _now, 'H');
 		return;
 	}

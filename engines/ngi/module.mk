@@ -117,10 +117,12 @@ MODULE_OBJS = \
 	fullpipe/mobile/creditscontroller.o \
 	fullpipe/mobile/debugcontroller.o \
 	fullpipe/mobile/exitmanager.o \
+	fullpipe/mobile/fbfriendsdlg.o \
 	fullpipe/mobile/finalflic.o \
 	fullpipe/mobile/fpcontroller.o \
 	fullpipe/mobile/fpguicontroller.o \
 	fullpipe/mobile/fpobjectbuilder.o \
+	fullpipe/mobile/friend.o \
 	fullpipe/mobile/help.o \
 	fullpipe/mobile/helpwindow.o \
 	fullpipe/mobile/highlight.o \
@@ -136,6 +138,9 @@ MODULE_OBJS = \
 	fullpipe/mobile/notebook.o \
 	fullpipe/mobile/objhelper.o \
 	fullpipe/mobile/platformservices.o \
+	fullpipe/mobile/querydlg.o \
+	fullpipe/mobile/reviewdlg.o \
+	fullpipe/mobile/savegamedlg.o \
 	fullpipe/mobile/savesections.o \
 	fullpipe/mobile/sc01controller.o \
 	fullpipe/mobile/sc02controller.o \
@@ -185,6 +190,7 @@ MODULE_OBJS = \
 	fullpipe/mobile/tremble.o \
 	fullpipe/mobile/tutorialcontroller.o \
 	fullpipe/mobile/tutorialmanager.o \
+	fullpipe/mobile/upsell.o \
 	fullpipe/mobile/waitscreen.o \
 	fullpipe/scene01.o \
 	fullpipe/scene02.o \

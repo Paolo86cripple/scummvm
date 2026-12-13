@@ -1170,6 +1170,20 @@ OverrideRecord::~OverrideRecord() {
 	delete _canvas;
 }
 
+// OnSave(this, saveName), with nil for no name. Nancy21's ScriptingShortcuts_SC
+// writes down the puzzle scene being saved, so that loading it doesn't count
+// the puzzle twice.
+void OverrideRecord::onSave(const Common::String &saveName) {
+	lua_State *L = getLua();
+	if (saveName.empty()) {
+		lua_pushnil(L);
+	} else {
+		lua_pushstring(L, saveName.c_str());
+	}
+
+	callFunction("OnSave", 1);
+}
+
 bool OverrideRecord::setMessagingName(const Common::String &name, bool takeOver) {
 	if (name.equalsIgnoreCase(_messagingName) && !name.empty()) {
 		return true;
@@ -1534,8 +1548,11 @@ void OverlayRecord::readTable(int tableIndex) {
 	Common::String treeName;
 	readField(L, tableIndex, "tree", treeName);
 
+	// A missing camera picture leaves the overlay empty until the script picks
+	// one: the credits of Nancy21 (scene s6410) start with a name that isn't one
 	Common::Rect defaultDest;
-	if (!loadCachedImage(imageName, treeName, _cachedImage, _image, &defaultDest)) {
+	if (!loadCachedImage(imageName, treeName, _cachedImage, _image, &defaultDest) &&
+			!treeName.equalsIgnoreCase(kPictureTreeName)) {
 		luaL_error(L, "Could not load overlay %s", imageName.c_str());
 	}
 
@@ -2363,9 +2380,18 @@ void AnimOverlayRecord::updateEndTime() {
 	_endTime = getContext().getTime() + (_isHeld ? 0.0 : getNumSteps() * (1.0 - _progress) / _framesPerSecond);
 }
 
+// Nancy19 and Dossier1 start over from the first frame. Nancy20 goes on from
+// the frame it shows, which the scripts can set before it runs: the photo
+// counter of Nancy21's cell phone camera, a paused AnimOverlay per digit.
 void AnimOverlayRecord::runOnce() {
 	_numLoopsDone = 0;
-	beginLoop();
+	if (g_nancy->getGameType() < kGameTypeNancy20) {
+		beginLoop();
+		return;
+	}
+
+	updateProgress();
+	updateEndTime();
 }
 
 void AnimOverlayRecord::run(double sceneTime, double elapsedTime) {
@@ -2797,13 +2823,7 @@ void SoundRecord::run(double sceneTime, double elapsedTime) {
 	const bool hasPlayedThrough = _endTime <= sceneTime && !(_isLooping && g_nancy->getGameType() >= kGameTypeNancyDossier2);
 
 	if (hasPlayedThrough || _wasPreempted) {
-		// The caption goes with the sound, unless another one has replaced it
-		UI::NDUI::Manager *ui = NancySceneState.getNDUI();
-		if (!_caption.empty() && ui && ui->getCaption() == _caption) {
-			ui->setCaption(Common::String());
-		}
-
-		_caption.clear();
+		clearCaption();
 #ifdef ENABLE_NANCY_V5
 		if (_hasSentCaption) {
 			sendCaption(false);
@@ -2815,11 +2835,28 @@ void SoundRecord::run(double sceneTime, double elapsedTime) {
 }
 
 bool SoundRecord::prepareReset() {
+	clearCaption();
 	_endTime = 0.0;
 	_wasPreempted = false;
 	_isPlaying = false;
 	pickVariation();
 	return true;
+}
+
+// The caption also goes when the record is reset, or taken down with its scene,
+// even if the record isn't active anymore: the ring of a call from Nancy21's cell
+// phone stops when the call starts
+void SoundRecord::onDie() {
+	clearCaption();
+}
+
+void SoundRecord::clearCaption() {
+	UI::NDUI::Manager *ui = NancySceneState.getNDUI();
+	if (!_caption.empty() && ui && ui->getCaption() == _caption) {
+		ui->setCaption(Common::String());
+	}
+
+	_caption.clear();
 }
 
 // Scripts hand a record other sounds, or move it to another channel, and then
@@ -3199,6 +3236,8 @@ bool TextRecord::setField(const Common::String &key) {
 		applyDest();
 	} else if (key == "text") {
 		setText(luaL_checkstring(L, 3));
+	} else if (key == "useAutotext") {
+		_usesAutotext = lua_toboolean(L, 3) != 0;
 	} else if (key == "yOffset") {
 		_yOffset = -luaL_checknumber(L, 3);
 		_isDirty = true;

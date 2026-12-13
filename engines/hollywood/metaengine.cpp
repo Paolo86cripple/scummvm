@@ -22,7 +22,9 @@
 #include "base/plugins.h"
 #include "backends/keymapper/keymap.h"
 #include "common/config-manager.h"
+#include "common/translation.h"
 #include "engines/advancedDetector.h"
+#include "engines/dialogs.h"
 #include "graphics/thumbnail.h"
 
 #include "hollywood/monsters/hollywood.h"
@@ -31,6 +33,20 @@
 #include "hollywood/runaway/engine.h"
 
 namespace Hollywood {
+
+static const char kDisableAchievementOSD[] = "disable_achievement_unlocked_osd";
+static const char kShowAchievementNotifications[] = "runaway_show_achievement_notifications";
+
+static bool showAchievementNotifications(const Common::String &target, bool ios) {
+	const Common::String domains[] = {target, Common::ConfigManager::kApplicationDomain};
+	for (const Common::String &domain : domains) {
+		if (ConfMan.hasKey(kShowAchievementNotifications, domain))
+			return ConfMan.getBool(kShowAchievementNotifications, domain);
+		if (ConfMan.hasKey(kDisableAchievementOSD, domain))
+			return !ConfMan.getBool(kDisableAchievementOSD, domain);
+	}
+	return ios;
+}
 
 class HollywoodMetaEngine : public AdvancedMetaEngine<ADGameDescription> {
 public:
@@ -42,9 +58,17 @@ public:
 		return getMonstersExtraGuiOptions();
 	}
 
+	const Common::AchievementsInfo getAchievementsInfo(const Common::String &target) const override {
+		Common::AchievementsInfo info;
+		if (ConfMan.get("gameid", target) == "runaway")
+			info.appId = "runaway";
+		return info;
+	}
+
 	Common::Error createInstance(OSystem *syst, Engine **engine, const ADGameDescription *desc) const override;
 	bool hasFeature(MetaEngineFeature f) const override;
 	void registerDefaultSettings(const Common::String &target) const override;
+	GUI::OptionsContainerWidget *buildEngineOptionsWidget(GUI::GuiObject *boss, const Common::String &name, const Common::String &target) const override;
 	Common::Array<Common::Keymap *> initKeymaps(const char *target) const override;
 
 protected:
@@ -59,7 +83,27 @@ Common::Error HollywoodMetaEngine::createInstance(OSystem *syst, Engine **engine
 	if (_isRunaway) {
 		const RunawayGameType game = (desc->flags & GF_RUNAWAY_MUSEUM_DEMO) ? kRunawayMuseumDemo :
 			(desc->flags & ADGF_DEMO) ? kRunawayCabinDemo : kRunawayFullGame;
-		*engine = new RunawayEngine(syst, desc->language, game);
+		const bool ios = desc->platform == Common::kPlatformIOS;
+		Common::Language language = desc->language;
+		if (ios) {
+#if defined(USE_MPEG4) && defined(USE_MAD)
+			const Common::Language selected = Common::parseLanguage(ConfMan.get("language"));
+			language = Common::EN_ANY;
+			for (Common::Language supported : kRunawayIOSLanguages) {
+				if (selected == supported) {
+					language = selected;
+					break;
+				}
+			}
+#else
+			return Common::Error(Common::kUnsupportedGameidError, _s("Runaway for iOS requires MPEG-4 video and MP3 audio support."));
+#endif
+		}
+		if (game == kRunawayFullGame && !ConfMan.isKeyTemporary(kDisableAchievementOSD)) {
+			const bool showNotifications = showAchievementNotifications(ConfMan.getActiveDomainName(), ios);
+			ConfMan.setBool(kDisableAchievementOSD, !showNotifications, Common::ConfigManager::kTransientDomain);
+		}
+		*engine = new RunawayEngine(syst, language, game, ios);
 	} else
 		*engine = new HollywoodEngine(syst, desc);
 	return Common::kNoError;
@@ -74,6 +118,21 @@ void HollywoodMetaEngine::registerDefaultSettings(const Common::String &) const 
 	ConfMan.registerDefault("subtitles", true);
 	registerMonstersDefaultSettings();
 	RunawayEngine::registerDefaultSettings();
+}
+
+GUI::OptionsContainerWidget *HollywoodMetaEngine::buildEngineOptionsWidget(GUI::GuiObject *boss, const Common::String &name, const Common::String &target) const {
+	const Common::String guiOptions = ConfMan.get("guioptions", target);
+	if (!Common::checkGameGUIOption(GAMEOPTION_ACHIEVEMENT_NOTIFICATIONS, guiOptions))
+		return MetaEngine::buildEngineOptionsWidget(boss, name, target);
+
+	const bool ios = Common::checkGameGUIOptionPlatform(Common::kPlatformIOS, guiOptions);
+	ExtraGuiOptions options = getExtraGuiOptions(target);
+	options.push_back({
+		_s("Show achievement notifications"),
+		_s("Display an on-screen message when an achievement is unlocked"),
+		kShowAchievementNotifications, showAchievementNotifications(target, ios), 0, 0
+	});
+	return new GUI::ExtraGuiOptionsWidget(boss, name, target, options);
 }
 
 void HollywoodMetaEngine::getSavegameThumbnail(Graphics::Surface &thumb) {

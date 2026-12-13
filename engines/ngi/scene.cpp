@@ -181,6 +181,18 @@ void NGIEngine::pushScene(int sceneId) {
 		_sceneSetting = false;
 }
 
+// CScene::OnResetRender (11F784): the controller's slot 24 (the original has no null test)
+void Scene::onResetRender() {
+	if (_controller)
+		_controller->onResetRender();
+}
+
+// CScene::OnLostDevice (11F790): the controller's slot 23 (the original has no null test)
+void Scene::onLostDevice() {
+	if (_controller)
+		_controller->onLostDevice();
+}
+
 // CScene::Suspend (11FF76)
 void Scene::suspend() {
 	if (_controller)
@@ -526,15 +538,21 @@ void Scene::onGuiEvent(const Common::String &id, const Common::String &event) {
 		_controller->onGuiEvent(id, event);
 }
 
+// CScene::~CScene (1217DC): the controller, physics, behavior, GUI and motion8 controllers go first
 Scene::~Scene() {
-	if (_guiManager)
-		_guiManager->unload();
-
-	// _faObjlist is not used
-
+	_destroying = true;
+	// the pointer is null while the controller dies, the queues it frees look for it
+	delete _controller.release();
 	// CPhysListener::~CPhysListener: its objects and their pictures go first
 	_physListener.reset();
-	_destroying = true;
+	_behaviorController.reset();
+	if (_guiManager)
+		_guiManager->unload();
+	_guiManager.reset();
+	_motion8Controller.reset();
+	_objectBuilder.reset();
+
+	// _faObjlist is not used
 	for (uint i = 0; i < _messageQueues.size(); i++)
 		delete _messageQueues[i];
 
@@ -874,10 +892,7 @@ void Scene::addStaticAni(AniObject *obj, bool addList2) {
 
 // CScene::AddGameObject (123398): the copy id is the number of visible objects with the id
 void Scene::addPhysicalObject(PhysicalObject *object) {
-	int amount = 0;
-	while (findVisibleObject(object->_id, amount))
-		amount++;
-	object->_copyId = amount;
+	object->_copyId = getObjectsAmount(object->_id);
 	_physListener->addObject(object);
 }
 
@@ -2162,6 +2177,13 @@ void Scene::onStopQueue() {
 	_snapshotTaken = false;
 }
 
+// CScene::SetCurrentEntranceId (11F6E0)
+void Scene::setCurrentEntranceId(uint id) {
+	if (id == 0)
+		id = _defaultEntranceId;
+	_currentEntranceId = id;
+}
+
 // CScene::Entrance (1225FA)
 void Scene::entrance() {
 	if (!_currentEntranceId)
@@ -2365,8 +2387,9 @@ void Scene::createMotion8Controller(const XmlNode &node) {
 	_motion8Controller.reset(new Motion8Controller(this, node));
 }
 
-// CFPController::InitMctl (149570): CMctlCompound(node, scene)
+// CFPController::InitMctl (149570): CMctlCompound(node, scene), the old controller goes first
 void Scene::createMctl(const XmlNode &node) {
+	_motionController.reset();
 	_motionController.reset(new MctlCompound(node, this));
 }
 
@@ -2385,8 +2408,12 @@ void Scene::initFromDocument() {
 	GameObject::init(node);
 	_sceneId = _id;
 	_sceneName = node.attrStr("title", "empty");
-	if (node.checkAttr("entrance"))
-		_currentEntranceId = ids.find(node.attrStr("entrance", ""));
+	if (node.checkAttr("entrance")) {
+		if (g_ngi->_gameVersion >= 201509)
+			_defaultEntranceId = ids.find(node.attrStr("entrance", ""));
+		else
+			_currentEntranceId = ids.find(node.attrStr("entrance", ""));
+	}
 	_x = node.attrFloat("scrollX", 0.0f);
 	_y = node.attrFloat("scrollY", 0.0f);
 	_putPrev = node.attrBool("putPrev", false);
@@ -2888,9 +2915,9 @@ void Scene::getVisObjsVHitInteract(Common::Array<VisibleObject *> &result, float
 }
 
 // CScene::GetVisObjVHit (11FDE0): the first visible one from the end of the +176 list
-VisibleObject *Scene::getVisObjVHit(float x, float y) {
+VisibleObject *Scene::getVisObjVHit(int x, int y) {
 	for (uint i = _renderables.size(); i > 0; i--) {
-		if ((_renderables[i - 1]->_flags & 4) && _renderables[i - 1]->visibleHit(x, y))
+		if ((_renderables[i - 1]->_flags & 4) && _renderables[i - 1]->visibleHit(static_cast<float>(x), static_cast<float>(y)))
 			return _renderables[i - 1];
 	}
 	return nullptr;
@@ -3038,6 +3065,24 @@ VisibleObject *Scene::findAniObjectAt(float x, float y) {
 	Common::Array<VisibleObject *> group;
 	for (AniObject *ani : _aniObjects)
 		group.push_back(ani);
+	Common::sort(group.begin(), group.end(), lessByKey);
+	group.push_back(_roamingObjects);
+	for (VisibleObject *object : group) {
+		if (object->visibleHit(x, y) && lowestZ > object->_z) {
+			lowestZ = object->_z;
+			found = object;
+		}
+	}
+	return found;
+}
+
+// CScene::FindPictureObject (11F94C): as FindAniObject, over the pictures
+VisibleObject *Scene::findPictureObjectAt(float x, float y) {
+	float lowestZ = 1000.0f;
+	VisibleObject *found = nullptr;
+	Common::Array<VisibleObject *> group;
+	for (PictureObject *picture : _pictureObjects)
+		group.push_back(picture);
 	Common::sort(group.begin(), group.end(), lessByKey);
 	group.push_back(_roamingObjects);
 	for (VisibleObject *object : group) {

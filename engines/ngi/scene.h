@@ -111,8 +111,9 @@ class Scene : public Background {
 	void removeRoamingObjectAnyCopies(uint id);
 	uint loadMovement(int aniId, int movementId);
 	uint unloadMovement(int aniId, int movementId);
-	uint loadAdditional();
-	uint unloadAdditional();
+	/** CScene::LoadAdditonal (11F484) and UnloadAdditonal (11F496), vtable slots 54 and 55 */
+	virtual uint loadAdditional();
+	virtual uint unloadAdditional();
 	Common::Array<Entrance> _entrances;
 	int16 _heroId = 0;
 	/** CScene +388: the hero, found at Init (own animations, then the roaming map) */
@@ -169,10 +170,17 @@ class Scene : public Background {
 	float _textOnCursorOfsY = 0.0f;
 	/** CScene +392 (GetCurrentEntranceId): the entrance the scene was shown through, 0 if none */
 	int _currentEntranceId = 0;
+	/** CScene +304 (>= 201509): the "entrance" attribute of SCENE, taken by SetCurrentEntranceId(0) */
+	int _defaultEntranceId = 0;
+	/** CScene::SetCurrentEntranceId (11F6E0) */
+	void setCurrentEntranceId(uint id);
 	/** CScene +308 (IsSoundPaused): PopScene does not resume the sounds of a scene with this set */
 	bool _soundPaused = false;
 	bool isSoundPaused() const { return _soundPaused; }
 	void setSoundPause(bool paused) { _soundPaused = paused; }
+	/** CScene::OnResetRender (11F784) and OnLostDevice (11F790): the controller's slots */
+	void onResetRender();
+	void onLostDevice();
 	/** CScene::Suspend (11FF76), Resume (120E84) */
 	void suspend();
 	void resume();
@@ -386,10 +394,12 @@ class Scene : public Background {
 	void getVisObjsVHitInteract(Common::Array<VisibleObject *> &result, float x, float y);
 	/** CScene::GetVisObjVHitInteract (11FE6C): the first of them */
 	VisibleObject *getVisObjVHitInteract(int x, int y);
-	/** CScene::GetVisObjVHit (11FDE0) */
-	VisibleObject *getVisObjVHit(float x, float y);
+	/** CScene::GetVisObjVHit (11FDE0): int points; the hit mask a4 is read by no Hit */
+	VisibleObject *getVisObjVHit(int x, int y);
 	/** CScene::FindAniObject (11F8A8): the hit object of the lowest z, no flag test */
 	VisibleObject *findAniObjectAt(float x, float y);
+	/** CScene::FindPictureObject (11F94C): the hit object of the lowest z, no flag test */
+	VisibleObject *findPictureObjectAt(float x, float y);
 	AniObject *findAniObjectAtPos(int x, int y);
 	PictureObject *findPictureObjectAtPos(int x, int y);
 	int getPictureObjectIdAtPos(int x, int y);

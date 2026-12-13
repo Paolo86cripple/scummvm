@@ -609,11 +609,13 @@ MessageQueue::MessageQueue(MessageQueue *src, int parId, int field_38) : GameObj
 	_flag1 = 0;
 }
 
+// CMessageQueue::~CMessageQueue (10C6CC)
 MessageQueue::~MessageQueue() {
 	for (Common::List<Command *>::iterator it = _commands.begin(); it != _commands.end(); ++it) {
 		Command *ex = *it;
 
-		if (ex && ex->_excFlags & 2)
+		// the 2015 queue owns every command, the Windows one only those with the flag
+		if (ex && (g_ngi->_gameVersion >= 201509 || (ex->_excFlags & 2)))
 			delete ex;
 	}
 
@@ -839,7 +841,14 @@ void MessageQueue::removeCommand(uint idx, bool doFree) {
 	_commands.erase(it);
 }
 
-void MessageQueue::mergeQueue(MessageQueue *mq) { // Original belongs to AniHandler
+// CAniHandler::MergeQueue (1A8EC8): from 201509 copies of the commands, the source is destroyed
+void MessageQueue::mergeQueue(MessageQueue *mq) {
+	if (g_ngi->_gameVersion >= 201509) {
+		for (Common::List<Command *>::iterator it = mq->_commands.begin(); it != mq->_commands.end(); ++it)
+			_commands.push_back(new Command(*it));
+		delete mq;
+		return;
+	}
 	while (mq->_commands.size()) {
 		_commands.push_back(mq->_commands.front());
 		mq->_commands.pop_front();
