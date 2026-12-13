@@ -54,10 +54,10 @@ build() {
   # Via ogni flag di debug-info (-g, -g1, -ggdb3, ...) ereditato da makepkg.conf.
   CFLAGS=$(printf '%s' "$CFLAGS" | sed -E ':a; s/(^| )-g[a-z0-9]*( |$)/ /; ta')
   CXXFLAGS=$(printf '%s' "$CXXFLAGS" | sed -E ':a; s/(^| )-g[a-z0-9]*( |$)/ /; ta')
-  # Codice più piccolo e veloce da caricare: sezioni separate + gc del linker.
+  # Codice più piccolo: sezioni separate (la gc del linker si aggiunge dopo
+  # configure: nel suo test dell'endianness scarterebbe l'array di prova).
   CFLAGS="${CFLAGS} -fno-plt -ffunction-sections -fdata-sections"
   CXXFLAGS="${CXXFLAGS} -fno-plt -ffunction-sections -fdata-sections"
-  LDFLAGS="${LDFLAGS} -Wl,--gc-sections"
   export CFLAGS CXXFLAGS LDFLAGS
 
   if [ "$_variant" = znver4 ]; then
@@ -86,6 +86,7 @@ build() {
     # ultimo vince, quindi -O3 va forzato in config.mk.
     sed -i 's/ -O2 -Wuninitialized/ -O3 -Wuninitialized/' config.mk
     grep -q -- ' -O3 -Wuninitialized' config.mk
+    echo 'LDFLAGS += -Wl,--gc-sections' >> config.mk
     make -j"$(nproc)"
   }
 
