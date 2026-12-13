@@ -19,27 +19,37 @@
  *
  */
 
-#include "ultima/ultima0/messages.h"
+#include "common/endian.h"
+#include "common/file.h"
+#include "ultima/ultima5/data/look_names.h"
 
 namespace Ultima {
-namespace Ultima0 {
+namespace Ultima5 {
+namespace Data {
 
-MouseMessage::MouseMessage(Common::EventType type,
-	const Common::Point &pos) : Message(), _pos(pos) {
-	switch (type) {
-	case Common::EVENT_RBUTTONDOWN:
-	case Common::EVENT_RBUTTONUP:
-		_button = MB_RIGHT;
-		break;
-	case Common::EVENT_MBUTTONDOWN:
-	case Common::EVENT_MBUTTONUP:
-		_button = MB_MIDDLE;
-		break;
-	default:
-		_button = MB_LEFT;
-		break;
-	}
+constexpr int NAME_COUNT = 512;
+constexpr uint MAX_NAME_LENGTH = 0x80;
+
+bool LookNames::load() {
+	Common::File f;
+	if (!f.open("look2.dat") || f.size() < NAME_COUNT * 2)
+		return false;
+
+	_data.resize(f.size());
+	return f.read(&_data[0], _data.size()) == _data.size();
 }
 
-} // namespace Ultima0
+Common::String LookNames::nameAt(int index) const {
+	assert(index >= 0 && index < NAME_COUNT);
+	Common::String result;
+
+	for (uint pos = READ_LE_UINT16(&_data[index * 2]); pos < _data.size() && _data[pos] != 0 &&
+			result.size() < MAX_NAME_LENGTH; ++pos)
+		result += (char)_data[pos];
+
+	return result;
+}
+
+} // namespace Data
+} // namespace Ultima5
 } // namespace Ultima
