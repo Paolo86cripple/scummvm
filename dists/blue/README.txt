@@ -8,6 +8,8 @@ Added in this fork
   Black Dahlia (Take 2, 1998)    new "blackdahlia" engine, plays to the ending
   Discworld Noir (1999)          Tinsel engine work, plays to the ending
                                  (English Windows 3-CD version)
+  Riana Rouge (1997)             new "riana" engine, plays to the ending
+                                 (English Windows 3-CD version)
   The X-Files Game (1998)        new "xfiles" engine, plays to the ending
                                  (English DVD edition)
   Under a Killing Moon (1994)    new "texmurphy" engine, plays to the ending
@@ -70,7 +72,14 @@ Setting up the games
     and Page Down crouch; the system, inventory and travel panels open at
     the top, right and left edges of the screen.
 
-All five games are new work and are marked unstable. Please report bugs at
+  Riana Rouge
+    Make a game folder with Riana.exe from the first CD and the contents of
+    the three CDs in subfolders named disk1, disk2 and disk3, and add that
+    game folder. Only the English Windows version is recognised.
+    Controls: left click to act, Space skips a movie, the small bar at the
+    bottom of the screen opens Save, Load, Skip and Quit.
+
+All six games are new work and are marked unstable. Please report bugs at
 https://github.com/Alexbeav/scummvm-blue/issues with a save from just before
 the problem and a screenshot.
 

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       engines:
-        description: Engines to build. "default" = upstream's default set plus blackdahlia, xfiles and texmurphy; otherwise a comma-separated list, for example tinsel,blackdahlia,xfiles,texmurphy
+        description: Engines to build. "default" = upstream's default set plus blackdahlia, xfiles, texmurphy and riana; otherwise a comma-separated list, for example tinsel,blackdahlia,xfiles,texmurphy,riana
         required: true
         default: default
 
@@ -58,7 +58,7 @@ jobs:
         run: |
           mkdir build-scummvm
           cd build-scummvm
-          if ($env:ENGINES -eq 'default') { $sel = @('--enable-engine=blackdahlia,xfiles,texmurphy') }
+          if ($env:ENGINES -eq 'default') { $sel = @('--enable-engine=blackdahlia,xfiles,texmurphy,riana') }
           else { $sel = @('--disable-all-engines', "--enable-engine=$env:ENGINES") }
           ../devtools/create_project/cmake/Debug/create_project.exe .. --msvc --vcpkg @sel --enable-faad --enable-gif --enable-mikmod --enable-mpeg2 --enable-vpx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
