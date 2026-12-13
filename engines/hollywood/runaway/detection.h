@@ -22,7 +22,16 @@
 #ifndef HOLLYWOOD_RUNAWAY_DETECTION_H
 #define HOLLYWOOD_RUNAWAY_DETECTION_H
 
+#include "common/gui_options.h"
+#include "common/language.h"
+
+#define GAMEOPTION_ACHIEVEMENT_NOTIFICATIONS GUIO_GAMEOPTIONS3
+
 namespace Hollywood {
+
+const Common::Language kRunawayIOSLanguages[] = {
+	Common::EN_ANY, Common::FR_FRA, Common::DE_DEU, Common::IT_ITA, Common::ES_ESP
+};
 
 enum RunawayGameFlags {
 	GF_RUNAWAY_MUSEUM_DEMO = 1 << 0

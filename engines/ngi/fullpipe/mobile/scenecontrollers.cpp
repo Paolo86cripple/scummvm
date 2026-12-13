@@ -70,6 +70,10 @@
 #include "ngi/fullpipe/mobile/debugcontroller.h"
 #include "ngi/fullpipe/mobile/help.h"
 #include "ngi/fullpipe/mobile/notebook.h"
+#include "ngi/fullpipe/mobile/fbfriendsdlg.h"
+#include "ngi/fullpipe/mobile/querydlg.h"
+#include "ngi/fullpipe/mobile/reviewdlg.h"
+#include "ngi/fullpipe/mobile/savegamedlg.h"
 #include "ngi/fullpipe/mobile/introcontroller.h"
 #include "ngi/fullpipe/mobile/inventorycontroller.h"
 #include "ngi/fullpipe/mobile/liftcontroller.h"
@@ -77,6 +81,7 @@
 #include "ngi/fullpipe/mobile/mapwindowcontroller.h"
 #include "ngi/fullpipe/mobile/tutorialcontroller.h"
 #include "ngi/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/fullpipe/mobile/upsell.h"
 #include "ngi/fullpipe/mobile/waitscreen.h"
 #include "ngi/inventory.h"
 
@@ -232,6 +237,21 @@ void createSceneController(int sceneId) {
 	case SC_FINAL3:
 	case SC_FINAL4:
 		new ScFinalController(sceneId);
+		break;
+	case SC_SAVELOAD:
+		new SaveGameDlgController(sceneId);
+		break;
+	case SC_YESNO:
+		new QueryDlgController(sceneId);
+		break;
+	case SC_REVIEW:
+		new ReviewDlgController(sceneId);
+		break;
+	case SC_UPSELL:
+		new UpsellController(sceneId);
+		break;
+	case SC_FB_FRIENDS:
+		new FBFriendsDlgController(sceneId);
 		break;
 	case SC_CONFIRMATION:
 		new ConfirmationDlg(sceneId);

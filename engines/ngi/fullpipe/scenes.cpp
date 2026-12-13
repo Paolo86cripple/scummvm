@@ -643,14 +643,16 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_sceneStack.push_back(scene);
 		dialogController().onSetScene(scene->_sceneId);
 		// the pending scene ends here (+92), what OnShow sets stays for the next pass
-		if (_gameVersion >= 201509 && _gameLoader->_preloadSceneId == scene->_sceneId)
-			_gameLoader->_preloadSceneId = _gameLoader->_preloadEntranceId = 0;
+		if (_gameVersion >= 201509)
+			_gameLoader->_preloadSceneId = 0;
 		scene->setupRoamingObjects();
 		if (_gameVersion >= 201509)
 			_render.setSrcRect(scene->_dims.x, scene->_dims.y, scene->_align, scene->_drawOffset);
 		// CGame::DoSetScene (FE430): a scene entered by entrance 0 keeps the entrance its file gave it
-		if (_gameVersion < 201509 || entrance._id)
+		if (_gameVersion < 201509)
 			scene->_currentEntranceId = entrance._id;
+		else if (entrance._id)
+			scene->setCurrentEntranceId(entrance._id);
 		if (_gameVersion >= 201509)
 			addSceneInLoadList(scene);
 		if (_gameVersion >= 201509) {

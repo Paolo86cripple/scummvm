@@ -19,9 +19,10 @@
  *
  */
 
-#include "common/file.h"
 #include "common/util.h"
+#include "engines/achievements.h"
 #include "hollywood/runaway/scene7040.h"
+#include "hollywood/runaway/video.h"
 
 namespace Hollywood {
 namespace {
@@ -226,7 +227,7 @@ void Scene7040::handleAnimationFrameHook() {
 
 void Scene7040::startCryptFilm() {
 	_filmCommands.clear();
-	const bool gog = Common::File::exists("DATAVC00.000");
+	const bool gog = RunawayVideo::usesGogLayout();
 	for (uint i = 0; i < ARRAYSIZE(kCryptVisit); ++i) {
 		S::Command command = kCryptVisit[i];
 		if (gog && command.operation == S::kTalk) {
@@ -395,6 +396,7 @@ RunawayRoomScene::ActionResult Scene7040::dispatchCustomSceneAction(uint16 actio
 			deferAction(420);
 		} else {
 			_bottleFilm = true;
+			AchMan.setAchievement("com.bulkypix.runaway.027");
 			_sequence.start(kExamineBottle, _text, _now, 'G');
 		}
 		break;
