@@ -297,7 +297,7 @@ jobs:
 
       - name: Rinomina e prepara artifact
         run: |
-          PKG=$(find /build -maxdepth 1 -name "*.pkg.tar.zst" | head -n1)
+          PKG=$(find /build -maxdepth 1 -name "*.pkg.tar.zst" ! -name "*-debug-*" | head -n1)
           test -n "$PKG"
           cp "$PKG" "$GITHUB_WORKSPACE/${{ matrix.asset }}"
 

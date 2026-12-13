@@ -35,6 +35,9 @@ depends=(
   zlib bzip2 libutf8proc
 )
 makedepends=(git nasm pkgconf)
+# Release pulita: niente pacchetto -debug, binari strippati, niente LTO
+# (con tutti i motori satura RAM e tempi del runner).
+options=(strip '!debug' '!lto' docs '!libtool' '!staticlibs' emptydirs zipman purge)
 provides=('scummvm')
 conflicts=("${_conflicts[@]}")
 source=("scummvm::git+https://github.com/scummvm/scummvm.git#branch=master")
@@ -47,6 +50,15 @@ pkgver() {
 
 build() {
   cd scummvm
+
+  # Via ogni flag di debug-info (-g, -g1, -ggdb3, ...) ereditato da makepkg.conf.
+  CFLAGS=$(printf '%s' "$CFLAGS" | sed -E ':a; s/(^| )-g[a-z0-9]*( |$)/ /; ta')
+  CXXFLAGS=$(printf '%s' "$CXXFLAGS" | sed -E ':a; s/(^| )-g[a-z0-9]*( |$)/ /; ta')
+  # Codice più piccolo e veloce da caricare: sezioni separate + gc del linker.
+  CFLAGS="${CFLAGS} -fno-plt -ffunction-sections -fdata-sections"
+  CXXFLAGS="${CXXFLAGS} -fno-plt -ffunction-sections -fdata-sections"
+  LDFLAGS="${LDFLAGS} -Wl,--gc-sections"
+  export CFLAGS CXXFLAGS LDFLAGS
 
   if [ "$_variant" = znver4 ]; then
     # I flag di makepkg.conf contengono -march=x86-64: vanno messi PRIMA dei
