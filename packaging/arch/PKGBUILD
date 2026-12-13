@@ -35,8 +35,8 @@ depends=(
   zlib bzip2 libutf8proc
 )
 makedepends=(git nasm pkgconf)
-# Release pulita: niente pacchetto -debug, binari strippati, niente LTO
-# (con tutti i motori satura RAM e tempi del runner).
+# Release pulita: niente pacchetto -debug, binari strippati. L'LTO di makepkg
+# è spento: lo gestisce build() a mano, solo per znver4 e con ripiego.
 options=(strip '!debug' '!lto' docs '!libtool' '!staticlibs' emptydirs zipman purge)
 provides=('scummvm')
 conflicts=("${_conflicts[@]}")
@@ -80,12 +80,31 @@ build() {
     --prefix=/usr
   )
 
-  ./configure "${CONFIGURE_ARGS[@]}"
-  # configure aggiunge -O2 dopo i nostri flag (e makepkg.conf ha già -O2):
-  # ultimo vince, quindi -O3 va forzato in config.mk.
-  sed -i 's/ -O2 -Wuninitialized/ -O3 -Wuninitialized/' config.mk
-  grep -q -- ' -O3 -Wuninitialized' config.mk
-  make -j"$(nproc)"
+  _configure_and_make() {
+    ./configure "${CONFIGURE_ARGS[@]}"
+    # configure aggiunge -O2 dopo i nostri flag (e makepkg.conf ha già -O2):
+    # ultimo vince, quindi -O3 va forzato in config.mk.
+    sed -i 's/ -O2 -Wuninitialized/ -O3 -Wuninitialized/' config.mk
+    grep -q -- ' -O3 -Wuninitialized' config.mk
+    make -j"$(nproc)"
+  }
+
+  if [ "$_variant" = znver4 ]; then
+    # LTO solo per la variante znver4. Se la build LTO fallisce (RAM, bug del
+    # compilatore) si ripiega sulla build normale, così la release non si blocca.
+    _cf="$CFLAGS"; _cxf="$CXXFLAGS"; _lf="$LDFLAGS"
+    export CFLAGS="${_cf} -flto=auto -ffat-lto-objects"
+    export CXXFLAGS="${_cxf} -flto=auto -ffat-lto-objects"
+    export LDFLAGS="${_lf} -flto=auto"
+    if ! _configure_and_make; then
+      echo "ATTENZIONE: build LTO fallita, ripiego sulla build senza LTO" >&2
+      make distclean >/dev/null 2>&1 || true
+      export CFLAGS="$_cf" CXXFLAGS="$_cxf" LDFLAGS="$_lf"
+      _configure_and_make
+    fi
+  else
+    _configure_and_make
+  fi
 }
 
 package() {
