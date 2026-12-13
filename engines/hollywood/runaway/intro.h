@@ -37,7 +37,8 @@ class RunawayIntro : public RunawayPresentation {
 public:
 	enum Mode { kCompleteIntro, kLogoOnly, kOpeningOnly };
 	RunawayIntro(Audio::Mixer *mixer, Common::CodePage codePage) : _audio(mixer), _opening(_audio, codePage) {}
-	bool load(bool fullGame = false, byte chapter = 0, Mode mode = kCompleteIntro, Common::Language language = Common::EN_ANY);
+	bool load(bool fullGame = false, byte chapter = 0, Mode mode = kCompleteIntro,
+		Common::Language language = Common::EN_ANY, bool restoredContent = false);
 	void start(uint32 now);
 	void skip(uint32 now);
 	void skipSpeech(uint32 now);
@@ -47,13 +48,16 @@ public:
 	bool failed() const { return _failed || _opening.failed(); }
 	const Common::U32String &subtitle() const { return _opening.subtitle(); }
 	byte subtitleColor() const { return _opening.subtitleColor(); }
+	void reloadChapterTitle() { _opening.reloadChapterTitle(); }
 	Graphics::ManagedSurface &screen() { return _screen; }
 
 private:
 	void skipPresentation(uint32 now) override { skip(now); }
 	void skipPresentationSpeech(uint32 now) override { skipSpeech(now); }
 
-	enum Phase { kPublisherCard, kPublisher, kPublisherFade, kPublisherAudio, kLogo, kLogoAudio, kStoryFadeIn, kStory, kStoryFadeOut, kOpening, kFinished };
+	enum Phase { kSplash, kPublisherCard, kPublisher, kPublisherFade, kPublisherAudio, kLogo, kLogoAudio, kStoryFadeIn, kStory, kStoryFadeOut, kOpening, kFinished };
+	void loadSplash(bool ios);
+	void startPublisher(uint32 now);
 	void startLogo(uint32 now);
 	void startStory(uint32 now);
 
@@ -66,7 +70,7 @@ private:
 	Mode _mode = kCompleteIntro;
 	RunawayAnimation _logo[3];
 	Common::Array<byte> _publisherCard;
-	Graphics::ManagedSurface _story, _screen;
+	Graphics::ManagedSurface _splash, _story, _screen;
 	Phase _phase = kFinished;
 	uint32 _phaseStarted = 0;
 	uint32 _storyFadeDuration = 0;
