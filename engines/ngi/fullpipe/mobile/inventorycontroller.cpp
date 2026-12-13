@@ -39,11 +39,29 @@
 #include "ngi/input.h"
 #include "ngi/inventory.h"
 #include "ngi/scene.h"
+#include "ngi/sceneobjects.h"
 
 namespace NGI {
 
 // CInventoryController::CInventoryController
 InventoryController::InventoryController(int sceneId) : ISceneController(sceneId) {
+}
+
+// CInventoryController::OnSceneInit (15BB0C)
+void InventoryController::onSceneInit() {
+	if (g_ngi->_gameVersion < 202104)
+		return;
+	Scene *scene = g_ngi->findScene(SC_INV);
+	for (PictureObject *picture = scene->getFirstPictureObject(); picture; picture = scene->getNextPictureObject(picture)) {
+		HitregionObject *region = new HitregionObject(picture);
+		region->_left = 0.0f;
+		region->_top = 0.0f;
+		region->_right = 0.0f;
+		region->_bottom = 40.0f;
+		region->_rect = true;
+		delete picture->_hitregion;
+		picture->_hitregion = region;
+	}
 }
 
 // CInventoryController::SetXmlData (199B9C) and CleanXml (199B90)
@@ -206,8 +224,10 @@ void InventoryController::onUpdate(uint32 elapsed) {
 // CInventoryController::OnShow: the buttons of the map, the menu and the notebook are 60 x 80
 void InventoryController::onShow() {
 	static const char *const buttons[] = { "PIC_INV_MAP", "PIC_INV_ESC", "PIC_INV_TASK", "PIC_INV_TASK_PRESSED" };
-	for (const char *button : buttons)
-		_scene->_guiManager->getElement(button)->_size = Vector2{ 60.0f, 80.0f };
+	// iOS 1.5 (201503) has a checkbox PIC_INV_TASK and no PIC_INV_TASK_PRESSED (DR602)
+	const uint count = g_ngi->_gameVersion < 201509 ? 3 : 4;
+	for (uint i = 0; i < count; i++)
+		_scene->_guiManager->getElement(buttons[i])->_size = Vector2{ 60.0f, 80.0f };
 }
 
 // CInventoryController::OnGuiEvent: the buttons that leave pop the tutorial scene first
@@ -253,6 +273,9 @@ void InventoryController::onGuiEvent(const Common::String &id, const Common::Str
 		else
 			g_ngi->_taskManager->showActiveTaskDialog(false);
 
+		// iOS 1.5 has no PIC_INV_TASK_PRESSED to toggle (DR602)
+		if (g_ngi->_gameVersion < 201509)
+			return;
 		// PIC_INV_TASK while the notebook is closed, PIC_INV_TASK_PRESSED while it is open
 		const bool pressed = id == "PIC_INV_TASK";
 		GuiManager &gui = *g_ngi->_inventory->_guiManager;

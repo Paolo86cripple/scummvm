@@ -25,13 +25,14 @@
 
 #include "hollywood/debug.h"
 #include "hollywood/monsters/detection.h"
-#include "hollywood/runaway/detection.h"
+#include "hollywood/runaway/runaway1/detection.h"
 
 namespace Hollywood {
 
 const PlainGameDescriptor plainGameDescriptors[] = {
 	{"hollywood", "Hollywood Monsters"},
 	{"runaway", "Runaway: A Road Adventure"},
+	{"runaway2", "Runaway 2: The Dream of the Turtle"},
 	{nullptr, nullptr}
 };
 
@@ -49,7 +50,8 @@ const DebugChannelDef debugFlagList[] = {
 };
 
 const ADGameDescription gameDescriptions[] = {
-#include "hollywood/runaway/detection_tables.h"
+#include "hollywood/runaway/runaway1/detection_tables.h"
+#include "hollywood/runaway/runaway2/detection_tables.h"
 #include "hollywood/monsters/detection_tables.h"
 
 	AD_TABLE_END_MARKER

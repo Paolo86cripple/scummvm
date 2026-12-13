@@ -33,6 +33,7 @@
 #include "ngi/fullpipe/mobile/achievements.h"
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/controllerhelpers.h"
+#include "ngi/fullpipe/mobile/platformservices.h"
 
 namespace NGI {
 
@@ -213,7 +214,7 @@ void Achievement::onMouseLKeyUp(float x, float y) {
 
 // CAchievement::FBPublish (145678): PP_FB_achievementsPublish with the description and the link
 void Achievement::fbPublish(int, int, const char *) {
-	warnOnce("CAchievement::FBPublish: PP_FB_achievementsPublish (Facebook) is not ported");
+	showNotImplemented("Facebook publish (PP_FB_achievementsPublish)");
 }
 
 // CAchievement::OnShow (145B7C)
@@ -439,7 +440,6 @@ bool AchievementsManager::addActivatingCounter(const Common::String &id, int cou
 
 // CAchievementsManager::CheatAchievements (146160): 1.99999f of the decompile is 0x3FFFFFFE
 void AchievementsManager::cheatAchievements(uint32 key) {
-	warnOnce("CAchievementsManager::CheatAchievements has no caller in the Android build, untested");
 	if (getNumVisibleAchievements() > 1)
 		return;
 	int limit = (int)key - 48;

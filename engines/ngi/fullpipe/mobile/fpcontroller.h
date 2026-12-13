@@ -62,6 +62,8 @@ public:
 	void onGuiEvent(const Common::String &id, const Common::String &event) override;
 	/** CFPController::OnKeyUp (14A930): keys 0 map, 4 main menu, 68 debug scene */
 	void onKeyUp(uint32 key) override;
+	/** CFPController::SaveGameData (10836C, 202104): the task manager and the settings are saved */
+	void saveGameData();
 	/** CFPController::EnableArcadeButton (149088): PIC_SC8_ARCADENOW, the cheater sees it */
 	void enableArcadeButton(bool enable);
 	/** CFPController::OnRender (14B704): CheckInvItem */
@@ -90,8 +92,6 @@ public:
 	virtual bool isNeedReact(float x, float y);
 	/** CFPController::CheckTutorial (slot 70): empty here, scenes with a tutorial override it */
 	virtual void checkTutorial() {}
-	/** While false the ported controller methods only call the base (sceneHandlerNN runs it, D02) */
-	virtual bool controllerRunsSceneLogic() const { return false; }
 	/** CGObject::CleanXml (slot 5): resets the state; CScene::CleanXml calls it */
 	void cleanXml() override {}
 	/** CFPController::GetCursorType (14EAC0) */
@@ -171,6 +171,8 @@ public:
 	bool wasDragged() const { return _dragged; }
 
 protected:
+	/** CFPController::FlurryArcadeStart (14D34C): restarts the time of CNoActionLogger (+8) */
+	void flurryArcadeStart(const char *aniName);
 	AniObject *hero() const;
 	float cursorX() const;
 	float cursorY() const;
@@ -194,7 +196,7 @@ protected:
 	float _lastTargetY = 0; // +76
 	float _failedTargetX = 0; // +80: where the hero could not be sent
 	float _failedTargetY = 0; // +84
-	/** +20: walk queue, +24: interaction queue; the hero holds one (_gameVersion >= 201509) */
+	/** +20: walk queue, +24: interaction queue; the hero holds one (_gameVersion >= 201501) */
 	MessageQueue *_walkQueue = nullptr;
 	MessageQueue *_interactionQueue = nullptr;
 	VisibleObject *_interactObject = nullptr; // +88: the object of the interaction under the cursor
@@ -212,6 +214,9 @@ protected:
 	float _touchStartCameraX = -1; // +176, +180
 	float _touchStartCameraY = -1;
 	float _swipeThreshold = 310; // +184
+	// +152, +156: scaled by the screen DPI from 202104, else 5 and 50
+	float _touchSlop = 5.0f;
+	float _swipeMinDistance = 50.0f;
 	bool _smooth = false; // +188: a SET_SCROLL command with scroll=1 is moving the camera
 	bool _swipeWalking = false; // +189: the hero walks to the end of the scene
 	int _swipeDirection = 0; // +192: -1 left, 1 right, 0 none

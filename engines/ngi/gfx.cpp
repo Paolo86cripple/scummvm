@@ -246,7 +246,7 @@ void PictureObject::setTexture(Texture *texture, bool unloadOld) {
 
 // CPictureObject::IsTextureLoaded (119BE6): the texture pointer is set, not the pixels
 bool PictureObject::isTextureLoaded() const {
-	if (g_ngi->_gameVersion >= 201509)
+	if (g_ngi->_gameVersion >= 201501)
 		return _picture != nullptr;
 	return _picture && _picture->isTextureLoaded();
 }
@@ -261,7 +261,7 @@ void VisibleObject::render(Common::Point scroll) {
 }
 
 void PictureObject::render(Common::Point scroll) {
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		VisibleObject::render(scroll);
 		return;
 	}
@@ -296,7 +296,7 @@ void VisibleObject::renderAtPos(int x, int y, bool unscaled) {
 }
 
 void PictureObject::renderAtPos(int x, int y, bool unscaled) {
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		VisibleObject::renderAtPos(x, y, unscaled);
 		return;
 	}
@@ -349,7 +349,7 @@ bool PictureObject::isPointInside(int x, int y) {
 }
 
 bool PictureObject::hit(int x, int y) {
-	if (g_ngi->_gameVersion >= 201509)
+	if (g_ngi->_gameVersion >= 201501)
 		return visibleHit(x, y);
 	if (_hitregion && _hitregion->_rect)
 		return _hitregion->hit(x, y);
@@ -393,9 +393,9 @@ GameObject::GameObject(Scene *scene) {
 
 GameObject::GameObject(GameObject *src) : GObject(src) {
 	// CGameObject::CGameObject (F2604): the next free copy number of the scene that made the source
-	_copyId = g_ngi->_gameVersion >= 201509 && src->_scene ? src->_scene->getObjectsAmount(src->_id) : 1;
+	_copyId = g_ngi->_gameVersion >= 201501 && src->_scene ? src->_scene->getObjectsAmount(src->_id) : 1;
 	// the flags (+8, visible bit) and the mirror byte (+64) of the source are copied (F2604, 127A28)
-	_flags = g_ngi->_gameVersion >= 201509 ? src->_flags & (4 | 8) : 0;
+	_flags = g_ngi->_gameVersion >= 201501 ? src->_flags & (4 | 8) : 0;
 	_id = src->_id;
 
 	_title = src->_title;
@@ -455,7 +455,7 @@ void GameObject::init(const XmlNode &node) {
 
 // CGameObject::GetName (149164)
 Common::String GameObject::getName() {
-	if (g_ngi->_gameVersion >= 201509)
+	if (g_ngi->_gameVersion >= 201501)
 		return g_ngi->_gameProject->_objectIds.findName(static_cast<uint16>(_id));
 	return _title;
 }
@@ -661,7 +661,7 @@ Vector2 VisibleObject::getFullSizeF() const {
 
 // CVisibleObject::GetSize (126E3C) in floats
 Vector2 VisibleObject::getSizeF() const {
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		Vector2 size = getFullSizeF();
 		size.x *= _windowRight - _windowLeft;
 		size.y *= _windowBottom - _windowTop;
@@ -704,7 +704,7 @@ bool VisibleObject::hitTextureRect(float x, float y) const {
 	Dims size;
 	if (!textureQuad(this, topLeft, size, anchor))
 		return false;
-	const bool floats = g_ngi->_gameVersion >= 201509;
+	const bool floats = g_ngi->_gameVersion >= 201501;
 	const float left = floats ? _x : topLeft.x;
 	const float top = floats ? _y : topLeft.y;
 	// CRender::CalcRotatePoints (11CFD0): the point is turned back about the middle of the window
@@ -725,7 +725,7 @@ Vector2 VisibleObject::getPositionF() const {
 	Common::Point anchor;
 	Dims size;
 	Vector2 position;
-	if (g_ngi->_gameVersion >= 201509 || !textureQuad(this, topLeft, size, anchor)) {
+	if (g_ngi->_gameVersion >= 201501 || !textureQuad(this, topLeft, size, anchor)) {
 		position.x = _x;
 		position.y = _y;
 	} else {
@@ -773,7 +773,7 @@ static void visibleScreenPart(const Scene *scene, float &left, float &top, float
 
 // CVisibleObject::GetRect (127458), CRender::CalcRotatePoints (11CE28, 11CFD0)
 Vector4 VisibleObject::getRect() const {
-	if (g_ngi->_gameVersion < 201509) {
+	if (g_ngi->_gameVersion < 201501) {
 		const Common::Rect bounds = getBounds();
 		return Vector4{ (float)bounds.left, (float)bounds.top, (float)bounds.right, (float)bounds.bottom };
 	}
@@ -840,7 +840,7 @@ void VisibleObject::setCenter(Common::Point center) {
 // CVisibleObject::GetCenter (126D3C)
 Vector2 VisibleObject::getCenterF() const {
 	Vector2 center;
-	if (g_ngi->_gameVersion < 201509) {
+	if (g_ngi->_gameVersion < 201501) {
 		const Common::Point point = getCenter();
 		center.x = point.x;
 		center.y = point.y;
@@ -854,7 +854,7 @@ Vector2 VisibleObject::getCenterF() const {
 
 // CVisibleObject::SetCenter (126DBC)
 void VisibleObject::setCenterF(float x, float y) {
-	if (g_ngi->_gameVersion < 201509) {
+	if (g_ngi->_gameVersion < 201501) {
 		setCenter(Common::Point(static_cast<int>(x), static_cast<int>(y)));
 		return;
 	}
@@ -1227,6 +1227,83 @@ void Texture::blitTo(Graphics::ManagedSurface &target, const Common::Point &posi
 		target.blitFrom(*_bitmap->_surface, origin);
 }
 
+// Opaque and clear pixels are drawn here, the rest by blitFrom: same result, cheaper
+static bool blitRgbaFast(Graphics::ManagedSurface &target, const Graphics::ManagedSurface &src, const Common::Rect &srcRect, const Common::Point &destPos) {
+	const Graphics::PixelFormat &sf = src.format;
+	const Graphics::PixelFormat &df = target.format;
+	if (src.hasTransparentColor() || sf.bytesPerPixel != 4 || sf.aBits() != 8 || sf.rBits() != 8 || sf.gBits() != 8 || sf.bBits() != 8)
+		return false;
+	if (df.bytesPerPixel != 2 && df.bytesPerPixel != 4)
+		return false;
+
+	struct Tables {
+		Graphics::PixelFormat format;
+		uint32 red[256];
+		uint32 green[256];
+		uint32 blue[256];
+		uint32 alpha;
+	};
+	static Tables tables;
+	if (!(tables.format == df)) {
+		tables.format = df;
+		for (uint i = 0; i < 256; i++) {
+			tables.red[i] = df.ARGBToColor(0, i, 0, 0);
+			tables.green[i] = df.ARGBToColor(0, 0, i, 0);
+			tables.blue[i] = df.ARGBToColor(0, 0, 0, i);
+		}
+		tables.alpha = df.ARGBToColor(255, 0, 0, 0);
+	}
+
+	const Common::Rect destRect(destPos.x, destPos.y, destPos.x + srcRect.width(), destPos.y + srcRect.height());
+	Common::Rect visible = destRect;
+	visible.clip(Common::Rect(target.w, target.h));
+	if (visible.isEmpty())
+		return true;
+
+	const int shiftA = sf.aShift;
+	const int shiftR = sf.rShift;
+	const int shiftG = sf.gShift;
+	const int shiftB = sf.bShift;
+	const bool wide = df.bytesPerPixel == 4;
+	for (int y = visible.top; y < visible.bottom; y++) {
+		const int srcY = srcRect.top + y - destRect.top;
+		const int srcX = srcRect.left + visible.left - destRect.left;
+		const uint32 *srcP = static_cast<const uint32 *>(src.getBasePtr(srcX, srcY));
+		byte *destP = static_cast<byte *>(target.getBasePtr(visible.left, y));
+		int x = visible.left;
+		while (x < visible.right) {
+			const uint32 col = *srcP;
+			const uint32 alpha = (col >> shiftA) & 0xff;
+			if (alpha == 0xff) {
+				const uint32 value = tables.red[(col >> shiftR) & 0xff] | tables.green[(col >> shiftG) & 0xff] |
+					tables.blue[(col >> shiftB) & 0xff] | tables.alpha;
+				if (wide)
+					*reinterpret_cast<uint32 *>(destP) = value;
+				else
+					*reinterpret_cast<uint16 *>(destP) = static_cast<uint16>(value);
+			} else if (alpha != 0) {
+				int count = 1;
+				while (x + count < visible.right) {
+					const uint32 next = (srcP[count] >> shiftA) & 0xff;
+					if (next == 0 || next == 0xff)
+						break;
+					count++;
+				}
+				target.blitFrom(src, Common::Rect(srcX + x - visible.left, srcY, srcX + x - visible.left + count, srcY + 1), Common::Point(x, y));
+				srcP += count;
+				destP += count * df.bytesPerPixel;
+				x += count;
+				continue;
+			}
+			srcP++;
+			destP += df.bytesPerPixel;
+			x++;
+		}
+	}
+	target.addDirtyRect(destRect);
+	return true;
+}
+
 // CTexture::Render (no rotation) and RenderRotate: texture size times the scale at the top left,
 // rotation about the center; the window (u0, v0, u1, v1) picks the drawn part of the texture
 void Texture::blitTo(Graphics::ManagedSurface &target, const Common::Point &position, const RenderParams &params) const {
@@ -1234,7 +1311,9 @@ void Texture::blitTo(Graphics::ManagedSurface &target, const Common::Point &posi
 		return;
 	const Common::Point screenPos = screenPosition(target, position);
 	if (params.isDefault()) {
-		target.blitFrom(*_bitmap->_surface, screenPos);
+		const Graphics::ManagedSurface &surface = *_bitmap->_surface;
+		if (!blitRgbaFast(target, surface, Common::Rect(surface.w, surface.h), screenPos))
+			target.blitFrom(surface, screenPos);
 		return;
 	}
 
@@ -1267,7 +1346,7 @@ void Texture::blitTo(Graphics::ManagedSurface &target, const Common::Point &posi
 	if (!scaled && params.rotation == 0.0f) {
 		if (params.mirror)
 			target.simpleBlitFrom(part, origin, Graphics::FLIP_H, true);
-		else
+		else if (!blitRgbaFast(target, full, window, origin))
 			target.blitFrom(part, origin);
 		return;
 	}
@@ -1500,8 +1579,8 @@ void Texture::render(int x, int y, int style, int angle) {
 	}
 }
 
-void Texture::renderRotate(int x, int y, int angle) {
-	warning("STUB: Texture::renderRotate(%d, %d, %d)", x, y, angle);
+// the angle is never set: Windows only, AniObject::_encodedRotation stays 0
+void Texture::renderRotate(int, int, int) {
 }
 
 void Texture::displayPicture() {
@@ -1626,7 +1705,7 @@ int Texture::getPixelAtPosEx(int x, int y) {
 	if (x < 0 || y < 0)
 		return 0;
 
-	warning("STUB: Texture::getPixelAtPosEx(%d, %d)", x, y);
+	// no caller: AniObject::getPixelAtPos is only called with hitOnly
 
 	// TODO: It looks like this doesn't really work.
 	if (x < (g_ngi->_pictureScale + _width - 1) / g_ngi->_pictureScale &&
@@ -2023,9 +2102,8 @@ void Bitmap::drawShaded(int type, int x, int y, const Palette &palette, int alph
 	putDib(x, y, palette, alpha);
 }
 
-void Bitmap::drawRotated(int x, int y, int angle, const Palette &palette, int alpha) {
-	warning("STUB: Bitmap::drawRotated(%d, %d, %d, %d)", x, y, angle, alpha);
-
+// the angle is never set: Windows only, AniObject::_encodedRotation stays 0
+void Bitmap::drawRotated(int x, int y, int, const Palette &palette, int alpha) {
 	putDib(x, y, palette, alpha);
 }
 

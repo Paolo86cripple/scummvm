@@ -48,10 +48,6 @@
 
 namespace NGI {
 
-Vars::~Vars() {
-	delete scene03_hintFont;
-}
-
 Vars::Vars() {
 	sceneIntro_aniin1man = nullptr;
 	sceneIntro_needSleep = true;
@@ -72,8 +68,6 @@ Vars::Vars() {
 	scene02_boxOpen = false;
 
 	scene03_eggeater = nullptr;
-	scene03_hintTimer = -1;
-	scene03_hintFont = nullptr;
 	scene03_domino = nullptr;
 
 	scene04_bottle = nullptr;
@@ -119,14 +113,9 @@ Vars::Vars() {
 	scene04_springOffset = 0;
 	scene04_lastKozyawka = nullptr;
 	scene04_springDelay = 0;
-	scene04_tickTime = 0;
 	scene04_kozawDelayK = 1.0f;
 	scene04_kozawStartDelay = 0.0f;
 	scene04_clockDelayK = 1.0f;
-	scene04_musicStopped = false;
-	scene04_ballFromRight = false;
-	scene04_ballSlow = false;
-	scene04_lamps = nullptr;
 	scene04_bottleY = 0;
 	scene04_ladderOffset = 0;
 
@@ -560,8 +549,8 @@ void NGIEngine::sceneAutoScrolling() {
 void NGIEngine::updateSceneLogic(uint32 elapsed) {
 	testmode_update(elapsed);
 
-	// before 201509 the controller is made here at the first use of the scene
-	if (_currentScene && _gameVersion < 201509)
+	// before 201501 the controller is made here at the first use of the scene
+	if (_currentScene && _gameVersion < 201501)
 		ensureSceneController(*_currentScene);
 
 	const MessageHandler *handler = getMessageHandlerById(2);
@@ -595,7 +584,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		scene->_commonQueueScene = common == scene ? nullptr : common;
 		_aniMan = scene->_hero;
 		// CFPController::OnSceneInit (14F9C8): the hero is the ANI_MAN of SC_COMMON, a "hero" is optional
-		if (!_aniMan && !scene->_heroId && usesXMLProject() && common)
+		if (!_aniMan && !scene->_heroId && common)
 			_aniMan = common->findAniObjectById(ANI_MAN, 0);
 		_aniMan2 = _aniMan;
 		if (scene->_heroId && !_aniMan)
@@ -603,7 +592,7 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 
 		clearGlobalMessageQueueList1();
 		removeMessageHandler(2, -1);
-		if (_gameVersion >= 201509) {
+		if (_gameVersion >= 201501) {
 			// CGame::DoSetScene (FE430): CSoundManager::StopAllSoundsByFlag over all sounds
 			_soundManager.stopAllSoundsByFlag(Sound::kSpeech);
 			_soundManager.stopAllSoundsByFlag(Sound::kEffect);
@@ -617,25 +606,21 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		if (scene->_commonQueueScene && common->_soundList)
 			_currSoundList1[_currSoundListCount++] = common->_soundList.get();
 
-		if (usesXMLProject()) {
-			// CGame::DoSetScene: the inventory and every scene of the stack are hidden, bottom first
-			scene->resetCurrLoadingObj();
-			if (_gameVersion >= 201509 && _inventory)
-				_inventory->onHide();
-			for (uint i = 0; i < _sceneStack.size(); i++)
-				_sceneStack[i]->onHide();
-			if (_preloadManager) {
-				// the wait screen shows while textures of the left scenes are freed and the new scene's loaded
-				if (_waitScreen) {
-					_preloadManager->loadScene(1);
-					_waitScreen->onShow();
-				}
-				_preloadManager->setScene(scene->_sceneId);
-				if (_waitScreen)
-					_preloadManager->unloadScene(1);
+		// CGame::DoSetScene: the inventory and every scene of the stack are hidden, bottom first
+		scene->resetCurrLoadingObj();
+		if (_gameVersion >= 201501 && _inventory)
+			_inventory->onHide();
+		for (uint i = 0; i < _sceneStack.size(); i++)
+			_sceneStack[i]->onHide();
+		if (_preloadManager) {
+			// the wait screen shows while textures of the left scenes are freed and the new scene's loaded
+			if (_waitScreen) {
+				_preloadManager->loadScene(1);
+				_waitScreen->onShow();
 			}
-		} else if (_currentScene && _currentScene->_guiManager) {
-			_currentScene->_guiManager->onHide();
+			_preloadManager->setScene(scene->_sceneId);
+			if (_waitScreen)
+				_preloadManager->unloadScene(1);
 		}
 		_currentScene = scene;
 		// CGame::DoSetScene: the stack holds the scene only
@@ -643,19 +628,19 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 		_sceneStack.push_back(scene);
 		dialogController().onSetScene(scene->_sceneId);
 		// the pending scene ends here (+92), what OnShow sets stays for the next pass
-		if (_gameVersion >= 201509)
+		if (_gameVersion >= 201501)
 			_gameLoader->_preloadSceneId = 0;
 		scene->setupRoamingObjects();
-		if (_gameVersion >= 201509)
+		if (_gameVersion >= 201501)
 			_render.setSrcRect(scene->_dims.x, scene->_dims.y, scene->_align, scene->_drawOffset);
 		// CGame::DoSetScene (FE430): a scene entered by entrance 0 keeps the entrance its file gave it
-		if (_gameVersion < 201509)
+		if (_gameVersion < 201501)
 			scene->_currentEntranceId = entrance._id;
 		else if (entrance._id)
 			scene->setCurrentEntranceId(entrance._id);
-		if (_gameVersion >= 201509)
+		if (_gameVersion >= 201501)
 			addSceneInLoadList(scene);
-		if (_gameVersion >= 201509) {
+		if (_gameVersion >= 201501) {
 			scene->onShow();
 		} else {
 			ISceneController &controller = ensureSceneController(*scene);
@@ -664,7 +649,8 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 			if (scene->_behaviorController)
 				scene->_behaviorController->onShow(*scene);
 		}
-		if (_aniMan && scene->_motionController) {
+		// CFPController::OnShow attaches the hero and activates (CGame::DoSetScene FE430 does not)
+		if (_gameVersion < 201501 && _aniMan && scene->_motionController) {
 			scene->_motionController->attachObject(_aniMan);
 			scene->_motionController->activate();
 		}

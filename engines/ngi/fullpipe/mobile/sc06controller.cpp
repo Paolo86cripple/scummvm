@@ -86,8 +86,6 @@ void Sc06Controller::cleanXml() {
 
 // CSc06Controller::CanSwipeMan (16AC3C): not while the hero holds a ball in the arcade
 bool Sc06Controller::canSwipeMan(float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::canSwipeMan(x, y);
 	if (_arcadeRunning)
 		return !_holdingBall;
 	return true;
@@ -100,8 +98,6 @@ void Sc06Controller::onRemoveCopies() {
 
 // CSc06Controller::CanShowHelp (16AC60)
 bool Sc06Controller::canShowHelp() {
-	if (!controllerRunsSceneLogic())
-		return FPController::canShowHelp();
 	if (_arcadeRunning)
 		return !_holdingBall;
 	return true;
@@ -291,8 +287,6 @@ void Sc06Controller::doManShoot() {
 
 // CSc06Controller::GetCursorTypeTop (16B980): the cursor over Mumsy in the arcade
 int Sc06Controller::getCursorTypeTop(float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::getCursorTypeTop(x, y);
 	if (_arcadeRunning && g_ngi->_inputController->isObjectHit(_mumsy))
 		return 0;
 	return -1;
@@ -347,7 +341,7 @@ void Sc06Controller::onUTrubaClick() {
 void Sc06Controller::doTakeBall() {
 	if (_dropsShown == 1) {
 		g_ngi->_hintManager->showHint(_scene, 0, 0);
-		// CFPController::FlurryArcadeStart("ANI_MAMASHA"): analytics not ported
+		flurryArcadeStart("ANI_MAMASHA");
 	}
 	_holdingBall = true;
 	_scene->_behaviorController->enableAllQueuesForAni(hero()->getKey(), false);
@@ -365,6 +359,9 @@ void Sc06Controller::doTakeBall() {
 // CSc06Controller::OnBallClick (16BBC4): take the ball at the pipe, else walk there first
 void Sc06Controller::onBallClick() {
 	if (!_currentBall || _currentBall->currMovement() || _currentBall->getStaticsId() != ST_NBL_NORM)
+		return;
+	// 201611: Mumsy has left, the ball is not taken
+	if (g_ngi->_gameVersion >= 201611 && isState(sO_BigMumsy, sO_IsGone))
 		return;
 
 	const Vector2 center = hero()->getCenterF();
@@ -471,10 +468,6 @@ void Sc06Controller::doShowNextBall() {
 
 // CSc06Controller::SkipArcade (16C5A4): skip button or Q; waits (+213) if a ball is out
 void Sc06Controller::skipArcade() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::skipArcade();
-		return;
-	}
 	g_ngi->arcadeInterface().scrollOut();
 	if (_ballsCaught == _numDropsToWin)
 		return;
@@ -724,30 +717,26 @@ void Sc06Controller::readSettingsXml() {
 // CSc06Controller::OnShow (16D2B4): camera margins; the rest is scene logic
 void Sc06Controller::onShow() {
 	FPController::onShow();
-	if (controllerRunsSceneLogic()) {
-		g_ngi->_help->setChapter(2);
-		g_ngi->_chapterManager->setActiveChapter(2);
-		if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
-			g_ngi->_chapterManager->showChapterDialog("CHAPTER_2", true);
-			g_ngi->_taskManager->activateTask("GET_DEVICE_SC6");
-		}
-		g_ngi->_taskManager->visitScene(_scene->_sceneId);
-		_arrow = _scene->findAniObjectById(ANI_SC6_ARROW, 0);
-		_arrow->_objectFlags |= 8;
-		_numDrops = 15;
-		_numDropsToWin = 5;
-		_momJumpN1 = -3;
-		_momJumpN2 = 4;
-		_momJumpDelay = 2.0f;
-		readSettingsXml();
-		_holdingBall = false;
+	g_ngi->_help->setChapter(2);
+	g_ngi->_chapterManager->setActiveChapter(2);
+	if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
+		g_ngi->_chapterManager->showChapterDialog("CHAPTER_2", true);
+		g_ngi->_taskManager->activateTask("GET_DEVICE_SC6");
 	}
+	g_ngi->_taskManager->visitScene(_scene->_sceneId);
+	_arrow = _scene->findAniObjectById(ANI_SC6_ARROW, 0);
+	_arrow->_objectFlags |= 8;
+	_numDrops = 15;
+	_numDropsToWin = 5;
+	_momJumpN1 = -3;
+	_momJumpN2 = 4;
+	_momJumpDelay = 2.0f;
+	readSettingsXml();
+	_holdingBall = false;
 	_marginY = 200;
 	_marginX = 300;
 	_offsetY = 300;
 	_offsetX = 400;
-	if (!controllerRunsSceneLogic())
-		return;
 
 	_aimAngle = 205.0f;
 	_aimScale = 0.7f;
@@ -802,10 +791,6 @@ void Sc06Controller::onShow() {
 
 // CSc06Controller::OnHide (16D74C)
 void Sc06Controller::onHide() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onHide();
-		return;
-	}
 	// CFPController::FlurryArcadeClean("ANI_MAMASHA"): the analytics are not ported
 	if (g_ngi->arcadeInterface().getState() != ArcadeInterface::kHidden)
 		g_ngi->arcadeInterface().scrollOut();
@@ -826,8 +811,6 @@ void Sc06Controller::onHide() {
 // CSc06Controller::OnKeyUp (16D9C8): W wins the arcade, Q skips it
 void Sc06Controller::onKeyUp(uint32 key) {
 	FPController::onKeyUp(key);
-	if (!controllerRunsSceneLogic())
-		return;
 	if (key == 87)
 		doWinArcade();
 	else if (key == 81)
@@ -837,8 +820,6 @@ void Sc06Controller::onKeyUp(uint32 key) {
 // CSc06Controller::OnMouseLKeyDown (16D9EE): on the hero with the ball he starts to aim
 bool Sc06Controller::onMouseLKeyDown(uint32 id, float x, float y) {
 	const bool result = FPController::onMouseLKeyDown(id, x, y);
-	if (!controllerRunsSceneLogic())
-		return result;
 	if (!result && _ballInHands) {
 		CursorController *cursor = g_ngi->_inputController;
 		if (cursor->isObjectHit(hero()) && !hero()->currMovement() && hero()->getStaticsId() == ST_MAN6_BALL) {
@@ -853,8 +834,6 @@ bool Sc06Controller::onMouseLKeyDown(uint32 id, float x, float y) {
 
 // CSc06Controller::OnMouseLKeyUp (16DA4E)
 bool Sc06Controller::onMouseLKeyUp(uint32 id, float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return g_ngi->lift().onButtonUp(x, y) || FPController::onMouseLKeyUp(id, x, y);
 
 	bool result;
 	bool onBall = false;
@@ -888,8 +867,6 @@ bool Sc06Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 int Sc06Controller::getCursorType(float x, float y) {
 	if (g_ngi->lift().getCursorType(x, y))
 		return 116;
-	if (!controllerRunsSceneLogic())
-		return FPController::getCursorType(x, y);
 	if (!_arcadeRunning)
 		return FPController::getCursorType(x, y);
 	if (_aiming)
@@ -900,14 +877,14 @@ int Sc06Controller::getCursorType(float x, float y) {
 	} else if (!g_ngi->_inputController->isObjectHit(_currentBall)) {
 		return FPController::getCursorType(x, y);
 	}
+	if (g_ngi->_gameVersion >= 201611 && isState(sO_BigMumsy, sO_IsGone))
+		return FPController::getCursorType(x, y);
 	return 1;
 }
 
 // CSc06Controller::OnUpdate (16DB5C): jump percent, egg, ball flight, swing, end of arcade
 void Sc06Controller::onUpdate(uint32 elapsed) {
 	FPController::onUpdate(elapsed);
-	if (!controllerRunsSceneLogic())
-		return;
 
 	if (_arcadeRunning) {
 		_jumpBkQueue->_percent = _momPos > _momJumpN1 ? _jumpBkPercent : 0;
@@ -945,8 +922,6 @@ void Sc06Controller::onUpdate(uint32 elapsed) {
 // CSc06Controller::OnRender (16DCD0): arcade interface and the strength arrow
 void Sc06Controller::onRender(Common::Point scroll) {
 	FPController::onRender(scroll);
-	if (!controllerRunsSceneLogic())
-		return;
 	if (g_ngi->arcadeInterface().getState() != ArcadeInterface::kHidden)
 		g_ngi->arcadeInterface().render(Common::Point());
 	if (_powerArrow && _aiming && _manActive) {
@@ -959,10 +934,6 @@ void Sc06Controller::onRender(Common::Point scroll) {
 
 // CSc06Controller::UpdateScroll (16DD68): at the pipe (x > 1088, y < 470) the camera keeps the hero
 void Sc06Controller::updateScroll() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::updateScroll();
-		return;
-	}
 	if (!_follow)
 		return;
 	const Vector2 center = _follow->getCenterF();
@@ -986,10 +957,6 @@ void Sc06Controller::updateScroll() {
 
 // CSc06Controller::OnMessage (16DE4C)
 void Sc06Controller::onMessage(const Common::String &message, const Common::String &param, MessageQueue *queue) {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onMessage(message, param, queue);
-		return;
-	}
 	if (message == "MSG_SC6_START_DROP")
 		moveLiquid();
 	if (message == "MSG_SC6_TAKEBALL") {

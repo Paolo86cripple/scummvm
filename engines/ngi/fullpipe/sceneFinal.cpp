@@ -46,12 +46,8 @@ void sceneFinal_initScene() {
 	g_ngi->_gameLoader->loadScene(SC_FINAL4);
 	g_ngi->findScene(SC_FINAL4)->setPictureObjectsFlag4();
 
-	if (g_ngi->usesXMLProject()) {
-		warning("STUB/untested: the inventory is not slid in for the final scenes (CInventory has no slide)");
-	} else {
-		getGameLoaderInventory()->setIsLocked(false);
-		getGameLoaderInventory()->slideIn();
-	}
+	getGameLoaderInventory()->setIsLocked(false);
+	getGameLoaderInventory()->slideIn();
 
 	g_ngi->_updateFlag = false;
 	g_ngi->_flgCanOpenMap = false;

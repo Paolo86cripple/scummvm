@@ -451,7 +451,7 @@ static const NGIGameDescription gameDescriptions[] = {
 		{
 			"fullpipe",
 			nullptr,
-			AD_ENTRY2s("Full-Pipe-v1-0-0.apk", "71f99c6d83f68169695aa30f055d2bab", 48598381,
+			AD_ENTRY2s("com.absolutist.fullpipe.apk", "71f99c6d83f68169695aa30f055d2bab", 48598381,
 					   "main.7.com.absolutist.fullpipepremium.obb", "e5570f4162cd1bbbe457eadc5875bcf2", 162825463),
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
@@ -459,6 +459,96 @@ static const NGIGameDescription gameDescriptions[] = {
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201509, kLineMobile
+	},
+
+	// Full Pipe Android version, 1.0.0 build 8
+	{
+		{
+			"fullpipe",
+			nullptr,
+			AD_ENTRY2s("com.absolutist.fullpipe.apk", "2cbc931146cc64b3645d23496c53853d", 48568331,
+					   "main.8.com.absolutist.fullpipepremium.obb", "bcf5076bd5c3f8c1cf3fc0516104d3fd", 162853071),
+			Common::UNK_LANG,
+			Common::kPlatformAndroid,
+			ADGF_UNSTABLE,
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
+		},
+		GID_FULLPIPE, 201509, kLineMobile
+	},
+
+	// Full Pipe Android version, 1.0.3
+	{
+		{
+			"fullpipe",
+			nullptr,
+			AD_ENTRY2s("com.absolutist.fullpipe.apk", "e70f5203387488c9b82a1c218a1f271a", 51048301,
+					   "main.17.com.absolutist.fullpipepremium.obb", "fd31a13a0a3196dd6b676c7cc49976f8", 164850531),
+			Common::UNK_LANG,
+			Common::kPlatformAndroid,
+			ADGF_UNSTABLE,
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
+		},
+		GID_FULLPIPE, 201611, kLineMobile
+	},
+
+	// Full Pipe Android version, 1.0.4
+	{
+		{
+			"fullpipe",
+			nullptr,
+			AD_ENTRY2s("com.absolutist.fullpipe.apk", "b0c9c959c86eeceb4e462e2acafeb673", 48670566,
+					   "main.20.com.absolutist.fullpipe.obb", "37dd44dca6cbfba5f6ae516befa43b3f", 164850531),
+			Common::UNK_LANG,
+			Common::kPlatformAndroid,
+			ADGF_UNSTABLE,
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
+		},
+		GID_FULLPIPE, 201611, kLineMobile
+	},
+
+	// Full Pipe Android version, 1.0.5
+	{
+		{
+			"fullpipe",
+			nullptr,
+			AD_ENTRY2s("com.absolutist.fullpipe.apk", "f891ac374fc34f582e461f6eebd9ad4a", 49416908,
+					   "main.33.com.absolutist.fullpipe.obb", "2ea5eb439c3fd9459e1f785bfab28e08", 165264090),
+			Common::UNK_LANG,
+			Common::kPlatformAndroid,
+			ADGF_UNSTABLE,
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
+		},
+		GID_FULLPIPE, 201908, kLineMobile
+	},
+
+	// Full Pipe Android version, 1.0.11
+	{
+		{
+			"fullpipe",
+			nullptr,
+			AD_ENTRY2s("com.absolutist.fullpipe.apk", "aa7ca15cda8eb20b798cc2ae17483529", 49458683,
+					   "main.42.com.absolutist.fullpipe.obb", "8f1e95baf11b1f1e446db47f40b87255", 165445688),
+			Common::UNK_LANG,
+			Common::kPlatformAndroid,
+			ADGF_UNSTABLE,
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
+		},
+		GID_FULLPIPE, 202104, kLineMobile
+	},
+
+	// Full Pipe iOS version, 1.5: the Mach-O binary and data/ of the unpacked .app
+	{
+		{
+			"fullpipe",
+			nullptr,
+			AD_ENTRY2s("FullPipe", "b6ee9208cf7d3b30e1374c79e1efa9a8", 3039408,
+					   "data/FullPipe.xml", "e1c1cf8b31128276bb8758e0044d46ee", 5321),
+			Common::UNK_LANG,
+			Common::kPlatformIOS,
+			ADGF_UNSTABLE,
+			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
+		},
+		GID_FULLPIPE, 201503, kLineMobile
 	},
 
 	// Братья Пилоты. Обратная сторона Земли

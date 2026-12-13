@@ -147,8 +147,6 @@ void Sc09Controller::updateVisuns(uint32 elapsed) {
 
 // CSc09Controller::OnMouseMove (171040): the hanger that is dragged swings
 bool Sc09Controller::onMouseMove(uint32 id, float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::onMouseMove(id, x, y);
 	if (_dragIndex != -1) {
 		AniObject *ani = _hangers[_dragIndex].ani;
 		if (ani->currMovement() || ani->_lastMovementId != MV_VSN_CYCLE2) {
@@ -279,8 +277,6 @@ void Sc09Controller::testGrit() {
 
 // CSc09Controller::CanSwipeMan (1715DC): not while a hanger is dragged, nor on a hanger
 bool Sc09Controller::canSwipeMan(float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::canSwipeMan(x, y);
 	VisibleObject *hit = g_ngi->_inputController->getInteractHitObject();
 	if (_dragIndex < 0) {
 		if (hit)
@@ -292,7 +288,7 @@ bool Sc09Controller::canSwipeMan(float x, float y) {
 
 // CSc09Controller::DoShowBall (171610): the next ball comes out at the spitter
 void Sc09Controller::doShowBall() {
-	warnOnce("CFlurryEventManager (the analytics events of the arcade) is not ported");
+	// CFlurryEventManager::IncAdditonalParam total_moves (analytics, D43)
 	if (!_sceneBalls.empty()) {
 		AniObject *ball = _sceneBalls.front();
 		_sceneBalls.pop_front();
@@ -320,7 +316,7 @@ void Sc09Controller::updateDragVisun() {
 
 // CSc09Controller::DoExplodeBall (1717D8): the ball bursts and goes back to the balls of the scene
 void Sc09Controller::doExplodeBall(AniObject *ball) {
-	warnOnce("CFlurryEventManager (the analytics events of the arcade) is not ported");
+	// CFlurryEventManager::SetAdditonalParamOnce / IncAdditonalParam failcount (analytics, D43)
 	_flyingBalls.remove(ball);
 	MessageQueue *queue = _scene->findMessageQueue(QU_SC9_BALLEXPLODE);
 	if (queue) {
@@ -333,7 +329,7 @@ void Sc09Controller::doExplodeBall(AniObject *ball) {
 
 // CSc09Controller::DoEatBall (1718AC)
 void Sc09Controller::doEatBall() {
-	warnOnce("CFlurryEventManager (the analytics events of the arcade) is not ported");
+	// CFlurryEventManager::SetAdditonalParamOnce first_move (analytics, D43)
 	if (_eatingBall) {
 		_eatingBall->_flags &= ~4;
 		_flyingBalls.remove(_eatingBall);
@@ -343,7 +339,7 @@ void Sc09Controller::doEatBall() {
 		_eatingBall = nullptr;
 		if (swallowed >= _numToWin) {
 			_arcadeStarted = false;
-			warnOnce("CFPController::FlurryArcadeEnd (the analytics events of the arcade) is not ported");
+			// CFPController::FlurryArcadeEnd (analytics, D43)
 			_flyAway = true;
 		}
 	}
@@ -422,10 +418,6 @@ void Sc09Controller::doWinArcade() {
 
 // CSc09Controller::SkipArcade (171D20): the balls burst, the gulper flies away
 void Sc09Controller::skipArcade() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::skipArcade();
-		return;
-	}
 	g_ngi->arcadeInterface().scrollOut();
 	if (_gulper->_flags & 4) {
 		if (!_skipArcade)
@@ -455,7 +447,7 @@ void Sc09Controller::skipArcade() {
 	_skipArcade = false;
 	_arcadeStarted = false;
 	doUpdatePath();
-	warnOnce("CFPController::FlurryArcadeSkip (the analytics events of the arcade) is not ported");
+	// CFPController::FlurryArcadeSkip (analytics, D43)
 }
 
 // CSc09Controller::CountBallFlight (171F04)
@@ -518,7 +510,8 @@ void Sc09Controller::doStartShoot() {
 		_follow = nullptr;
 		_targetX = 800.0f - (float)_scene->_x;
 		_scene->_motionController->deactivate();
-		warnOnce("CFPController::FlurryArcadeStart (the analytics events of the arcade) is not ported");
+		debugC(1, kDebugInfo, "INFO t %u SC9 ARCADESTART", g_system->getMillis());
+		flurryArcadeStart("ANI_VISUNCHIK");
 		_arcadeStarted = true;
 		getGameLoaderInteractionController()->disable();
 		if (_gulperPresent) {
@@ -550,28 +543,24 @@ void Sc09Controller::readSettingsXml() {
 // CSc09Controller::OnShow (172604)
 void Sc09Controller::onShow() {
 	FPController::onShow();
-	if (controllerRunsSceneLogic()) {
-		g_ngi->_help->setChapter(3);
-		g_ngi->_chapterManager->setActiveChapter(3);
-		if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
-			g_ngi->_chapterManager->showChapterDialog("CHAPTER_3", true);
-			g_ngi->_taskManager->activateTask("FEED_GLOTATEL_SC9");
-		}
-		g_ngi->_taskManager->visitScene(_scene->_sceneId);
-		if (_scene->_currentEntranceId == 0 && !(_spitter->_flags & 4)) {
-			const float x = _spitter->getCenterF().x - 10.0f;
-			const float y = _spitter->getCenterF().y + 145.0f;
-			hero()->setCenterF(x, y);
-			hero()->setStatic(ST_MAN_UP, false);
-		}
-		_spitter->_flags |= 4;
+	g_ngi->_help->setChapter(3);
+	g_ngi->_chapterManager->setActiveChapter(3);
+	if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
+		g_ngi->_chapterManager->showChapterDialog("CHAPTER_3", true);
+		g_ngi->_taskManager->activateTask("FEED_GLOTATEL_SC9");
 	}
+	g_ngi->_taskManager->visitScene(_scene->_sceneId);
+	if (_scene->_currentEntranceId == 0 && !(_spitter->_flags & 4)) {
+		const float x = _spitter->getCenterF().x - 10.0f;
+		const float y = _spitter->getCenterF().y + 145.0f;
+		hero()->setCenterF(x, y);
+		hero()->setStatic(ST_MAN_UP, false);
+	}
+	_spitter->_flags |= 4;
 	_marginY = 200;
 	_marginX = 300;
 	_offsetY = 300;
 	_offsetX = 400;
-	if (!controllerRunsSceneLogic())
-		return;
 
 	_eatingBall = nullptr;
 	_numSwallowed = 0;
@@ -670,8 +659,6 @@ void Sc09Controller::onSceneInit() {
 // CSc09Controller::OnKeyUp (172CB0): W wins the arcade, Q skips it
 void Sc09Controller::onKeyUp(uint32 key) {
 	FPController::onKeyUp(key);
-	if (!controllerRunsSceneLogic())
-		return;
 	if (key == 87)
 		doWinArcade();
 	else if (key == 81)
@@ -680,8 +667,6 @@ void Sc09Controller::onKeyUp(uint32 key) {
 
 // CSc09Controller::GetCursorType (172CD8): the lift, the arrow of the ladder, the shooting
 int Sc09Controller::getCursorType(float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::getCursorType(x, y);
 	if (g_ngi->lift().getCursorType(x, y))
 		return 116;
 	CursorController *cursor = g_ngi->_inputController;
@@ -699,10 +684,6 @@ int Sc09Controller::getCursorType(float x, float y) {
 
 // CSc09Controller::UpdateScroll (172D68)
 void Sc09Controller::updateScroll() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::updateScroll();
-		return;
-	}
 	const float targetX = _spitter->getCenterF().x - 10.0f;
 	const float targetY = _spitter->getCenterF().y;
 	if (fabsf(targetX - hero()->getCenterF().x) > 20.0f || fabsf((float)(targetY + 145.0f) - hero()->getCenterF().y) > 20.0f) {
@@ -719,17 +700,13 @@ void Sc09Controller::updateScroll() {
 
 // CSc09Controller::OnUpdate (172E0C): the hangers and the balls move in steps of 41 ms
 void Sc09Controller::onUpdate(uint32 elapsed) {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onUpdate(elapsed);
-		return;
-	}
 	FPController::onUpdate(elapsed);
 	if (!hero()->currMovement() && hero()->currStatics() && hero()->currStatics()->_id == ST_MAN9_SHOOT)
 		_shootIdle += elapsed;
 	if ((uint32)_shootIdle > 9999) {
 		doStopShoot();
 		if (_arcadeStarted) {
-			warnOnce("CFlurryEventManager (the analytics events of the arcade: lose_count) is not ported");
+			// CFlurryEventManager lose_count (analytics, D43)
 			_arcadeStarted = false;
 		}
 	}
@@ -766,8 +743,6 @@ void Sc09Controller::onRender(Common::Point scroll) {
 
 // CSc09Controller::OnMouseLKeyDown (173110): a hanger is grabbed
 bool Sc09Controller::onMouseLKeyDown(uint32 id, float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::onMouseLKeyDown(id, x, y);
 	_dragIndex = -1;
 	if (!getGameLoaderInteractionController()->_enabled)
 		return FPController::onMouseLKeyDown(id, x, y);
@@ -796,8 +771,6 @@ bool Sc09Controller::onMouseLKeyDown(uint32 id, float x, float y) {
 
 // CSc09Controller::OnMouseLKeyUp (1731DC)
 bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::onMouseLKeyUp(id, x, y);
 	_touching = false;
 	_dragged = false;
 	const int oldDragIndex = _dragIndex;
@@ -879,10 +852,6 @@ bool Sc09Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 
 // CSc09Controller::OnMessage (1735DC)
 void Sc09Controller::onMessage(const Common::String &message, const Common::String &param, MessageQueue *queue) {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onMessage(message, param, queue);
-		return;
-	}
 	if (message == "MSG_SC9_SHOWBALL") {
 		doShowBall();
 	} else if (message == "MSG_SC9_EATBALL") {
@@ -923,11 +892,7 @@ void Sc09Controller::onMessage(const Common::String &message, const Common::Stri
 
 // CSc09Controller::OnHide (173894)
 void Sc09Controller::onHide() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onHide();
-		return;
-	}
-	warnOnce("CFPController::FlurryArcadeClean (the analytics events of the arcade) is not ported");
+	// CFPController::FlurryArcadeClean (analytics, D43)
 	_arcadeStarted = false;
 	hideAction(_scene, ANI_TIOTIA, 0);
 	if (g_ngi->arcadeInterface().getState() != ArcadeInterface::kHidden)

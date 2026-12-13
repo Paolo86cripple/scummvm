@@ -39,6 +39,7 @@
 #include "ngi/fullpipe/constants.h"
 #include "ngi/fullpipe/mobile/controllerhelpers.h"
 #include "ngi/fullpipe/mobile/hintmanager.h"
+#include "ngi/fullpipe/mobile/settings.h"
 #include "ngi/fullpipe/mobile/exitmanager.h"
 #include "ngi/fullpipe/objectnames.h"
 #include "ngi/fullpipe/mobile/sc08controller.h"
@@ -63,8 +64,6 @@ Sc08Controller::~Sc08Controller() {
 
 // CSc08Controller::CanSwipeMan (16E8DC)
 bool Sc08Controller::canSwipeMan(float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::canSwipeMan(x, y);
 	return !_arcadeRunning;
 }
 
@@ -272,10 +271,6 @@ void Sc08Controller::doWinArcade() {
 
 // CSc08Controller::SkipArcade (16F1A4)
 void Sc08Controller::skipArcade() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::skipArcade();
-		return;
-	}
 	g_ngi->arcadeInterface().scrollOut();
 	_skipped = true;
 	_step = (int)_stepSpeeds.size();
@@ -318,7 +313,7 @@ void Sc08Controller::countManRaising(uint32 elapsed) {
 
 // CSc08Controller::StartBatut (16F348)
 void Sc08Controller::startBatut() {
-	// FlurryArcadeStart("ANI_BATUTA") (analytics) is not ported
+	flurryArcadeStart("ANI_BATUTA");
 	ArcadeInterface &arcade = g_ngi->arcadeInterface();
 	if (arcade.getState() == ArcadeInterface::kHidden) {
 		arcade.init(-100.0f, 450.0f, 0.0f, -64.0f, 5, 0, false);
@@ -474,8 +469,6 @@ void Sc08Controller::onShow() {
 	_marginX = 300;
 	_offsetY = 300;
 	_offsetX = 400;
-	if (!controllerRunsSceneLogic())
-		return;
 
 	_arcadeRunning = false;
 	_inAir = false;
@@ -546,21 +539,16 @@ void Sc08Controller::onShow() {
 
 // CSc08Controller::OnHide (1700F8)
 void Sc08Controller::onHide() {
-	if (controllerRunsSceneLogic())
-		setSaving(true);
+	setSaving(true);
 	_flyPack->deleteAllFlies();
-	if (controllerRunsSceneLogic()) {
-		g_ngi->_hintManager->hideHint(_scene);
-		// the analytics event game_ANI_BATUTA_lose is not ported
-	}
+	g_ngi->_hintManager->hideHint(_scene);
+	// the analytics event game_ANI_BATUTA_lose is not ported
 	FPController::onHide();
 }
 
 // CSc08Controller::OnKeyUp (1702EC): W (87) wins the arcade, Q (81) skips it
 void Sc08Controller::onKeyUp(uint32 key) {
 	FPController::onKeyUp(key);
-	if (!controllerRunsSceneLogic())
-		return;
 	if (key == 87) {
 		switchToArcadeNow();
 		startBatut();
@@ -572,10 +560,6 @@ void Sc08Controller::onKeyUp(uint32 key) {
 
 // CSc08Controller::UpdateScroll (170320): in the arcade the camera follows the man vertically
 void Sc08Controller::updateScroll() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::updateScroll();
-		return;
-	}
 	if (_follow) {
 		if (!_arcadeRunning) {
 			FPController::updateScroll();
@@ -597,8 +581,6 @@ void Sc08Controller::updateScroll() {
 // CSc08Controller::OnUpdate (1703EC)
 void Sc08Controller::onUpdate(uint32 elapsed) {
 	FPController::onUpdate(elapsed);
-	if (!controllerRunsSceneLogic())
-		return;
 
 	vmyatsControlFunc(elapsed);
 	_flyPack->onUpdate(elapsed);
@@ -647,16 +629,13 @@ void Sc08Controller::onRender(Common::Point scroll) {
 // CSc08Controller::OnMouseLKeyDown (170740)
 bool Sc08Controller::onMouseLKeyDown(uint32 id, float x, float y) {
 	const bool result = FPController::onMouseLKeyDown(id, x, y);
-	if (controllerRunsSceneLogic())
-		_arcadeTime = 0;
+	_arcadeTime = 0;
 	return result;
 }
 
 // CSc08Controller::OnMouseLKeyUp (170750): INT_444 and INT_279 run as INT_068 / INT_069
 bool Sc08Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	const bool result = FPController::onMouseLKeyUp(id, x, y);
-	if (!controllerRunsSceneLogic())
-		return result;
 	if (!result) {
 		Interact *interaction = findInteractionUnderCursor();
 		if (interaction && canInterruptManQueue()) {
@@ -681,10 +660,6 @@ bool Sc08Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 
 // CSc08Controller::OnMessage (17085C)
 void Sc08Controller::onMessage(const Common::String &message, const Common::String &param, MessageQueue *queue) {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onMessage(message, param, queue);
-		return;
-	}
 	if (message == "MSG_STARTARCADE") {
 		startBatut();
 	} else if (message == "MSG_CLOSEUPSELL") {
@@ -708,10 +683,7 @@ void Sc08Controller::onMessage(const Common::String &message, const Common::Stri
 	} else if (message == "MSG_SC8_GETHIMUP") {
 		_manSpeed = 0;
 		_flyingUp = true;
-		// CSettings::GetIsFull and IsChapterUnlocked(1) are not ported (full version, no upsell scene)
-		warnOnce("CSc08Controller::OnMessage MSG_SC8_GETHIMUP: CSettings::GetIsFull / IsChapterUnlocked (the upsell scene is not pushed)");
-		const bool isFull = true;
-		if (!isFull) {
+		if (!g_ngi->settings().getIsFull() && !g_ngi->settings().isChapterUnlocked(1)) {
 			g_ngi->pushScene(SC_UPSELL);
 			_upsellShown = true;
 		}
@@ -760,8 +732,6 @@ void Sc08Controller::onMessage(const Common::String &message, const Common::Stri
 // CSc08Controller::OnGuiEvent (170C70): button up: kick or jump; a push in the stairs region steps
 void Sc08Controller::onGuiEvent(const Common::String &id, const Common::String &event) {
 	FPController::onGuiEvent(id, event);
-	if (!controllerRunsSceneLogic())
-		return;
 	if (event == "press" && id == "BTN_ARROW_UP") {
 		if (_inAir)
 			doManDryg();
@@ -787,8 +757,6 @@ void Sc08Controller::onGuiEvent(const Common::String &id, const Common::String &
 
 // CSc08Controller::GetCursorType (170E58): ladder cursors, hidden (6) in the arcade
 int Sc08Controller::getCursorType(float x, float y) {
-	if (!controllerRunsSceneLogic())
-		return FPController::getCursorType(x, y);
 	if (!_arcadeRunning) {
 		if (!g_ngi->_inputController->isObjectHit(PIC_SC8_LADDERD))
 			return FPController::getCursorType(x, y);

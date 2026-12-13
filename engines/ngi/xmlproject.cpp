@@ -141,7 +141,7 @@ Common::String ObjectIdList::findName(uint32 id) const {
 
 namespace {
 
-// data.xml before 201509: flies, cursors and scroll borders in the Windows variable layout
+// data.xml before 201501: flies, cursors and scroll borders in the Windows variable layout
 class XMLSceneDataParser : public Common::XMLParser {
 public:
 	explicit XMLSceneDataParser(GameVar &root) : _root(root) {}
@@ -366,11 +366,14 @@ Common::Error GameLoader::openProject(const Common::Path &projectPath, int &widt
 			return Common::Error(Common::kNoGameDataFoundError, Common::String::format("Could not open the game archive %s", files[i].fileName));
 		SearchMan.add(Common::String("ngi-") + files[i].fileName, archive);
 	}
+	// the iOS data is the data/ directory of the unpacked .app, next to the binary
+	if (g_ngi->_gameDescription->desc.platform == Common::kPlatformIOS)
+		SearchMan.add("ngi-ios", new Common::FSDirectory(gameDirectory, 8, false, true, false));
 
 	_gameProject.reset(new GameProject());
 	GameProject &project = *_gameProject;
 	g_ngi->_gameProject = _gameProject.get(); // the controllers find their scenes while the data loads
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		g_ngi->_preloadManager.reset(new PreloadManager); // before the scenes
 		g_ngi->_exitManager.reset(new ExitManager); // before the scenes
 	}
@@ -381,7 +384,7 @@ Common::Error GameLoader::openProject(const Common::Path &projectPath, int &widt
 	if (!project._document)
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe project");
 	project.initFromDocument(project._document->child("PROJECT"));
-	if (g_ngi->_gameVersion >= 201509)
+	if (g_ngi->_gameVersion >= 201501)
 		g_ngi->loadTexts(); // CGame::Create (FDD50)
 	width = project._width;
 	height = project._height;
@@ -396,14 +399,14 @@ Common::Error GameLoader::createContent() {
 	project._createInventory = node.attrBool("create_inv", true);
 	project._createWaitScreen = node.attrBool("create_waitscreen", true);
 	project._debugFont = node.attrStr("dbg_font", "");
-	if (g_ngi->_gameVersion >= 201509)
+	if (g_ngi->_gameVersion >= 201501)
 		g_ngi->debugger().init(project._debugFont);
 	g_ngi->incrementLoadingPercent(1);
 	if (!project._objectIds.load("data/obj.h"))
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the Full Pipe object IDs");
 	g_ngi->incrementLoadingPercent(1);
 	project.createContent(node);
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		// after start and entrance; their controllers and Init come later
 		if (project._createInventory)
 			createInventory();
@@ -527,27 +530,26 @@ Common::Error GameLoader::onShow() {
 // CSplashScreenController::CreateControllers (1A6B8C): after the controllers
 Common::Error GameLoader::createControllers(SplashScreenController *splash) {
 	GameProject &project = *_gameProject;
-	const bool xml2015 = g_ngi->_gameVersion >= 201509;
+	const bool xml2015 = g_ngi->_gameVersion >= 201501;
 	if (xml2015)
 		createSceneControllers(splash);
 
 	_gameVar = new GameVar();
 	GameVar *states = _gameVar->addSubVarAsInt("OBJSTATES", 0);
 	if (!xml2015) {
-		// from 201509 on CStateManager holds the object states, OBJSTATES keeps SAVEGAME only
+		// from 201501 on CStateManager holds the object states, OBJSTATES keeps SAVEGAME only
 		XMLObjectStateParser stateParser(*states);
 		if (!stateParser.loadFile("data/objstates.xml") || !stateParser.parse())
 			return Common::Error(Common::kNoGameDataFoundError, "Could not read the object states");
 		g_ngi->setState(sO_EggCracker, g_ngi->getStateValue(sO_EggCracker, sO_DidNotCrackEgg));
 	}
 	if (!xml2015) {
-		// from 201509 on the readers of data.xml take the nodes of CStateManager::GetRootData
+		// from 201501 on the readers of data.xml take the nodes of CStateManager::GetRootData
 		XMLSceneDataParser sceneDataParser(*_gameVar);
 		if (!sceneDataParser.loadFile("data/data.xml") || !sceneDataParser.parse())
 			return Common::Error(Common::kNoGameDataFoundError, "Could not read the scene data");
-		g_ngi->lift_resetButtons(); // CStateManager::SetStartStates does it from 201509 on
 
-		// before 201509 the inventory is made, initialised and given its controller here
+		// before 201501 the inventory is made, initialised and given its controller here
 		if (project._createInventory) {
 			createInventory();
 			if (!g_ngi->_inventory)

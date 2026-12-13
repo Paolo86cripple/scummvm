@@ -89,9 +89,6 @@ void Sc11Controller::cleanXml() {
 
 // CSc11Controller::CanSwipeMan (1740BC): byte +12 of the motion controller (+16)
 bool Sc11Controller::canSwipeMan(float x, float y) {
-	if (!controllerRunsSceneLogic()) {
-		return FPController::canSwipeMan(x, y);
-	}
 	return _scene->_motionController->_isEnabled;
 }
 
@@ -438,7 +435,7 @@ void Sc11Controller::doWinArcade() {
 
 // CSc11Controller::StartArcade (175170): the man is on the swing and the arcade starts
 void Sc11Controller::startArcade() {
-	// CFPController::FlurryArcadeStart("ANI_SWINGER"): the analytics events are not ported
+	flurryArcadeStart("ANI_SWINGER");
 	ArcadeInterface &arcade = g_ngi->arcadeInterface();
 	if (arcade.getState() == ArcadeInterface::kHidden) {
 		arcade.init(380.0f, -100.0f, 64.0f, 0.0f, 1, 0, true);
@@ -521,10 +518,6 @@ void Sc11Controller::doJumpToTruba() {
 // CSc11Controller::SkipArcade (1756D0): the first call marks the arcade as skipped, the physics
 // then bring the swing to the winning angle (OnUpdate) and it is called again
 void Sc11Controller::skipArcade() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::skipArcade();
-		return;
-	}
 	g_ngi->arcadeInterface().scrollOut();
 	if (_skipArcade) {
 		// the analytics events (total_moves, first_move, FlurryArcadeSkip) are not ported
@@ -711,23 +704,15 @@ void Sc11Controller::setArcadeTutorial() {
 // CSc11Controller::OnShow (176428): camera margins and tutorial, the rest with the scene logic
 void Sc11Controller::onShow() {
 	FPController::onShow();
-	const bool logic = controllerRunsSceneLogic();
-	if (logic) {
-		if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
-			g_ngi->_taskManager->activateTask("GET_SWING_SC11");
-		}
-		g_ngi->_taskManager->visitScene(_scene->_sceneId);
-		readSettingsXml();
+	if (!g_ngi->_taskManager->isSceneVisited(_scene->_sceneId)) {
+		g_ngi->_taskManager->activateTask("GET_SWING_SC11");
 	}
+	g_ngi->_taskManager->visitScene(_scene->_sceneId);
+	readSettingsXml();
 	_marginY = 200;
 	_marginX = 300;
 	_offsetY = 300;
 	_offsetX = 400;
-	if (!logic) {
-		setArcadeTutorial();
-		return;
-	}
-
 	_swinger = _scene->findAniObjectById(ANI_SWINGER, 0);
 	_boots = _scene->findAniObjectById(ANI_BOOTS_11, 0);
 	_swingMan = _scene->findAniObjectById(ANI_MAN11, 0);
@@ -765,6 +750,10 @@ void Sc11Controller::onShow() {
 	_swingDirectionPrevTurn = 0;
 	_skipArcade = false;
 
+	// 201611 (1.0.4 181288)
+	if (g_ngi->_gameVersion >= 201611 && isState(sO_Swingie, sO_IsSwingingWithBoot) && _swinger->getStaticsId() == ST_SWR_STAND3)
+		g_ngi->setState(sO_Swingie, sO_IsSitting);
+
 	const int swingieState = g_ngi->getStateId(sO_Swingie);
 	if (swingieState == g_ngi->getStateValue(sO_Swingie, sO_IsSwinging) || swingieState == g_ngi->getStateValue(sO_Swingie, sO_IsSwingingWithBoot)) {
 		_swingerSwinging = true;
@@ -772,8 +761,15 @@ void Sc11Controller::onShow() {
 	} else {
 		if (swingieState == g_ngi->getStateValue(sO_Swingie, sO_IsStandingInBoots) || swingieState == g_ngi->getStateValue(sO_Swingie, sO_IsStandingInCorner)) {
 			_swingerSwinging = false;
-			_swingerStands = true;
-			_swinger->setStatic(ST_SWR_STAND3, false);
+			if (g_ngi->_gameVersion >= 201611) {
+				_swingerStands = false;
+				_swinger->setStatic(ST_SWR_SIT, false);
+				_swinger->setCenterF(144.0f, 389.0f);
+				g_ngi->setState(sO_Swingie, sO_IsSitting);
+			} else {
+				_swingerStands = true;
+				_swinger->setStatic(ST_SWR_STAND3, false);
+			}
 		} else {
 			if (swingieState == g_ngi->getStateValue(sO_Swingie, sO_IsSitting)) {
 				g_ngi->setState(sO_Swingie, sO_IsSitting);
@@ -816,6 +812,8 @@ void Sc11Controller::onShow() {
 			hero()->setCenterF(493.0f, 522.0f);
 			hero()->_z = 10;
 		}
+		if (g_ngi->_gameVersion >= 201611)
+			g_ngi->_exitManager->resetExitIntersect(PIC_SC11_LTRUBA, true);
 	}
 
 	setArcadeTutorial();
@@ -825,25 +823,17 @@ void Sc11Controller::onShow() {
 // CSc11Controller::OnHide (177298): saving on, the arcade interface leaves, left pipe exit off
 // until the scene is shown again. The analytics events (FlurryArcadeClean ...) are not ported.
 void Sc11Controller::onHide() {
-	const bool logic = controllerRunsSceneLogic();
-	if (logic) {
-		setSaving(true);
-		g_ngi->arcadeInterface().scrollOut();
-	}
+	setSaving(true);
+	g_ngi->arcadeInterface().scrollOut();
 	FPController::onHide();
-	if (logic) {
-		g_ngi->_exitManager->resetExitIntersect(PIC_SC11_LTRUBA, false);
-		g_ngi->_preloadManager->onUnloadMove(_swing->unloadMovement(MV_KCH_MOVE2));
-		g_ngi->_hintManager->hideHint(_scene);
-	}
+	g_ngi->_exitManager->resetExitIntersect(PIC_SC11_LTRUBA, false);
+	g_ngi->_preloadManager->onUnloadMove(_swing->unloadMovement(MV_KCH_MOVE2));
+	g_ngi->_hintManager->hideHint(_scene);
 }
 
 // CSc11Controller::OnKeyUp (176A98): keys 87 (win) and 81 (skip), for the tests of the original
 void Sc11Controller::onKeyUp(uint32 key) {
 	FPController::onKeyUp(key);
-	if (!controllerRunsSceneLogic()) {
-		return;
-	}
 	if (key == 87) {
 		if (!_swingerSwinging && !_swingerStands) {
 			doWinArcade();
@@ -855,9 +845,6 @@ void Sc11Controller::onKeyUp(uint32 key) {
 
 // CSc11Controller::GetCursorType (176AD0): the key cursor over the swinger with the boot
 int Sc11Controller::getCursorType(float x, float y) {
-	if (!controllerRunsSceneLogic()) {
-		return FPController::getCursorType(x, y);
-	}
 	if (g_ngi->_inputController->isObjectHit(_swinger) && g_ngi->_inputController->getObjectId() == PIC_INV_BOOT) {
 		return 102;
 	}
@@ -866,10 +853,6 @@ int Sc11Controller::getCursorType(float x, float y) {
 
 // CSc11Controller::OnUpdate (176B10): buttons, touch commands, physics every 60 ms, the uncle
 void Sc11Controller::onUpdate(uint32 elapsed) {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onUpdate(elapsed);
-		return;
-	}
 	FPController::onUpdate(elapsed);
 	updateButtons(elapsed);
 	if (_arcadeRunning) {
@@ -949,9 +932,6 @@ void Sc11Controller::onUpdate(uint32 elapsed) {
 // CSc11Controller::OnMouseLKeyUp (176DC0): the boot on the swinger
 bool Sc11Controller::onMouseLKeyUp(uint32 id, float x, float y) {
 	const bool result = FPController::onMouseLKeyUp(id, x, y);
-	if (!controllerRunsSceneLogic()) {
-		return result;
-	}
 	if (!result && !_arcadeRunning && _swingerSwinging) {
 		if (g_ngi->_inputController->getInteractHitObject() == _swinger) {
 			if (g_ngi->_inputController->getObjectId() == PIC_INV_BOOT) {
@@ -977,10 +957,6 @@ void Sc11Controller::onRender(Common::Point scroll) {
 
 // CSc11Controller::OnMessage (176E3C)
 void Sc11Controller::onMessage(const Common::String &message, const Common::String &param, MessageQueue *queue) {
-	if (!controllerRunsSceneLogic()) {
-		FPController::onMessage(message, param, queue);
-		return;
-	}
 	if (message == "MSG_SC11_SHOWSWING") {
 		doShowSwing();
 	} else if (message == "MSG_SC11_MANTOSWING") {
@@ -1022,9 +998,6 @@ void Sc11Controller::onMessage(const Common::String &message, const Common::Stri
 // CSc11Controller::OnGuiEvent (177110): the buttons of the arcade
 void Sc11Controller::onGuiEvent(const Common::String &id, const Common::String &event) {
 	FPController::onGuiEvent(id, event);
-	if (!controllerRunsSceneLogic()) {
-		return;
-	}
 	if (event == "press") {
 		if (id == "BTN_ARROW_LEFT_RIGHT") {
 			onArcadeClick();
@@ -1038,10 +1011,6 @@ void Sc11Controller::onGuiEvent(const Common::String &id, const Common::String &
 // CSc11Controller::UpdateScroll (1771A4): the camera follows the arcade targets, or the man to
 // the pipe after the jump
 void Sc11Controller::updateScroll() {
-	if (!controllerRunsSceneLogic()) {
-		FPController::updateScroll();
-		return;
-	}
 	// INT_071 (the man jumps to the swing) runs while the current command of its queue is not -1
 	_smooth = _arcadeRunning || interactionCommandNum("INT_071") != -1;
 	if (_follow) {

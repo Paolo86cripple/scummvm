@@ -286,7 +286,7 @@ void BehaviorController::onHide() {
 void BehaviorController::onShow(Scene &scene) {
 	if (scene._putPrev)
 		return;
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		const int musicId = g_ngi->_soundManager.getCurrentMusId();
 		if (!musicId)
 			return;
@@ -381,12 +381,7 @@ bool BehaviorAni::canMove(uint item, Scene *scene, bool behavered) const {
 		result &= !scene->isQueuesProcessed(true);
 	if (_flags & 2)
 		result &= !scene->isTalked(0);
-	if (_flags & 12) {
-		static bool warnedUntested = false;
-		if (!warnedUntested)
-			warning("STUB/untested: CBehaviorAni::CanMove flags 4 and 8 (no data of the game uses them)");
-		warnedUntested = true;
-	}
+	// flags 4 and 8: no BHVR_ANI of any build's data uses them
 	if (_flags & 4)
 		result &= !behavered;
 	if (_flags & 8)
@@ -703,7 +698,7 @@ void BehaviorController::resetTimer(uint key) {
 bool BehaviorController::update(uint32 elapsed) {
 	if (!_isActive)
 		return false;
-	const bool timedBehaviors = g_ngi->_gameVersion >= 201509;
+	const bool timedBehaviors = g_ngi->_gameVersion >= 201501;
 	bool changed = false;
 
 	debugC(6, kDebugBehavior, "BehaviorController::update()");
@@ -833,7 +828,7 @@ void BehaviorController::enableAni(uint key, uint id, bool enable) {
 }
 
 void BehaviorController::enableMoves(AniObject *ani, int queueId, bool enable) {
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		if (ani)
 			enableAni(ani->getKey(), queueId, enable);
 		return;
@@ -855,7 +850,7 @@ void BehaviorController::enableMoves(AniObject *ani, int queueId, bool enable) {
 }
 
 void BehaviorController::enableAllQueuesForAni(AniObject *ani, int flag) {
-	if (g_ngi->_gameVersion >= 201509) {
+	if (g_ngi->_gameVersion >= 201501) {
 		if (ani)
 			enableAllQueuesForAni(ani->getKey(), flag != 0);
 		return;
@@ -882,7 +877,7 @@ void BehaviorController::enableAllQueuesForAni(uint key, bool enable) {
 
 BehaviorMove *BehaviorController::getAniQueue(AniObject *ani, int id1, int id2) {
 	for (uint i = 0; i < _behaviors.size(); i++) {
-		if (g_ngi->_gameVersion >= 201509) {
+		if (g_ngi->_gameVersion >= 201501) {
 			if (_behaviors[i]._items.empty() || _behaviors[i]._items[0]._ani != ani)
 				continue;
 			for (BehaviorMove &move : _behaviors[i]._items[0]._moves) {
