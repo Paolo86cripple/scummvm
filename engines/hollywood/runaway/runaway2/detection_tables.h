@@ -22,6 +22,19 @@
 #ifndef HOLLYWOOD_RUNAWAY_RUNAWAY2_DETECTION_TABLES_H
 #define HOLLYWOOD_RUNAWAY_RUNAWAY2_DETECTION_TABLES_H
 
+	// English GOG release. RESOURCE.000 stores mutable settings and chapter progress.
+	{
+		"runaway2",
+		"GOG",
+		AD_ENTRY3s("RESOURCE.003", "4e1773632f78fe72e23f941153abbc79", 4233874,
+			"RESOURCE.A05", "af06ab7059f8d6434fadaeea311ead56", 6302010,
+			"RESOURCE.A10", "812f48d6015b71544a195c889599c9ce", 30082693),
+		Common::EN_ANY,
+		Common::kPlatformWindows,
+		ADGF_UNSTABLE,
+		GUIO1(GUIO_NOMIDI)
+	},
+
 	{
 		"runaway2",
 		"Demo",
@@ -29,6 +42,28 @@
 			"RESOURCE.003", "c70df1ae1cdab1e47e434cd24d603426", 1207714,
 			"RESOURCE.W06", "5aa3a3d837257968a8134f1760dd0a5c", 22196815),
 		Common::EN_ANY,
+		Common::kPlatformWindows,
+		ADGF_DEMO | ADGF_UNSTABLE,
+		GUIO1(GUIO_NOMIDI)
+	},
+	{
+		"runaway2",
+		"Demo",
+		AD_ENTRY3s("RESOURCE.000", "6223af1375d775f4a12d7266cadd3023", 102604599,
+			"RESOURCE.003", "c70df1ae1cdab1e47e434cd24d603426", 1207714,
+			"RESOURCE.W06", "5aa3a3d837257968a8134f1760dd0a5c", 22196815),
+		Common::FR_FRA,
+		Common::kPlatformWindows,
+		ADGF_DEMO | ADGF_UNSTABLE,
+		GUIO1(GUIO_NOMIDI)
+	},
+	{
+		"runaway2",
+		"Demo",
+		AD_ENTRY3s("RESOURCE.000", "321045e4d555b620027d5c0adcdd7f62", 98490169,
+			"RESOURCE.003", "c70df1ae1cdab1e47e434cd24d603426", 1207714,
+			"RESOURCE.W06", "5aa3a3d837257968a8134f1760dd0a5c", 22196815),
+		Common::DE_DEU,
 		Common::kPlatformWindows,
 		ADGF_DEMO | ADGF_UNSTABLE,
 		GUIO1(GUIO_NOMIDI)

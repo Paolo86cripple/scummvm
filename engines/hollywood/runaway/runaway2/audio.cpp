@@ -72,26 +72,38 @@ bool RunawayAudio::playLine(uint index, Common::U32String &subtitle) {
 	if (!readLine(index, subtitle))
 		return false;
 	_mouth.clear();
-	// Both speakers use the first track. The optional second track controls gestures.
+	_eyes.clear();
 	if (_lipSync.seek(7 * index)) {
 		const uint32 offset = _lipSync.readUint32LE();
 		const uint16 count = _lipSync.readUint16LE();
+		const bool eyes = _lipSync.readByte() != 0;
 		if (count && offset && (uint64)offset + count <= (uint64)_lipSync.size() && _lipSync.seek(offset)) {
 			_mouth.resize(count);
 			if (_lipSync.read(_mouth.data(), count) != count)
 				_mouth.clear();
+			if (eyes && (uint64)offset + 2 * count <= (uint64)_lipSync.size()) {
+				_eyes.resize(count);
+				if (_lipSync.read(_eyes.data(), count) != count)
+					_eyes.clear();
+			}
 		}
 	}
-	play("DATAAA.000", index, Audio::Mixer::kSpeechSoundType, _speech, Audio::Mixer::kMaxChannelVolume);
+	_lineDuration = play("DATAAA.000", index, Audio::Mixer::kSpeechSoundType, _speech, Audio::Mixer::kMaxChannelVolume);
 	return true;
 }
 
 byte RunawayAudio::mouth(uint32 elapsed) const {
-	const uint i = elapsed / 50;
-	return i < _mouth.size() && _mouth[i] <= 8 ? _mouth[i] : 0;
+	const byte frame = faceFrame(elapsed, false);
+	return frame <= 8 ? frame : 0;
 }
 
-uint32 RunawayAudio::play(const char *archive, uint index, Audio::Mixer::SoundType type, SoundChannel &channel, byte volume, bool loop) {
+byte RunawayAudio::faceFrame(uint32 elapsed, bool eyes) const {
+	const Common::Array<byte> &track = eyes ? _eyes : _mouth;
+	const uint i = elapsed / 50;
+	return i < track.size() ? track[i] : 0;
+}
+
+uint32 RunawayAudio::play(const char *archive, uint index, Audio::Mixer::SoundType type, SoundChannel &channel, byte volume, bool loop, uint startMs) {
 	channel.stop();
 	Common::ScopedPtr<Common::File> file(new Common::File);
 	if (!file->open(Common::Path(archive)))
@@ -117,6 +129,8 @@ uint32 RunawayAudio::play(const char *archive, uint index, Audio::Mixer::SoundTy
 	if (!sound)
 		return 0;
 	const uint32 duration = sound->getLength().msecs();
+	if (startMs && startMs < duration)
+		sound->seek(startMs);
 	channel.play(_mixer, type, loop ? Audio::makeLoopingAudioStream(sound, 0) : sound, volume);
 	return duration;
 }
@@ -126,19 +140,63 @@ uint32 RunawayAudio::playMenuSample(uint index, Audio::Mixer::SoundType type, So
 }
 
 void RunawayAudio::playMusic(uint index) {
-	play("RESOURCE.M04", index, Audio::Mixer::kMusicSoundType, _music, 128, true);
+	_musicTrack = index;
+	play(Common::String::format("RESOURCE.M%02u", _chapter).c_str(), index, Audio::Mixer::kMusicSoundType, _music, 128, true);
 }
 
 void RunawayAudio::playEffect(uint index) {
-	play("RESOURCE.S04", index, Audio::Mixer::kSFXSoundType, _effect, 128);
+	play(Common::String::format("RESOURCE.S%02u", _chapter).c_str(), index, Audio::Mixer::kSFXSoundType, _effect, 128);
 }
 
 void RunawayAudio::playAmbientEffect(uint index) {
-	play("RESOURCE.S04", index, Audio::Mixer::kSFXSoundType, _ambientEffect, 96);
+	play(Common::String::format("RESOURCE.S%02u", _chapter).c_str(), index, Audio::Mixer::kSFXSoundType, _ambientEffect, 96);
+}
+
+void RunawayAudio::stopRoomSound() {
+	_musicTrack = -1;
+	_music.stop();
+	_ambience.stop();
+	_ambientEffect.stop();
+	_effect.stop();
 }
 
 void RunawayAudio::roomSound(uint room) {
 	_ambientEffect.stop();
+	const uint chapter = _demo ? 4 : room >= kCabin ? 6 : room >= kFlashback ? 5 : 1;
+	if (_chapter != chapter) {
+		stopRoomSound();
+		_chapter = chapter;
+	}
+	if (_chapter == 5) {
+		const int track = room == kWheelhouse ? 2 : room == kWorkshop ? 3 : room == kDeck ? 4 :
+			room == kHallway || room == kStairwell ? 5 : room == kTank || room == kLaunch ? 6 : room == kSeaLock ? 1 : 0;
+		if (track == _musicTrack)
+			return;
+		playMusic(track);
+		_ambience.stop();
+		if (room == kSeaLock || room == kTank || room == kLaunch)
+			play("RESOURCE.S05", 21, Audio::Mixer::kSFXSoundType, _ambience, 89, true);
+		else if (room == kDeck || room == kWorkshop)
+			play("RESOURCE.S05", 20, Audio::Mixer::kSFXSoundType, _ambience, 51, true);
+		else if (room == kHallway || room == kStairwell || room == kWheelhouse)
+			play("RESOURCE.S05", 22, Audio::Mixer::kSFXSoundType, _ambience, 76, true);
+		return;
+	}
+	if (_chapter == 6) {
+		const int track = room == kOffice ? 1 : room == kTreasure ? 2 : 0;
+		if (track != _musicTrack)
+			playMusic(track);
+		return;
+	}
+	if (!_demo) {
+		// Adjacent rooms share a track, including the two parts of the plane.
+		const int track = room == kBridge ? 7 : (room == kPlane || room == kCockpit) ? 6 : 0;
+		if (track == _musicTrack)
+			return;
+		playMusic(track);
+		play("RESOURCE.S01", room == kBridge ? 31 : 30, Audio::Mixer::kSFXSoundType, _ambience, 64, true);
+		return;
+	}
 	_ambience.stop();
 	_music.stop();
 	if (room == kShelter) {

@@ -27,15 +27,86 @@
 namespace Hollywood {
 namespace Runaway2 {
 
-enum SceneId { kRiver = 2030, kShelter = 2060, kOutside = 2070, kLookout = 2080 };
-enum Item { kPhone = 1, kWallet, kSalmon, kClaw, kStick, kChainsaw, kMooseHead = 8, kAntlers,
-	kBottle = 14, kKnife, kOilCan, kFirewood = 18, kBleach = 20 };
+enum SceneId {
+	kJungle = 1050, kCockpit = 1080, kBridge = 1090, kPlane = 1100, kQuicksand = 1110,
+	kRiver = 2030, kShelter = 2060, kOutside = 2070, kLookout = 2080,
+	kFlashback = 4060, kSeaLock = 4080, kWheelhouse = 4090, kWorkshop = 4100, kDeck = 4110,
+	kHallway = 4120, kStairwell = 4130, kTank = 4140, kInterview = 4150, kDive = 4160, kLaunch = 4170,
+	kCabin = 5010, kBalcony = 5020, kPassage = 5030, kOffice = 5040, kTreasure = 5050, kGlobe = 5070
+};
+
+// Inventory numbers are local to each chapter.
+enum Item {
+	kNoItem = 0,
+	kAmber = 1, kLicense, kBag, kKey, kWhiskey, kWater, kSnowshoes, kPuppy, kGlass, kSpray,
+	kBinoculars, kGoggles, kBranch, kMonkey, kHairClip, kSlingshot, kTool, kMagnifier, kStrap,
+
+	kPhone = 1, kWallet, kSalmon, kClaw, kStick, kChainsaw, kMooseHead = 8, kAntlers,
+	kBottle = 14, kKnife, kOilCan, kFirewood = 18, kBleach = 20,
+
+	kHelmet = 1, kCaseKey, kBroom, kBroomPiece, kTies, kTube, kTubes, kHose, kSand,
+	kJugs, kHourglass, kTrident, kWatchFork, kSketchPad, kArticle, kMagnets, kSaw, kMarker,
+
+	kGrog = 1, kSeeds, kNail, kPaperweight, kLetterOpener, kCertificate, kBoard, kIdol,
+	kDemonDog, kDragonTongue, kVoucher, kFunnel, kSoap
+};
+
 enum Flag {
+	// Keep the original demo flags in their version 1 save order.
 	kMetJoshua, kMetWazowski, kNeedDisguise, kCutHead, kHeadCut, kHeadBleached,
 	kGaveDisguise, kWazowskiAway, kSwitchedBottles, kBearGone, kMadeHole, kClawOnStick,
 	kSawStick, kTookStick, kTookKnife, kTookOil, kTookSaw, kTookBleach, kTookBottle,
 	kSawBleach, kSawClaw, kTookClaw, kExaminedKit, kKnowsBearScent, kVisitedRiver, kLeftShelter,
-	kLookedBucket, kLookedBooks, kTriedFishing, kDinnerInvitation, kExaminedKitAgain, kFlagCount
+	kLookedBucket, kLookedBooks, kTriedFishing, kDinnerInvitation, kExaminedKitAgain, kDemoFlagCount,
+
+	kSearchedBag = kDemoFlagCount, kTriedKey, kWeldedKey, kTriedWeld, kFiledKey, kExtendedHandle,
+	kCutBranch, kCutStrap, kFilledWater, kPuppyWater, kPuppyWhiskey, kSawValve, kUsedWhiskey,
+	kEnteredPlane, kSawDoor, kSawCockpit, kUnlocked, kTookSnowshoes, kSawBoxes, kSearchedBoxes,
+	kTookGlass, kSawClip, kTookClip, kSawTail, kReadBeforeShoes,
+	kEnteredCockpit, kOpenedGloveBox, kGloveOpen, kTookWhiskey, kTookBinoculars, kTriedControls,
+	kTriedRadio, kTriedSwitches, kTookMagnifier, kSawGloveBox, kLeverPulls, kLeverOpen, kLeverFixed,
+	kLeverSlips, kClosedLever,
+	kEnteredJungle, kTriedLeftPath, kTookRightPath, kSearchedHatch, kSawBag, kNeedHandle, kPlacedLens,
+	kEnteredQuicksand, kSlipped, kSprayed, kAttacked, kAttackedAgain, kCrossed, kUpperLevel,
+	kSawGoggles, kTookGoggles, kSawLedge, kUsedPuppy, kTriedWater, kCaughtMonkey, kJumped,
+	kEnteredBridge, kReadSign, kChapterOneFlagCount,
+
+	kFullGrog = kChapterOneFlagCount, kSignedCertificate, kFiveSeeds, kTwoNails, kCleanDog,
+	kSawBalcony, kFree, kLeftCabin, kTookGrog, kTookWeight, kTookOpener, kDrawersOpen, kOpenedDrawers,
+	kReadPapers, kTookCertificate, kFedParrot, kTriedGlobe, kSawSwords, kLookedCloser, kTriedSwords,
+	kSawMaps, kMetCamille, kFlask, kMetParrot, kFoundNail, kLoadedDragon, kSawSword, kSawVase,
+	kSpat, kMetGuard, kRemovedNail, kSawShackles, kAskedCamille, kAskedParrot, kCamilleStory,
+	kAskedShip, kAskedCrew, kAskedBeacon, kParrotPrompts, kDoorOpen, kGlobeAngle, kGuessedCode, kWrongTurn,
+	kVisitedBalcony, kSawWindow, kSill, kPiratesGone, kSawDinghy, kSeedPile, kTriedSill, kSawSea,
+	kSawPirates, kTriedJump, kGuardGone, kNeedSoap, kSawStairs, kTriedStairs, kTrap, kSawCask,
+	kSoapyWater, kWeightInPassage, kTriedBoard, kWedgedTrap, kGuardReply,
+	kMetHound, kSawNotice, kAskedGrog, kPassedTests, kShowedDog, kGaveIdol, kPassedQuiz,
+	kHeardRules, kHoundGreeting, kAskedDuties, kAskedTests,
+	kPassedFirstQuestion, kPassedSecondQuestion, kPassedThirdQuestion, kSawCabinet, kSearchedCabinet,
+	kReadNotice, kNeedCertificate,
+	kVisitedHold, kTookIdol, kGallery, kSawFunnel, kLootedHold, kPortraits,
+	kGlobeStep, kChapterSixFlagCount,
+
+	kJoinedTubes = kChapterSixFlagCount, kJugContents, kUsedTies, kTriedPassword,
+	kMetDean, kAskedArticle, kGotArticle, kDeanGreeting, kAskedGrassick, kAskedAdventure, kAskedLunch,
+	kSawBox, kSawExtinguisher, kSawMonitor, kSawFins, kSawCapsule,
+	kMetSushi, kAskedDean, kPassword, kAskedJoshua, kAskedRutger, kAskedFriends,
+	kAskedCrewSize, kSawCommandPost, kCleaning, kNeedMagnets, kAskedDivas,
+	kMetSaturn, kTookMarker, kAskedHelmet, kAskedSub, kDivePlan, kFirstMessage, kSecondMessage,
+	kSawMug, kAskedPad, kTookPad, kSawStatue, kTookTrident, kMagnetRequest, kTookMagnets, kSawDevice,
+	kMetRutger, kTookHelmet, kAskedBet, kRequestedHelmet,
+	kFirstReply, kSecondReply, kCalledNames, kTookBroom, kTookSand,
+	kSawFridge, kSawBong, kSawHelmet, kTriedHelmet, kDeckDoor, kReturnedFromTank,
+	kUsedLift, kOpenedHallDoor, kSawSuit, kTriedSuit, kSawPainting,
+	kMetCamilleOnYacht, kCamilleAway, kSawCase, kSawHose, kAskedPaper, kOfferedWine, kTookWine, kTankDoor, kHallDoor,
+	kEnteredTank, kUpperWalkway, kSawStairsDown, kTestedDoor, kBlockedDoor, kSawHatches, kHatchesOpen,
+	kLockedIn, kCalledIntercom, kTankDrained, kSawToolbox, kTookTool, kTriedLadder, kOpenedTankDoor,
+	kChapterFiveV4FlagCount,
+
+	kSawJoshuaAtLift = kChapterFiveV4FlagCount, kSawJoshuaAtDoor, kHeardBanging, kHeardJoshua,
+	kTriedDeckEdge, kCheckedDeckHatch, kAskedMagnets, kExplainedLock, kStairsRemarks, kTriedPassing,
+	kExaminedValve, kUsedTubes, kUsedHydrant, kThankedCamille, kTriedCapsule,
+	kFlagCount
 };
 
 struct Hotspot {
@@ -49,7 +120,7 @@ struct Hotspot {
 };
 
 struct ItemAction {
-	byte item, hotspot;
+	byte item, hotspot; // Item zero matches any remaining item.
 	uint16 action;
 	const char *caption;
 };
@@ -81,7 +152,13 @@ struct Room {
 	ActionHandler action;
 };
 
+extern const Room kScene1050, kScene1080, kScene1090, kScene1100, kScene1110;
 extern const Room kScene2030, kScene2060, kScene2070, kScene2080;
+extern const Hotspot kHallwayElevator, kOpenHallDoor, kOpenHatches, kBlockedTankDoor, kOpenCabinDoor;
+extern const Hotspot kDoorToTank, kDoorToHall;
+extern const Room kScene4060, kScene4080, kScene4090, kScene4100, kScene4110, kScene4120;
+extern const Room kScene4130, kScene4140, kScene4150, kScene4160, kScene4170;
+extern const Room kScene5010, kScene5020, kScene5030, kScene5040, kScene5050, kScene5070;
 const Room *findRoom(uint entry);
 
 } // End of namespace Runaway2
