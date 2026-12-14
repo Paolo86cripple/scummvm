@@ -177,7 +177,16 @@ public:
 		kSourceScriptConfiguration
 	};
 
+	enum {
+		kDiscCount = 6
+	};
+
 	ResourceManager();
+
+	// Gives the CD that the original requires for this scene script priority in SearchMan.
+	// Scripts that DISKGEOG.DEF does not list keep the current CD.
+	void selectDisc(const Common::String &scriptMemberName);
+	static Common::String discArchiveName(uint disc);
 
 	bool initialize(bool loadNestedOptions);
 	Common::SeekableReadStream *createReadStream(const Common::String &path,
@@ -204,6 +213,11 @@ public:
 	AssetLibrary &sound() { return _sound; }
 
 private:
+	void loadDiscTable();
+	void setDisc(uint disc);
+
+	Common::HashMap<Common::String, uint, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _scriptDiscs;
+	uint _disc;
 	AssetLibrary _scripts;
 	AssetLibrary _interface;
 	AssetLibrary _options;

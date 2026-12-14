@@ -304,6 +304,43 @@ uint16 KjBlobShooter::serviceKeyboard(uint backgroundFrame) {
 	return 0;
 }
 
+KjBlobShooter *KjBlobShooter::s_active = nullptr;
+
+bool KjBlobShooter::testTarget(Common::Point &target, bool &singleShot) const {
+	singleShot = _config.rapidFireTicks == 0;
+	if (_phase != 0)
+		return false;
+	// The blob closest to the player has advanced the most frames.
+	int best = -1;
+	for (uint index = 0; index < _activeBlobs.size(); ++index) {
+		const Blob &blob = _activeBlobs[index];
+		if (blob.type >= kBlobTypeCount || blob.frame >= _blobFrames[blob.type].size())
+			continue;
+		if (best < 0 || blob.frame > _activeBlobs[best].frame)
+			best = index;
+	}
+	if (best < 0)
+		return false;
+	const Blob &blob = _activeBlobs[best];
+	const BitmapAssetFrame &sprite = _blobFrames[blob.type][blob.frame];
+	// The opaque pixel nearest the sprite centre.
+	const int cx = sprite.width / 2, cy = sprite.height / 2;
+	int bestDistance = -1;
+	for (int y = 0; y < (int)sprite.height; ++y) {
+		for (int x = 0; x < (int)sprite.width; ++x) {
+			if (sprite.pixels[y * sprite.width + x] == kBlobTransparentColor)
+				continue;
+			const int distance = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+			if (bestDistance < 0 || distance < bestDistance) {
+				bestDistance = distance;
+				target = Common::Point((kBlobX[blob.type] + x) * (int)kDisplayScale,
+					(kBlobY[blob.type] + y) * (int)kDisplayScale);
+			}
+		}
+	}
+	return bestDistance >= 0;
+}
+
 int KjBlobShooter::findHitBlob(const Common::Point &point) const {
 	for (uint index = 0; index < _activeBlobs.size(); ++index) {
 		const Blob &blob = _activeBlobs[index];
@@ -650,6 +687,7 @@ Scene::Result KjBlobShooter::run(uint completionFlag) {
 		"Ripper: preserved KJ blob-shooter caller display size=%dx%d",
 		savedDisplay.bounds().width(), savedDisplay.bounds().height());
 	prepare("kj-blob-shooter-entry", 19, false);
+	s_active = this;
 	_completionFlag = completionFlag;
 	_result = kExited;
 	_config = Config();
@@ -709,6 +747,7 @@ Scene::Result KjBlobShooter::run(uint completionFlag) {
 	}
 
 	stopAllAudio();
+	s_active = nullptr;
 	finish("kj-blob-shooter-exit", 0, true);
 	if (!savedDisplay.restore()) {
 		warning("Ripper: could not restore the scene display after the KJ blob shooter");

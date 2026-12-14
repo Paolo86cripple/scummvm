@@ -25,9 +25,11 @@
 #include "common/ptr.h"
 #include "common/serializer.h"
 #include "common/stream.h"
+#include "common/system.h"
 #include "common/textconsole.h"
 
 #include "ripper/detection.h"
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/resources.h"
 
 namespace Ripper {
@@ -114,6 +116,9 @@ bool Milestones::set(uint flag, bool value, const char *source) {
 	debugC(changed ? 2 : 3, kDebugMilestones,
 		"Ripper: milestone flag=%u label='%s' domain='%s' value=%d changed=%d source=%s",
 		flag, label(flag).c_str(), domain(flag), value, changed, source ? source : "unknown");
+	if (changed && TestHooks::active)
+		g_system->logMessage(LogMessageType::kInfo, Common::String::format("TEST change flag=%u value=%d source=%s\n",
+			flag, value, source ? source : "unknown").c_str());
 	if (changed && _observer)
 		_observer->onMilestoneChanged(flag, value);
 	return true;

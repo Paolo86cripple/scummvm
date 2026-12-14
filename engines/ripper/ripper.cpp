@@ -19,6 +19,7 @@
  *
  */
 
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/ripper.h"
 
 #include "common/config-manager.h"
@@ -35,6 +36,7 @@
 #include "ripper/cursor.h"
 #include "ripper/cyber.h"
 #include "ripper/diagnostics/milestone_overlay.h"
+#include "ripper/diagnostics/test_script.h"
 #include "ripper/display.h"
 #include "ripper/input.h"
 #include "ripper/inventory.h"
@@ -76,6 +78,7 @@ RipperEngine::RipperEngine(OSystem *system, const ADGameDescription *gameDescrip
 		_scripts(new ScriptManager(this)),
 		_settings(new RipperSettings(this,
 			(gameDescription->flags & ADGF_DEMO) != 0)),
+		_testScript(new TestScript(this)),
 		_toolbar(new ToolbarManager(this)),
 		_wac(new WacManager(this)), _worldMap(new WorldMap(this)),
 		_gameplayStarted(false), _saveLoadAllowed(false), _puzzleHelpEnabled(false) {
@@ -126,6 +129,23 @@ void RipperEngine::registerSearchPaths() {
 	for (uint i = 0; i < ARRAYSIZE(directories); ++i) {
 		SearchMan.addSubDirectoryMatching(gamePath, directories[i]);
 		debugC(2, kDebugResources, "Ripper: registered search directory '%s'", directories[i]);
+	}
+
+	// A few files have the same name but different contents on different CDs.
+	// When the CDs are kept in "cd1" to "cd6" folders, each one is registered separately
+	// so that ResourceManager::selectDisc() can put the right one first.
+	for (uint disc = 1; disc <= ResourceManager::kDiscCount; ++disc) {
+		const Common::FSNode discNode = gamePath.getChild(Common::String::format("cd%u", disc));
+		if (!discNode.isDirectory())
+			continue;
+
+		Common::SearchSet *discSet = new Common::SearchSet();
+		discSet->addDirectory("root", discNode, 0, 2);
+		for (uint i = 0; i < ARRAYSIZE(directories); ++i)
+			discSet->addSubDirectoryMatching(discNode, directories[i]);
+		SearchMan.add(ResourceManager::discArchiveName(disc), discSet);
+		debugC(1, kDebugResources, "Ripper: registered CD %u at '%s'", disc,
+			discNode.getPath().toString().c_str());
 	}
 }
 
@@ -227,6 +247,9 @@ Common::Error RipperEngine::run() {
 	if (!_worldMap->initialize(*_resources))
 		return Common::kReadingFailed;
 
+	if (_testScript->load())
+		_input->setTestScript(_testScript.get());
+
 	SaveLoadScope saveLoad(*this, true);
 	_cursor->setVisible(false);
 	bool startGameplay = isDemo;
@@ -277,7 +300,7 @@ Common::Error RipperEngine::run() {
 				break;
 			case kMainMenuLoadGame:
 				debugC(1, kDebugSaveLoad, "Ripper: startup Restore Game entering manual slot chooser");
-				if (loadGameDialog()) {
+				if (TestHooks::saveSlot >= 0 ? loadGameState(TestHooks::saveSlot).getCode() == Common::kNoError : loadGameDialog()) {
 					debugC(1, kDebugSaveLoad, "Ripper: startup Restore Game loaded manual slot");
 					startGameplay = true;
 				}

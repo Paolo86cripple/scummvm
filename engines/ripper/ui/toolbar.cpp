@@ -19,6 +19,7 @@
  *
  */
 
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/ui/toolbar.h"
 
 #include "common/debug.h"
@@ -170,6 +171,14 @@ void ToolbarManager::leave() {
 	_hoveredAction = -1;
 	_pressedAction = -1;
 	debugC(2, kDebugScene, "Ripper: left toolbar input band");
+}
+
+bool ToolbarManager::testActionPoint(uint index, Common::Point &point) const {
+	if (!_active || index >= _actions.size() || _actions[index].bounds.isEmpty())
+		return false;
+	point = Common::Point((_actions[index].bounds.left + _actions[index].bounds.right) / 2,
+		(_actions[index].bounds.top + _actions[index].bounds.bottom) / 2);
+	return true;
 }
 
 int ToolbarManager::findAction(const Common::Point &point) const {
@@ -350,7 +359,11 @@ void ToolbarManager::dispatchAction(uint actionIndex) {
 			saving ? "save" : "restore");
 		leave();
 		_engine->getInput()->discardMouseTransitions();
-		const bool completed = saving ? _engine->saveGameDialog() : _engine->loadGameDialog();
+		bool completed;
+		if (TestHooks::saveSlot >= 0)
+			completed = (saving ? _engine->saveGameState(TestHooks::saveSlot, "test") : _engine->loadGameState(TestHooks::saveSlot)).getCode() == Common::kNoError;
+		else
+			completed = saving ? _engine->saveGameDialog() : _engine->loadGameDialog();
 		_engine->getInput()->discardMouseTransitions();
 		debugC(1, kDebugSaveLoad,
 			"Ripper: %stoolbar save/restore dialog mode=%s completed=%d",

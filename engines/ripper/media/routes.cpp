@@ -27,6 +27,7 @@
 #include "common/system.h"
 
 #include "ripper/detection.h"
+#include "ripper/dialogue.h"
 #include "ripper/display.h"
 #include "ripper/input.h"
 #include "ripper/media/presentation_text.h"
@@ -471,6 +472,11 @@ bool MediaPlayer::playInteractiveIavf(const Common::String &path, MediaSequenceC
 	return result;
 }
 
+// Enter stops a looping scene and is then read by the dialogue chooser.
+static bool dialogueEnterPending(RipperEngine *engine, InputManager *input) {
+	return engine->getScripts()->getDialogue()->isPending() && input->peekKey() == 0x0d;
+}
+
 bool MediaPlayer::playScene(const Common::String &path, const ScenePlaybackOptions &options) {
 	debugC(1, kDebugVideo,
 		"Ripper: entering scene presentation media='%s' firstFrameOnly=%d loopUntilInput=%d controls=%d callback=%d",
@@ -543,10 +549,11 @@ bool MediaPlayer::playScene(const Common::String &path, const ScenePlaybackOptio
 		warning("Ripper: unsupported scene media mode for '%s' format=%s", path.c_str(), mediaFormatName(format));
 		stream.reset();
 	}
-	} while (loop && isIavf && !_input->peekMouseState().pressed &&
+	} while (loop && isIavf && !_input->peekMouseState().pressed && !dialogueEnterPending(_engine, _input) &&
 		!_engine->shouldQuit() && result &&
 		!_engine->getScripts()->hasPendingSceneTransition());
-	_input->drainKeys();
+	if (!dialogueEnterPending(_engine, _input))
+		_input->drainKeys();
 	return result;
 }
 

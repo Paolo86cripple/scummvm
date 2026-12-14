@@ -63,6 +63,14 @@ public:
 
 	Result run(uint completionFlag) override;
 	uint16 service(uint frame) override;
+
+	/** The encounter that is running, for scripted test input; null otherwise. */
+	static CombatEncounter *s_active;
+	/**
+	 * Scripted test input reads what a player sees: the centre of a target on the
+	 * current frame (screen coordinates), and whether an attack lands within a few frames.
+	 */
+	bool testTarget(Common::Point &target, bool &attackSoon) const;
 	bool ownsInput() const override { return true; }
 	bool managesPalette() const override { return true; }
 	void transformPalette(byte *palette, uint colorCount) const override;
@@ -190,6 +198,7 @@ private:
 	uint _weaponRapidFireTicks;
 	Effect _effects[kEffectCapacity];
 	const SceneData *_activeScene;
+	uint _testFrameIndex = 0;
 	uint _activeSceneIndex;
 	uint _arcadeKeywordIndex;
 	uint32 _lastWeaponShotMillis;

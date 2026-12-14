@@ -48,6 +48,8 @@ public:
 	bool dispatchActionKey(uint actionIndex, uint16 command, const char *source);
 	void leave();
 
+	bool testActionPoint(uint index, Common::Point &point) const;
+
 private:
 	struct Action {
 		BitmapAssetSequence sequence;

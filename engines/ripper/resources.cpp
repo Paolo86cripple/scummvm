@@ -31,6 +31,7 @@
 #include "common/ptr.h"
 #include "common/stream.h"
 #include "common/substream.h"
+#include "common/tokenizer.h"
 #include "graphics/surface.h"
 #include "image/iff.h"
 #include "image/pcx.h"
@@ -681,7 +682,7 @@ void AssetLibrary::listMembersWithPrefix(const Common::String &prefix, Common::A
 	}
 }
 
-ResourceManager::ResourceManager() : _gameTextLoaded(false) {
+ResourceManager::ResourceManager() : _disc(0), _gameTextLoaded(false) {
 }
 
 bool ResourceManager::initialize(bool loadNestedOptions) {
@@ -745,6 +746,8 @@ bool ResourceManager::initialize(bool loadNestedOptions) {
 		!puzzleSourceReady ||
 		!_sound.open(Common::Path(soundLibrary)))
 		return false;
+	loadDiscTable();
+	setDisc(1);
 	if (!loadNestedOptions) {
 		debugC(1, kDebugResources, "Ripper: skipped retail nested OPTIONS.PL for loose-script distribution");
 		return true;
@@ -757,6 +760,43 @@ bool ResourceManager::initialize(bool loadNestedOptions) {
 	}
 
 	return true;
+}
+
+Common::String ResourceManager::discArchiveName(uint disc) {
+	return Common::String::format("ripper-cd%u", disc);
+}
+
+void ResourceManager::loadDiscTable() {
+	_scriptDiscs.clear();
+	if (!_scripts.hasMember("diskgeog.def"))
+		return;
+
+	Common::ScopedPtr<Common::SeekableReadStream> stream(_scripts.createReadStreamForMember("diskgeog.def"));
+	while (stream && !stream->eos() && !stream->err()) {
+		Common::StringTokenizer tokens(stream->readLine(), " \t\r\n\x1a");
+		const uint disc = (uint)atoi(tokens.nextToken().c_str());
+		const Common::String member = tokens.nextToken();
+		if (disc >= 1 && disc <= kDiscCount && !member.empty())
+			_scriptDiscs[member] = disc;
+	}
+	debugC(1, kDebugResources, "Ripper: loaded CD table entries=%u", _scriptDiscs.size());
+}
+
+void ResourceManager::selectDisc(const Common::String &scriptMemberName) {
+	if (_scriptDiscs.contains(scriptMemberName))
+		setDisc(_scriptDiscs[scriptMemberName]);
+}
+
+void ResourceManager::setDisc(uint disc) {
+	if (disc == _disc)
+		return;
+
+	if (SearchMan.hasArchive(discArchiveName(_disc)))
+		SearchMan.setPriority(discArchiveName(_disc), 0);
+	_disc = disc;
+	if (SearchMan.hasArchive(discArchiveName(_disc)))
+		SearchMan.setPriority(discArchiveName(_disc), 1);
+	debugC(1, kDebugResources, "Ripper: selected CD %u", _disc);
 }
 
 Common::SeekableReadStream *ResourceManager::createReadStream(const Common::String &path,

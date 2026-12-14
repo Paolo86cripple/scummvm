@@ -708,6 +708,7 @@ uint16 CombatEncounter::service(uint frame) {
 
 	const uint frameIndex = MIN<uint>(frame == 0 ? 0 : frame - 1, _activeScene->frames.size() - 1);
 	const FrameState &state = _activeScene->frames[frameIndex];
+	_testFrameIndex = frameIndex;
 	if (frameIndex < _activeScene->frameCues.size()) {
 		const FrameCue &cue = _activeScene->frameCues[frameIndex];
 		if (cue.soundIndex >= 0 && (uint)cue.soundIndex < _activeScene->cueSounds.size())
@@ -795,6 +796,34 @@ void CombatEncounter::transformPalette(byte *palette, uint colorCount) const {
 	}
 }
 
+CombatEncounter *CombatEncounter::s_active = nullptr;
+
+bool CombatEncounter::testTarget(Common::Point &target, bool &attackSoon) const {
+	attackSoon = false;
+	if (!_activeScene || _activeScene->frames.empty())
+		return false;
+	const uint count = _activeScene->frames.size();
+	for (uint i = _testFrameIndex; i < MIN<uint>(count, _testFrameIndex + 4); ++i)
+		attackSoon |= _activeScene->frames[i].attack != 0;
+	const FrameState &state = _activeScene->frames[MIN<uint>(_testFrameIndex, count - 1)];
+	// Aim only at parts that hurt the creature, the most damaging part first.
+	const HitRegion *best = nullptr;
+	int bestDamage = 0;
+	for (uint i = 0; i < state.hitRegions.size(); ++i) {
+		const uint type = MIN<uint>(state.hitRegions[i].type, kEffectGroupCount - 1);
+		const int damage = _meterConfig[kCreatureMeter].damage[type];
+		if (damage > bestDamage) {
+			best = &state.hitRegions[i];
+			bestDamage = damage;
+		}
+	}
+	if (!best)
+		return false;
+	target = Common::Point((best->bounds.left + best->bounds.right) / 2 * (int)kDisplayScale,
+		(best->bounds.top + best->bounds.bottom) / 2 * (int)kDisplayScale);
+	return true;
+}
+
 uint CombatEncounter::chooseNextScene() {
 	if (_scenes.size() <= 1)
 		return 0;
@@ -812,6 +841,7 @@ uint CombatEncounter::chooseNextScene() {
 
 Scene::Result CombatEncounter::run(uint completionFlag) {
 	prepare("combat-entry", 14, false);
+	s_active = this;
 	const uint difficulty = _engine->getSettings()->getCombatLevel();
 	const Common::String configName = selectConfigName(difficulty);
 	debugC(1, kDebugCombat,
@@ -878,6 +908,7 @@ Scene::Result CombatEncounter::run(uint completionFlag) {
 	stopEncounterAudio();
 	if (_encounterResult == kSolved && !_engine->getMilestones()->set(completionFlag, true, "combat-encounter"))
 		_encounterResult = kLoadFailed;
+	s_active = nullptr;
 	finish("combat-exit", 0, true);
 	debugC(1, kDebugCombat,
 		"Ripper: left combat encounter type='%s' result=%d difficulty=%u completionFlag=%u",

@@ -269,6 +269,23 @@ Common::String KdShootingGallery::formatScore(int score) {
 	return result;
 }
 
+KdShootingGallery *KdShootingGallery::s_active = nullptr;
+
+bool KdShootingGallery::testTarget(Common::Point &target) const {
+	if (_regionTable.frames.empty())
+		return false;
+	const PresentationFrameRegion &frame = _regionTable.frames[MIN<uint>(_testFrameIndex, _regionTable.frames.size() - 1)];
+	for (uint i = 0; i < frame.regions.size(); ++i) {
+		const PresentationRegion &region = frame.regions[i];
+		if (region.type != 0 || region.extent1 <= 0 || region.extent2 <= 0)
+			continue;
+		target = Common::Point((region.coordinate2 + region.extent2 / 2) * (int)kDisplayScale,
+			(region.coordinate1 + region.extent1 / 2) * (int)kDisplayScale);
+		return true;
+	}
+	return false;
+}
+
 const PresentationRegion *KdShootingGallery::findHitRegion(const PresentationFrameRegion &frame, const Common::Point &point) const {
 	for (uint i = 0; i < frame.regions.size(); ++i) {
 		const PresentationRegion &region = frame.regions[i];
@@ -571,6 +588,7 @@ uint16 KdShootingGallery::service(uint frame) {
 
 	const uint frameIndex = MIN<uint>(frame == 0 ? 0 : frame - 1, _regionTable.frames.size() - 1);
 	const PresentationFrameRegion &frameState = _regionTable.frames[frameIndex];
+	_testFrameIndex = frameIndex;
 
 	serviceFrameCue(frameIndex);
 	updateTargetGroup(frameState, frameIndex);
@@ -740,6 +758,7 @@ bool KdShootingGallery::presentResults() {
 
 Scene::Result KdShootingGallery::run(uint completionFlag) {
 	prepare("kd-shooting-gallery-entry", 19, false);
+	s_active = this;
 	_result = kExited;
 	_config = Config();
 	_regionTable.frames.clear();
@@ -787,6 +806,7 @@ Scene::Result KdShootingGallery::run(uint completionFlag) {
 	}
 
 	stopAllAudio();
+	s_active = nullptr;
 	if (_result == kSolved && !markSolved(completionFlag, "kd-shooting-gallery"))
 		_result = kLoadFailed;
 	finish("kd-shooting-gallery-exit", 0, true);

@@ -51,10 +51,13 @@ Common::String formatKeyCommandLabel(uint16 command);
 bool advanceKeyword(byte character, const char *keyword, uint &progress, bool restartOnFirstCharacter = false);
 bool textAnswersMatch(const Common::String &entered, const Common::String &expected);
 
+class TestScript;
+
 class InputManager {
 public:
 	explicit InputManager(Common::EventManager *eventManager);
 
+	void setTestScript(TestScript *testScript) { _testScript = testScript; }
 	bool pollEvents();
 	bool hasPendingKey() const;
 	uint16 peekKey() const;
@@ -70,6 +73,7 @@ private:
 	void updateMouseButton(const Common::Event &event, uint16 button, bool pressed);
 
 	Common::EventManager *_eventManager;
+	TestScript *_testScript;
 	Common::Queue<uint16> _pendingKeys;
 	MouseState _mouseState;
 };

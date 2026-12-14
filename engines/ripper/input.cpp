@@ -21,6 +21,8 @@
 
 #include "ripper/input.h"
 
+#include "ripper/diagnostics/test_script.h"
+
 #include "common/debug.h"
 #include "common/system.h"
 #include "common/util.h"
@@ -123,7 +125,7 @@ bool textAnswersMatch(const Common::String &entered, const Common::String &expec
 	return enteredIndex == entered.size() && expectedIndex == expected.size();
 }
 
-InputManager::InputManager(Common::EventManager *eventManager) : _eventManager(eventManager) {
+InputManager::InputManager(Common::EventManager *eventManager) : _eventManager(eventManager), _testScript(nullptr) {
 }
 
 uint16 translateKeyToCommand(const Common::KeyState &key) {
@@ -259,6 +261,9 @@ void InputManager::updateMouseButton(const Common::Event &event, uint16 button, 
 bool InputManager::pollEvents() {
 	Common::Event event;
 	bool exitRequested = false;
+
+	if (_testScript)
+		_testScript->service();
 
 	while (_eventManager->pollEvent(event)) {
 		switch (event.type) {

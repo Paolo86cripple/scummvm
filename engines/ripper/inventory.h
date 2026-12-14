@@ -50,6 +50,9 @@ public:
 	Result run(const Common::String &sceneLabel, int initialUnlockFlag = -1, uint *usedUnlockFlag = nullptr);
 	Result grantAndRun(uint unlockFlag, const Common::String &sceneLabel, const char *source);
 	bool isAvailable(uint unlockFlag) const;
+	// Test script support.
+	int testUsableIndex(const Common::String &sceneLabel) const;
+	uint testSelectedIndex() const { return _chooser.selectedIndex(); }
 
 private:
 	enum ChoiceResult {

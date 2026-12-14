@@ -28,6 +28,7 @@
 
 #include "ripper/cursor.h"
 #include "ripper/detection.h"
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/input.h"
 #include "ripper/media/media.h"
 #include "ripper/milestones.h"
@@ -330,7 +331,20 @@ bool Inventory::moveSelection(int delta) {
 	return true;
 }
 
+int Inventory::testUsableIndex(const Common::String &sceneLabel) const {
+	int index = 0;
+	for (uint flag = kFirstUnlockFlag; flag <= kLastUnlockFlag; ++flag) {
+		if (!isAvailable(flag))
+			continue;
+		if (!sceneLabel.empty() && sceneLabel.equalsIgnoreCase(_gameText[kSceneLabelResourceBase + flag - kFirstUnlockFlag - 1]))
+			return index;
+		++index;
+	}
+	return -1;
+}
+
 void Inventory::closePresentation(const char *reason) {
+	TestHooks::inventoryOpen = false;
 	restoreDisplay();
 	_engine->getCursor()->update(0);
 	_engine->getCursor()->setVisible(true);
@@ -503,6 +517,8 @@ Inventory::Result Inventory::run(const Common::String &sceneLabel, int initialUn
 		_entries.size(), _chooser.selectedIndex(),
 		_entries[_chooser.selectedIndex()].unlockFlag);
 
+	TestHooks::inventoryOpen = true;
+	TestHooks::inventoryLabel = sceneLabel;
 	int pressedControl = kNoControl;
 	int hoveredControl = kNoControl;
 	while (!_engine->shouldQuit()) {

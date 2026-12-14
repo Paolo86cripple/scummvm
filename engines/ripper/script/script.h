@@ -81,6 +81,18 @@ public:
 	void restoreFromCyber(SceneRuntimeState &snapshot);
 	bool startCyberScript(const Common::String &memberName);
 	bool canSaveGame() const;
+	// Test script support.
+	void testQueueScene(const Common::String &target, const Common::String &entryLabel);
+	Common::String testDescribe() const;
+	bool _testSceneQueued = false;
+	int _testAction = -1;
+	uint _testActionArgument = 0;
+	uint testKeyCommands(Common::Array<uint16> &commands) const;
+	Common::String testFrameLabel() const;
+	bool testBriefingPoint(Common::Point &point) const;
+	uint testPlayedCount() const { return _playedScenes.size(); }
+	bool testSpotCenter(uint index, Common::Point &point) const;
+	Common::String testSpotLabel(uint index) const;
 
 	struct SaveState {
 		SaveState() = default;

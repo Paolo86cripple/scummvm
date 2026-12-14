@@ -32,6 +32,7 @@
 #include "common/util.h"
 
 #include "ripper/detection.h"
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/cursor.h"
 #include "ripper/input.h"
 #include "ripper/inventory.h"
@@ -123,6 +124,7 @@ public:
 			}
 
 			_textPending = false;
+			TestHooks::textPending = false;
 			const bool matched = entryResult == ModalDialogManager::kTextEntryAccepted &&
 				textAnswersMatch(_entered, _expected);
 			debugC(1, kDebugCyber,
@@ -155,6 +157,8 @@ public:
 		_requestSelector = selector;
 		_resumeCommand = resumeCommand;
 		_entered.clear();
+		TestHooks::expectedText = expected;
+		TestHooks::textPending = true;
 		_textPending = _manager->_engine->getModalDialog()->beginTextEntry(prompt,
 			kSceneTextEntryMaximumLength, kCyberHelpResource,
 			"scene-script-password",
@@ -246,6 +250,99 @@ ScriptManager::ScriptManager(RipperEngine *engine) : _engine(engine), _demoScrip
 		_briefing(new BriefingManager(engine)), _dialogue(new DialogueChooser()) {
 }
 
+void ScriptManager::testQueueScene(const Common::String &target, const Common::String &entryLabel) {
+	_runtime.pendingSceneMember = compiledScriptMemberName(target);
+	_runtime.pendingSceneEntryLabel = entryLabel;
+	_runtime.clearPreservedAudioOnTransition = true;
+	_testSceneQueued = true;
+}
+
+Common::String ScriptManager::testDescribe() const {
+	Common::String text = Common::String::format("member='%s' frame=%u awaiting=%d spots:",
+		_runtime.activeScript.getMemberName().c_str(), _runtime.activeFrame,
+		_runtime.awaitingInteraction ? 1 : 0);
+	for (uint i = 0; i < _runtime.activeInteractionEnabled.size(); ++i) {
+		Common::Point point;
+		if (!testSpotCenter(i, point))
+			continue;
+		const ScriptFrame &frame = _runtime.activeScript.getFrames()[_runtime.activeFrame];
+		const ScriptInteraction &interaction =
+			_runtime.activeScript.getInteractions()[frame.firstInteractionIndex + i];
+		text += Common::String::format(" %u:'%s'@%d,%d", i, interaction.label.c_str(), point.x, point.y);
+	}
+	return text;
+}
+
+bool ScriptManager::testSpotCenter(uint index, Common::Point &point) const {
+	if (_runtime.activeFrame >= _runtime.activeScript.getFrames().size())
+		return false;
+	const ScriptFrame &frame = _runtime.activeScript.getFrames()[_runtime.activeFrame];
+	if (index >= frame.interactionCount || index >= _runtime.activeInteractionEnabled.size() ||
+			!_runtime.activeInteractionEnabled[index])
+		return false;
+	const ScriptInteraction &interaction =
+		_runtime.activeScript.getInteractions()[frame.firstInteractionIndex + index];
+	if ((interaction.flags & 2) != 0 || interaction.width <= 0 || interaction.height <= 0)
+		return false;
+	const Common::Rect bounds = interactionBounds(interaction);
+	point = Common::Point((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
+	// An earlier spot on top of this one takes the click: use a point outside all of them.
+	const auto covered = [&](const Common::Point &at) {
+		for (uint i = 0; i < index; ++i) {
+			const ScriptInteraction &other = _runtime.activeScript.getInteractions()[frame.firstInteractionIndex + i];
+			if (_runtime.activeInteractionEnabled[i] && (other.flags & 2) == 0 && interactionBounds(other).contains(at))
+				return true;
+		}
+		return false;
+	};
+	if (!covered(point))
+		return true;
+	const Common::Point center = point;
+	for (int y = 1; y < 16; ++y) {
+		for (int x = 1; x < 16; ++x) {
+			const Common::Point at(bounds.left + bounds.width() * x / 16, bounds.top + bounds.height() * y / 16);
+			if (!covered(at)) {
+				point = at;
+				return true;
+			}
+		}
+	}
+	point = center;
+	return true;
+}
+
+Common::String ScriptManager::testSpotLabel(uint index) const {
+	const ScriptFrame &frame = _runtime.activeScript.getFrames()[_runtime.activeFrame];
+	return _runtime.activeScript.getInteractions()[frame.firstInteractionIndex + index].label;
+}
+
+uint ScriptManager::testKeyCommands(Common::Array<uint16> &commands) const {
+	commands.clear();
+	if (!_runtime.cyberActive || _runtime.activeFrame >= _runtime.activeScript.getFrames().size())
+		return 0;
+	const ScriptFrame &frame = _runtime.activeScript.getFrames()[_runtime.activeFrame];
+	for (uint i = 0; i < frame.interactionCount && i < _runtime.activeInteractionEnabled.size(); ++i) {
+		const ScriptInteraction &interaction = _runtime.activeScript.getInteractions()[frame.firstInteractionIndex + i];
+		if (_runtime.activeInteractionEnabled[i] && interaction.keyboardCommand != 0 && interaction.callbackOffset != 0)
+			commands.push_back(interaction.keyboardCommand);
+	}
+	return commands.size();
+}
+
+Common::String ScriptManager::testFrameLabel() const {
+	if (_runtime.activeFrame >= _runtime.activeScript.getFrames().size())
+		return Common::String();
+	return _runtime.activeScript.getString(_runtime.activeScript.getFrames()[_runtime.activeFrame].labelOffset);
+}
+
+bool ScriptManager::testBriefingPoint(Common::Point &point) const {
+	if (!_briefing->isArmed())
+		return false;
+	const Common::Rect bounds = _briefing->getBounds();
+	point = Common::Point((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
+	return true;
+}
+
 bool ScriptManager::canSaveGame() const {
 	return !_runtime.cyberActive && _runtime.awaitingInteraction && !hasPendingSceneTransition() &&
 		_runtime.activeFrame < _runtime.activeScript.getFrames().size();
@@ -280,6 +377,7 @@ void ScriptManager::restoreFromCyber(SceneRuntimeState &snapshot) {
 }
 
 bool ScriptManager::startCyberScript(const Common::String &memberName) {
+	_engine->getResources()->selectDisc(memberName);
 	if (!_runtime.activeScript.load(_engine->getResources()->scripts(), memberName))
 		return false;
 	if (_engine->shouldQuit())
@@ -413,6 +511,7 @@ bool ScriptManager::applySaveState(SaveState &state, SceneRuntimeState &runtime)
 
 	_engine->getMilestones()->restoreFlags(state.milestones);
 	_runtime = Common::move(runtime);
+	_engine->getResources()->selectDisc(_runtime.activeScript.getMemberName());
 	_playedScenes = Common::move(state.playedScenes);
 	_dialogue->applySaveState(state.dialogue);
 	_runtimeRestorePending = true;
@@ -983,6 +1082,7 @@ ScriptManager::CallbackResult ScriptManager::executeCallback(const CompiledScrip
 			}
 
 			const Common::String memberName = compiledScriptMemberName(target);
+			_engine->getResources()->selectDisc(memberName);
 			if (!_runtime.concurrentScript.load(_engine->getResources()->scripts(), memberName))
 				return kCallbackFailed;
 
@@ -1286,6 +1386,7 @@ bool ScriptManager::performPendingSceneTransition() {
 	_engine->getToolbar()->leave();
 	_dialogue->dismissForSceneTransition("scene-runtime-transition");
 	_briefing->prepareForSceneTransition();
+	_engine->getResources()->selectDisc(memberName);
 	if (!_runtime.activeScript.load(_engine->getResources()->scripts(), memberName))
 		return false;
 
@@ -1573,6 +1674,9 @@ bool ScriptManager::captureCyberKeyboardCommand() {
 	if (command != kCyberLeftCommand && command != kCyberRightCommand &&
 			command != kCyberChooseCommand && command != kCyberEscapeCommand)
 		return false;
+	// Enter picks the dialogue line while a choice is on screen, e.g. KC's Wofford talk.
+	if (command == kCyberChooseCommand && _dialogue->isPending())
+		return false;
 	// IC_P* idle callbacks may wait to open text with no frame interactions.
 	// Left, Right, and Enter must not stop media before that callback runs.
 	if (command != kCyberEscapeCommand) {
@@ -1641,10 +1745,12 @@ bool ScriptManager::serviceCyberKeyboardCommand() {
 	}
 
 	uint nextFrame = _runtime.activeFrame;
+	TestHooks::inCallback = true;
 	debugC(2, kDebugCyber,
 		"Ripper: Cyber keyboard command=0x%04x interaction=%u label='%s' callback=0x%x",
 		command, interactionIndex, interaction->label.c_str(), interaction->callbackOffset);
 	const CallbackResult result = executeCallback(_runtime.activeScript, interaction->callbackOffset, &nextFrame);
+	TestHooks::inCallback = false;
 	if (result == kCallbackFailed)
 		return false;
 
@@ -1703,6 +1809,21 @@ bool ScriptManager::serviceScene() {
 		debugC(1, kDebugSaveLoad,
 			"Ripper: continuing loaded script runtime member='%s' frame=%u",
 			_runtime.activeScript.getMemberName().c_str(), _runtime.activeFrame);
+	}
+
+	if (_testAction >= 0) {
+		const uint action = _testAction;
+		_testAction = -1;
+		const bool ok = SceneActionDispatcher::dispatch(_engine, action, _testActionArgument, "test", 0);
+		g_system->logMessage(LogMessageType::kInfo, Common::String::format(
+			"TEST %s action %u %u done\n", ok ? "ok" : "FAILED", action, _testActionArgument).c_str());
+		presentScreen();
+	}
+
+	if (_testSceneQueued) {
+		_testSceneQueued = false;
+		if (!performPendingSceneTransition())
+			return false;
 	}
 
 	if (_runtime.resumeLoadedPresentation) {
@@ -1824,6 +1945,11 @@ bool ScriptManager::serviceScene() {
 		}
 	}
 
+	// Drop a key that nothing used, as in looping scenes. Left at the head of the queue
+	// it would hold back the hotkeys and skip the next video.
+	if (_runtime.awaitingInteraction && !_runtime.cyberActive)
+		_engine->getInput()->consumeKey();
+
 	if (!_runtime.awaitingInteraction) {
 		_engine->getToolbar()->leave();
 		_engine->getCursor()->setVisible(false);
@@ -1884,7 +2010,9 @@ bool ScriptManager::serviceScene() {
 			hoveredInteraction->label.c_str(), mouse.position.x, mouse.position.y,
 			bounds.left, bounds.top, bounds.width(), bounds.height());
 		uint nextFrame = _runtime.activeFrame;
+		TestHooks::inCallback = true;
 		const CallbackResult result = executeCallback(_runtime.activeScript, hoveredInteraction->callbackOffset, &nextFrame);
+		TestHooks::inCallback = false;
 		if (result == kCallbackFailed)
 			return false;
 

@@ -33,6 +33,7 @@
 
 #include "ripper/cursor.h"
 #include "ripper/detection.h"
+#include "ripper/dialogue.h"
 #include "ripper/display.h"
 #include "ripper/input.h"
 #include "ripper/media/playback_pause.h"
@@ -377,6 +378,21 @@ MediaPlayer::PlaybackInputResult MediaPlayer::servicePlaybackInput(
 				decoder.isPaused(), dispatched);
 			return dispatched ? kContinuePlayback : kStopPlayback;
 		}
+	}
+
+	// A looping scene never ends by itself: hand keys to the dialogue chooser here,
+	// and drop the rest so that they do not hold back the hotkeys behind them.
+	// Cyberspace scenes without a dialogue read the other keys as their own commands.
+	if (policy.serviceSceneUi && policy.stopOnMouse && !toolbarOwnsInput && _input->hasPendingKey() &&
+			(!_engine->getScripts()->isCyberActive() ||
+				(_engine->getScripts()->getDialogue()->isPending() && _input->peekKey() != 0x1b))) {
+		const uint16 command = _input->peekKey();
+		if (_engine->getScripts()->getDialogue()->isPending() && command == 0x0d)
+			return kStopForMouse;
+		_input->consumeKey();
+		uint result = 0;
+		_engine->getScripts()->getDialogue()->serviceKeyboard(command, result);
+		return kContinuePlayback;
 	}
 
 	if (!policy.allowEscSpace || !_input->hasPendingKey())

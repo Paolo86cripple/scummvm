@@ -63,6 +63,9 @@ public:
 	void rebuildPresentationBands(const char *reason) const;
 	bool isPending() const { return _pending; }
 	bool hasChoices() const { return !_choices.empty(); }
+	uint testChoiceCount() const { return _choices.size(); }
+	const Common::String &testChoiceText(uint index) const { return _choices[index].text; }
+	uint testSelectedIndex() const { return _chooser.selectedIndex(); }
 	void clearPending();
 	void dismissForSceneTransition(const char *reason);
 	bool syncGame(Common::Serializer &serializer);

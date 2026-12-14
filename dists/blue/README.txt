@@ -10,6 +10,8 @@ Added in this fork
                                  (English Windows 3-CD version)
   Riana Rouge (1997)             new "riana" engine, plays to the ending
                                  (English Windows 3-CD version)
+  Ripper (Take-Two, 1996)        "ripper" engine (ScummVM pull request 8076),
+                                 plays to the ending (English DOS 6-CD version)
   The X-Files Game (1998)        new "xfiles" engine, plays to the ending
                                  (English DVD edition)
   Under a Killing Moon (1994)    new "texmurphy" engine, plays to the ending
@@ -79,7 +81,15 @@ Setting up the games
     Controls: left click to act, Space skips a movie, the small bar at the
     bottom of the screen opens Save, Load, Skip and Quit.
 
-All six games are new work and are marked unstable. Please report bugs at
+  Ripper
+    Make a game folder with the files from the INSTALL folder of CD 1
+    (RIPPER.EXE, INTERFAC.PL, SOUND.PL, SCRIPT.PL and the rest) and the
+    contents of the six CDs in subfolders named cd1 to cd6, and add that
+    game folder. Only the English DOS version is recognised.
+    Controls: left click to act, Esc skips a movie, move the pointer to the
+    top of the screen for the toolbar (WAC, map, save, restore, quit).
+
+All seven games are new work and are marked unstable. Please report bugs at
 https://github.com/Alexbeav/scummvm-blue/issues with a save from just before
 the problem and a screenshot.
 
@@ -91,6 +101,6 @@ Licence
   commit).
 
 Discworld Noir is (c) Perfect Entertainment and GT Interactive; Discworld is a
-trademark of the Terry Pratchett estate. Black Dahlia is (c) Take-Two
-Interactive. This project is not affiliated with them or with the ScummVM
-team.
+trademark of the Terry Pratchett estate. Black Dahlia and Ripper are
+(c) Take-Two Interactive. This project is not affiliated with them or with
+the ScummVM team.

@@ -47,6 +47,7 @@ class ResourceManager;
 class SceneAudioManager;
 class ScriptManager;
 class RipperSettings;
+class TestScript;
 class ToolbarManager;
 class WacManager;
 class WorldMap;
@@ -124,6 +125,7 @@ private:
 	Common::ScopedPtr<ResourceManager> _resources;
 	Common::ScopedPtr<ScriptManager> _scripts;
 	Common::ScopedPtr<RipperSettings> _settings;
+	Common::ScopedPtr<TestScript> _testScript;
 	Common::ScopedPtr<ToolbarManager> _toolbar;
 	Common::ScopedPtr<WacManager> _wac;
 	Common::ScopedPtr<WorldMap> _worldMap;

@@ -41,8 +41,14 @@ public:
 	uint16 service(uint frame) override;
 	bool ownsInput() const override { return true; }
 
+	/** The gallery that is running, for scripted test input; null otherwise. */
+	static KdShootingGallery *s_active;
+	/** Scripted test input: the centre of a reward target on the current frame, in screen coordinates. */
+	bool testTarget(Common::Point &target) const;
+
 private:
 	static const uint kTargetClassCount = 2;
+	uint _testFrameIndex = 0;
 	static const uint kAudioCueCount = 13;
 
 	struct Config {

@@ -408,6 +408,8 @@ void WacManager::run() {
 	}
 
 	debugC(1, kDebugWac, "Ripper: entered WAC front-end loop");
+	// A key left over from the scene must not close the WAC at once.
+	_engine->getInput()->drainKeys();
 	_engine->getInput()->discardMouseTransitions();
 	_hoveredControl = -1;
 	_pressedControl = -1;

@@ -9,6 +9,7 @@ MODULE_OBJS := \
 	cyber.o \
 	diagnostics/milestone_overlay.o \
 	diagnostics/screen_presenter.o \
+	diagnostics/test_script.o \
 	dialogue.o \
 	display.o \
 	ini.o \

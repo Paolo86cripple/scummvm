@@ -28,6 +28,7 @@
 
 #include "ripper/cursor.h"
 #include "ripper/detection.h"
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/display.h"
 #include "ripper/input.h"
 #include "ripper/milestones.h"
@@ -343,6 +344,11 @@ bool WorldMap::run(Common::String &targetScript, uint &chapter) {
 	_engine->getCursor()->update(kWorldMapCursor);
 	debugC(1, kDebugScene, "Ripper: entered world map availableLocations=%u", _visibleLocations.size());
 
+	TestHooks::mapNames.clear();
+	for (uint i = 0; i < _visibleLocations.size(); ++i)
+		TestHooks::mapNames.push_back(_locations[_visibleLocations[i]].name);
+	TestHooks::mapOpen = true;
+
 	bool cancelled = false;
 	bool selected = false;
 	while (!_engine->shouldQuit() && !cancelled && !selected) {
@@ -413,6 +419,7 @@ bool WorldMap::run(Common::String &targetScript, uint &chapter) {
 		g_system->delayMillis(10);
 	}
 
+	TestHooks::mapOpen = false;
 	_engine->getCursor()->setVisible(false);
 	if (selected) {
 		const uint locationIndex = _visibleLocations[_selectedVisible];

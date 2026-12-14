@@ -39,6 +39,14 @@ public:
 
 	Result run(uint completionFlag) override;
 	uint16 service(uint frame) override;
+
+	/** The shooter that is running, for scripted test input; null otherwise. */
+	static KjBlobShooter *s_active;
+	/**
+	 * Scripted test input: a visible point of the nearest blob (screen coordinates), and
+	 * whether each shot needs the button released first.
+	 */
+	bool testTarget(Common::Point &target, bool &singleShot) const;
 	bool ownsInput() const override { return true; }
 
 private:

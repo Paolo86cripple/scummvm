@@ -28,6 +28,7 @@
 #include "ripper/cursor.h"
 #include "ripper/cyber.h"
 #include "ripper/detection.h"
+#include "ripper/diagnostics/test_hooks.h"
 #include "ripper/milestones.h"
 #include "ripper/puzzles/board_arrangement.h"
 #include "ripper/puzzles/board_game.h"
@@ -138,6 +139,30 @@ const char *SceneActionDispatcher::actionName(uint action) {
 
 bool SceneActionDispatcher::dispatch(RipperEngine *engine, uint action, uint argument,
 		const char *scriptName, uint32 commandOffset) {
+	if (TestHooks::autosolve) {
+		static const uint puzzles[] = { 1, 4, 5, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 27, 29, 33, 34, 38, 60, 61 };
+		for (uint i = 0; i < ARRAYSIZE(puzzles); ++i) {
+			if (puzzles[i] == action && argument != 0) {
+				g_system->logMessage(LogMessageType::kInfo, Common::String::format(
+					"TEST autosolve action=%u flag=%u script=%s\n", action, argument, scriptName).c_str());
+				return engine->getMilestones()->set(argument, true, "autosolve");
+			}
+		}
+	}
+
+	struct EngineSceneGuard {
+		uint previous;
+		bool previousCallback;
+		explicit EngineSceneGuard(uint scene) : previous(TestHooks::engineScene), previousCallback(TestHooks::inCallback) {
+			TestHooks::engineScene = scene;
+			TestHooks::inCallback = false;
+		}
+		~EngineSceneGuard() {
+			TestHooks::engineScene = previous;
+			TestHooks::inCallback = previousCallback;
+		}
+	};
+	EngineSceneGuard guard(action == 6 || (action > 40 && action != 62) ? 0 : action);
 	const char *program;
 	switch (action) {
 	case kSceneActionCircuitChipPuzzle: {

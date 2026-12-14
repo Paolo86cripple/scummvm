@@ -54,6 +54,7 @@ public:
 	void draw();
 
 	bool isArmed() const { return _armed; }
+	const Common::Rect &getBounds() const { return _bounds; }
 	uint getSelector() const { return _selector; }
 	uint16 getAnnouncedSelectors() const { return _announcedSelectors; }
 
