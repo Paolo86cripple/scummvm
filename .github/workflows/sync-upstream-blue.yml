@@ -32,15 +32,25 @@ jobs:
           git remote add upstream https://github.com/scummvm/scummvm.git
           git remote add blue https://github.com/Alexbeav/scummvm-blue.git
 
-      - name: Merge upstream/master
+      - name: Merge upstream/master e blue/master
         run: |
-          git fetch --no-tags upstream master
-          git merge --no-edit upstream/master
-
-      - name: Merge blue/master
-        run: |
-          git fetch --no-tags blue master
-          git merge --no-edit blue/master
+          # Il token automatico di GitHub non può pushare modifiche ai file in
+          # .github/workflows: nei merge si tengono sempre i workflow del fork.
+          merge_keep_workflows() {
+            git fetch --no-tags "$1" master
+            git merge --no-commit --no-ff "$1/master" || true
+            if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+              git restore --source=HEAD --staged --worktree -- .github/workflows
+              if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+                echo "::error::Conflitti nel merge di $1/master:"
+                git diff --name-only --diff-filter=U
+                exit 1
+              fi
+              git commit --no-edit
+            fi
+          }
+          merge_keep_workflows upstream
+          merge_keep_workflows blue
 
       - name: Push
         run: |
