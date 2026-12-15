@@ -340,10 +340,12 @@ const Graphics::Surface *CinepakDecoder::decodeFrame(Common::SeekableReadStream 
 
 	// Borrowed from FFMPEG. This should cut out the extra data Cinepak for Sega has (which is useless).
 	// The theory behind this is that this is here to confuse standard Cinepak decoders. But, we won't let that happen! ;)
+	// Other files (Journeyman Project 3 conversations) pad key frames with
+	// trailing bytes; only skip the Sega marker when it is really there.
 	if (_curFrame.length != (uint32)stream.size()) {
 		if (stream.readUint16BE() == 0xFE00)
 			stream.readUint32BE();
-		else if ((stream.size() % _curFrame.length) == 0)
+		else
 			stream.seek(-2, SEEK_CUR);
 	}
 
