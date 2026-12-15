@@ -104,9 +104,10 @@ const Topic kTopics[] = {
 };
 
 void crossDeck(RunawayEngine &vm) {
-	for (uint i = 0; i < 4; ++i) {
+	static const int steps[] = {1500, 1300, 1200, 1100};
+	for (int x : steps) {
 		vm.delay(300);
-		vm.effect(16 + vm.randomVariant(4));
+		vm.footstep(5, x, 80);
 	}
 }
 
@@ -409,7 +410,8 @@ void RunawayEngine::drawDeck() {
 		drawGraphic(16, 42 + mouth);
 	else
 		drawActor();
-	if (_position.y > 395)
+	const byte zone = walkZone(_position);
+	if (zone == 4 || zone == 5)
 		drawGraphic(5);
 	drawGraphic(4);
 }

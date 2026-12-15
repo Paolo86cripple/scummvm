@@ -19,14 +19,19 @@
  *
  */
 
-#include "common/config-manager.h"
 #include "common/events.h"
 #include "common/system.h"
-#include "graphics/cursorman.h"
 #include "hollywood/runaway/runaway2/engine.h"
 
 namespace Hollywood {
 namespace Runaway2 {
+
+static const int kVolumeCenter = 670;
+static const int kVolumeTravel = 198;
+
+static Common::Rect volumeSliderRect() {
+	return Common::Rect(kVolumeCenter - 106, 340, kVolumeCenter + 106, 365);
+}
 
 const TurtleMenu::Button TurtleMenu::_controls[] = {
 	{kLoad,           60, 288, 180, 270, "LOAD"},
@@ -38,8 +43,7 @@ const TurtleMenu::Button TurtleMenu::_controls[] = {
 	{kAntialiasOn,   409, 104, 522, 275, "antialiasing Brian"},
 	{kVideoQuality,  409, 144, 522, 275, "high quality video"},
 	{kAudioQuality,  409, 184, 522, 275, "high quality audio"},
-	{kVolume,        409, 224, 180, 278, "volume"},
-	{kBrightness,    751, 224, 180, 278, "brightness"},
+	{kVolume,        580, 224, 180, 278, "volume"},
 	{kStoreSettings, 475, 396, 390, 280, "save configuration"},
 	{kDefaults,      475, 436, 390, 280, "default configuration"},
 	{kShowCredits,   409, 552, 180, 282, "credits"},
@@ -67,7 +71,10 @@ bool TurtleMenu::load(const Graphics::ManagedSurface &cursors, const RunawayFont
 			!decodeRunawaySurface(pixels, 202, 24, _slider))
 		return false;
 	for (uint i = 0; i < ARRAYSIZE(_sprites); ++i) {
-		if (!readRunawayIndexedChunk(file, 24, 312, 270 + i, pixels) || !_sprites[i].loadPackedAnimation(Common::move(pixels)))
+		const uint bank = 270 + i;
+		if (bank == 284) // Unused lamp animation
+			continue;
+		if (!readRunawayIndexedChunk(file, 24, 312, bank, pixels) || !_sprites[i].loadPackedAnimation(Common::move(pixels)))
 			return false;
 	}
 	_captionFont = captionFont;
@@ -115,6 +122,8 @@ RunawayMenu::Control TurtleMenu::controlAt(Common::Point mouse) const {
 	const int top = MenuButtons::at(mouse);
 	if (top >= 0)
 		return top ? kPlay : _canSave ? kOpenInventory : kNoControl;
+	if (_page == kChapters)
+		return kNoControl;
 	if (_page == kSaves)
 		return RunawayMenu::controlAt(mouse);
 	mouse.y -= kRunawayViewportTop;
@@ -122,31 +131,24 @@ RunawayMenu::Control TurtleMenu::controlAt(Common::Point mouse) const {
 		if (Common::Rect(b.x, b.y, b.x + b.width, b.y + 24).contains(mouse))
 			return buttonControl(b.control);
 	}
-	if (mouse.y >= 340 && mouse.y < 365) {
-		if (mouse.x >= 394 && mouse.x < 606)
-			return kVolume;
-		if (mouse.x >= 736 && mouse.x < 948)
-			return kBrightness;
-	}
+	if (volumeSliderRect().contains(mouse))
+		return kVolume;
 	return kNoControl;
 }
 
 RunawayMenu::Command TurtleMenu::click(bool right) {
-	if (!right && _confirmation == kNoConfirmation) {
+	if (!right && _page != kChapters && _confirmation == kNoConfirmation) {
 		_notice.clear();
 		const Control control = controlAt(_mouse);
 		if (control == kPlay)
-			return kResume;
+			return _chapterCount ? cancel() : kResume;
 		if (control == kRecap || control == kShowCredits)
 			return control == kRecap ? kPreviously : kCreditsMovie;
-		if (control == kVolume || control == kBrightness) {
-			_dragging = control;
-			_dragX = _mouse.x;
-			_dragValue = control == kVolume ? _settings.volume : _settings.brightness;
-			if (_mouse.y >= kRunawayViewportTop + 340) {
-				_dragX = (control == kVolume ? 400 : 742);
-				_dragValue = 0;
-			}
+		if (control == kVolume) {
+			_dragging = kVolume;
+			const bool slider = _mouse.y >= kRunawayViewportTop + volumeSliderRect().top;
+			_dragX = slider ? kVolumeCenter - kVolumeTravel / 2 : _mouse.x;
+			_dragValue = slider ? 0 : _settings.volume;
 			return update(_mouse);
 		}
 	}
@@ -154,25 +156,11 @@ RunawayMenu::Command TurtleMenu::click(bool right) {
 }
 
 RunawayMenu::Command TurtleMenu::update(Common::Point mouse) {
-	if (_dragging == kVolume || _dragging == kBrightness) {
+	if (_dragging == kVolume) {
 		_mouse = mouse;
-		const int maximum = _dragging == kVolume ? 256 : 100;
-		const int value = CLIP(_dragValue + (mouse.x - _dragX) * maximum / 198, 0, maximum);
-		if (_dragging == kVolume)
-			_settings.volume = value;
-		else
-			_settings.brightness = value;
-		return kSettingsChanged;
+		return adjustVolume(_dragValue + (mouse.x - _dragX) * 256 / kVolumeTravel - _settings.volume);
 	}
 	return RunawayMenu::update(mouse);
-}
-
-RunawayMenu::Command TurtleMenu::adjust(int delta) {
-	if (_page == kOptions && _confirmation == kNoConfirmation && controlAt(_mouse) == kBrightness) {
-		_settings.brightness = CLIP(_settings.brightness + delta, 0, 100);
-		return kSettingsChanged;
-	}
-	return RunawayMenu::adjust(delta);
 }
 
 void TurtleMenu::release() {
@@ -190,7 +178,7 @@ void TurtleMenu::tick(uint32 now) {
 			sample = roll < 300 ? 96 : roll < 720 ? 97 : roll < 958 ? 98 : 99;
 		} while (sample == _previewSample);
 		_previewSample = sample;
-		_demoAudio.playMenuSample(sample, Audio::Mixer::kSFXSoundType, _previewEffect, 255);
+		_gameAudio.playMenuSample(sample, Audio::Mixer::kSFXSoundType, _previewEffect, 255);
 	}
 	const uint steps = MIN<uint>(12, now / 20 - _now / 20);
 	const Control hover = controlAt(_mouse);
@@ -234,7 +222,6 @@ Common::U32String TurtleMenu::caption() const {
 	if (_page == kName)
 		return text(RunawayStrings::kEnterSaveName);
 	if (_dragging == kVolume) return _strings.translate("MOVE THE MOUSE LEFT AND RIGHT TO ADJUST THE VOLUME");
-	if (_dragging == kBrightness) return _strings.translate("MOVE THE MOUSE LEFT AND RIGHT TO ADJUST THE BRIGHTNESS");
 	if (_confirmation == kConfirmExit) return _strings.translate("CLOSE RUNAWAY");
 	if (_confirmation == kConfirmDelete) return _strings.translate("ERASE GAME");
 	if (_confirmation == kConfirmOverwrite) return _strings.translate("OVERWRITE THIS GAME");
@@ -255,7 +242,6 @@ Common::U32String TurtleMenu::caption() const {
 	case kAntialiasOff: return _strings.translate("TURN BRIAN ANTIALIAS OFF (SLOW COMPUTERS)");
 	case kShowCredits: return _strings.translate("SHOW CREDITS");
 	case kRecap: return _strings.translate("PREVIOUSLY ON RUNAWAY");
-	case kBrightness: return _strings.translate("ADJUST BRIGHTNESS TO PLAY RUNAWAY");
 	case kVolume: return _strings.translate("ADJUST AUDIO VOLUME");
 	case kStoreSettings: return _strings.translate("SAVE CURRENT CONFIGURATION");
 	case kDefaults: return _strings.translate("RESTORE DEFAULT CONFIGURATION");
@@ -306,6 +292,10 @@ void TurtleMenu::drawSaveNumber(Graphics::ManagedSurface &screen, const Common::
 }
 
 void TurtleMenu::draw(Graphics::ManagedSurface &screen) {
+	if (_page == kChapters) {
+		drawChapters(screen);
+		return;
+	}
 	screen.clear();
 	screen.blitFrom(_background, Common::Point(0, kRunawayViewportTop));
 	drawSprite(screen, 272, 0, 35, 118);
@@ -323,6 +313,8 @@ void TurtleMenu::draw(Graphics::ManagedSurface &screen) {
 		drawSprite(screen, b.bank + (toggle ? on : enabled && frame > 0), frame, b.x - 34, b.y - 10);
 		if (on)
 			drawSprite(screen, 277, 0, b.x - 10 - 2 * frame, b.y - 10);
+		if (b.control == kShowCredits || b.control == kRecap)
+			drawSprite(screen, b.control == kShowCredits ? 286 : 287, frame);
 		Common::String label(b.label);
 		if (toggle)
 			label += on ? " ON" : " OFF";
@@ -330,26 +322,20 @@ void TurtleMenu::draw(Graphics::ManagedSurface &screen) {
 			b.width + 40, enabled ? 0xffff : 0x9cd3, Graphics::kTextAlignCenter);
 	}
 	if (_page == kOptions) {
-		drawSprite(screen, 285);
-		drawSprite(screen, 285, _dragging == kVolume ? 3 + (_now / 60) % 20 : 2);
-		drawSprite(screen, 284);
-		drawSprite(screen, 284, _settings.brightness + 2);
-		for (uint i = 0; i < 2; ++i) {
-			const int x = i ? 740 : 398;
-			const uint value = i ? _settings.brightness : (_settings.volume * 100 + 128) / 256;
-			const int pos = MIN<uint>(198, value * 2);
-			drawSprite(screen, 278, 13, x - 23, 330);
-			screen.copyRectToSurface(_slider, x, kRunawayViewportTop + 346, Common::Rect(202, 12));
-			if (pos)
-				screen.copyRectToSurface(_slider, x, kRunawayViewportTop + 346, Common::Rect(0, 12, pos + 4, 24));
-			drawSprite(screen, 277, 1, x - 20 + pos, 330);
-		}
-		drawSprite(screen, 286, _frames[13]);
-		drawSprite(screen, 287, _frames[14]);
+		// The speaker sprite is positioned relative to its original centre at x = 499.
+		drawSprite(screen, 285, 0, kVolumeCenter - 499);
+		drawSprite(screen, 285, _dragging == kVolume ? 3 + (_now / 60) % 20 : 2, kVolumeCenter - 499);
+		const int x = kVolumeCenter - _slider.w / 2;
+		const int pos = (_settings.volume * kVolumeTravel + 128) / 256;
+		drawSprite(screen, 278, 13, x - 23, 330);
+		screen.copyRectToSurface(_slider, x, kRunawayViewportTop + 346, Common::Rect(202, 12));
+		if (pos)
+			screen.copyRectToSurface(_slider, x, kRunawayViewportTop + 346, Common::Rect(0, 12, pos + 4, 24));
+		drawSprite(screen, 277, 1, x - 20 + pos, 330);
 	} else {
 		drawSaveGrid(screen);
 	}
-	_buttons.draw(screen, _mouse, _now, _mouse.y < kRunawayViewportTop && _confirmation == kNoConfirmation);
+	_buttons.draw(screen, _mouse, _now, _mouse.y < kRunawayViewportTop && _confirmation == kNoConfirmation, !_chapterCount);
 	drawFooter(screen);
 	if (_page == kName) {
 		Common::U32String description = _name;
@@ -358,52 +344,120 @@ void TurtleMenu::draw(Graphics::ManagedSurface &screen) {
 	}
 }
 
-RunawayMenu::Settings RunawayEngine::readSettings() const {
-	RunawayMenu::Settings settings = RunawayMenuEngine::readSettings();
-	if (ConfMan.hasKey("runaway_brightness"))
-		settings.brightness = CLIP(ConfMan.getInt("runaway_brightness"), 0, 100);
-	return settings;
+// Keep the large preview animations alive only while choosing a chapter.
+class ChapterMenu : public TurtleMenu {
+public:
+	ChapterMenu(Audio::Mixer *mixer, const RunawayStrings &strings, RunawayAudio &audio, MenuButtons &buttons, Common::RandomSource &random) :
+		TurtleMenu(mixer, strings, audio, buttons, random) {}
+	bool loadChapters(byte last);
+	void tick(uint32 now) override;
+
+private:
+	int chapterAt(Common::Point mouse) const override;
+	void drawChapters(Graphics::ManagedSurface &screen) override;
+	void compose();
+
+	struct Preview {
+		RoomGraphic image, border;
+		uint frame = 0;
+	};
+	Preview _previews[kEpilogue + 1];
+	RoomGraphic _title;
+	Graphics::ManagedSurface _backdrop, _view;
+	SoundChannel _music;
+	int _playing = -1;
+};
+
+bool ChapterMenu::loadChapters(byte last) {
+	assert(last >= 1 && last <= kEpilogue);
+	Common::File file;
+	Common::Array<byte> data;
+	if (!file.open("RESOURCE.000") || !readRunawayIndexedChunk(file, 24, 312, 79 + last, data) ||
+			!decodeRunawaySurface(data, kRunawayScreenWidth, kRunawayViewportHeight, _backdrop))
+		return false;
+	for (uint i = 0; i <= last; ++i) {
+		if (!readRunawayIndexedChunk(file, 24, 312, 87 + i, data) || !_previews[i].image.loadPackedAnimation(Common::move(data)))
+			return false;
+		if (i && (!readRunawayIndexedChunk(file, 24, 312, 94 + i, data) || !_previews[i].border.loadPatch(Common::move(data))))
+			return false;
+	}
+	if (!readRunawayIndexedChunk(file, 24, 312, 102, data) || !_title.loadPatch(Common::move(data)))
+		return false;
+	_view.create(_backdrop.w, _backdrop.h, _backdrop.format);
+	return true;
+}
+
+int ChapterMenu::chapterAt(Common::Point mouse) const {
+	// The original builds its hit map from frame zero, with later pictures on top.
+	for (int i = _chapterCount; i >= 0; --i) {
+		if (_previews[i].image.covers(0, mouse.x, mouse.y - kRunawayViewportTop))
+			return i;
+	}
+	return -1;
+}
+
+void ChapterMenu::compose() {
+	_view.blitFrom(_backdrop);
+	for (uint i = 0; i <= _chapterCount; ++i) {
+		const Preview &preview = _previews[i];
+		preview.border.draw(_view, Common::Point());
+		preview.image.draw(_view, Common::Point(), preview.frame);
+	}
+	_title.draw(_view, Common::Point());
+}
+
+void ChapterMenu::tick(uint32 now) {
+	const int selected = _page == kChapters ? _selectedChapter : -1;
+	if (selected != _playing) {
+		_music.stop();
+		_playing = selected;
+		if (selected >= 0)
+			_gameAudio.playMenuSample(101 + selected, Audio::Mixer::kMusicSoundType, _music, 128, true);
+	}
+	if (!_now) {
+		compose();
+	} else if (selected >= 0 && now / 80 != _now / 80) {
+		Preview &preview = _previews[selected];
+		preview.frame = (preview.frame + 1) % preview.image.frameCount();
+		compose();
+	}
+	TurtleMenu::tick(now);
+}
+
+void ChapterMenu::drawChapters(Graphics::ManagedSurface &screen) {
+	screen.clear();
+	screen.blitFrom(_view, Common::Point(0, kRunawayViewportTop));
+	_buttons.draw(screen, _mouse, _now, _mouse.y < kRunawayViewportTop, false);
+	Common::U32String label;
+	if (_selectedChapter == 0)
+		label = _strings.translate("PLAY RUNAWAY FROM THE VERY BEGINNING");
+	else if (_selectedChapter == kEpilogue)
+		label = _strings.translate("MALA ISLAND, THE MORNING AFTER");
+	else if (_selectedChapter > 0)
+		label = Common::U32String::format(_strings.translate("PLAY CHAPTER %d"), _selectedChapter);
+	else if (MenuButtons::at(_mouse) == 1)
+		label = _strings.translate("OPTIONS");
+	_captionFont.drawMenuString(screen.surfacePtr(), label, 0, 684, kRunawayScreenWidth, 0xffff, Graphics::kTextAlignCenter);
+}
+
+int RunawayEngine::selectChapter() {
+	ChapterMenu menu(_mixer, _strings, _audio, _buttons, _random);
+	const byte last = MAX<byte>(1, unlockedChapter());
+	if (!menu.load(_cursors, _font) || !menu.loadChapters(last)) {
+		_error = Common::Error(Common::kReadingFailed, "Cannot load the Runaway 2 chapter menu");
+		return -1;
+	}
+	_inMenu = true;
+	_loadedGame = false;
+	const int chapter = pauseMenu(menu, _screen, last);
+	_scrollLeft = _scrollRight = false;
+	_loadedGame = _inMenu = false;
+	return chapter;
 }
 
 void RunawayEngine::applySettings(const RunawayMenu::Settings &settings, bool restoreDefaults) {
 	RunawayMenuEngine::applySettings(settings, restoreDefaults);
 	_antialias = settings.antialias;
-	setBrightness(settings.brightness);
-	ConfMan.setInt("runaway_brightness", _brightness);
-}
-
-void RunawayEngine::setBrightness(int value) {
-	if (value == _brightness)
-		return;
-	_brightness = value;
-	if (value == 50)
-		return;
-	// The Windows demo offsets each channel of the 16-bit DirectDraw gamma ramp.
-	const int offset = (value * 2 - 100) * 326;
-	uint16 red[32], green[64];
-	for (uint i = 0; i < ARRAYSIZE(red); ++i)
-		red[i] = CLIP<int>(((i << 3) | (i >> 2)) * 256 + offset, 0, 0xff00) >> 11;
-	for (uint i = 0; i < ARRAYSIZE(green); ++i)
-		green[i] = CLIP<int>(((i << 2) | (i >> 4)) * 256 + offset, 0, 0xff00) >> 10;
-	_gamma.resize(65536);
-	for (uint i = 0; i < _gamma.size(); ++i)
-		_gamma[i] = (red[i >> 11] << 11) | (green[(i >> 5) & 63] << 5) | red[i & 31];
-}
-
-void RunawayEngine::present(const Graphics::ManagedSurface &screen) {
-	if (_brightness == 50) {
-		RunawayMenuEngine::present(screen);
-		return;
-	}
-	if (_display.empty())
-		_display.create(screen.w, screen.h, screen.format);
-	for (int y = 0; y < screen.h; ++y) {
-		const uint16 *src = (const uint16 *)screen.getBasePtr(0, y);
-		uint16 *dst = (uint16 *)_display.getBasePtr(0, y);
-		for (int x = 0; x < screen.w; ++x)
-			dst[x] = _gamma[src[x]];
-	}
-	RunawayMenuEngine::present(_display);
 }
 
 void RunawayEngine::showPauseMenu() {

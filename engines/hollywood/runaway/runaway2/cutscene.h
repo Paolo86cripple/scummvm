@@ -38,7 +38,11 @@ public:
 	bool skipped() const { return _skipped; }
 	bool logos();
 	bool intro(uint entry);
-	bool chat(bool interlude);
+	bool chat(uint scene);
+	bool colonelReply(uint line);
+	bool chapterTwoMovie(uint number);
+	bool chapterThreeMovie(uint number);
+	bool chapterFourMovie(uint number);
 	bool yachtMovie(uint number);
 	bool pirateMovie(uint number);
 	bool pirateFinale(uint entry);
@@ -70,10 +74,11 @@ private:
 	void effect(uint sample, byte volume = 128, bool loop = false);
 
 	bool openMovie(const char *clip);
+	bool openColonelMovie();
 	bool openFaces(const char *clip, uint stride = 66);
 	bool play(uint first, uint last, const Cue *cues = nullptr, uint count = 0);
 	bool closeUp(uint frame, uint line, uint pose);
-	bool drawFace(uint pose, bool eyes, byte expression);
+	bool drawFace(uint pose, uint base, bool eyes, byte expression);
 	void movieSound(uint frame);
 	void yachtDialogue(uint line, uint pause = 0);
 
@@ -83,6 +88,7 @@ private:
 	void background(int camera = 0);
 	void layer(uint chunk, uint frame = 0, int x = 0);
 
+	bool professorSimon();
 	bool attack();
 	bool dream();
 	bool laboratory();
@@ -92,7 +98,6 @@ private:
 	bool village();
 	bool beach(bool second);
 	bool cliff();
-	void footstep(uint first);
 
 	RunawayEngine &_vm;
 	Graphics::ManagedSurface &_screen;
@@ -103,7 +108,7 @@ private:
 	byte _color = 0;
 	const char *_musicBank = "RESOURCE.M01";
 	const char *_effectsBank = "RESOURCE.S01";
-	SoundChannel _music, _ambient, _effect, _loop, _steps, _surf;
+	SoundChannel _music, _ambient, _effect, _loop, _surf;
 	Video::BinkDecoder _movie, _faces;
 	Common::String _clip;
 	const Face *_poses = nullptr;

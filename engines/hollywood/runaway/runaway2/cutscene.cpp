@@ -38,7 +38,7 @@ bool RunawayEngine::playPirateMovie(uint number) {
 		result = scene.pirateMovie(number) || scene.skipped();
 	}
 	if (number == 27)
-		_audio.roomSound(kCabin);
+		_audio.roomSound();
 	return result;
 #else
 	return false;
@@ -48,13 +48,26 @@ bool RunawayEngine::playPirateMovie(uint number) {
 bool RunawayEngine::enterScene(uint entry) {
 #ifdef USE_BINK
 	switch (entry) {
-	case 4000:
-		return loadRoom(4120);
-	case 5000:
-		_items.clear();
-		_selected = 0;
-		memset(_flags, 0, sizeof(_flags));
-		return loadRoom(5010);
+	case 7000: case 9040: {
+		_audio.stopRoomSound();
+		{
+			Cutscene scene(*this);
+			if (!scene.chat(9022) && !scene.skipped())
+				return false;
+		}
+		return shouldQuit() || loadRoom(7100);
+	}
+	case 2000: case 9050: {
+		_audio.stopRoomSound();
+		{
+			Cutscene scene(*this);
+			if (!scene.chat(9023) && !scene.skipped())
+				return false;
+		}
+		return shouldQuit() || loadRoom(2010);
+	}
+	case 4000: case 5000:
+		return loadRoom(entry == 4000 ? 4120 : 5010);
 	case 5100: case 5110: case 5080: {
 		_audio.stopRoomSound();
 		{
@@ -66,11 +79,18 @@ bool RunawayEngine::enterScene(uint entry) {
 	}
 	case 1000:
 		return loadRoom(1103);
+	case 6000:
+		_done = true;
+		return true;
 	case 0: case 9000: case 9020: case 9010:
 		if (!entry) {
 			Cutscene scene(*this);
 			if (!scene.logos() && !scene.skipped())
 				return false;
+			if (unlockedChapter()) {
+				_done = true;
+				return true;
+			}
 		}
 		if (!shouldQuit()) {
 			Cutscene scene(*this);
@@ -79,13 +99,15 @@ bool RunawayEngine::enterScene(uint entry) {
 		}
 		return shouldQuit() || loadRoom(1103);
 	case 3000: case 9030: {
-		// The bridge leads into the next chapter's conversation with Sushi.
 		_audio.stopRoomSound();
-		_done = true;
-		Cutscene scene(*this);
-		return scene.chat(true) || scene.skipped();
+		{
+			Cutscene scene(*this);
+			if (!scene.chat(9021) && !scene.skipped())
+				return false;
+		}
+		return shouldQuit() || loadRoom(3020);
 	}
-	case 5081: case 5840: case 5820: case 5860: case 5821: {
+	case 5081: case 5840: case 5841: case 5820: case 5860: case 5821: {
 		_audio.stopRoomSound();
 		_done = true;
 		if (entry == 5081) {
@@ -96,7 +118,11 @@ bool RunawayEngine::enterScene(uint entry) {
 		if (entry == 5081 && !shouldQuit() && !playCredits())
 			return false;
 		Cutscene scene(*this);
-		return shouldQuit() || scene.epilogue(entry) || scene.skipped();
+		if (!shouldQuit() && !scene.epilogue(entry) && !scene.skipped())
+			return false;
+		if (!shouldQuit() && (entry == 5081 || entry == 5840))
+			unlockChapter(kEpilogue);
+		return true;
 	}
 	}
 #endif
@@ -107,13 +133,15 @@ bool RunawayEngine::enterScene(uint entry) {
 
 RunawayEngine::Cutscene::Cutscene(RunawayEngine &vm) :
 		_vm(vm), _screen(vm._screen), _audio(vm._audio), _system(vm._system) {
+	_audio.setListenerPosition(Common::Point(kRunawayScreenWidth / 2, 0));
 	CursorMan.showMouse(false);
 	_screen.clear();
 }
 
 RunawayEngine::Cutscene::~Cutscene() {
 	stopSpeech();
-	_audio.stopEffect();
+	_audio.stopEffects();
+	_vm.updateListener();
 }
 
 bool RunawayEngine::Cutscene::playing() {
@@ -172,6 +200,19 @@ void RunawayEngine::Cutscene::startLine(uint line, byte color) {
 	const uint32 id = _scene * 10000U + line * 10;
 	debugC(2, kDebugScene, "Runaway 2: cutscene speech %u", id);
 	_vm._speechIndex = _audio.findLine(id);
+	// The English release starts Lokelani's line at the second subtitle.
+	if (_vm._speechIndex < 0 && id == 30350500)
+		_vm._speechIndex = _audio.findLine(id + 1);
+	if (_clip == "C35.001") {
+		switch (line) {
+		case 5054: effect(128, 102); break;
+		case 5055: effect(215, 204); break;
+		case 5060: effect(216, 255, true); break;
+		case 5062: _loop.stop(); break;
+		case 5075: effect(217, 255); break;
+		default: break;
+		}
+	}
 	if (!_vm.startLine()) {
 		warning("Runaway 2: missing cutscene dialogue %u", id);
 		stopSpeech();
@@ -210,6 +251,17 @@ void RunawayEngine::Cutscene::effect(uint sample, byte volume, bool loop) {
 	_audio.play(_effectsBank, sample, Audio::Mixer::kSFXSoundType, loop ? _loop : _effect, volume, loop);
 }
 
+bool RunawayEngine::Cutscene::openColonelMovie() {
+	// The interviews in chapters 2 and 3 use the same three camera angles.
+	static const Face faces[] = {
+		{Common::Rect(120, 334, 305, 450), Common::Rect(227, 245, 298, 295), 36},
+		{Common::Rect(120, 296, 300, 450), Common::Rect(227, 245, 298, 295), 36},
+		{Common::Rect(340, 265, 550, 545), Common::Rect(460, 215, 535, 264), 36}
+	};
+	_poses = faces;
+	return openMovie("C37.001") && openFaces("C37.000");
+}
+
 bool RunawayEngine::Cutscene::openMovie(const char *clip) {
 	_clip = clip;
 	debugC(2, kDebugScene, "Runaway 2: cutscene %s", clip);
@@ -224,16 +276,117 @@ bool RunawayEngine::Cutscene::openFaces(const char *clip, uint stride) {
 }
 
 void RunawayEngine::Cutscene::movieSound(uint frame) {
-	if (_clip == "I13.001") {
+	if (_clip == "C30.001" && frame == 330) {
+		effect(54, 230);
+	} else if (_clip == "C32.001") {
+		switch (frame) {
+		case 34: case 595: effect(247); break;
+		case 56: effect(248); break;
+		case 161: effect(252, 64); break;
+		case 330: effect(82, 76); break;
+		case 360: effect(249); break;
+		case 382: effect(251, 64); break;
+		case 417: effect(250, 102); break;
+		case 438: effect(245, 76); break;
+		default: break;
+		}
+	} else if (_clip == "C37.001" && frame == 110) {
+		effect(25);
+	} else if (_clip == "G42.001") {
+		if (frame == 1)
+			effect(42, 128, true);
+		if (frame == 360) {
+			_loop.stop();
+			effect(43);
+		}
+		if (frame == 395)
+			effect(41);
+	} else if (_clip == "G42.002") {
+		if (frame == 18)
+			effect(41);
+		if (frame == 55)
+			effect(42, 128, true);
+		if (frame == 394)
+			effect(40);
+		if (frame == 412) {
+			_loop.stop();
+			effect(43);
+		}
+	} else if (_clip == "G46.001") {
+		if (frame == 301)
+			ambient(20, 64);
+		if (frame == 302)
+			music(12, 128);
+	} else if (_clip == "G48.001" || _clip == "G48.002" || _clip == "G48.003") {
+		if (frame == (_clip == "G48.001" ? 115U : 28U))
+			effect(52);
+		if (frame == (_clip == "G48.001" ? 129U : 39U)) {
+			effect(50);
+			_audio.playEffect(51);
+		}
+	} else if (_clip == "G49.001") {
+		if (frame == 14)
+			effect(53);
+		if (frame == 18)
+			effect(55);
+		if (frame == 100)
+			effect(56);
+	} else if (_clip == "G55A.001") {
+		if (frame == 38)
+			music(13, 128);
+		if (frame == 412)
+			effect(50);
+	} else if (_clip == "G55C.001" && frame == 76) {
+		ambient(21, 64);
+		effect(23);
+	} else if (_clip == "B25C.001" && frame == 117) {
+		effect(154);
+	} else if (_clip == "B26.001") {
+		switch (frame) {
+		case 1572: music(9, 128); break;
+		case 2815: effect(167); break;
+		case 3207: music(10, 128); break;
+		case 3557: ambient(26, 76); break;
+		case 3713: ambient(25, 102); break;
+		case 4063: music(12, 89); break;
+		case 5070: music(13, 128); break;
+		case 5166: music(11, 128); break;
+		default: break;
+		}
+	} else if (_clip == "B64.001") {
+		switch (frame) {
+		case 5: case 97: case 339: effect(170); break;
+		case 32: case 262: case 368: effect(172); break;
+		case 170: effect(171); break;
+		case 474: case 494: _audio.playFootstep(10, 512, 20); break;
+		default: break;
+		}
+		static const uint16 leaving[] = {507, 522, 534, 546, 558, 572};
+		static const uint16 returning[] = {588, 601, 614, 627, 640, 653, 667, 680, 694};
+		for (uint i = 0; i < ARRAYSIZE(leaving); ++i) {
+			if (frame == leaving[i])
+				_audio.playFootstep(5, 512 - (int)i * 90, 20);
+		}
+		for (uint i = 0; i < ARRAYSIZE(returning); ++i) {
+			if (frame == returning[i])
+				_audio.playFootstep(5, -28 + (int)i * 110, 1000);
+		}
+	} else if (_clip == "D33.001" && (frame == 86 || frame == 101)) {
+		_audio.playFootstep(7, 512, 400);
+	} else if (_clip == "I13.001") {
 		if (frame == 1116)
 			music(22, 102);
 		if (frame == 1723)
 			effect(117);
 	} else if (_clip == "I14.001" && frame == 1843) {
 		effect(112, 255);
-	} else if (_clip == "E27.001" && frame == 1146) {
-		music(1, 128);
-		ambient(15, 153);
+	} else if (_clip == "E27.001") {
+		if (frame == 1146) {
+			music(1, 128);
+			ambient(15, 153);
+		}
+		if (frame == 1456 || frame == 1465 || frame == 1502 || frame == 1515)
+			_audio.playFootstep(5, 512, 0);
 	} else if (_clip == "E70.001") {
 		switch (frame) {
 		case 59: effect(120); break;
@@ -316,15 +469,17 @@ bool RunawayEngine::Cutscene::play(uint first, uint last, const Cue *cues, uint 
 			startLine(cue.line, cue.color);
 		}
 	}
+	if (_vm.chapterThree() && count)
+		waitLine();
 	return !_skipped;
 }
 
-bool RunawayEngine::Cutscene::drawFace(uint pose, bool eyes, byte expression) {
+bool RunawayEngine::Cutscene::drawFace(uint pose, uint base, bool eyes, byte expression) {
 	const Common::Rect &rect = eyes ? _poses[pose].eyes : _poses[pose].mouth;
 	if (rect.isEmpty())
 		return true;
 	// The portrait strips include blink frames and, in E66, two padding frames.
-	const uint index = pose * _faceStride + (expression < _faceStride ? expression : 0);
+	const uint index = base + (expression < _faceStride ? expression : 0);
 	if (index >= _faces.getFrameCount() || !_faces.seekToFrame(index))
 		return false;
 	const Graphics::Surface *face = _faces.decodeNextFrame();
@@ -343,12 +498,18 @@ bool RunawayEngine::Cutscene::closeUp(uint frame, uint line, uint pose) {
 	if (!still)
 		return false;
 	_screen.copyRectToSurface(*still, 0, kRunawayViewportTop, Common::Rect(still->w, still->h));
+	// B26 packs several characters into the same shot. Their expressions
+	// are stored relative to the still, with a different rectangle per actor.
+	// Several Chapter 3 actors share one strip with separate face rectangles.
+	// Brian and Lokelani share C35's second strip in the wide shot.
+	const uint strip = _clip == "C35.001" && pose == 2 ? 1 : pose;
+	const uint base = _clip == "B26.000" ? frame - 1 : _faces.getFrameCount() == _faceStride ? 0 : strip * _faceStride;
 	startLine(line, _poses[pose].color);
 	int mouth = -1, eyes = -1, displayed = -1;
 	while (playing() && _vm._speechIndex >= 0) {
 		const uint elapsed = _system->getMillis() - _vm._speechStart;
 		const byte m = _audio.faceFrame(elapsed, false), e = _audio.faceFrame(elapsed, true);
-		if ((mouth != m && !drawFace(pose, false, m)) || (eyes != e && !drawFace(pose, true, e)))
+		if ((mouth != m && !drawFace(pose, base, false, m)) || (eyes != e && !drawFace(pose, base, true, e)))
 			return false;
 		if (mouth != m || eyes != e || displayed != _vm._speechIndex) {
 			mouth = m;

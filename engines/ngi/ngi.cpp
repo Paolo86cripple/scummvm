@@ -42,6 +42,7 @@
 #include "ngi/fullpipe/lift.h"
 #include "ngi/fullpipe/mobile/arcadeinterface.h"
 #include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/fullpipe/mobile/inventorycontroller.h"
 #include "ngi/fullpipe/mobile/map.h"
 #include "ngi/fullpipe/mobile/catalog.h"
 #include "ngi/fullpipe/mobile/chaptermanager.h"
@@ -282,13 +283,30 @@ bool NGIEngine::shouldQuit() {
 	return !_gameContinue || Engine::shouldQuit();
 }
 
+// D6508: the original has no load with overlay scenes open (tutorial, chapter screen): they message scene 0
+void NGIEngine::dismissOverlaysForLoad() {
+	while (_sceneStack.size() > 1)
+		popScene();
+}
+
+// D6509: BTN_SKIP of CTutorialController::OnGuiEvent without the tasks (the save has its own)
+void NGIEngine::endTutorialsAfterLoad() {
+	if (!_tutorialManager || !_inventory)
+		return;
+	_tutorialManager->deactivate(false);
+	static_cast<InventoryController *>(_inventory->_controller.get())->setHelperVisible(false);
+	if (GuiElement *skip = _inventory->_guiManager->getElement("BTN_SKIP"))
+		skip->hideAndDeactivate();
+}
+
 Common::Error NGIEngine::loadGameState(int slot) {
 	deleteModalObject();
+	dismissOverlaysForLoad();
 
-	if (_gameLoader->readSavegame(getMetaEngine()->getSavegameFile(slot, _targetName.c_str()).c_str()))
-		return Common::kNoError;
-	else
+	if (!_gameLoader->readSavegame(getMetaEngine()->getSavegameFile(slot, _targetName.c_str()).c_str()))
 		return Common::kReadingFailed;
+	endTutorialsAfterLoad();
+	return Common::kNoError;
 }
 
 Common::Error NGIEngine::saveGameState(int slot, const Common::String &description, bool isAutosave) {
@@ -347,6 +365,12 @@ Common::Error NGIEngine::initGame() {
 }
 
 bool NGIEngine::handleGuiEvent(const Common::Event &rawEvent) {
+	// sub_E833C: a touch moves the mouse to its point first, the move selects a button
+	if (rawEvent.type == Common::EVENT_LBUTTONDOWN && usesXMLProject()) {
+		Common::Event move(rawEvent);
+		move.type = Common::EVENT_MOUSEMOVE;
+		handleGuiEvent(move);
+	}
 	Common::Event event(rawEvent);
 	// D47, accepted deviation: the cursor follows the mouse as on Windows, not only a touch
 	// (CCursorController::OnMouseMove). noRandom keeps the device rule for the tests

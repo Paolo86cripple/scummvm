@@ -102,12 +102,20 @@ void loot(RunawayEngine &vm) {
 	// cues and Brian's remarks play before the hold changes background.
 	if (idol) {
 		vm.effect(40);
-		vm.delay(950);
+		vm.footstep(14, 450, 80);
+		vm.delay(450);
+		vm.footstep(14, 450, 80);
+		vm.delay(500);
 		vm.effect(42);
-		vm.delay(1030);
+		vm.footstep(14, 450, 80);
+		vm.delay(520);
+		vm.footstep(14, 450, 80);
+		vm.delay(510);
 		vm.effect(44);
+		vm.footstep(14, 450, 80);
 		vm.delay(490);
 		vm.effect(45);
+		vm.footstep(14, 450, 80);
 		vm.delay(500);
 		vm.say(4, 1);
 		vm.receive(kIdol, 4, 2);
@@ -115,21 +123,25 @@ void loot(RunawayEngine &vm) {
 	} else {
 		static const struct {
 			byte line, sound;
-			uint16 duration;
+			uint16 stepX, duration;
 		} cues[] = {
-			{6, 40, 450}, {0, 41, 850}, {0, 42, 400}, {0, 43, 870}, {0, 44, 930}, {0, 46, 0},
-			{7, 47, 2300}, {0, 45, 450}, {0, 41, 450}, {0, 48, 400}, {0, 42, 400}, {0, 43, 420},
-			{0, 40, 450}, {0, 40, 480}, {0, 52, 450},
-			{8, 49, 2300}, {0, 41, 450}, {0, 40, 480}, {0, 42, 400}, {0, 50, 700},
-			{9, 51, 400}, {0, 44, 420}, {0, 40, 450}, {0, 45, 480}, {0, 42, 450},
-			{10, 58, 220}, {0, 42, 250}, {0, 40, 220}, {0, 44, 250}, {0, 53, 2400},
-			{0, 44, 420}, {0, 40, 450}, {0, 56, 480},
-			{11, 57, 3300}, {0, 42, 450}, {0, 55, 480}, {0, 42, 450}, {0, 54, 700}
+			{6, 40, 500, 450}, {0, 41, 420, 450}, {0, 0, 360, 400}, {0, 42, 300, 400},
+			{0, 43, 250, 420}, {0, 0, 200, 450}, {0, 44, 150, 480}, {0, 0, 100, 450}, {0, 46, 0, 0},
+			{7, 47, 0, 2300}, {0, 45, 100, 450}, {0, 41, 200, 450}, {0, 48, 300, 400},
+			{0, 42, 400, 400}, {0, 43, 500, 420}, {0, 40, 600, 450}, {0, 40, 700, 480}, {0, 52, 800, 450},
+			{8, 49, 0, 2300}, {0, 41, 600, 450}, {0, 40, 700, 480}, {0, 42, 800, 400}, {0, 50, 0, 700},
+			{9, 51, 0, 400}, {0, 44, 700, 420}, {0, 40, 600, 450}, {0, 45, 500, 480}, {0, 42, 400, 450},
+			{10, 42, 0, 0}, {0, 58, 400, 220}, {0, 42, 500, 250}, {0, 40, 600, 220}, {0, 44, 700, 250},
+			{0, 53, 0, 2400}, {0, 44, 600, 420}, {0, 40, 500, 450}, {0, 45, 0, 0}, {0, 56, 400, 480},
+			{11, 57, 0, 3300}, {0, 42, 200, 450}, {0, 55, 150, 480}, {0, 42, 100, 450}, {0, 54, 0, 700}
 		};
 		for (const auto &cue : cues) {
 			if (cue.line)
 				vm.say(4, cue.line);
-			vm.effect(cue.sound);
+			if (cue.sound)
+				vm.effect(cue.sound);
+			if (cue.stepX)
+				vm.footstep(14, cue.stepX, 80);
 			if (cue.duration)
 				vm.delay(cue.duration);
 		}
@@ -198,18 +210,6 @@ const Room kScene5050 = {
 	nullptr, 0, performAction
 };
 
-void RunawayEngine::setTreasureLevel() {
-	for (uint i = 0; i < ARRAYSIZE(_treasureZones); ++i) {
-		const byte zone = _treasureZones[i];
-		if (flag(kGallery))
-			_maps[i] = zone == 1 ? zone : 0;
-		else if (!flag(kLootedHold))
-			_maps[i] = zone == 9 ? zone : 0;
-		else
-			_maps[i] = zone == 4 || zone == 6 || zone == 7 || zone == 9 ? zone : 0;
-	}
-}
-
 void RunawayEngine::enterTreasure() {
 	_position = Common::Point(712, 216);
 	_facing = 4;
@@ -226,8 +226,7 @@ void RunawayEngine::drawTreasure() {
 	if (_backgroundChunk >= 18)
 		return;
 	const uint anim = _animation ? _animation : _heldAnimation;
-	if (flag(kLootedHold) && !has(kFunnel))
-		drawGraphic(16);
+	const bool roomAnimation = anim && anim != kReachAnimation;
 	if (anim == 25) {
 		const uint frame = _animation ? _animationFrame : _heldFrame;
 		drawGraphic(25, frame);
@@ -235,12 +234,17 @@ void RunawayEngine::drawTreasure() {
 	} else if (anim || flag(kLootedHold) || _position.y < 397) {
 		drawActor();
 	}
-	if (flag(kGallery)) {
+	// The stair animations already include the gallery railings.
+	if (!roomAnimation && _position.x > 470)
 		drawGraphic(4);
+	if (!roomAnimation && _position.y < 397)
 		drawGraphic(7);
-	}
-	if (!flag(kLootedHold)) drawGraphic(13);
-	if (_position.y < 375) drawGraphic(17);
+	if (!flag(kLootedHold))
+		drawGraphic(13);
+	else if (!has(kFunnel))
+		drawGraphic(16);
+	if (!roomAnimation && walkZone(_position) == 8)
+		drawGraphic(17);
 }
 
 } // End of namespace Runaway2

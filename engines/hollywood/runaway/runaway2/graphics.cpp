@@ -61,6 +61,7 @@ static uint turtleSpriteChunkCount(uint set) {
 	switch (set) {
 	case 1: return 203;
 	case 2: return 406;
+	case 3: return 404;
 	case 4: case 5: return 202;
 	default: return 0;
 	}
@@ -130,23 +131,28 @@ bool RunawayActor::loadTurtleReach(byte facing, uint action) {
 namespace Runaway2 {
 
 bool RoomGraphic::load(ChunkArchive &archive, uint chunk, Format format) {
-	_format = format;
-	Common::Array<byte> descriptors;
+	Common::Array<byte> data;
+	if (!archive.readVariableChunk(chunk, data))
+		return false;
 	if (format == kAnimation) {
-		if (!archive.readVariableChunk(chunk, descriptors) || descriptors.size() < 2 ||
-				!archive.readVariableChunk(chunk + 1, _data))
-			return false;
-		return loadAnimation(descriptors, Common::move(_data));
-	} else if (format == kPackedAnimation) {
-		return archive.readVariableChunk(chunk, descriptors) && loadPackedAnimation(Common::move(descriptors));
-	} else {
-		if (!archive.readVariableChunk(chunk, _data) || _data.size() < 2)
-			return false;
-		_offsets.resize(1);
-		_runs.resize(1);
-		_offsets[0] = 2;
-		_runs[0] = READ_LE_UINT16(_data.data());
+		Common::Array<byte> pixels;
+		return archive.readVariableChunk(chunk + 1, pixels) && loadAnimation(data, Common::move(pixels));
 	}
+	if (format == kPackedAnimation)
+		return loadPackedAnimation(Common::move(data));
+	return loadPatch(Common::move(data), format);
+}
+
+bool RoomGraphic::loadPatch(Common::Array<byte> data, Format format) {
+	assert(format == kPatch || format == kMask || format == kGlass);
+	if (data.size() < 2)
+		return false;
+	_format = format;
+	_data = Common::move(data);
+	_offsets.resize(1);
+	_runs.resize(1);
+	_offsets[0] = 2;
+	_runs[0] = READ_LE_UINT16(_data.data());
 	return validate();
 }
 
@@ -234,8 +240,22 @@ Common::Rect RoomGraphic::bounds(uint frame) const {
 	return rect;
 }
 
+bool RoomGraphic::covers(uint frame, int x, int y) const {
+	if (_format != kAnimation || frame >= frameCount())
+		return false;
+	uint at = _offsets[frame];
+	for (uint j = 0; j < _runs[frame]; ++j) {
+		const byte *span = &_data[at];
+		const int dx = x - READ_LE_UINT16(span);
+		if (y == READ_LE_UINT16(span + 2) && dx >= 0 && dx < span[5])
+			return true;
+		at += 6 + span[5] * (2 + span[4]);
+	}
+	return false;
+}
+
 void RoomGraphic::draw(Graphics::ManagedSurface &surface, Common::Point origin, uint frame, const Graphics::ManagedSurface *background) const {
-	if (frame >= frameCount() || (_format == kMask && !background))
+	if (frame >= frameCount() || ((_format == kMask || _format == kGlass) && !background))
 		return;
 	uint at = _offsets[frame];
 	for (uint j = 0; j < _runs[frame]; ++j) {
@@ -251,16 +271,29 @@ void RoomGraphic::draw(Graphics::ManagedSurface &surface, Common::Point origin, 
 		const int first = MAX(0, -x), last = MIN<int>(count, surface.w - x);
 		if (y < 0 || y >= surface.h || first >= last)
 			continue;
-		const uint16 *src = nullptr;
-		if (_format == kMask) {
-			// A foreground mask restores room pixels over the moving actors.
+		const uint16 *room = nullptr;
+		const bool glass = _format == kGlass && alpha;
+		if (_format == kMask || glass) {
 			if (roomY >= background->h || roomX + last > background->w)
 				continue;
-			src = (const uint16 *)background->getBasePtr(roomX, roomY);
+			room = (const uint16 *)background->getBasePtr(roomX, roomY);
 		}
 		uint16 *out = (uint16 *)surface.getBasePtr(x + first, y);
+		if (!alpha) {
+			if (room) {
+				memcpy(out, room + first, (last - first) * sizeof(uint16));
+				continue;
+			}
+#ifdef SCUMM_LITTLE_ENDIAN
+			memcpy(out, pixels + first * 2, (last - first) * sizeof(uint16));
+			continue;
+#endif
+		}
 		for (int k = first; k < last; ++k, ++out) {
-			const uint16 color = src ? src[k] : READ_LE_UINT16(pixels + k * stride);
+			// The background already includes the glass. Only tint pixels drawn over it.
+			if (glass && *out == room[k])
+				continue;
+			const uint16 color = _format == kMask ? room[k] : READ_LE_UINT16(pixels + k * stride);
 			*out = alpha ? blendRunaway565(color, *out, pixels[k * stride + stride - 1]) : color;
 		}
 	}
