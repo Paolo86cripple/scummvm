@@ -52,6 +52,9 @@
 #include "ngi/xmlwriter.h"
 #include "backends/keymapper/keymapper.h"
 
+#include "ngi/detection.h"
+#include "ngi/pilot7/framework.h"
+
 #include "ngi/fullpipe/constants.h"
 
 #include "common/algorithm.h"
@@ -88,6 +91,17 @@ Scene *NGIEngine::findScene(int sceneId) {
 	if (sceneId == 0 && _inventory)
 		return _inventory;
 	return _gameProject->findScene(sceneId);
+}
+
+// findSceneEnsureLoaded (446900)
+Scene *NGIEngine::findSceneEnsureLoaded(int sceneId) {
+	Sc2 *sc2 = _gameLoader->getSc2BySceneId(sceneId);
+	Scene *scene = findScene(sceneId);
+
+	if (sc2 && !sc2->_isLoaded)
+		_gameLoader->loadScene(sceneId);
+
+	return scene;
 }
 
 Scene *NGIEngine::findLoadedScene(int sceneId) {
@@ -508,7 +522,12 @@ void SceneTag::loadScene() {
 	Common::ScopedPtr<Common::SeekableReadStream> file(arch->createReadStreamForMember(fname));
 
 	delete _scene;
-	_scene = new Scene();
+
+	// createSceneObjectByClass (405EB0): pilot7 makes the scene by its id
+	if (g_ngi->getGameGID() == GID_PILOT7)
+		_scene = Pilot7::createSceneObjectByClass(_sceneId);
+	else
+		_scene = new Scene();
 
 	MfcArchive archive(file.get());
 
@@ -948,10 +967,13 @@ PhysicalObject *Scene::findPhysicalObject(uint id, int copyId) const {
 	return _physListener->findPhysicalObject(id | (static_cast<uint>(copyId) << 16));
 }
 
-void Scene::setPictureObjectsFlag4() {
+void Scene::setPictureObjectsFlag4(bool visible) {
 	// Scene_setPictureObjectsFlag4 (4063C0): from the second picture, the background keeps its flags
 	for (uint i = g_ngi->_gameVersion < 201501 ? 1 : 0; i < _pictureObjects.size(); i++) {
-		_pictureObjects[i]->_flags |= 4;
+		if (visible)
+			_pictureObjects[i]->_flags |= 4;
+		else
+			_pictureObjects[i]->_flags &= ~4;
 	}
 }
 
@@ -1423,6 +1445,17 @@ MessageQueue *Scene::getMessageQueueByName(const Common::String &name) {
 
 void Scene::preloadMovements(GameVar *var) {
 	GameVar *preload = var->getSubVarByName("PRELOAD");
+
+	// scene_preloadAllMovements (406230): without PRELOAD all movements load, with it none
+	if (g_ngi->usesEngine2004()) {
+		if (!preload) {
+			for (uint i = 0; i < _aniObjects.size(); i++)
+				_aniObjects[i]->loadMovements();
+		}
+
+		return;
+	}
+
 	if (!preload)
 		return;
 
@@ -1615,6 +1648,15 @@ void Scene::render(bool clear) {
 
 	updateScrolling();
 
+	drawObjects();
+}
+
+// Scene_draw (43D5D0)
+void Scene::draw() {
+	drawObjects();
+}
+
+void Scene::drawObjects() {
 	drawContent(60000, 0, true);
 
 	sortRenderables(_renderableAnis);

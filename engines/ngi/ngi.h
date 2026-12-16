@@ -192,7 +192,12 @@ public:
 	// (200502 XML projects, 201509 Full Pipe 2015 Android; NGI_PROJECT_NOTES.md)
 	const uint32 _gameVersion;
 	const EngineLine _engineLine;
+	/** dword_4859A8/4859AC (200408): scroll offset of the click, 0 at the start, never written */
+	int _clickScrollX = 0;
+	int _clickScrollY = 0;
 	bool usesXMLProject() const { return _gameVersion >= 200502; }
+	// The 2004 Windows engine (pilot7): the Windows path with the changes of 200408
+	bool usesEngine2004() const { return _gameVersion >= 200408 && _gameVersion < 201501; }
 	// Full Pipe scene logic only (fullpipe/*.cpp); common code compares _gameVersion instead
 	bool isAndroidFullPipe() const;
 	uint32 getFeatures() const;
@@ -261,6 +266,10 @@ public:
 	bool _mainMenu_debugEnabled;
 
 	Common::Rect _sceneRect;
+	/** vrtSetOrigin and vrtSetClipRect of SplitScene (200408), the clip is before the origin */
+	bool _drawClipActive = false;
+	Common::Point _drawOrigin;
+	Common::Rect _drawClip;
 	int _sceneWidth;
 	int _sceneHeight;
 	Scene *_currentScene;
@@ -482,6 +491,8 @@ public:
 	void updateSceneLogic(uint32 elapsed);
 	bool doSetScene(const Entrance &entrance);
 	Scene *findScene(int sceneId);
+	/** findSceneEnsureLoaded (446900): findScene, then the loader loads the scene (200408) */
+	Scene *findSceneEnsureLoaded(int sceneId);
 	/** The scene if it is loaded already (findScene loads it otherwise); the inventory is scene 0 */
 	Scene *findLoadedScene(int sceneId);
 

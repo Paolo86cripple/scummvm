@@ -760,6 +760,10 @@ void MessageQueue::update() {
 }
 
 void MessageQueue::messageQueueCallback1(int par) {
+	// pilot7 sets the callback to scene_noSettings (42C3B0)
+	if (g_ngi->getGameGID() == GID_PILOT7)
+		return;
+
 	if (g_ngi->_isSaveAllowed && par == 16) {
 		if (g_ngi->_globalMessageQueueList->size() && (*g_ngi->_globalMessageQueueList)[0] != 0) {
 			for (uint i = 0; i < g_ngi->_globalMessageQueueList->size(); i++) {
@@ -1888,6 +1892,22 @@ void GlobalMessageQueueList::removeQueueById(int id) {
 		}
 }
 
+// GlobalMessageQueueList_deleteAllById (403F60)
+void GlobalMessageQueueList::deleteAllById(int dataId) {
+	for (uint i = 0; i < size();) {
+		MessageQueue *queue = _storage[i];
+
+		if (static_cast<uint16>(queue->_id) != dataId) {
+			i++;
+			continue;
+		}
+
+		exCommandList_removeByParId(queue->_listId);
+		remove_at(i);
+		delete queue;
+	}
+}
+
 void GlobalMessageQueueList::disableQueueById(int id) {
 	for (Common::Array<MessageQueue *>::iterator s = begin(); s != end(); ++s) {
 		if ((*s)->_parId == id)
@@ -1955,6 +1975,52 @@ void clearGlobalMessageQueueList1() {
 		return;
 
 	g_ngi->_globalMessageQueueList->clear();
+}
+
+// exCommandList_removeByParId (4328E0)
+int exCommandList_removeByParId(int parId) {
+	int count = 0;
+
+	for (Common::List<Command *>::iterator it = g_ngi->_exCommandList.begin(); it != g_ngi->_exCommandList.end();) {
+		Command *ex = *it;
+
+		if (ex->_parId != parId) {
+			++it;
+			continue;
+		}
+
+		it = g_ngi->_exCommandList.erase(it);
+
+		if (ex->_excFlags & 2)
+			delete ex;
+
+		count++;
+	}
+
+	return count;
+}
+
+// exCommandList_removeByCmdAndNum (432940)
+int exCommandList_removeByCmdAndNum(int cmd, int messageNum) {
+	int count = 0;
+
+	for (Common::List<Command *>::iterator it = g_ngi->_exCommandList.begin(); it != g_ngi->_exCommandList.end();) {
+		Command *ex = *it;
+
+		if (ex->_cmd != cmd || ex->_messageNum != messageNum) {
+			++it;
+			continue;
+		}
+
+		it = g_ngi->_exCommandList.erase(it);
+
+		if (ex->_excFlags & 2)
+			delete ex;
+
+		count++;
+	}
+
+	return count;
 }
 
 void clearMessages() {

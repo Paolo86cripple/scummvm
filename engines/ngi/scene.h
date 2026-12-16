@@ -283,6 +283,10 @@ class Scene : public Background {
 	using GameObject::init;
 	void init();
 	virtual void render(bool clear = true);
+	/** Scene_draw (43D5D0, slot 5), 200408: render without the scrolling update */
+	virtual void draw();
+	/** The objects of the Windows render, in z order (Scene_draw, Scene_render after the scrolling) */
+	void drawObjects();
 	void renderMiddleLayer();
 	void renderShown(VisibleObject *object);
 	/** CScene::RenderDbg: outlines, enabled with --debugflags=bounds */
@@ -372,7 +376,8 @@ class Scene : public Background {
 	void addGameObject(Entrance &entrance);
 	uint _objectOrder = 0;
 
-	void setPictureObjectsFlag4();
+	/** Scene_setPictureObjectsFlag4 (403F20): the pictures are shown (200408 hides them with false) */
+	void setPictureObjectsFlag4(bool visible = true);
 	PictureObject *findPictureObjectById(int objId, int flags);
 	/** CScene::GetFirstPictureObject (11F79C), GetNextPictureObject (11F7B8): in map order */
 	PictureObject *getFirstPictureObject() const;

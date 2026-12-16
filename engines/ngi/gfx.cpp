@@ -1711,7 +1711,15 @@ int Texture::getPixelAtPosEx(int x, int y) {
 	if (x < 0 || y < 0)
 		return 0;
 
-	// no caller: AniObject::getPixelAtPos is only called with hitOnly
+	// Texture_getPixelAtPosEx (439240, 200408; 43EE80, 200311): the 16 bit pixel of the column x
+	if (g_ngi->_gameVersion < 201501) {
+		if (x < (g_ngi->_pictureScale + _width - 1) / g_ngi->_pictureScale &&
+				y < (g_ngi->_pictureScale + _height - 1) / g_ngi->_pictureScale &&
+				_memoryObject2 != nullptr && _memoryObject2->_rows != nullptr)
+			return READ_LE_UINT16(_memoryObject2->_rows[x] + 2 * y);
+
+		return 0;
+	}
 
 	// TODO: It looks like this doesn't really work.
 	if (x < (g_ngi->_pictureScale + _width - 1) / g_ngi->_pictureScale &&
@@ -1815,9 +1823,22 @@ void Bitmap::putDib(int x, int y, const Palette &palette, byte alpha) {
 	if (!_width || !_height || !_surface)
 		return;
 
+	// Common::Rect holds 16 bits: a position that cannot be on the screen is not drawn
+	if (x < -10000 || x > 10000 || y < -10000 || y > 10000)
+		return;
+
 	Common::Rect sub(0, 0, _width, _height);
 	sub.translate(x, y);
-	sub.clip(g_ngi->_sceneRect);
+	if (!g_ngi->_drawClipActive)
+		sub.clip(g_ngi->_sceneRect);
+
+	// vrtSetClipRect of SplitScene: the clip is in the position before the origin is added
+	if (g_ngi->_drawClipActive) {
+		Common::Rect clip = g_ngi->_drawClip;
+		clip.translate(g_ngi->_sceneRect.left, g_ngi->_sceneRect.top);
+		sub.clip(clip);
+	}
+
 	sub.translate(-x, -y);
 
 	if (sub.isEmpty())
@@ -1828,6 +1849,24 @@ void Bitmap::putDib(int x, int y, const Palette &palette, byte alpha) {
 
 	if (y1 < 0)
 		y1 = 0;
+
+	// vrtSetOrigin of SplitScene
+	if (g_ngi->_drawClipActive) {
+		x1 = x + sub.left - g_ngi->_sceneRect.left + g_ngi->_drawOrigin.x;
+		y1 = y + sub.top - g_ngi->_sceneRect.top + g_ngi->_drawOrigin.y;
+
+		Common::Rect target(x1, y1, x1 + sub.width(), y1 + sub.height());
+		target.clip(Common::Rect(0, 0, g_ngi->_backgroundSurface.w, g_ngi->_backgroundSurface.h));
+
+		if (target.isEmpty())
+			return;
+
+		sub.translate(target.left - x1, target.top - y1);
+		sub.setWidth(target.width());
+		sub.setHeight(target.height());
+		x1 = target.left;
+		y1 = target.top;
+	}
 
 	if (_mask)
 		g_ngi->_backgroundSurface.maskBlitFrom(*_surface, *_mask, sub, Common::Point(x1, y1), _flipping, false, alpha);
@@ -2102,6 +2141,10 @@ Bitmap *Bitmap::flipVertical() const {
 }
 
 void Bitmap::drawShaded(int type, int x, int y, const Palette &palette, int alpha) {
+	// Bitmap_drawShaded (431060) of the 2004 engine draws nothing for the flipped shadow (type 1)
+	if (type == 1 && g_ngi->usesEngine2004())
+		return;
+
 	if (alpha != 255)
 		warning("STUB: Bitmap::drawShaded(%d, %d, %d, %d)", type, x, y, alpha);
 
@@ -2228,7 +2271,10 @@ void NGIEngine::drawAlphaRectangle(int x1, int y1, int x2, int y2, int alpha) {
 }
 
 void NGIEngine::sceneFade(Scene *sc, bool direction) {
-	for (int dim = 0; dim < 255; dim += 20) {
+	// sceneFade (403DC0): pilot7 fades in 26 passes of 10
+	const int step = getGameGID() == GID_PILOT7 ? 10 : 20;
+
+	for (int dim = 0; dim < 255; dim += step) {
 		int ticks = g_ngi->_system->getMillis();
 		sc->render();
 
