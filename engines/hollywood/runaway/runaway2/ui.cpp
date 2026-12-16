@@ -77,8 +77,13 @@ const char *RunawayEngine::itemName(byte id) const {
 }
 
 uint RunawayEngine::itemFrame(byte id) const {
-	if (chapterTwo())
+	if (chapterTwo()) {
+		if (id == kButter && flag(kGaveButter))
+			return 21;
+		if (id == kLittleDemon && flag(kGotToken))
+			return 22;
 		return id - 1;
+	}
 	if (chapterThree())
 		return chapterThreeFrame(id);
 	if (chapterSix())
@@ -98,6 +103,21 @@ uint RunawayEngine::itemFrame(byte id) const {
 	if (id == kBottle && flag(kSwitchedBottles))
 		return 24;
 	return id - 1;
+}
+
+uint RunawayEngine::itemCursor(byte id) const {
+	uint frame = itemFrame(id);
+	if (chapterNumber() == 1 && frame >= 17) {
+		// The cursor sheet has an extra monkey pose before Otto's license.
+		++frame;
+	} else if (chapterFour()) {
+		// The oil can follows the swapped bottle on the cursor sheet.
+		if (frame == 15)
+			frame = 24;
+		else if (frame > 15 && frame <= 24)
+			--frame;
+	}
+	return 15 + frame * 2;
 }
 
 byte RunawayEngine::inventoryAt(Common::Point mouse) const {
@@ -344,8 +364,7 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 	}
 	if (const Hotspot *spot = hotspot(id)) {
 		const bool use = spot->usingSecondary(_alternate);
-		const ItemAction *item = _selected ? itemAction(id) : nullptr;
-		const uint action = _selected ? (item ? item->action : 1) : use ? spot->use : spot->look;
+		const uint action = _selected ? itemAction(id).action : use ? spot->use : spot->look;
 		const int approach = _selected ? 0 : use ? spot->approachUse : spot->approachLook;
 		_selected = 0;
 		_alternate = false;
@@ -362,10 +381,10 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 		}
 		perform(action);
 	} else if (_room->id == kColiseum && !id) {
-		const ItemAction *item = _selected ? itemAction(0) : nullptr;
+		const uint action = _selected ? itemAction(0).action : 317;
 		_selected = 0;
 		_alternate = false;
-		perform(item ? item->action : 317);
+		perform(action);
 	} else if (!_selected && _room->id == kMilitaryCamp && id == 11) {
 		perform(321);
 	} else if (!_selected && canWalkInRoom()) {
@@ -392,17 +411,17 @@ Common::U32String RunawayEngine::caption(byte id) const {
 	if (!id && _room->id == kColiseum && _mouse.y >= kRunawayViewportTop && _mouse.y < kRunawayViewportTop + kRunawayViewportHeight) {
 		if (!_selected)
 			return _strings.translate("GET CLOSER TO THE OPENING");
-		const ItemAction *item = itemAction(0);
-		if (item && item->caption)
-			return _strings.translate(item->caption);
+		if (const char *pattern = itemAction(0).caption)
+			return _strings.translate(pattern);
 	}
 	const Hotspot *spot = hotspot(id);
 	if (!spot)
 		return _strings.translate(itemName(_selected));
 	const Common::U32String name = hotspotName(id);
 	if (_selected) {
-		const ItemAction *item = itemAction(id);
-		const char *pattern = item && item->caption ? item->caption : "USE # WITH @";
+		const char *pattern = itemAction(id).caption;
+		if (!pattern)
+			pattern = "USE # WITH @";
 		if (_room->id == kOffice && _selected == kGrog && id == 9 && flag(kFullGrog))
 			pattern = _offerGrog ? "INVITE @ TO SOME GROG" : "GIVE # TO @";
 		if (_room->id == kRiver && _selected == kChainsaw && id == 8 && flag(kMadeHole))
@@ -589,7 +608,7 @@ void RunawayEngine::updateCursor() {
 	const Hotspot *spot = hotspot(_hovered);
 	int tile = 0;
 	if (_selected) {
-		tile = 15 + itemFrame(_selected) * 2 + (_inventory ? inventoryAt(_mouse) != 0 : spot != nullptr);
+		tile = itemCursor(_selected) + (_inventory ? inventoryAt(_mouse) != 0 : spot != nullptr);
 	} else if (spot) {
 		tile = spot->usingSecondary(_alternate) ? spot->secondaryVerb : spot->primaryVerb == 2 ? 2 : 1;
 	} else if (_inventory && inventoryAt(_mouse)) {
