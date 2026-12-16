@@ -64,18 +64,17 @@ bool performAction(RunawayEngine &vm, uint action) {
 				vm.delay(500 + i * 100);
 		}
 		vm.changeFlag(kGlobeStep, 0);
-		vm.globeLine(vm.flag(kFedParrot) != 5 ? 60 : vm.flag(kWrongTurn) && vm.randomVariant(4) ? 62 : 61);
+		vm.say(18, vm.flag(kFedParrot) != 5 ? 60 : vm.flag(kWrongTurn) && vm.randomVariant(4) ? 62 : 61);
 		if (vm.flag(kFedParrot) == 5)
 			vm.setFlag(kWrongTurn);
 	} else if (target == stops[step]) {
 		if (step + 1 == ARRAYSIZE(stops)) {
 			if (vm.flag(kFedParrot) != 5) {
-				vm.globeLine(50 + (vm.flag(kGuessedCode) ? vm.randomVariant(3) : 0));
+				vm.reply(18, 50 + (vm.flag(kGuessedCode) ? vm.randomVariant(3) : 0), 22);
 				vm.setFlag(kGuessedCode);
 			} else {
 				vm.effect(84);
-				vm.globeLine(10);
-				vm.globeLine(11);
+				vm.say(18, 10);
 				vm.goTo(5100);
 			}
 		} else {
@@ -151,8 +150,8 @@ void RunawayEngine::drawGlobe() {
 	};
 	for (const auto &label : labels) {
 		if (label.angle == flag(kGlobeAngle))
-			_font.drawMenuString(_screen.surfacePtr(), Common::U32String(label.name), 0, kRunawayViewportTop + label.y - 10,
-				_screen.w, RunawayFont::getColor(1), Graphics::kTextAlignCenter);
+			_font.drawMenuString(_screen.surfacePtr(), _strings.translate(label.name), 0, kRunawayViewportTop + label.y - 10,
+				_screen.w, RunawayFont::getColor(0), Graphics::kTextAlignCenter);
 	}
 }
 

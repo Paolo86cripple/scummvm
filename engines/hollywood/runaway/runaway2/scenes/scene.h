@@ -129,7 +129,7 @@ enum Flag {
 	kMetRutger, kTookHelmet, kAskedBet, kRequestedHelmet,
 	kFirstReply, kSecondReply, kCalledNames, kTookBroom, kTookSand,
 	kSawFridge, kSawBong, kSawHelmet, kTriedHelmet, kDeckDoor, kReturnedFromTank,
-	kUsedLift, kOpenedHallDoor, kSawSuit, kTriedSuit, kSawPainting,
+	kUsedLift, kOpenedHallDoor, kSawSuit, kSuitVerb, kSawPainting,
 	kMetCamilleOnYacht, kCamilleAway, kSawCase, kSawHose, kAskedPaper, kOfferedWine, kTookWine, kTankDoor, kHallDoor,
 	kEnteredTank, kUpperWalkway, kSawStairsDown, kTestedDoor, kBlockedDoor, kSawHatches, kHatchesOpen,
 	kLockedIn, kCalledIntercom, kTankDrained, kSawToolbox, kTookTool, kTriedLadder, kOpenedTankDoor,
@@ -149,10 +149,23 @@ enum Flag {
 	kLiftedBall, kUsedBall, kTriedCamp, kTriedCage, kTriedPointA, kTriedPointB,
 	kCoveVisits, kOperationDone, kCoveQuestion, kCoveReplies, kAskedDemon, kGotProbes,
 	kVisitedHead, kOverheardTarantula, kRaisedCatwalk, kReturnedFromHead, kSawHeadRoom, kTriedHeadRoom, kTriedEye, kSawNose,
-	kSawCrown, kTriedCrown, kSawEar, kTriedEarring, kNeedRadio,
+	kSawCrown, kTriedCrown, kSawEar, kClimbEarring, kNeedRadio,
 	kEnteredMouth, kVisitedGallery, kCaughtSpider, kLiftedHat, kTriedHat, kTriedSpider, kSawWhip, kTookWhip,
 	kSawLeatherBag, kTookStenchazol, kTriedBoulder, kSawArm, kVisitedOpening, kSawOpening, kNeedDistraction,
-	kVisitedColiseum, kSwappedSpider, kTriedColiseum, kCalledSoldier, kTookRadio, kSawCrate, kTriedCrate,
+	kVisitedColiseum, kSwappedSpider, kTriedColiseum, kCallSoldier, kTookRadio, kSawCrate, kTriedCrate,
+	kLookAtSpiders, kTriedOpening,
+
+	// Additional chapter 4 interactions
+	kLookedShelterDoor, kLookedShelter, kTriedBottleOnSaw, kTriedBottleOnFueledSaw,
+	kTriedBleachOnSaw, kTriedKnifeOnSaw, kTriedPlugOnSaw, kJoshuaReplies,
+
+	// Additional chapter 5 interactions
+	kTriedPainting, kSawBelt, kSawDeanAtWork, kTearSign, kTankVerb, kDrainedTankVerb, kDetectorVerb,
+	kSawTank, kSawDiveTank, kForcedDoors, kSaidByeToSushi, kRutgerFollowUp, kRutgerGoodbye,
+
+	// Additional chapter 6 interactions
+	kTriedSword, kTriedShackles, kOfferedOpener, kWarnedCamille, kSawGuard, kLeftCabinAfterGuard,
+	kTriedSign, kTriedCabinetSign,
 
 	// Chapter 2
 	kMetColonel, kAskedGina, kVisitedCamp, kReadNotebook, kWroteOrders, kCampEvents,

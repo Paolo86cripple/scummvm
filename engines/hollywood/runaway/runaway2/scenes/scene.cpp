@@ -415,13 +415,14 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		}
 	}
 #ifdef USE_BINK
+	_gloveSound.stop();
 	_gloveMovie.reset();
 	_gloveFrame = nullptr;
 #endif
 	if (!_demo && newChapter) {
 		_itemZoom = RoomGraphic();
 		_portraitIdleBank = 0;
-		_cursorTile = _outfit = -1;
+		_outfit = -1;
 		if (!loadUI())
 			return false;
 	}
@@ -504,7 +505,10 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		_npcFrame = 9;
 	else if (_room->id == kBeachBar && flag(kMetLokelani))
 		_npcFrame = 190;
+	if (_room->id == kHallway && !restore)
+		setFlag(kSuitVerb, randomVariant(3));
 	if (_room->id == kSeaLock) {
+		_nextFilmLine = 0;
 		_npcFrame = 81;
 		_overlayFrame = 62;
 	}
@@ -519,6 +523,10 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 	_parrotFrame = 0;
 	_offerGrog = _room->id == kOffice && randomVariant(2);
 	_doorDirection = 0;
+	if (_room->id == kHummers) {
+		_radioLine = 0;
+		_npcFrame = 17;
+	}
 	if (_room->id == kColiseum) {
 		memset(_coliseumActors, 0, sizeof(_coliseumActors));
 		_npcFrame = 191;
@@ -540,10 +548,11 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 	_shownItem = _zoomDirection = _portraitFrame = _portraitPose = _portraitDirection = 0;
 	_portraitTick = _portraitRest = _portraitBlink = _portraitIdleStart = 0;
 	_walk.clear();
-	_choices.clear();
+	_topicIndices.clear();
 	_audio.stopSpeech();
 	_speechIndex = -1;
 	_subtitle.clear();
+	stopBackgroundDialogue();
 	_audio.setRoom(chapter, *_room, entry);
 	if (((entry != 2061 || !_demo) && entry != 1103 && entry != 3020) || restore)
 		_audio.roomSound();
@@ -938,6 +947,10 @@ byte RunawayEngine::hotspotAt(Common::Point mouse) const {
 }
 
 const ItemAction *RunawayEngine::itemAction(byte id) const {
+	if (_room->id == kTemple && id == 5 && flag(kOpenedBriefcase) && _selected != kRing) {
+		static const ItemAction putBack = {0, 5, 343, nullptr};
+		return &putBack;
+	}
 	if (_room->id == kPlane && id == 3 && flag(kUnlocked) && _selected != kSnowshoes) {
 		static const ItemAction stow = {0, 3, 317, "PUT # IN @"};
 		static const ItemAction monkey = {kMonkey, 3, 70, "PUT # IN @"};
@@ -958,6 +971,15 @@ void RunawayEngine::perform(uint action) {
 	}
 	if ((chapterTwo() || chapterThree() || chapterFive() || chapterSix() || (chapterFour() && !_demo)) && action == 1) {
 		refuseItem();
+		return;
+	}
+	if ((_room->id == kColiseum && action == 330) || (_room->id == kOpening && action == 305)) {
+		const uint replies = flag(kSwappedSpider) ? 1 : 2;
+		const uint choice = randomVariant(replies + 1);
+		if (choice < replies)
+			sayGlobal(217, choice);
+		else
+			sayGlobal(14, randomVariant(3));
 		return;
 	}
 	if (chapterFour() && !_demo && (action == 200 || action == 201)) {
@@ -1246,35 +1268,81 @@ Common::U32String RunawayEngine::hotspotName(byte id) const {
 	}
 	if (_room->id == kSurferCove && id == 7 && flag(kSawPlasticBottle))
 		return _strings.translate("TALCUM POWDER");
+	if (_room->id == kTemple) {
+		if (id == 2 && flag(kVisitedBallRoom)) {
+			if (!flag(kPlacedMarbles))
+				return _strings.translate("ARCHAIC BOWLING ALLEY");
+			if (!flag(kTriedGlove) || !has(kAmoebaChart))
+				return _strings.translate("ROOM OF SURPRISES");
+			return _strings.translate("ROOM OF THE AMOEBA");
+		}
+		if (id == 4 && flag(kCameraLoop))
+			return _strings.translate("DOCTORED CAMERA");
+		if (id == 10 && flag(kTookTape))
+			return _strings.translate("THREADBARE DOORMAT");
+		if (id == 10 && flag(kSawMat))
+			return _strings.translate("DOORMAT WITH ROLL OF TAPE ON TOP");
+		if (id == 13 && flag(kSawPlatform))
+			return _strings.translate("MOTORIZED PLATFORM");
+	}
+	if (_room->id == kRiver && id == 1 && flag(kSawTower))
+		return _strings.translate("WAZOWSKI'S CABIN");
+	if (_room->id == kTower && id == 5 && flag(kMetArchibald) == 2)
+		return _strings.translate("PART OF THE FOREST ARCHIBALD COMES FROM");
+	if (_room->id == kSeaLock && id == 14 && flag(kSawBox))
+		return _strings.translate("DIVING TUBES");
 	if (_room->id == kWorkshop) {
-		if (id == 6 && flag(kSawDevice)) return Common::U32String(chapterFiveItem(kMagnets));
-		if (id == 7 && flag(kAskedSub)) return Common::U32String("MINI-SUB");
-	} else if (_room->id == kHallway && id == 2 && flag(kMetSaturn)) {
-		return Common::U32String("SATURN'S ROOM");
+		if (id == 5 && flag(kSawStatue)) return _strings.translate("NEPTUNE");
+		if (id == 6 && flag(kSawDevice)) return _strings.translate(flag(kMagnetRequest) == 1 ? "ELECTRO-MAGNET" : "ELECTRO-MAGNETS");
+		if (id == 7 && flag(kAskedSub)) return _strings.translate("MINI-SUB");
+	} else if (_room->id == kDeck && id == 9 && flag(kSawHelmet)) {
+		return _strings.translate("TELEPATHIC HELMET");
+	} else if (_room->id == kHallway) {
+		if (id == 1 && !flag(kUsedLift)) return _strings.translate("CYLINDRICAL TUBE");
+		if (id == 2 && !flag(kMetSaturn)) return _strings.translate("NEPTUNE SUITE");
+	} else if (_room->id == kTank) {
+		if (id == 1 && flag(kBlockedDoor)) return _strings.translate("CARGO HOLD");
+		if (id == 3 && flag(kSawHatches)) return _strings.translate("HATCHES ON DECK");
+		if (id == 4 && flag(kCleaning)) return _strings.translate("NEUTRANTONITE DETECTOR");
+		if (id == 6 && flag(kSawHatches)) return _strings.translate("HATCH-OPENING BUTTON");
 	}
 	if (_room->id == kCabin) {
-		if (id == 1 && flag(kSawBalcony)) return Common::U32String("BALCONY");
-		if (id == 7 && flag(kDrawersOpen)) return Common::U32String("DRAWERS");
-		if (id == 15 && flag(kMetCamille)) return Common::U32String("MADEMOISELLE CAMILLE");
-		if (id == 16 && flag(kFlask) == 1) return Common::U32String(chapterSixItem(kDragonTongue));
+		if (id == 1 && flag(kSawBalcony)) return _strings.translate("BALCONY");
+		if (id == 7 && flag(kDrawersOpen)) return _strings.translate("DRAWERS");
+		if (id == 12 && flag(kSawSwords)) return _strings.translate("KATANAS");
+		if (id == 15 && flag(kMetCamille)) return _strings.translate("MADEMOISELLE CAMILLE");
+		if (id == 16 && flag(kFlask) == 1) return _strings.translate(chapterSixItem(kDragonTongue));
+		if (id == 17 && flag(kMetParrot)) return _strings.translate("FEATHERED FLEABAG");
+		if (id == 21 && flag(kSawSword)) return _strings.translate("MALANTUNEZ'S SWORD");
+		if (id == 22 && flag(kSawVase)) return _strings.translate("MING\xc2\xa9 SPITTOON");
 	} else if (_room->id == kPassage) {
-		if (id == 2 && flag(kMetHound)) return Common::U32String("HUSKY HOUND'S OFFICE");
-		if (id == 4 && flag(kVisitedHold)) return Common::U32String("TREASURE HOLD");
+		if (id == 2 && flag(kMetHound)) return _strings.translate("HUSKY HOUND'S OFFICE");
+		if (id == 4 && flag(kVisitedHold)) return _strings.translate("TREASURE HOLD");
+	} else if (_room->id == kOffice && id == 7 && flag(kSawCabinet)) {
+		return _strings.translate("USELESS JUNK CABINET");
 	} else if (_room->id == kTreasure) {
-		if (id == 3 && flag(kSawFunnel)) return Common::U32String("FUNNEL");
+		if (id == 2) {
+			static const char *const names[] = {
+				"INCALCULABLE RICHES", "RESULTS OF LONG CAREER OF PLUNDERING AND PILLAGING",
+				"TREASURE OF TREASURES", "GUINNESS WORLD RECORD FOR LARGEST TREASURE EVER",
+				"TOTALLY AWESOME BOOTY", "GOLDEN ENVY OF THE SEVEN SEAS", "MALANTUNEZ'S PENSION PLAN", "HUGE TREASURE"
+			};
+			return _strings.translate(names[_treasureName]);
+		}
+		if (id == 3 && flag(kSawFunnel)) return _strings.translate("FUNNEL");
 		if (id >= 6 && id <= 11 && (flag(kPortraits) & (1 << (id - 6)))) {
 			static const char *const portraits[] = {
 				"PORTRAIT OF THE NAKAYAMA ROGUE", "PORTRAIT OF THE DRAGON QUEENS",
 				"PORTRAIT OF THE INFAMOUS BARON VON KORDSMEIER", "PORTRAIT OF ALPHALPHUS PRIMUS",
 				"PORTRAIT OF SMOKEY R. PLANTENBERG", "PORTRAIT OF ANDREA SPYDER"
 			};
-			return Common::U32String(portraits[id - 6]);
+			return _strings.translate(portraits[id - 6]);
 		}
 	}
 	if (_room->id == kTowerCabin && id == 4 && flag(kReadTowerSign))
-		return Common::U32String("ORIENTAL SIGN");
+		return _strings.translate("ORIENTAL SIGN");
 	if (_room->id == kCockpit && id == 6 && flag(kLeverPulls))
-		return Common::U32String("HATCH LEVER");
+		return _strings.translate("HATCH LEVER");
 	if (_room->id == kOutside) {
 		if (_demo && id == 8 && flag(kSawBleach))
 			id = 17;

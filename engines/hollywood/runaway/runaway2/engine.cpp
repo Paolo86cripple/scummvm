@@ -79,7 +79,7 @@ bool RunawayEngine::loadUI() {
 		return false;
 	if (!_icons.loadInterface(file, data.icons) || !_portrait.loadInterface(file, data.portrait) || !_buttons.load(file))
 		return false;
-	_cursor.create(60, 60, _screen.format);
+	_cursor.invalidate();
 	return true;
 }
 
@@ -185,8 +185,16 @@ Common::Error RunawayEngine::run() {
 					else if ((_inventory || _selected) && !_shownItem) {
 						_inventory = false;
 						_selected = 0;
-					} else if (!_dialogue)
+					} else if (_dialogue && _room->id == kSimonsHouse) {
+						_dialogue = false;
+						say(80, 7);
+						reply(90);
+						finishDoorbell();
+					} else if (_dialogue && (chapterFive() || chapterSix())) {
+						cancelDialogue();
+					} else if (!_dialogue) {
 						_menuRequested = true;
+					}
 					break;
 				case kScrollStart:
 				case kScrollEnd: {
@@ -223,6 +231,8 @@ uint RunawayEngine::speechRoom() const {
 		return kOpening;
 	if (_room->id == kTowerRoof)
 		return kTower;
+	if (_room->id == kGlobe)
+		return kCabin;
 	return _room->id == kLaunch ? kTank : _room->id;
 }
 
@@ -264,8 +274,8 @@ void RunawayEngine::reach(uint action, uint trim) {
 	_commands.push({kReach, action, (int)trim});
 }
 
-void RunawayEngine::effect(uint sample) {
-	_commands.push({kEffect, sample});
+void RunawayEngine::effect(uint sample, bool waitForEnd) {
+	_commands.push({kEffect, sample, waitForEnd});
 }
 
 void RunawayEngine::changeFlag(Flag flag, byte value) {
@@ -412,15 +422,23 @@ void RunawayEngine::nextCommand() {
 				warning("Runaway 2: missing dialogue %u", cmd.value);
 			}
 			break;
+		case kMusic:
+			_audio.crossfadeMusic(cmd.value, cmd.x, cmd.y);
+			break;
 		case kRoomSound:
 			_audio.roomSound();
 			break;
 		case kFootstep:
 			_audio.playFootstep(cmd.value, cmd.x, cmd.y);
 			break;
-		case kEffect:
-			_audio.playEffect(cmd.value);
+		case kEffect: {
+			const uint32 duration = _audio.playEffect(cmd.value);
+			if (cmd.x && duration) {
+				_commandDelay = duration;
+				return;
+			}
 			break;
+		}
 		case kDelay:
 			_commandDelay = cmd.value;
 			return;
@@ -548,6 +566,7 @@ void RunawayEngine::nextCommand() {
 			}
 			break;
 		case kMovie:
+			stopBackgroundDialogue();
 			_inMovie = true;
 			if (!(chapterTwo() ? playChapterTwoMovie(cmd.value) : chapterThree() ? playChapterThreeMovie(cmd.value) :
 					chapterSix() ? playPirateMovie(cmd.value) : chapterFive() ? playYachtMovie(cmd.value) :
@@ -599,6 +618,53 @@ bool RunawayEngine::turnToSpeak() {
 	return _npcFrame == pose;
 }
 
+void RunawayEngine::startBackgroundDialogue(uint32 id, byte color, uint count, byte replyColor) {
+	_backgroundLine = _audio.findLine(id);
+	_backgroundLines = count;
+	_backgroundColor = color;
+	_backgroundReplyColor = replyColor ? replyColor : color;
+	playBackgroundLine();
+}
+
+void RunawayEngine::playBackgroundLine() {
+	if (_backgroundLine < 0 || !_audio.readLine(_backgroundLine, _backgroundText)) {
+		_backgroundLine = -1;
+		_backgroundText.clear();
+		return;
+	}
+	_backgroundStart = _roomTime;
+	_audio.playBackgroundSpeech(_backgroundLine);
+}
+
+void RunawayEngine::stopBackgroundDialogue() {
+	_audio.stopBackgroundSpeech();
+	_backgroundLine = -1;
+	_backgroundText.clear();
+}
+
+void RunawayEngine::updateBackgroundDialogue() {
+	if (_backgroundLine >= 0) {
+		if (_audio.backgroundSpeaking())
+			return;
+		const uint32 group = _audio.lineId(_backgroundLine) / 10;
+		_backgroundText.clear();
+		if (_speechIndex >= 0)
+			return;
+		if (_audio.lineId(_backgroundLine + 1) / 10 == group) {
+			++_backgroundLine;
+		} else if (--_backgroundLines) {
+			_backgroundLine = _audio.findLine((group + 1) * 10);
+			SWAP(_backgroundColor, _backgroundReplyColor);
+		} else {
+			_backgroundLine = -1;
+			if (_room && _room->id == kHummers)
+				_npcFrame = 11;
+			return;
+		}
+		playBackgroundLine();
+	}
+}
+
 void RunawayEngine::updateRoomAnimations(uint elapsed) {
 	if (_room->id == kCockpit)
 		updateCockpit(elapsed);
@@ -629,6 +695,7 @@ void RunawayEngine::updateRoomAnimations(uint elapsed) {
 		case kRiver: advanceRiver(); break;
 		case kLake: advanceLake(); break;
 		case kTower: advanceArchibald(); break;
+		case kTowerRoof: advanceTowerRoof(); break;
 		case kSimonsHouse: advanceHouseCamera(); break;
 		case kOutside:
 			if (_overlayFrame && ++_overlayFrame >= 40)
@@ -655,6 +722,21 @@ void RunawayEngine::update(uint32 now) {
 	const uint elapsed = MIN<uint32>(now - _lastTick, 250);
 	_lastTick = now;
 	_roomTime += elapsed;
+	if (chapterThree())
+		updateTempleDialogue(elapsed);
+	else if (_room->id == kBalcony)
+		updateBalconyDialogue(elapsed);
+	else if (_entry == 4080)
+		updateFilmCrewDialogue(elapsed);
+	updateBackgroundDialogue();
+	if (chapterFive() && !_inventory)
+		updateYachtVerbs(elapsed);
+	if (_room->id == kTreasure && !_inventory && _roomTime % 1000 < elapsed && !randomVariant(5))
+		_treasureName = randomVariant(8);
+	if (_room->id == kSimonsHouse && _roomTime % 250 < elapsed && !_inventory)
+		_audio.playHouseSound(_position.x);
+	if (_room->id == kTower && _dialogue)
+		updateTowerDialogue(elapsed);
 	if (!_inventory)
 		updateRoomAnimations(elapsed);
 	updateInventory();
