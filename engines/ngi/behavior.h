@@ -172,7 +172,7 @@ class BehaviorController : public CObject {
 	Common::Array<BehaviorAni> &behaviors() { return _behaviors; }
 	void setScene(Scene *scene) { _scene = scene; }
 
-	void initBehavior(Scene *scene, GameVar *var);
+	virtual void initBehavior(Scene *scene, GameVar *var);
 	/** CBehaviorController::AddAni, RemoveAni (F4D98, F44B4) */
 	void addAni(uint key);
 	void removeAni(uint key);
@@ -209,8 +209,10 @@ class BehaviorController : public CObject {
 	bool isBehaveredAni() const;
 	/** CBehaviorController::ResetTimer (F3586) */
 	void resetTimer(uint key);
-	void updateBehavior(BehaviorAni &behaviorInfo, BehaviorAnim &entry);
-	void updateStaticAniBehavior(AniObject &ani, int delay, const BehaviorAnim &beh);
+	virtual void updateBehavior(BehaviorAni &behaviorInfo, BehaviorAnim &entry);
+	virtual void updateStaticAniBehavior(AniObject &ani, int delay, const BehaviorAnim &beh);
+	/** The animation stays as it is for now (a talk holds it back) */
+	virtual bool holdsStaticAni(const BehaviorAni &beh) { return false; }
 
 	bool enableAni(AniObject *obj, int aniId, int quId, int flag);
 	/** CBehaviorController::EnableAni (F35F4): the moves with the movement or queue id */
@@ -221,7 +223,7 @@ class BehaviorController : public CObject {
 	/** CBehaviorController::EnableAllQueuesForAni (F3664): the animation by its key */
 	void enableAllQueuesForAni(uint key, bool enable);
 
-	BehaviorMove *getAniQueue(AniObject *ani, int id1, int id2);
+	virtual BehaviorMove *getAniQueue(AniObject *ani, int id1, int id2);
 	/** CBehaviorController::GetAniQueue (F362C): the key of the animation */
 	BehaviorMove *getAniQueue(uint key, uint queueId);
 };

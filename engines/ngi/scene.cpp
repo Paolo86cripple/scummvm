@@ -23,12 +23,12 @@
 
 #include "ngi/ngi.h"
 #include "ngi/dialogcontroller.h"
-#include "ngi/fullpipe/mobile/splashscreen.h"
-#include "ngi/fullpipe/mobile/waitscreen.h"
+#include "ngi/adv/fullpipe/mobile/splashscreen.h"
+#include "ngi/adv/fullpipe/mobile/waitscreen.h"
 #include "ngi/preloadmanager.h"
 #include "ngi/scenecontroller.h"
-#include "ngi/fullpipe/mobile/controllerhelpers.h"
-#include "ngi/fullpipe/mobile/fpcontroller.h"
+#include "ngi/adv/fullpipe/mobile/controllerhelpers.h"
+#include "ngi/adv/fullpipe/mobile/fpcontroller.h"
 
 #include "ngi/objects.h"
 #include "ngi/behavior.h"
@@ -53,9 +53,8 @@
 #include "backends/keymapper/keymapper.h"
 
 #include "ngi/detection.h"
-#include "ngi/pilot7/framework.h"
 
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/constants.h"
 
 #include "common/algorithm.h"
 #include "common/debug-channels.h"
@@ -90,7 +89,7 @@ Scene *NGIEngine::findScene(int sceneId) {
 	}
 	if (sceneId == 0 && _inventory)
 		return _inventory;
-	return _gameProject->findScene(sceneId);
+	return _game->findScene(sceneId);
 }
 
 // findSceneEnsureLoaded (446900)
@@ -523,11 +522,7 @@ void SceneTag::loadScene() {
 
 	delete _scene;
 
-	// createSceneObjectByClass (405EB0): pilot7 makes the scene by its id
-	if (g_ngi->getGameGID() == GID_PILOT7)
-		_scene = Pilot7::createSceneObjectByClass(_sceneId);
-	else
-		_scene = new Scene();
+	_scene = g_ngi->_game->createScene(_sceneId);
 
 	MfcArchive archive(file.get());
 
@@ -559,6 +554,8 @@ void Scene::onGuiEvent(const Common::String &id, const Common::String &event) {
 // CScene::~CScene (1217DC): the controller, physics, behavior, GUI and motion8 controllers go first
 Scene::~Scene() {
 	_destroying = true;
+	delete _dialogs;
+	_dialogs = nullptr;
 	// the pointer is null while the controller dies, the queues it frees look for it
 	delete _controller.release();
 	// CPhysListener::~CPhysListener: its objects and their pictures go first
@@ -730,8 +727,13 @@ void Scene::init() {
 
 	g_ngi->_sceneRect.moveTo(0, 0);
 
-	for (uint i = 0; i < _pictureObjects.size(); i++)
-		_pictureObjects[i]->clearFlags();
+	for (uint i = 0; i < _pictureObjects.size(); i++) {
+		// Scene_init (42DAC0): the slot of a picture is PictureObject_resetHome in the 2005 builds
+		if (g_ngi->usesEngine2005())
+			_pictureObjects[i]->resetHome();
+		else
+			_pictureObjects[i]->clearFlags();
+	}
 
 	for (uint i = 0; i < _aniObjects.size(); i++)
 		_aniObjects[i]->clearFlags();
@@ -1484,7 +1486,9 @@ void Scene::initObjectCursors(const char *varname) {
 	g_ngi->_minCursorId = 0xffff;
 	g_ngi->_maxCursorId = 0;
 
-	GameVar *cursorsVar = g_ngi->getGameLoaderGameVar()->getSubVarByName(varname)->getSubVarByName("CURSORS");
+	// guard: a scene without a node in the game var
+	GameVar *sceneVar = g_ngi->getGameLoaderGameVar()->getSubVarByName(varname);
+	GameVar *cursorsVar = sceneVar ? sceneVar->getSubVarByName("CURSORS") : nullptr;
 
 	if (!cursorsVar || !cursorsVar->_subVars)
 		return;
@@ -1722,12 +1726,12 @@ uint Scene::loadPictures() {
 		for (PictureObject *picture : _pictureObjects) {
 			size += picture->load();
 			if (_waitscreen)
-				callWaitScreen(getLoadingPercent());
+				Fullpipe::callWaitScreen(getLoadingPercent());
 		}
 		for (Selection *selection : _selections) {
 			size += selection->load();
 			if (_waitscreen)
-				callWaitScreen(getLoadingPercent());
+				Fullpipe::callWaitScreen(getLoadingPercent());
 		}
 	}
 	if (_guiManager)
@@ -1743,12 +1747,12 @@ uint Scene::unloadPictures() {
 	for (PictureObject *picture : _pictureObjects) {
 		size += picture->unload();
 		if (_waitscreen)
-			callWaitScreen(0);
+			Fullpipe::callWaitScreen(0);
 	}
 	for (Selection *selection : _selections) {
 		size += selection->unload();
 		if (_waitscreen)
-			callWaitScreen(0);
+			Fullpipe::callWaitScreen(0);
 	}
 	return size;
 }
@@ -1759,7 +1763,7 @@ uint Scene::loadAnis() {
 	for (AniObject *ani : _aniObjects) {
 		size += ani->load();
 		if (_waitscreen)
-			callWaitScreen(getLoadingPercent());
+			Fullpipe::callWaitScreen(getLoadingPercent());
 	}
 	return size;
 }
@@ -1770,7 +1774,7 @@ uint Scene::unloadAnis() {
 	for (AniObject *ani : _aniObjects) {
 		size += ani->unload();
 		if (_waitscreen)
-			callWaitScreen(0);
+			Fullpipe::callWaitScreen(0);
 	}
 	return size;
 }
@@ -1793,7 +1797,7 @@ uint Scene::loadRoamings(bool all) {
 			size += object->load();
 			debugC(4, kDebugLoading, "LoadRoamings, id = %s", g_ngi->gameIdToStr(object->_id).c_str());
 			if (_waitscreen && all)
-				callWaitScreen(getLoadingPercent());
+				Fullpipe::callWaitScreen(getLoadingPercent());
 		}
 	}
 	return size;
@@ -1807,7 +1811,7 @@ uint Scene::unloadRoamings(bool all) {
 			size += object->unload();
 			debugC(4, kDebugLoading, "UnloadRoamings, id = %s", g_ngi->gameIdToStr(object->_id).c_str());
 			if (_waitscreen)
-				callWaitScreen(0);
+				Fullpipe::callWaitScreen(0);
 		}
 	}
 	return size;
@@ -1918,7 +1922,8 @@ void Scene::setupRoamingObjects() {
 			setObjectFlags(ani, param->_flags);
 			ani->setCenterF(param->_center.x, param->_center.y);
 			ani->_z = param->_z;
-			ani->setStatic(param->_staticId, false);
+			// the original passes false; a ScummVM save can hold the hero mirrored (D6510)
+			ani->setStatic(param->_staticId, param->_mirror);
 			continue;
 		}
 
@@ -2774,7 +2779,7 @@ void Scene::setXmlData(const XmlNode &node) {
 // CScene::CleanXml (121770)
 void Scene::cleanXml() {
 	if (!_xmlDocument) {
-		warnOnce("CScene::CleanXml: the scene has no document");
+		Fullpipe::warnOnce("CScene::CleanXml: the scene has no document");
 		return;
 	}
 
@@ -2904,7 +2909,8 @@ PictureObject *Scene::findPictureObjectAtPos(int x, int y) {
 		if (object->_objtype == kObjTypePictureObject)
 			pictures.push_back(static_cast<PictureObject *>(object));
 	}
-	for (uint i = 0; i < pictures.size(); i++) {
+	// Scene_findPictureObjectAtPos (404F50, 4315C0 of 200502): the list starts at the second picture
+	for (uint i = (g_ngi->_gameVersion < 200408 || g_ngi->usesEngine2005()) ? 1 : 0; i < pictures.size(); i++) {
 		PictureObject *p = pictures[i];
 		if ((p->_objectFlags & (g_ngi->usesXMLProject() ? 2 : 0x100)) && (p->_flags & 4) &&
 				p->hit(x, y) &&
@@ -3364,7 +3370,8 @@ void Scene::drawContent(int minPri, int maxPri, bool drawBg) {
 	}
 
 
-	for (uint i = 1; i < _pictureObjects.size(); i++) {
+	// Scene_drawContent (42C590): the 2005 build draws from the head of the list
+	for (uint i = g_ngi->usesEngine2005() ? 0 : 1; i < _pictureObjects.size(); i++) {
 		PictureObject *obj = _pictureObjects[i];
 
 		if (obj->_z < minPri || obj->_z >= maxPri)

@@ -22,15 +22,14 @@
 #include "engines/metaengine.h"
 #include "ngi/ngi.h"
 
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/constants.h"
 #include "ngi/gameloader.h"
 #include "ngi/messages.h"
 #include "ngi/modal.h"
 #include "ngi/motion.h"
-#include "ngi/fullpipe/objectnames.h"
-#include "ngi/fullpipe/scenes.h"
+#include "ngi/adv/fullpipe/objectnames.h"
+#include "ngi/adv/fullpipe/scenes.h"
 #include "ngi/statics.h"
-#include "ngi/pilot7/framework.h"
 
 #include "engines/savestate.h"
 
@@ -393,17 +392,29 @@ static bool checkSkipVideo(const Common::Event &event) {
 		return true;
 	case Common::EVENT_KEYDOWN:
 		// ModalVideoPlayer_handleMessage (42D980): Enter, ESC and space end the video
-		return g_ngi->getGameGID() == GID_PILOT7 && (event.kbd.keycode == Common::KEYCODE_RETURN ||
+		return g_ngi->_game->videoEndsOnKey() && (event.kbd.keycode == Common::KEYCODE_RETURN ||
 				event.kbd.keycode == Common::KEYCODE_ESCAPE || event.kbd.keycode == Common::KEYCODE_SPACE);
+	case Common::EVENT_LBUTTONDOWN:
+	case Common::EVENT_RBUTTONDOWN:
+		// ModalVideoPlayer_handleMessage (428020): the mouse buttons end the video of popovich
+		return g_ngi->_game->videoEndsOnMouse();
 	default:
 		return false;
 	}
 }
 
+// ModalVideoPlayer_ctor (427EF0): popovich stops the sounds and the music
+ModalVideoPlayer::ModalVideoPlayer() {
+	g_ngi->_game->onVideoPlayerCreated();
+}
+
 void ModalVideoPlayer::play(const char *filename) {
-	// ModalVideoPlayer_init (42D940) hides the cursor while the video plays
-	if (g_ngi->getGameGID() == GID_PILOT7)
+	// ModalVideoPlayer_init (42D940, 427FE0) hides the cursor while the video plays
+	if (g_ngi->_game->videoHidesCursor())
 		g_ngi->setCursor(0);
+
+	// ModalVideoPlayer_play (428080): the screen is black before the video starts
+	g_ngi->_game->onVideoPlay();
 
 	if (!_decoder.loadFile(filename))
 		return;
@@ -444,6 +455,7 @@ void ModalVideoPlayer::play(const char *filename) {
 
 finish:
 	_decoder.close();
+	g_ngi->_game->onVideoEnd();
 }
 
 MapWindow::MapWindow() {
@@ -1193,34 +1205,6 @@ void ModalFinal::update() {
 }
 
 ModalCredits::ModalCredits() {
-	if (g_ngi->getGameGID() == GID_PILOT7) {
-		// credits_ctor (42CCF0)
-		_sceneTitles = g_ngi->findScene(3582);
-		_creditsPic = _sceneTitles->findPictureObjectById(3583, 0);
-		_creditsPic->_flags |= 4;
-
-		_fadeIn = true;
-		_fadeOut = false;
-
-		const Dims dims = _creditsPic->getFullSize();
-
-		_countdown = dims.y / 2 + 270;
-		_sfxVolume = g_ngi->_sfxVolume;
-
-		_currY = 630;
-		_maxY = 600 - dims.y;
-		_currX = 400 - dims.x / 2;
-
-		_creditsPic->setPos(_currX, _currY);
-
-		_sceneTitles->findPictureObjectById(3604, 0)->setFlags(4);
-
-		g_ngi->setSceneMusicParameters(Pilot7::project_getSceneVar(3582));
-
-		g_ngi->_sfxVolume = -3000;
-		return;
-	}
-
 	_sceneTitles = g_ngi->findScene(SC_TITLES);
 
 	_creditsPic = _sceneTitles->findPictureObjectById(PIC_TTL_CREDITS, 0);
@@ -1247,13 +1231,6 @@ ModalCredits::ModalCredits() {
 }
 
 ModalCredits::~ModalCredits() {
-	if (g_ngi->getGameGID() == GID_PILOT7) {
-		// CreditsController_dtor_ (42CE40)
-		g_ngi->_gameLoader->unloadScene(3582);
-		g_ngi->_sfxVolume = _sfxVolume;
-		return;
-	}
-
 	g_ngi->_gameLoader->unloadScene(SC_TITLES);
 
 	g_ngi->_sfxVolume = _sfxVolume;
@@ -1264,15 +1241,6 @@ ModalCredits::~ModalCredits() {
 }
 
 bool ModalCredits::handleMessage(Command *cmd) {
-	if (g_ngi->getGameGID() == GID_PILOT7) {
-		// CreditsController_handleMessage (42CF90)
-		if (cmd->_cmd != kCmdMessage || cmd->_messageNum != kMsgKeyDown || cmd->_param != 27)
-			return false;
-
-		_fadeIn = false;
-		return true;
-	}
-
 	if (cmd->_cmd == kCmdMessage && cmd->_messageNum == kMsgKeyDown && cmd->_param == kActionSkipCredits) {
 		_fadeIn = false;
 
@@ -1283,37 +1251,6 @@ bool ModalCredits::handleMessage(Command *cmd) {
 }
 
 bool ModalCredits::init(int counterdiff) {
-	if (g_ngi->getGameGID() == GID_PILOT7) {
-		// credits_init (42CEB0)
-		if (_fadeIn || _fadeOut) {
-			_countdown--;
-
-			if (_countdown < 0)
-				_fadeIn = false;
-
-			_creditsPic->setPos(_currX, _currY);
-
-			if (_currY > -3240)
-				_currY -= 2;
-
-			g_ngi->setCursor(380);
-			Pilot7::music_tick();
-		} else {
-			if (_parentObj)
-				return false;
-
-			// pilot7-et (4297B0): the volume of the game comes back before the menu is made
-			if (Pilot7::usesEstonianExe())
-				g_ngi->_sfxVolume = _sfxVolume;
-
-			Pilot7::credits_openMenu();
-
-			delete this;
-		}
-
-		return true;
-	}
-
 	if (_fadeIn || _fadeOut) {
 		_countdown--;
 

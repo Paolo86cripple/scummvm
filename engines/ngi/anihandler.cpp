@@ -228,11 +228,27 @@ MGMSubItem::MGMSubItem() {
 void AniHandler::attachObject(int objId) {
 	debugC(4, kDebugPathfinding, "AniHandler::addItem(%d)", objId);
 
+	// the 2005 build: AniHandler_attachObjectById (43E370)
+	if (g_ngi->usesEngine2005()) {
+		AniObject *ani = g_ngi->_currentScene->findAniObjectByCopy(objId, -1);
+
+		if (ani)
+			attachObject(ani);
+		return;
+	}
+
 	if (getIndex(objId) == -1) {
 		_items.push_back(MGMItem());
 		_items.back().objId = objId;
 	}
 	resetData(objId);
+}
+
+void AniHandler::attachIfMissing(int objId) {
+	const int idx = getIndex(objId);
+
+	if (idx < 0 || _items[idx].statics.empty())
+		attachObject(objId);
 }
 
 void AniHandler::resetData(int objId) {
@@ -585,7 +601,8 @@ Vector2 AniHandler::getTransitionSize(int objectId, int staticsId1, int staticsI
 
 	if (!_items[idx].transitions[subidx].movement) {
 		clearVisitsList(idx);
-		seekWay(idx, st1idx, st2idx, false, true);
+		// the 2005 builds pass allowReverse in both calls (43CF6F)
+		seekWay(idx, st1idx, st2idx, g_ngi->usesEngine2005(), true);
 
 		if (!_items[idx].transitions[subidx].movement) {
 			clearVisitsList(idx);
@@ -656,6 +673,10 @@ int AniHandler::seekWay(int idx, int st1idx, int st2idx, bool allowReverse, bool
 
 	for (uint i = 0; i < item.movements.size(); i++) {
 		Movement *mov = item.movements[i];
+
+		// the 2005 builds skip a movement that ends in its own statics (43C740)
+		if (g_ngi->usesEngine2005() && mov->_prevStatic == mov->_nextStatic)
+			continue;
 
 		if (mov->_prevStatic == item.statics[st1idx]) {
 			if (item.visitedMovements[i] || (linkedOnly && !mov->_link))

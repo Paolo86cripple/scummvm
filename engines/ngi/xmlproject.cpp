@@ -30,15 +30,15 @@
 #include "ngi/ngi.h"
 #include "ngi/dialogcontroller.h"
 #include "ngi/debugger.h"
-#include "ngi/fullpipe/mobile/fpcontroller.h"
-#include "ngi/fullpipe/mobile/map.h"
-#include "ngi/fullpipe/objectnames.h"
+#include "ngi/adv/fullpipe/mobile/fpcontroller.h"
+#include "ngi/adv/fullpipe/mobile/map.h"
+#include "ngi/adv/fullpipe/objectnames.h"
 #include "ngi/gameloader.h"
 #include "ngi/input.h"
 #include "ngi/inventory.h"
 #include "ngi/sceneobjects.h"
-#include "ngi/fullpipe/mobile/tremble.h"
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/mobile/tremble.h"
+#include "ngi/adv/fullpipe/constants.h"
 #include "ngi/detection.h"
 #include "ngi/messages.h"
 #include "ngi/motion.h"
@@ -49,21 +49,21 @@
 #include "ngi/xmlnode.h"
 #include "ngi/scene.h"
 #include "ngi/statics.h"
-#include "ngi/fullpipe/mobile/catalog.h"
-#include "ngi/fullpipe/mobile/chaptermanager.h"
-#include "ngi/fullpipe/mobile/exitmanager.h"
-#include "ngi/fullpipe/mobile/notebook.h"
-#include "ngi/fullpipe/mobile/statemanager.h"
-#include "ngi/fullpipe/mobile/taskmanager.h"
-#include "ngi/fullpipe/mobile/achievements.h"
-#include "ngi/fullpipe/mobile/objhelper.h"
-#include "ngi/fullpipe/mobile/tutorialmanager.h"
-#include "ngi/fullpipe/mobile/splashscreen.h"
-#include "ngi/fullpipe/mobile/waitscreen.h"
+#include "ngi/adv/fullpipe/mobile/catalog.h"
+#include "ngi/adv/fullpipe/mobile/chaptermanager.h"
+#include "ngi/adv/fullpipe/mobile/exitmanager.h"
+#include "ngi/adv/fullpipe/mobile/notebook.h"
+#include "ngi/adv/fullpipe/mobile/statemanager.h"
+#include "ngi/adv/fullpipe/mobile/taskmanager.h"
+#include "ngi/adv/fullpipe/mobile/achievements.h"
+#include "ngi/adv/fullpipe/mobile/objhelper.h"
+#include "ngi/adv/fullpipe/mobile/tutorialmanager.h"
+#include "ngi/adv/fullpipe/mobile/splashscreen.h"
+#include "ngi/adv/fullpipe/mobile/waitscreen.h"
 #include "ngi/preloadmanager.h"
-#include "ngi/fullpipe/mobile/hintmanager.h"
-#include "ngi/fullpipe/mobile/help.h"
-#include "ngi/fullpipe/mobile/noactionlogger.h"
+#include "ngi/adv/fullpipe/mobile/hintmanager.h"
+#include "ngi/adv/fullpipe/mobile/help.h"
+#include "ngi/adv/fullpipe/mobile/noactionlogger.h"
 
 namespace NGI {
 
@@ -288,6 +288,37 @@ const char *NGIEngine::getResourceLocale() const {
 	}
 }
 
+bool NGIEngine::hasResourceLocale(const Common::String &locale) const {
+	return SearchMan.hasFile(Common::Path("data/res_" + locale).join("texts.xml"));
+}
+
+// D6514 - D6516: not in the original; loads the new language at once
+void NGIEngine::setResourceLocale(const Common::String &locale) {
+	const Common::String previous = getResourceLocale();
+	Common::Language language = Common::parseLanguage(locale);
+	if (language == Common::UNK_LANG)
+		return;
+
+	ConfMan.set("language", Common::getLanguageCode(language));
+	ConfMan.flushToDisk();
+	if (previous == locale)
+		return;
+
+	if (_renderResources)
+		_renderResources->relocalize(previous, locale);
+	for (auto &font : _fonts)
+		font._value->load(Common::Path(Common::String("data/res_") + locale).join("Fonts").join(font._key));
+	if (_textContainer) {
+		Common::SharedPtr<TextContainer> texts(new TextContainer());
+		if (texts->load(Common::Path(Common::String("data/res_") + locale))) {
+			_retranslation.clear();
+			_textContainer->retranslation(*texts, _retranslation);
+			_textContainer = texts;
+			relocalizeTexts();
+		}
+	}
+}
+
 // CGame::CreateContent (FD88C): ParseFile and CScene::CScene (12137C); the parse is not checked,
 // a scene without a document fails in initScene
 void SceneTag::createScene() {
@@ -320,7 +351,7 @@ void SceneTag::initScene(const GameProject &project) {
 static void createWaitScreen() {
 	XmlNode *document = loadXmlDocument(Common::Path("data/res/sc_waitscreen.xml"));
 	if (document)
-		g_ngi->_waitScreen.reset(new WaitScreen(document));
+		g_ngi->_waitScreen.reset(new Fullpipe::WaitScreen(document));
 }
 
 // CGame::CreateContent (FD88C), create_inv: CInventory::CInventory (108CC8); no file, none
@@ -375,7 +406,7 @@ Common::Error GameLoader::openProject(const Common::Path &projectPath, int &widt
 	g_ngi->_gameProject = _gameProject.get(); // the controllers find their scenes while the data loads
 	if (g_ngi->_gameVersion >= 201501) {
 		g_ngi->_preloadManager.reset(new PreloadManager); // before the scenes
-		g_ngi->_exitManager.reset(new ExitManager); // before the scenes
+		g_ngi->_exitManager.reset(new Fullpipe::ExitManager); // before the scenes
 	}
 	loadTextureSizes(project);
 
@@ -470,7 +501,7 @@ void GameProject::createContent(const XmlNode &project) {
 
 // CSplashScreenController::CreateControllers (1A6B8C): the controllers in its order, -1 is a unit,
 // 0 and 1 are the inventory and the wait screen
-static void createSceneControllers(SplashScreenController *splash) {
+static void createSceneControllers(Fullpipe::SplashScreenController *splash) {
 	static const int order[] = {
 		-1, SC_DBGMENU, SC_COMMON, SC_CATALOG,
 		-1, SC_INV, SC_1, SC_2,
@@ -495,7 +526,7 @@ static void createSceneControllers(SplashScreenController *splash) {
 			if (splash)
 				splash->incPercent(1);
 		} else {
-			createSceneController(sceneId);
+			Fullpipe::createSceneController(sceneId);
 		}
 	}
 	if (splash)
@@ -528,7 +559,7 @@ Common::Error GameLoader::onShow() {
 }
 
 // CSplashScreenController::CreateControllers (1A6B8C): after the controllers
-Common::Error GameLoader::createControllers(SplashScreenController *splash) {
+Common::Error GameLoader::createControllers(Fullpipe::SplashScreenController *splash) {
 	GameProject &project = *_gameProject;
 	const bool xml2015 = g_ngi->_gameVersion >= 201501;
 	if (xml2015)
@@ -555,14 +586,14 @@ Common::Error GameLoader::createControllers(SplashScreenController *splash) {
 			if (!g_ngi->_inventory)
 				return Common::Error(Common::kNoGameDataFoundError, "Could not read the inventory");
 			g_ngi->_inventory->init();
-			createSceneController(0);
+			Fullpipe::createSceneController(0);
 		}
 		_gameVar->addSubVarAsInt("CHAPTERS", 0);
 		return Common::kNoError;
 	}
 
 	// CStateManager::InitData (19F814): data.xml, before the objects are read
-	g_ngi->_stateManager.reset(new StateManager);
+	g_ngi->_stateManager.reset(new Fullpipe::StateManager);
 	if (!g_ngi->_stateManager->initData("data/data.xml"))
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the scene data");
 	Common::Error result = onShow();
@@ -586,40 +617,40 @@ Common::Error GameLoader::createControllers(SplashScreenController *splash) {
 		splash->incPercent(5);
 	_gameVar->addSubVarAsInt("CHAPTERS", 0);
 
-	g_ngi->_hintManager.reset(new HintManager);
+	g_ngi->_hintManager.reset(new Fullpipe::HintManager);
 	g_ngi->_hintManager->init("data/hints.xml");
-	g_ngi->_help.reset(new Help);
+	g_ngi->_help.reset(new Fullpipe::Help);
 	g_ngi->_help->init("data/help.xml");
-	g_ngi->_objHelperManager.reset(new ObjHelperManager);
+	g_ngi->_objHelperManager.reset(new Fullpipe::ObjHelperManager);
 	g_ngi->_objHelperManager->init("data/objhelpers.xml");
-	g_ngi->_objHelperHint.reset(new ObjHelperHint);
+	g_ngi->_objHelperHint.reset(new Fullpipe::ObjHelperHint);
 	g_ngi->_objHelperHint->init("data/objhints.xml");
 	g_ngi->_exitManager->init("data/exits.xml"); // CExitManager::Init: the exits of all scenes
 	if (splash)
 		splash->incPercent(5);
-	g_ngi->_chapterManager.reset(new ChapterManager); // a CSingleton: CTask::Init finds it before its Init
-	g_ngi->_taskManager.reset(new TaskManager);
+	g_ngi->_chapterManager.reset(new Fullpipe::ChapterManager); // a CSingleton: CTask::Init finds it before its Init
+	g_ngi->_taskManager.reset(new Fullpipe::TaskManager);
 	if (!g_ngi->_taskManager->init("data/tasks.xml", project._objectIds))
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the tasks");
-	g_ngi->_tutorialManager.reset(new TutorialManager);
+	g_ngi->_tutorialManager.reset(new Fullpipe::TutorialManager);
 	g_ngi->_tutorialManager->init("data/tutorials.xml");
 	if (!g_ngi->_chapterManager->init("data/chapter.xml"))
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the chapters");
-	g_ngi->_catalogManager.reset(new CatalogManager);
+	g_ngi->_catalogManager.reset(new Fullpipe::CatalogManager);
 	g_ngi->_catalogManager->init("data/catalog.xml");
-	g_ngi->_map.reset(new Map); // CMap, CMap::Reset
+	g_ngi->_map.reset(new Fullpipe::Map); // CMap, CMap::Reset
 	g_ngi->_map->reset();
-	g_ngi->_tremble.reset(new Tremble);
+	g_ngi->_tremble.reset(new Fullpipe::Tremble);
 	if (!g_ngi->_tremble->init("data/tremble.xml", project._objectIds))
 		return Common::Error(Common::kNoGameDataFoundError, "Could not read the tremble objects");
-	g_ngi->_noActionLogger.reset(new NoActionLogger);
+	g_ngi->_noActionLogger.reset(new Fullpipe::NoActionLogger);
 	if (splash)
 		splash->incPercent(5);
 	// CAchievementsManager::Init (after CCatalogManager::Init): achievements.xml
-	g_ngi->_achievementsManager.reset(new AchievementsManager);
+	g_ngi->_achievementsManager.reset(new Fullpipe::AchievementsManager);
 	g_ngi->_achievementsManager->init("data/achievements.xml");
-	createSceneController(SC_ACHIEVEMENTS); // CAchievementsController
-	createSceneController(SC_ACHIEVEMENT); // CAchievementController
+	Fullpipe::createSceneController(SC_ACHIEVEMENTS); // CAchievementsController
+	Fullpipe::createSceneController(SC_ACHIEVEMENT); // CAchievementController
 	if (splash)
 		splash->incPercent(5);
 	g_ngi->_preloadManager->loadFonts(); // CPreloadManager::LoadFonts

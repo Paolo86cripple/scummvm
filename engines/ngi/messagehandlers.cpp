@@ -27,8 +27,9 @@
 #include "ngi/interaction.h"
 #include "ngi/motion.h"
 #include "ngi/input.h"
+#include "ngi/adv/popovich/framework.h"
 
-#include "ngi/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/constants.h"
 
 namespace NGI {
 
@@ -286,6 +287,8 @@ int global_messageHandler2(Command *cmd) {
 
 	switch (cmd->_messageNum) {
 	case 0x44c8:
+		if (g_ngi->_game->handleUnk3Message(cmd))
+			break;
 		// Unk3_sub_4477A0 (4477A0) of 1.1.15 does nothing, the table is never filled
 		break;
 
@@ -328,6 +331,10 @@ int global_messageHandler2(Command *cmd) {
 #endif
 
 		//debug_msg(_messageNum);
+
+		// the 2005 build pans the sounds in GameLoader::updateContent
+		if (g_ngi->usesEngine2005())
+			return res;
 
 		if (!g_ngi->_soundEnabled || cmd->_messageNum != kMsgUpdate || g_ngi->_currSoundListCount <= 0)
 			return res;
@@ -577,6 +584,10 @@ int global_messageHandler4(Command *cmd) {
 		else
 			mq->_flag1 = 0;
 
+		// the 2005 build keeps the wait of the command in the flags of the queue
+		if (g_ngi->usesEngine2005() && cmd->_wait)
+			mq->setFlags(mq->getFlags() | 1);
+
 		mq->next();
 		break;
 	}
@@ -726,10 +737,12 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
-		if (cmd->_z >= 0)
+		// the 2005 build only skips -1
+		if (g_ngi->usesEngine2005() ? cmd->_z != -1 : cmd->_z >= 0)
 			ani->_z = cmd->_z;
 
-		ani->show1(cmd->_x, cmd->_y, cmd->_messageNum, cmd->_parId);
+		// the 2005 build does not tie the object to the queue when the command does not wait (43A92D)
+		ani->show1(cmd->_x, cmd->_y, cmd->_messageNum, g_ngi->usesEngine2005() && (cmd->_excFlags & 1) ? 0 : cmd->_parId);
 		break;
 
 	case kCmdShow2:
@@ -740,7 +753,7 @@ int global_messageHandler4(Command *cmd) {
 		if (!ani)
 			break;
 
-		if (cmd->_z >= 0)
+		if (g_ngi->usesEngine2005() ? cmd->_z != -1 : cmd->_z >= 0)
 			ani->_z = cmd->_z;
 
 		ani->show2(cmd->_x, cmd->_y, cmd->_messageNum, cmd->_parId);
@@ -783,10 +796,15 @@ int global_messageHandler4(Command *cmd) {
 		break;
 
 	case kCmdSound:
-		global_messageHandler_handleSound(cmd);
+		if (!g_ngi->_game->handleSoundMessage(cmd))
+			global_messageHandler_handleSound(cmd);
 		break;
 
 	case kCmdUnused11:
+		// the 2005 build: the dialog part _messageNum says, _parId is the queue that waits
+		if (g_ngi->usesEngine2005() && scene && scene->_dialogs)
+			scene->_dialogs->say(cmd->_messageNum, cmd->_parId);
+		break;
 	case kCmdUnused12:
 		break;
 	case kCmdPostQueueHead:

@@ -28,9 +28,9 @@
 #include "ngi/statics.h"
 #include "ngi/interaction.h"
 #include "ngi/motion.h"
-#include "ngi/fullpipe/constants.h"
-#include "ngi/fullpipe/scenes.h"
-#include "ngi/fullpipe/floaters.h"
+#include "ngi/adv/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/scenes.h"
+#include "ngi/adv/fullpipe/floaters.h"
 
 namespace NGI {
 
@@ -75,13 +75,13 @@ InteractionController *getGameLoaderInteractionController() {
 }
 
 GameLoader::GameLoader() {
-	_interactionController = new InteractionController();
-	_inputController = new CursorController();
+	_interactionController = g_ngi->_game->createInteractionController();
+	_inputController = g_ngi->_game->createInputController();
 
 	// the queues of the 2015 build run their commands themselves (CMessageQueue::Execute), no handlers
 	if (g_ngi->_gameVersion < 201501) {
 		addMessageHandlerByIndex(global_messageHandler2, 0, 0);
-		insertMessageHandler(global_messageHandler3, 0, 128);
+		insertMessageHandler(g_ngi->_game->messageHandler3(), 0, 128);
 		insertMessageHandler(global_messageHandler4, 0, 1);
 	}
 
@@ -335,14 +335,14 @@ bool preloadCallback(WinPreloadItem &pre, int flag) {
 				g_ngi->_scene3 = nullptr;
 			}
 		} else {
-			scene19_setMovements(g_ngi->findScene(pre.preloadId1), pre.param);
+			Fullpipe::scene19_setMovements(g_ngi->findScene(pre.preloadId1), pre.param);
 
 			g_vars->scene18_inScene18p1 = true;
 
 			if (pre.preloadId1 == SC_18) {
 				g_ngi->_gameLoader->saveScenePicAniInfos(SC_18);
 
-				scene18_preload();
+				Fullpipe::scene18_preload();
 			}
 		}
 

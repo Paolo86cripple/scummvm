@@ -21,8 +21,8 @@
 
 #include "ngi/ngi.h"
 
-#include "ngi/fullpipe/constants.h"
-#include "ngi/fullpipe/mobile/statemanager.h"
+#include "ngi/adv/fullpipe/constants.h"
+#include "ngi/adv/fullpipe/mobile/statemanager.h"
 #include "ngi/detection.h"
 #include "ngi/gameloader.h"
 #include "ngi/interaction.h"
@@ -262,7 +262,7 @@ void gameLoaderSavegameCallback(MfcArchive *archive, bool mode) {
 }
 
 bool NGIEngine::loadGam(const char *fname, int scene) {
-	_gameLoader.reset(new GameLoader());
+	_gameLoader.reset(g_ngi->_game->createGameLoader());
 
 	if (!_gameLoader->loadFile(fname))
 		return false;

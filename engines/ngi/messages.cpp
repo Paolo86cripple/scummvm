@@ -760,22 +760,7 @@ void MessageQueue::update() {
 }
 
 void MessageQueue::messageQueueCallback1(int par) {
-	// pilot7 sets the callback to scene_noSettings (42C3B0)
-	if (g_ngi->getGameGID() == GID_PILOT7)
-		return;
-
-	if (g_ngi->_isSaveAllowed && par == 16) {
-		if (g_ngi->_globalMessageQueueList->size() && (*g_ngi->_globalMessageQueueList)[0] != 0) {
-			for (uint i = 0; i < g_ngi->_globalMessageQueueList->size(); i++) {
-				if ((*g_ngi->_globalMessageQueueList)[i]->_objectFlags & 1)
-					if ((*g_ngi->_globalMessageQueueList)[i] != this && !(*g_ngi->_globalMessageQueueList)[i]->_isFinished)
-						return;
-			}
-		}
-
-		if (g_ngi->_currentScene)
-			g_ngi->_gameLoader->writeSavegame(g_ngi->_currentScene, "savetmp.sav", "");
-	}
+	g_ngi->_game->messageQueueCallback1(this, par);
 }
 
 void MessageQueue::addCommandToFront(Command *ex) {
@@ -860,6 +845,8 @@ void MessageQueue::next() {
 		if (!(_objectFlags & 4) && (_objectFlags & 1)) {
 			messageQueueCallback1(16);
 		}
+		if (g_ngi->usesEngine2005())
+			wrapDialogRun();
 		Command *ex = _commands.front();
 
 		_commands.pop_front();

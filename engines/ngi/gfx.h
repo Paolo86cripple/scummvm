@@ -22,6 +22,7 @@
 #ifndef NGI_GFX_H
 #define NGI_GFX_H
 
+#include "common/array.h"
 #include "common/hashmap.h"
 #include "common/path.h"
 #include "common/ptr.h"
@@ -56,6 +57,13 @@ struct Bitmap {
 	int _flipping;
 	Graphics::ManagedSurface *_surface;
 	Graphics::ManagedSurface *_mask;
+	/** 200502: the run length stream of a CB 80 08 picture, as the file has it */
+	Common::Array<byte> _argbRle;
+	/** 200408: the pixels of the DIB as the file has them (RB, CB 00 00, CB 05 65) */
+	Common::SharedPtr<Common::Array<byte> > _dib;
+
+	/** Bitmap_getPixelAt (438E40) of the 8 bit rows of CB 00 00 (through the palette of Ngi32) */
+	uint32 getPixelAt(int x, int y) const;
 
 	Bitmap();
 	Bitmap(const Bitmap &src);
@@ -63,7 +71,14 @@ struct Bitmap {
 
 	void load(Common::ReadStream *s);
 	void decode(byte *pixels, const Palette &palette);
+	/** 200502: the 32 bit types CB 80 08 (run length), CB 88 88 and CB 08 88 (rows from the bottom) */
+	void decodeArgb(const byte *pixels);
 	void putDib(int x, int y, const Palette &palette, byte alpha);
+	/** 200408: vrtPutDib of the 16 bit virtual screen */
+	void putDib16(int x, int y, const Palette &palette, byte alpha, bool blend) const;
+	/** Bitmap_convertTo16Bit565 (438EA0): color 0x00RRGGBB where the pixel is not the key */
+	Bitmap *convertTo16Bit565(uint32 color) const;
+	void setDib(const byte *pixels, int size);
 	void putDibRB(byte *pixels, const Palette &palette);
 	void putDibCB(byte *pixels, const Palette &palette);
 
@@ -111,6 +126,10 @@ class Texture : public MemoryObject {
 
 public:
 	Texture();
+	/** Texture_ctor (42A320, 200502): the library file `name`, read when first used */
+	Texture(const Common::Path &name, bool archive);
+	/** Texture_ctorFromBitmap (42A270, 200502): a texture around a made bitmap, owned */
+	explicit Texture(Bitmap *bitmap);
 	~Texture() override;
 
 	void freePicture();
@@ -120,6 +139,8 @@ public:
 	void loadPNG(const Common::Path &path, const Dims &sizeHint);
 	/** file and size of the texture of an XML project, the pixels are read by loadTexture */
 	void setPNG(const Common::Path &path, const Dims &size);
+	/** The texture of another file (D6516): the pixels are read again when they were there */
+	void relocate(const Common::Path &path, const Dims &size);
 	/** CRender::LoadTexture: reads the pixels if needed, returns the memory size at count 1 */
 	uint loadTexture();
 	/** CRender::UnloadTexture: frees the pixels when the load count reaches 0 */
@@ -138,13 +159,20 @@ public:
 	virtual void init();
 	void getDibInfo();
 	const Bitmap *getPixelData();
+	/** Texture_toRle (42AE70, 200502): a raw 32 bit picture becomes run length */
+	void toRle();
+	/** Texture_toRaw (42AEA0, 200502): a run length picture becomes raw 32 bit */
+	void toRaw();
 	virtual void render(int x, int y, int style, int angle);
 	void renderRotate(int x, int y, int angle);
 
 	byte getAlpha() { return (byte)_alpha; }
 	void setAlpha(byte alpha) { _alpha = alpha; }
 
-	Dims getDimensions() const { return Dims(_width, _height); }
+	/** Texture_getDimensions (42AC60, 200502): loads the pixels first when the size is not known */
+	Dims getDimensions() const;
+	/** the word after the position (+80 of the texture): the z of a picture of the 200502 builds */
+	int getField44() const { return _field_44; }
 	/** a texture without pixels that only has a size (CGridObject) */
 	void setDimensions(const Dims &size) { _width = size.x; _height = size.y; }
 	bool isPointInside(int x, int y);
@@ -158,8 +186,19 @@ public:
 	/** CTexture::GetColor (11B528): the point rounded away from 0 */
 	uint32 getColor(float x, float y) const;
 	int getPixelAtPosEx(int x, int y);
+	/** Texture_isPixelOpaqueAtPos (42AD70, 200502): inside the picture and the alpha is not 0 */
+	bool isPixelOpaqueAtPos(int x, int y);
+	/** Texture_renderAt (42B010, 200502): drawn without a color key at x, y (-1 keeps the own) */
+	void renderAt(int x, int y);
+	/** AniObject_render (435910), Movement_draw (433C20), 200502: the picture scaled by factor,
+	 * kept while the factor is within 0.05 unless rebuild */
+	Bitmap *getScaledBitmap(double factor, int mode, bool rebuild);
 
 	const Bitmap *getConvertedBitmap() const { return _convertedBitmap.get(); }
+	/** Texture +44 (200408): the alpha of the second picture, 0 = none */
+	int getOverlayAlpha() const { return _overlayAlpha; }
+	/** Texture_render (439040), Movement_draw (434DC0), 200408: the second picture in blend mode 1 */
+	void drawOverlay(int x, int y, bool mirrored);
 	const Palette &getPaletteData() const { return _paletteData; }
 	void setPaletteData(const Palette &pal);
 
@@ -173,7 +212,10 @@ public:
 	int _x, _y;
 
 protected:
-	Common::Rect _rect;
+	/** Texture +40: the color (0x00RRGGBB) and +44 the alpha of the second picture (200408) */
+	uint32 _overlayColor = 0;
+	int _overlayAlpha = 0;
+	/** Texture +56 */
 	Common::ScopedPtr<Bitmap> _convertedBitmap;
 	int _field_44;
 	int _width;
@@ -185,6 +227,9 @@ protected:
 	bool _fileMissing = false; // the file of an XML texture is not there: it is not asked for again
 	int _hasMirroredBitmap;
 	Common::ScopedPtr<MemoryObject2> _memoryObject2;
+	/** 200502: the scaled copy of the picture (+60) and its factor (+64, 1.0 at the start) */
+	Common::ScopedPtr<Bitmap> _scaledBitmap;
+	double _scaledFactor = 1.0;
 	int _alpha;
 	Palette _paletteData;
 
@@ -204,6 +249,8 @@ public:
 	uint getResourcesSize() const;
 	/** CRenderResources::UnloadAll (11D8E4): every texture loses its pixels and its load count */
 	void unloadAll();
+	/** The textures of data/res_<from> become the ones of data/res_<to> (D6516) */
+	void relocalize(const Common::String &from, const Common::String &to);
 	/** CRenderResources::Clear (11D91C): deletes the textures */
 	void clear();
 
@@ -214,6 +261,10 @@ private:
 class BigPicture : public Texture {
   public:
 	BigPicture() {}
+	/** BigPicture_ctor (42AFA0, 200502) */
+	explicit BigPicture(const Common::Path &name) : Texture(name, false) {}
+	/** a picture around a made bitmap, owned */
+	explicit BigPicture(Bitmap *bitmap) : Texture(bitmap) {}
 	~BigPicture() override {}
 
 	bool load(MfcArchive &file) override;
@@ -396,6 +447,10 @@ public:
 	~PictureObject();
 
 	PictureObject(PictureObject *src);
+	/** PictureObject_ctor (42BA50, 200502): the picture is the library file `name` */
+	PictureObject(const Common::Path &name, bool archive);
+	/** PictureObject_ctorFromBitmap (42BB10, 200502): the picture is made from the bitmap, owned */
+	explicit PictureObject(Bitmap *bitmap);
 
 	/** CPictureObject::RemoveThis (119C24) */
 	void removeThis() override;
@@ -427,6 +482,9 @@ public:
 	bool isPointInside(int x, int y);
 	bool hit(int x, int y);
 	void setOXY2();
+	/** PictureObject_resetHome (42BD20) and setHome (42BD30), 200502: the position kept in +40, +44 */
+	void resetHome();
+	void setHome(int x, int y);
 
 	Texture *_picture;
 
@@ -482,6 +540,12 @@ public:
 	virtual void renderableAdded(VisibleObject *object) {}
 
 	BigPicture *getBigPicture(int x, int y) { return _bigPictureArray[y * _bigPictureXDim + x]; }
+	/** Background_setBigPictureGrid (42F5B0), setBigPicture (42F680), getGridSize (42F6E0), 200502 */
+	void setBigPictureGrid(uint xdim, uint ydim);
+	bool setBigPicture(BigPicture *picture, uint x, uint y);
+	Dims getGridSize() const { return Dims(_bigPictureXDim, _bigPictureYDim); }
+	/** Background_adoptGrid (42C120), 200502: takes the grid and the palette of the other one */
+	void adoptGrid(Background *other);
 };
 
 struct ShadowsItem {

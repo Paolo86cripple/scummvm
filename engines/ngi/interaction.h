@@ -145,6 +145,7 @@ struct SceneInteractions {
 class InteractionController : public GObject {
 	friend struct LoadDump;
 	friend struct XmlCheck;
+	friend struct SceneDesignAccess;
 	friend void checkOnShow();
 	friend bool canInteractAny(VisibleObject *obj1, VisibleObject *obj2, int invId);
 
@@ -174,6 +175,10 @@ public:
 	void addInteract(Interact *interaction);
 	/** CInteractionController::AddInteract(node, scene) (107BFC) */
 	void addInteract(const XmlNode &node, Scene *scene);
+	/** +32 (the 2005 build): nDefaultHeroId of the XML */
+	int16 _defaultHeroId = 0;
+	/** The XML interactions of the 2005 build are appended in the order of the file */
+	void addInteractWin(Interact *interaction) { _interactions.push_back(interaction); }
 	void enable() { _enabled = true; }
 	void disable() { _enabled = false; }
 	/** +40: cursor type of an interaction whose XML node has none (root attribute "cursor", 1) */
@@ -181,7 +186,9 @@ public:
 	/** +32: the FILE names of the project node (quest files) */
 	Common::Array<Common::String> _files;
 
-	void sortInteractions(int sceneId);
+	virtual void sortInteractions(int sceneId);
+	/** the list of the Windows games, for the popovich code */
+	InteractionList &interactions() { return _interactions; }
 
 	/** CInteractionController::OnStartQueue (105C18) / OnStopQueue (105C30): flag +5 */
 	void onStartQueue();
@@ -192,7 +199,7 @@ public:
 	void setXmlData(const XmlNode &node) override;
 
 	/** _gameVersion >= 201509: FindInteraction(objects) plus TryStartInteract; not in the original */
-	bool handleInteraction(AniObject *subj, VisibleObject *obj, int invId);
+	virtual bool handleInteraction(AniObject *subj, VisibleObject *obj, int invId);
 
 	Interact *findInteraction(int obId, int obId2, int obId3);
 	/** CInteractionController::FindInteraction(name, 0, 0): the first interaction with that name */

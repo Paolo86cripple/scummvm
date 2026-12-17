@@ -138,6 +138,13 @@ namespace NGI {
 	gid, version, line \
 }
 
+// The same with a game id, for the games that run (one file)
+#define NGI_GAME_GID(id, file, md5, size, lang, gid, version, line) { \
+	{ id, nullptr, AD_ENTRY1s(file, md5, size), \
+	  lang, Common::kPlatformWindows, ADGF_UNSTABLE | ADGF_DROPPLATFORM, GUIO1(GUIO_NOMIDI) }, \
+	gid, version, line \
+}
+
 static const NGIGameDescription gameDescriptions[] = {
 
 	// Twigger. No .gam file; both languages are on one CD
@@ -462,7 +469,7 @@ static const NGIGameDescription gameDescriptions[] = {
 					   "main.7.com.absolutist.fullpipepremium.obb", "e5570f4162cd1bbbe457eadc5875bcf2", 162825463),
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
-			ADGF_UNSTABLE,
+			ADGF_NO_FLAGS,
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201509, kLineMobile
@@ -477,7 +484,7 @@ static const NGIGameDescription gameDescriptions[] = {
 					   "main.8.com.absolutist.fullpipepremium.obb", "bcf5076bd5c3f8c1cf3fc0516104d3fd", 162853071),
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
-			ADGF_UNSTABLE,
+			ADGF_NO_FLAGS,
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201509, kLineMobile
@@ -507,7 +514,7 @@ static const NGIGameDescription gameDescriptions[] = {
 					   "main.20.com.absolutist.fullpipe.obb", "37dd44dca6cbfba5f6ae516befa43b3f", 164850531),
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
-			ADGF_UNSTABLE,
+			ADGF_NO_FLAGS,
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201611, kLineMobile
@@ -522,7 +529,7 @@ static const NGIGameDescription gameDescriptions[] = {
 					   "main.33.com.absolutist.fullpipe.obb", "2ea5eb439c3fd9459e1f785bfab28e08", 165264090),
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
-			ADGF_UNSTABLE,
+			ADGF_NO_FLAGS,
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201908, kLineMobile
@@ -537,7 +544,7 @@ static const NGIGameDescription gameDescriptions[] = {
 					   "main.42.com.absolutist.fullpipe.obb", "8f1e95baf11b1f1e446db47f40b87255", 165445688),
 			Common::UNK_LANG,
 			Common::kPlatformAndroid,
-			ADGF_UNSTABLE,
+			ADGF_NO_FLAGS,
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 202104, kLineMobile
@@ -552,7 +559,7 @@ static const NGIGameDescription gameDescriptions[] = {
 					   "data/FullPipe.xml", "e1c1cf8b31128276bb8758e0044d46ee", 5321),
 			Common::UNK_LANG,
 			Common::kPlatformIOS,
-			ADGF_UNSTABLE,
+			ADGF_NO_FLAGS,
 			GUIO2(GUIO_NOMIDI, GAMEOPTION_WIDESCREEN)
 		},
 		GID_FULLPIPE, 201503, kLineMobile
@@ -575,7 +582,8 @@ static const NGIGameDescription gameDescriptions[] = {
 
 	// 3 богатыря. Алеша Попович и Тугарин Змей
 	// 2005/02. Pipe Studio
-	NGI_GAME("popovich", "popovich.xml", "5332882d385ee6287f0071f3ec712616", 671344, Common::RU_RUS, 200502, kLineClassic),
+	NGI_GAME_GID("popovich", "popovich.xml", "5332882d385ee6287f0071f3ec712616", 671344,
+				 Common::RU_RUS, GID_POPOVICH, 200502, kLineClassic),
 
 	// Братья Пилоты. Загадка атлантической сельди
 	// 2006/01. Pipe Studio
@@ -776,6 +784,21 @@ public:
 
 	const DebugChannelDef *getDebugChannels() const override {
 		return debugFlagList;
+	}
+
+	DetectedGame toDetectedGame(const ADDetectedGame &adGame, ADDetectedGameExtraInfo *extraInfo) const override {
+		DetectedGame game = AdvancedMetaEngineDetection::toDetectedGame(adGame, extraInfo);
+
+		// The data of the mobile Full Pipe has the resources of three languages (data/res_en, res_de, res_ru):
+		// the Game Options list them and the choice goes to the language key (NGIEngine::getResourceLocale)
+		const NGI::NGIGameDescription *description = reinterpret_cast<const NGI::NGIGameDescription *>(adGame.desc);
+		if (description->gameId == NGI::GID_FULLPIPE && description->engineLine == NGI::kLineMobile) {
+			game.appendGUIOptions(Common::getGameGUIOptionsDescriptionLanguage(Common::EN_ANY));
+			game.appendGUIOptions(Common::getGameGUIOptionsDescriptionLanguage(Common::DE_DEU));
+			game.appendGUIOptions(Common::getGameGUIOptionsDescriptionLanguage(Common::RU_RUS));
+		}
+
+		return game;
 	}
 };
 
