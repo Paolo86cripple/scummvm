@@ -6518,6 +6518,10 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 
 	case OPENNOTEBOOK:
 		// Noir only
+		// The notebook/bag chooser (inventory3) that launched this script must
+		// go away, like popUpInventory() closes it when the bag is picked.
+		if (_vm->_dialogs->inventoryIsOpen(INV_3))
+			CloseInventory();
 		_vm->_notebook->show(0);
 		return 0;
 
