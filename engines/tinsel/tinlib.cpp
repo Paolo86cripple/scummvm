@@ -2229,7 +2229,11 @@ static void PrintObj(CORO_PARAM, const SCNHANDLE hText, const InventoryObject *p
 	*/
 	_vm->_cursor->GetCursorXY(&_ctx->textx, &_ctx->texty, false); // Cursor position..
 	_ctx->item = _vm->_dialogs->invItem(&_ctx->textx, &_ctx->texty, TinselVersion != 3 || event != POINTED); // ..to text position
-	if (_ctx->item == INV_NOICON)
+	// Noir discerns between NOOBJECT and INV_NOICON (0): the main inventory and
+	// the conversation return NOOBJECT when nothing is pointed at, and 0 is a
+	// valid slot there. Only the open notebook still reports "none" as 0.
+	if (TinselVersion == 3 ? (_ctx->item == NOOBJECT || (_vm->_notebook->isOpen() && _ctx->item == INV_NOICON))
+	                       : _ctx->item == INV_NOICON)
 		return;
 
 	/*
