@@ -134,7 +134,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 306: vm.say(6, (vm.flag(kJoshuaHelping) ? 2 : 0) + vm.randomVariant(2)); break;
 	case 307: inspectTrapDoor(vm); break;
 	case 308: talkToJoshua(vm); break;
-	case 309: case 310: vm.say(action - 300, vm.randomVariant(2)); break;
+	case 309: vm.say(9, vm.randomVariant(vm.restoredContentEnabled() ? 3 : 2)); break;
+	case 310: vm.say(10, vm.randomVariant(2)); break;
 	case 311:
 		vm.say(11);
 		vm.setFlag(kSawButter);
@@ -279,7 +280,7 @@ void RunawayEngine::enterBronco(uint entry) {
 			say(0, 28);
 			say(0, 29);
 			animate(32, 64, 79, true);
-			reply(0, 30, 24);
+			reply(0, flag(kLostAolani) ? 31 : 30, 24);
 			animate(32, 80, 105, true);
 			say(0, 32);
 			movie(30);

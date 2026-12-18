@@ -31,9 +31,9 @@ const Hotspot kHotspots[] = {
 	{"OUTSIDE OF THE HYDROPLANE", {948, 448}, {949, 447}, 301, 302, 0, 1, 4, 4, "GET OUT OF THE HYDROPLANE"},
 	{"PILOT'S CABIN", {228, 281}, {228, 281}, 303, 304, 0, 1, 4, 4, "ENTER THE PILOT'S CABIN"},
 	{"COMPARTMENT", {514, 482}, {600, 450}, 305, 306, 0, 1, 1, 2, "OPEN #"},
-	{"BOXES", {1113, 523}, {1228, 482}, 307, 308, 0, 1, 1, 2, "GRAB SOMETHING FROM THE BOXES"},
+	{"BOXES", {1113, 523}, {1228, 482}, 307, 308, 0, 0, 1, 2, "GRAB SOMETHING FROM THE BOXES"},
 	{"SHARD OF GLASS", {1046, 497}, {1105, 431}, 309, 310, 1, 1, 1, 2, nullptr},
-	{"ITEMS THROWN ONTO THE FLOOR", {408, 409}, {481, 352}, 311, 312, -1, -1, 1, 2, nullptr},
+	{"ITEMS THROWN ONTO THE FLOOR", {408, 409}, {}, 311, 312, -1, -1, 1, 2, nullptr},
 	{"TAIL OF THE HYDROPLANE", {1687, 546}, {1687, 590}, 313, 314, 0, 0, 1, 4, nullptr}
 };
 
@@ -46,15 +46,18 @@ const ItemAction kItems[] = {
 };
 
 const Response kResponses[] = {
-	{309, 7}, {318, 16}
+	{318, 16}
 };
 
 void examineBoxes(RunawayEngine &vm) {
 	if (vm.flag(kSawBoxes)) {
-		vm.say(5, 2);
+		vm.say(5, vm.restoredContentEnabled() && vm.flag(kSearchedBoxes) ? 2 + vm.randomVariant(2) : 2);
 		return;
 	}
+	vm.approach(1113, 523, 1);
+	vm.moveHead(RunawayHeadMovement::kDown, 1);
 	vm.say(5);
+	vm.approach(1113, 523, 3);
 	vm.say(5, 1);
 	vm.setFlag(kSawBoxes);
 }
@@ -72,23 +75,29 @@ void useKey(RunawayEngine &vm) {
 		}
 		vm.say(13, 2);
 		vm.approach(514, 482, 3);
-		vm.animate(26, 0, 26);
+		vm.animate(26, 0, 27);
 		vm.effect(83);
-		vm.animate(26, 27, 48);
+		vm.animate(26, 28, 35);
+		vm.animate(26, 24, 48);
+		vm.approach(514, 482, 3);
 		vm.say(13, 3);
 		vm.setFlag(kTriedWeld);
 		return;
 	}
 	vm.say(13, 5);
 	vm.approach(514, 482, 3);
-	vm.animate(20, 0, 28);
+	vm.animate(20, 0, 27);
 	vm.effect(81);
-	vm.animate(20, 29, 30);
+	vm.animate(20, 28, 29);
 	vm.effect(82);
-	vm.animate(20, 31, 70, true);
+	vm.moveDoor(18, true);
+	vm.animate(20, 30, 35);
+	vm.animate(20, 36, 70, true);
 	vm.say(13, 6);
+	vm.waitForDoor();
 	vm.changeFlag(kUnlocked);
-	vm.take(kKey);
+	vm.queueTake(kKey);
+	vm.setPosition(514, 482, 3);
 	vm.say(13, 7);
 }
 
@@ -134,24 +143,34 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 307:
 		examineBoxes(vm);
 		break;
-	case 308:
+	case 308: {
 		if (vm.has(kPuppy)) {
 			vm.say(6, 3);
 			break;
 		}
 		if (!vm.flag(kSawBoxes))
 			examineBoxes(vm);
-		vm.say(6, vm.flag(kSearchedBoxes) ? 4 : 0);
+		const bool replacement = vm.flag(kSearchedBoxes);
+		if (replacement)
+			vm.say(6, 4);
+		vm.approach(1113, 523, 1);
+		if (!replacement)
+			vm.say(6);
 		vm.reach(5, 5);
 		vm.showItem(kPuppy);
-		if (!vm.flag(kSearchedBoxes)) {
+		if (replacement) {
+			vm.say(6, 5);
+		} else {
 			vm.say(6, 1);
 			vm.say(6, 2);
-		} else {
-			vm.say(6, 5);
+			vm.setFlag(kSearchedBoxes);
 		}
-		vm.setFlag(kSearchedBoxes);
 		vm.hideItem();
+		break;
+	}
+	case 309:
+		vm.moveHead(RunawayHeadMovement::kDown, 1);
+		vm.say(7);
 		break;
 	case 310:
 		vm.say(8);
@@ -162,12 +181,17 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.hideItem();
 		break;
 	case 311:
-		vm.say(9);
-		vm.say(9, vm.flag(kTookClip) ? 3 : vm.flag(kSawClip) ? 2 : 1);
-		vm.setFlag(kSawClip);
-		break;
 	case 312:
-		if (vm.flag(kTookClip)) {
+		if (vm.position().x > 490)
+			vm.approach(490, 454, 7);
+		else
+			vm.approach(vm.position().x, vm.position().y, runawayFacingTo(vm.position(), Common::Point(481, 352)));
+		if (action == 311) {
+			vm.say(9);
+			vm.say(9, vm.flag(kTookClip) ? 3 : vm.flag(kSawClip) ? 2 : 1);
+			vm.setFlag(kSawClip);
+			break;
+		} else if (vm.flag(kTookClip)) {
 			vm.say(10, 2);
 			break;
 		}
@@ -185,6 +209,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 314:
 		vm.say(11, vm.flag(kSawTail));
 		vm.approach(1687, 546, 1);
+		vm.lookAround();
 		vm.say(11, 2);
 		vm.approach(1130, 550, 4);
 		vm.setFlag(kSawTail);
@@ -195,6 +220,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 	case 316: vm.say(14); break;
 	case 317: vm.say(15, vm.randomVariant(2)); break;
 	case 319:
+		vm.approach(vm.position().x, vm.position().y, 4);
 		vm.say(17, vm.randomVariant(2));
 		break;
 	default:
@@ -215,6 +241,7 @@ void RunawayEngine::skipChapterOneIntro() {
 	// The original skip destination is the cabin, after checking on Otto.
 	_commands.clear();
 	_animation = _heldAnimation = 0;
+	_headMovement = RunawayHeadMovement();
 	_walk.clear();
 	_audio.stopSpeech();
 	_speechIndex = -1;
@@ -231,8 +258,8 @@ void RunawayEngine::enterPlane(uint entry) {
 		animate(22, 0, 0);
 		say(0);
 		_commands.push({kRoomSound, 0});
-		animate(22, 1, 115);
-		animate(22, 116, 145, true);
+		animate(22, 1, 114);
+		animate(22, 115, 144, true);
 		say(0, 1);
 		setPosition(969, 513, 4);
 		say(0, 2);
@@ -251,10 +278,14 @@ void RunawayEngine::enterPlane(uint entry) {
 		animate(16, 0, 45);
 		setPosition(228, 281, 4);
 		if (!flag(kEnteredPlane)) {
+			lookAround();
 			say(0, 3);
 			approach(348, 397, 3);
+			lookAround();
 			approach(729, 556, 3);
+			lookAround();
 			approach(1687, 546, 3);
+			moveHead(RunawayHeadMovement::kLeft, 1);
 			say(0, 4);
 			approach(942, 546, 4);
 			say(0, 5);
@@ -278,19 +309,21 @@ void RunawayEngine::drawPlane() {
 	if (flag(kTookGlass))
 		drawGraphic(25);
 	if (_position.y >= 356) {
-		drawGraphic(6, _roomTime / 60);
-		drawGraphic(8, _roomTime / 60);
+		drawGraphic(6, _roomTime / 80);
+		drawGraphic(8, _roomTime / 80);
 	}
-	uint compartment = flag(kUnlocked) ? (flag(kTookSnowshoes) ? 39 : 38) : 0;
-	if (animation == 20 && frame >= 31)
-		compartment = MIN<uint>(38, frame - 31);
-	drawGraphic(18, compartment);
-	drawActor();
+	drawGraphic(18, flag(kUnlocked) ? (flag(kTookSnowshoes) ? 39 : 38) : _overlayFrame);
+	if (animation == 20) {
+		// Brian holds frame 44 for six ticks while the compartment opens independently.
+		drawGraphic(20, frame <= 44 ? frame : MAX<uint>(44, frame - 5));
+	} else {
+		drawActor();
+	}
 	drawGraphic(4);
 	drawGraphic(5, 0, 141 - _camera.x / 4);
 	if (_position.y < 356) {
-		drawGraphic(6, _roomTime / 60);
-		drawGraphic(8, _roomTime / 60);
+		drawGraphic(6, _roomTime / 80);
+		drawGraphic(8, _roomTime / 80);
 	}
 }
 

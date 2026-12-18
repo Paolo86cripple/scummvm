@@ -178,7 +178,18 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		case 306: vm.say(42, 2 + vm.randomVariant(2)); return true;
 		case 308: vm.say(42, 2 * vm.randomVariant(2)); return true;
 		case 322: vm.say(42, 1 + vm.randomVariant(2)); return true;
-		case 362: case 363: vm.say(42, vm.randomVariant(3)); return true;
+		case 362: case 363: {
+			const uint remark = vm.randomVariant(vm.restoredContentEnabled() ? 5 : 3);
+			if (remark < 3) {
+				vm.say(42, remark);
+			} else if (remark == 3) {
+				vm.say(63);
+				vm.say(63, 1);
+			} else {
+				vm.say(63, 2);
+			}
+			return true;
+		}
 		case 304: case 316: case 318: case 320: case 324: case 326: case 328:
 			vm.say(42, vm.randomVariant(4));
 			return true;
@@ -211,7 +222,7 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 	case 308:
 		vm.say(8);
 		vm.approach(593, 409, 7);
-		vm.reach(5, 0);
+		vm.reach(5, 3);
 		vm.changeFlag(kTookGrog);
 		vm.receive(kGrog, 8, 1, 1);
 		break;
@@ -276,7 +287,7 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		break;
 	case 322:
 		if (vm.flag(kLoadedDragon)) {
-			vm.say(21, 2);
+			vm.say(vm.restoredContentEnabled() && !vm.flag(kGuardGone) && vm.randomVariant(2) ? 22 : 21, 2);
 			break;
 		}
 		if (!vm.flag(kDoorOpen)) {
@@ -384,6 +395,10 @@ bool cabinAction(RunawayEngine &vm, uint action) {
 		vm.animate(21, 0, 56);
 		vm.changeFlag(kLoadedDragon);
 		vm.queueTake(kDragonTongue);
+		if (vm.restoredContentEnabled() && vm.flag(kMetGuard)) {
+			vm.approach(1049, 338, 4);
+			vm.say(38, 1);
+		}
 		break;
 	case 339:
 		feedParrot(vm);
@@ -657,6 +672,8 @@ void RunawayEngine::enterCabin(uint entry) {
 		_position = Common::Point(1150, 393);
 		animate(32, 11, 1);
 		setPosition(1150, 393, 3);
+		if (_restoredContent)
+			say(18, 1 + randomVariant(flag(kAskedBeacon) ? 3 : 2));
 		break;
 	}
 }
@@ -870,8 +887,8 @@ void RunawayEngine::talkInCabin(const Topic &topic) {
 		case 60: case 63:
 			setFlag(kCamilleStory);
 			next = 0;
-			for (uint i = 0; i < _room->topicCount; ++i) {
-				if (_room->topics[i].page == 20 && _available[i])
+			for (const Topic &choice : _topics) {
+				if (choice.page == 20 && choice.available)
 					next = 20;
 			}
 			if (!next)

@@ -153,6 +153,25 @@ void SkyEngine::syncSoundSettings() {
 	ConfMan.flushToDisk();
 }
 
+void SkyEngine::pauseEngineIntern(bool pause) {
+	Engine::pauseEngineIntern(pause);
+	if (_skyMusic)
+		_skyMusic->pauseMusic(pause);
+}
+
+void SkyEngine::setPaused(bool paused) {
+	if (paused == _systemVars->paused)
+		return;
+	_systemVars->paused = paused;
+	if (paused) {
+		_skyScreen->halvePalette();
+		_gamePauseToken = pauseEngine();
+	} else {
+		_gamePauseToken.clear();
+		_skyScreen->setPaletteEndian((uint8 *)_skyCompact->fetchCpt(SkyEngine::_systemVars->currentPalette));
+	}
+}
+
 void SkyEngine::initVirgin() {
 	_skyScreen->setPalette(60111);
 	_skyScreen->showScreen(60110);
@@ -160,9 +179,7 @@ void SkyEngine::initVirgin() {
 
 void SkyEngine::handleKey() {
 	if ((_action != kSkyActionNone || _keyPressed.keycode) && _systemVars->paused) {
-		_skySound->fnUnPauseFx();
-		_systemVars->paused = false;
-		_skyScreen->setPaletteEndian((uint8 *)_skyCompact->fetchCpt(SkyEngine::_systemVars->currentPalette));
+		setPaused(false);
 	} else {
 		switch (_action) {
 		case kSkyActionToggleFastMode:
@@ -191,9 +208,7 @@ void SkyEngine::handleKey() {
 			break;
 
 		case kSkyActionPause:
-			_skyScreen->halvePalette();
-			_skySound->fnPauseFx();
-			_systemVars->paused = true;
+			setPaused(true);
 			break;
 
 		default:
@@ -265,7 +280,9 @@ Common::Error SkyEngine::go() {
 				_system->updateScreen();
 				delay(50);
 				handleKey();
-			} while (_systemVars->paused);
+			} while (_systemVars->paused && !shouldQuit());
+			if (_systemVars->paused)
+				setPaused(false);
 			delayCount = _system->getMillis();
 		}
 

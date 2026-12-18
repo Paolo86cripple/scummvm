@@ -76,7 +76,10 @@ void searchHatch(RunawayEngine &vm) {
 		vm.setFlag(kLeverSlips);
 		return;
 	}
-	vm.say(12, vm.flag(kSearchedHatch) ? 3 : 2);
+	if (!vm.flag(kSearchedHatch))
+		vm.say(12, 2);
+	else
+		vm.say(12, vm.restoredContentEnabled() ? 3 + vm.randomVariant(3) : 3);
 	vm.approach(954, 327, 3);
 	vm.animate(14, 0, 28);
 	if (!vm.has(kWater)) {
@@ -126,6 +129,7 @@ void shootBag(RunawayEngine &vm) {
 
 bool performAction(RunawayEngine &vm, uint action) {
 	switch (action) {
+	case 29: vm.sayGlobal(vm.randomVariant(5) ? 23 : 14); break;
 	case 301:
 		vm.animate(9, 0, 23);
 		vm.goTo(1101);
@@ -176,11 +180,14 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(19, !vm.flag(kSawBag) ? 0 : vm.has(kBag) ? 6 : 4);
 		vm.approach(590, 435, 7);
 		vm.animate(24, 0, 31);
+		if (vm.restoredContentEnabled() && !vm.flag(kSawBag))
+			vm.say(19, 1);
 		vm.movie(vm.has(kBag) ? 6 : 7);
 		vm.animate(24, 32, 50);
-		if (!vm.flag(kSawBag))
+		if (!vm.flag(kSawBag)) {
 			vm.say(19, 3);
-		vm.setFlag(kSawBag);
+			vm.changeFlag(kSawBag);
+		}
 		break;
 	case 324:
 		shootBag(vm);
@@ -211,7 +218,9 @@ bool performAction(RunawayEngine &vm, uint action) {
 			break;
 		}
 		vm.say(22, 1);
-		vm.approach(1428, 411, 7);
+		vm.approach(vm.position().x, vm.position().y, 0);
+		vm.lookAround();
+		vm.approach(1409, 411, 7);
 		vm.say(22, 2);
 		vm.animate(18, 0, 41);
 		vm.effect(43);
@@ -249,16 +258,24 @@ void RunawayEngine::enterJungle(uint entry) {
 	animate(11, 0, 14);
 	if (!flag(kEnteredJungle)) {
 		say(0);
-		approach(699, 408, 4);
+		approach(689, 438, 4);
+		lookAround();
+		approach(689, 438, 0);
+		lookAround();
+		approach(689, 438, 4);
 		say(0, 1);
-		animate(22, 0, 24);
 		changeFlag(kEnteredJungle);
+	} else if (!has(kLicense)) {
+		animate(22, 0, 24);
+		changeFlag(kEnteredJungle, 2);
 		say(0, 2);
 		approach(600, 424, 5);
 		reach(4, 0);
 		showItem(kLicense);
 		say(0, 3);
 		hideItem();
+		if (_restoredContent && !flag(kSawBag))
+			say(0, 4);
 	}
 	if (flag(kLeverOpen) && flag(kLeverSlips) == 1 && !flag(kLeverFixed)) {
 		closeHatch(*this);
@@ -271,7 +288,7 @@ void RunawayEngine::drawJungle() {
 	const uint frame = _animation ? _animationFrame : _heldFrame;
 	if (animation == 22)
 		drawGraphic(22, frame);
-	else if (flag(kEnteredJungle) && !has(kLicense))
+	else if (flag(kEnteredJungle) == 2 && !has(kLicense))
 		drawGraphic(22, 24);
 	if (flag(kPlacedLens) && animation != 20)
 		drawGraphic(18, 86);

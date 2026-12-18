@@ -114,12 +114,21 @@ void openHold(RunawayEngine &vm) {
 	vm.goTo(5050);
 }
 
+void inspectCask(RunawayEngine &vm) {
+	vm.approach(866, 541, 0);
+	vm.moveHead(RunawayHeadMovement::kDown, 2);
+	vm.say(13);
+	vm.setFlag(kSawCask);
+}
+
 bool performAction(RunawayEngine &vm, uint action) {
 	switch (action) {
 	case 301:
-		if (!vm.flag(kSawStairs))
-			vm.approach(492, 330, 1);
-		vm.say(1, vm.flag(kSawStairs));
+		if (!vm.flag(kSawStairs)) {
+			vm.approach(492, 330, 3);
+			vm.moveHead(RunawayHeadMovement::kUp, 2);
+		}
+		vm.say(1, vm.flag(kSawStairs) ? vm.randomVariant(2) : 0);
 		vm.setFlag(kSawStairs);
 		break;
 	case 302:
@@ -133,14 +142,14 @@ bool performAction(RunawayEngine &vm, uint action) {
 		if (!vm.flag(kMetHound)) vm.say(4);
 		vm.approach(620, 320, 3);
 		if (!vm.flag(kMetHound))
-			vm.reply(4, 1, 32);
+			vm.reply(4, 1);
 		vm.goTo(5040);
 		break;
 	case 305: case 309: case 310: case 317:
 		vm.say(action - 300, vm.randomVariant(2));
 		break;
 	case 306:
-		if (!vm.randomVariant(4)) {
+		if (!vm.skippingExit() && !vm.randomVariant(4)) {
 			vm.approach(168, 487, 4);
 			vm.animate(25, 1, 35);
 			vm.say(6);
@@ -161,17 +170,17 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 313:
 		if (!vm.flag(kSawCask))
-			vm.approach(866, 541, 0);
-		if (vm.flag(kSoapyWater))
+			inspectCask(vm);
+		else if (vm.flag(kSoapyWater))
 			vm.say(13, vm.flag(kCleanDog) ? 4 : 2 + vm.randomVariant(2));
 		else
-			vm.say(13, vm.flag(kSawCask) ? vm.randomVariant(2) : 0);
-		vm.setFlag(kSawCask);
+			vm.say(13, vm.randomVariant(2));
 		break;
 	case 314:
 		if (!vm.flag(kSawCask)) {
 			vm.say(13);
 			vm.setFlag(kSawCask);
+			vm.delay(500);
 			vm.say(14);
 			break;
 		}
@@ -207,10 +216,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 323:
 		if (!vm.flag(kSawCask)) {
-			vm.approach(866, 541, 0);
-			vm.say(13);
+			inspectCask(vm);
 			vm.approach(866, 541, 4);
-			vm.setFlag(kSawCask);
 		}
 		if (vm.flag(kCleanDog)) {
 			vm.say(23, 4);
@@ -222,7 +229,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.approach(866, 541, 0);
 			vm.animate(12, 0, 11);
 			vm.animate(12, 12, 112, true);
-			vm.say(23, 6);
+			vm.say(23, vm.restoredContentEnabled() ? 6 + vm.randomVariant(2) : 6);
 			vm.changeFlag(kCleanDog);
 			vm.showItem(kDemonDog, 3);
 			vm.say(23, 2);
@@ -254,10 +261,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 	}
 	case 325:
 		if (!vm.flag(kSawCask)) {
-			vm.approach(866, 541, 0);
-			vm.say(13);
+			inspectCask(vm);
 			vm.delay(1000);
-			vm.setFlag(kSawCask);
 		}
 		vm.approach(866, 541, 0);
 		vm.say(25);
@@ -386,6 +391,8 @@ void RunawayEngine::enterPassage(uint entry) {
 		movie(61);
 		effect(65 + randomVariant(2));
 		reply(0, 40);
+		if (_restoredContent)
+			reply(0, 41);
 		effect(65 + randomVariant(2));
 		delay(300);
 		reply(0, 42);
@@ -431,6 +438,12 @@ void RunawayEngine::enterPassage(uint entry) {
 }
 
 void RunawayEngine::advancePassage() {
+	if (flag(kGuardGone)) {
+		if (_speechIndex >= 0 && _npcSpeaking && _speechColor == kHoundColor)
+			_audio.fadeHumming(800);
+		else if (!_audio.humming())
+			playHoundTune();
+	}
 	if (_entry == 5032 && !flag(kGuardGone)) {
 		if (_animation == 9) {
 			_npcFrame = 4;

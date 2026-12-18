@@ -494,6 +494,7 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 	_footprints = 0;
 	_panDuration = _commandDelay = _roomTime = _roomAnimTick = _npcHold = _overlay = _overlayFrame = _riverFrame = _splashFrame = 0;
 	_npcFrame = _room->id == kRiver && flag(kMadeHole) ? 61 : 0;
+	_npcBlink = false;
 	if (_room->id == kSurferCove && !flag(kKnifeRiding))
 		_npcFrame = 246;
 	else if (_room->id == kBronco && flag(kKnifeRiding))
@@ -501,10 +502,17 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 	else if (_room->id == kHighway) {
 		_npcFrame = entry == 3020 ? 54 : 33;
 		_trafficFrame[0] = _trafficFrame[1] = _turretFrame = 0;
+		_feltonFrame = entry == 3020 ? 54 : 53;
+		_feltonPaused = false;
+		_flagFrames[0] = 2;
+		_flagFrames[1] = _flagFrames[2] = _gunFrames[0] = _gunFrames[1] = 0;
 	} else if (_room->id == kMonkShack)
 		_npcFrame = 9;
-	else if (_room->id == kBeachBar && flag(kMetLokelani))
-		_npcFrame = 190;
+	else if (_room->id == kBeachBar) {
+		_npcFrame = entry == 3033 ? 651 : entry == 3032 || entry == 3034 ? 190 : 0;
+		_barPhoto = 0;
+		_barLoops = 0;
+	}
 	if (_room->id == kHallway && !restore)
 		setFlag(kSuitVerb, randomVariant(3));
 	if (_room->id == kSeaLock) {
@@ -541,19 +549,22 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 	_npcDirection = 1;
 	_npcTalking = _endingCloseup = _bodyIdle = false;
 	_idleHead.reset(0);
+	_headMovement = RunawayHeadMovement();
 	_idleBody.reset(0);
 	_animation = _heldAnimation = 0;
 	_hovered = _pendingAction = _selected = 0;
+	_exitHotspot = 0;
 	_inventory = _alternate = _dialogue = false;
 	_shownItem = _zoomDirection = _portraitFrame = _portraitPose = _portraitDirection = 0;
 	_portraitTick = _portraitRest = _portraitBlink = _portraitIdleStart = 0;
 	_walk.clear();
+	_walkInBackground = false;
 	_topicIndices.clear();
 	_audio.stopSpeech();
 	_speechIndex = -1;
 	_subtitle.clear();
 	stopBackgroundDialogue();
-	_audio.setRoom(chapter, *_room, entry);
+	_audio.setRoom(chapter, *_room, entry, restore);
 	if (((entry != 2061 || !_demo) && entry != 1103 && entry != 3020) || restore)
 		_audio.roomSound();
 	if (_room->id == kBronco && (flag(kKnifeRiding) || flag(kJoshuaHelping)))
@@ -864,6 +875,9 @@ byte RunawayEngine::hotspotAt(Common::Point mouse) const {
 		return row >= 560 ? (x < 512 ? 12 : 13) : row < 300 ? 10 : 11;
 	}
 	const byte id = _maps[256 + _mask[y * _room->width + x]];
+	// The tapped barrel beside Hound is part of the background.
+	if (!id && _restoredContent && _room->id == kOffice && Common::Rect(300, 128, 386, 192).contains(x, y))
+		return 10;
 	if (chapterTwo())
 		return chapterTwoHotspot(id);
 	if (chapterThree())
@@ -946,7 +960,72 @@ byte RunawayEngine::hotspotAt(Common::Point mouse) const {
 	return hotspot(id) ? id : 0;
 }
 
+bool RunawayEngine::canSkipExit(byte id) const {
+	// Several exits only acquire the double-click flag after the first trip.
+	switch (_room->id) {
+	case kJungle: return id == 1 || id == 3;
+	case kCockpit: return id == 1;
+	case kBridge: return id == 4;
+	case kPlane: return id == 1 || id == 2;
+	case kQuicksand:
+		return (id == 1 && flag(kCrossed)) || id == 3 || id == 4 || (id == 5 && flag(kJumped) == 2);
+	case kHighway:
+		return (id == 1 && flag(kUsedWestHighway)) || (id == 2 && flag(kUsedEastHighway)) ||
+				(id == 3 && flag(kVisitedCamp));
+	case kBeachBar: case kBronco: case kGraves: return id == 1 || id == 2;
+	case kMonkShack: case kBasement: case kMotorboat: case kRitualHut: return id == 1;
+	case kSurferCove:
+		return (id == 1 && flag(kKnifeRiding) && flag(kVisitedKoala) && !has(kGPS)) ||
+				id == 2 || (id == 6 && flag(kVisitedBoat));
+	case kBeachHummer: return (id == 4 || id == 5) && !flag(kSoldierInTree);
+	case kPhotoStand: return id == 2 || id == 3;
+	case kBasementDoors: return id == 3;
+	case kBeach: return (id >= 1 && id <= 5) || (id >= 8 && id <= 12);
+	case kKoala: return id == 7 || id == 8;
+	case kTemple:
+		if (id == 1 || id == 2)
+			return flag(kCameraLoop) && flag(id == 1 ? kVisitedCrypt : kVisitedBallRoom);
+		return (id == 3 && flag(kClimbedLadder)) || (id == 14 && flag(kUnlockedPlatform));
+	case kHummers: return id == 2 && (!flag(kChallenged) || flag(kErasedMemory));
+	case kStatueHead:
+		return (id == 1 && !flag(kRaisedCatwalk) && flag(kReturnedFromHead)) || (id == 2 && flag(kEnteredMouth));
+	case kCrypt: return id == 1 || (id == 3 && flag(kMetOConnor));
+	case kBallRoom: return id == 1;
+	case kStatueMouth: return id == 1 || (id == 2 && flag(kVisitedGallery));
+	case kOpening: return id >= 1 && id <= 4;
+	case kSimonsHouse: return id >= 3 && id <= 5;
+	case kRiver: return (id == 1 && flag(kVisitedTower)) || id == 2 || id == 3;
+	case kTower: return (id == 1 && flag(kEnteredTower)) || id == 2 || id == 3;
+	case kTowerRoof: return id == 1;
+	case kTowerCabin: return id == 1 || (id == 2 && flag(kVisitedRoof));
+	case kShelter: return id == 1 && flag(kLeftShelter);
+	case kOutside: return id == 1 || (id == 4 && flag(kMetWazowski)) || id == 5;
+	case kLookout:
+		return (id == 1 && flag(kVisitedRiver) && (_demo || !flag(kWazowskiAway) || flag(kBearGone))) ||
+				(id == 2 && !_demo) || (id == 3 && flag(kLeftLookout));
+	case kSeaLock: case kWorkshop: case kDeck: return id == 1;
+	case kWheelhouse: return id == 1 || (id == 2 && flag(kMetRutger));
+	case kHallway: return (id == 2 && flag(kMetSaturn)) || (id == 3 && flag(kOpenedHallDoor));
+	case kStairwell:
+		return (id == 1 && flag(kHallDoor)) || (id == 2 && flag(kTankDoor) && flag(kEnteredTank)) ||
+				(id == 5 && flag(kCamilleAway));
+	case kTank:
+		return (id == 8 && flag(kUpperWalkway) && flag(kOpenedTankDoor) && !flag(kLockedIn)) ||
+				(id == 10 && flag(kSawStairsDown));
+	case kCabin:
+		return flag(kFree) && ((id == 1 && flag(kLeftCabin)) ||
+				(id == 11 && flag(kDoorOpen) && flag(kLeftCabinAfterGuard) && !flag(kLoadedDragon)));
+	case kBalcony: return id == 1;
+	case kPassage: return (id == 2 && flag(kMetHound)) || id == 3 || (id == 4 && flag(kVisitedHold));
+	case kOffice: return id == 2;
+	case kTreasure: return id == 1 || id == 4 || id == 5;
+	default: return false;
+	}
+}
+
 RunawayEngine::Combination RunawayEngine::itemAction(byte id) const {
+	if (_room->id == kBeachBar && id == 9 && _selected == kCigarHolder && flag(kChalkMould) != 1)
+		return {1, nullptr};
 	if (_room->id == kTemple && id == 5 && flag(kOpenedBriefcase) && _selected != kRing)
 		return {343, nullptr};
 	if (_room->id == kPlane && id == 3 && flag(kUnlocked) && _selected != kSnowshoes)
@@ -958,30 +1037,61 @@ RunawayEngine::Combination RunawayEngine::itemAction(byte id) const {
 			return {entry.action, entry.caption};
 	}
 
-	// The original registers these replies without assigning them to the item table.
-	if (_restoredContent) {
-		if (_room->id == kHighway) {
-			if (id == 10) {
-				switch (_selected) {
-				case kPhotoToken: return {324, "GIVE # TO SOLDIER"};
-				case kBogusLeg: return {325, nullptr};
-				case kAolani: return {333, nullptr};
-				default: break;
-				}
-			} else if (id >= 11 && id <= 18 && flag(kSawPoles) && _selected == kMetalDetector) {
-				return {329, nullptr};
+	// The original supplies specific captions even for combinations assigned the generic refusal.
+	const auto restoredAction = [this](uint action) { return _restoredContent ? action : 1u; };
+	if (_room->id == kJungle && id == 8 && _selected == kLicense) {
+		return {restoredAction(29), nullptr};
+	} else if (_room->id == kHighway) {
+		if (id == 3 || id == 4) {
+			if (id == 3 && _selected == kLittleDemon)
+				return {restoredAction(332), nullptr};
+			if (_selected >= kMetalDetector && _selected <= kTurtleShell && _selected != kAolani)
+				return {restoredAction(id == 3 ? 328 : 323), "THROW # AT @"};
+		} else if (id == 5 && _selected == kChalk) {
+			return {restoredAction(327), nullptr};
+		} else if (id == 10) {
+			switch (_selected) {
+			case kMetalDetector: return {restoredAction(330), nullptr};
+			case kPhotoToken: return {restoredAction(324), "GIVE # TO SOLDIER"};
+			case kBeerBottle: case kCigarHolder: return {1, "GIVE # TO SOLDIER"};
+			case kBogusLeg: return {restoredAction(325), nullptr};
+			case kChalk: return {restoredAction(326), _restoredContent ? "GIVE # TO SOLDIER" : nullptr};
+			case kAolani: return {restoredAction(333), nullptr};
+			default: break;
 			}
-		} else if (_room->id == kBreakers && id >= 1 && id <= 7 && _selected == kToolBox) {
-			return {319, "FIX CIRCUIT-BREAKER PANEL"};
-		} else if (_room->id == kTank && id == 4 && !flag(kCleaning)) {
-			const bool drained = flag(kTankDrained);
-			if (_selected == kHose)
-				return {332, drained ? nullptr : "EMPTY TANK USING THE MAKESHIFT HOSE"};
-			if (_selected == kJugs) {
-				if (flag(kJugContents))
-					return {337, drained ? "USE WINE JUGS WITH TANK" : "FILL UP THE WINE JUGS"};
-				return {337, drained ? "EMPTY WINE JUGS INTO THE TANK" : "WATER DOWN THE WINE"};
-			}
+		} else if (id >= 11 && id <= 18 && flag(kSawPoles)) {
+			if (_selected == kMetalDetector)
+				return {restoredAction(329), nullptr};
+			if (_selected == kSteelCable)
+				return {restoredAction(331), nullptr};
+		}
+	} else if (_room->id == kBreakers && id >= 1 && id <= 7) {
+		if (_selected == kSteelCable)
+			return {restoredAction(318), nullptr};
+		if (_selected == kToolBox)
+			return {restoredAction(319), "FIX CIRCUIT-BREAKER PANEL"};
+	} else if (_room->id == kStatueMouth && id == 5 && _selected == kStenchazol) {
+		return {restoredAction(26), "RETURN SNAKE REPELLENT TO THE POOR WRETCH"};
+	} else if (_room->id == kOffice && id == 7 && flag(kSawCabinet) && (_selected == kLetterOpener || _selected == kPaperweight)) {
+		return {restoredAction(326), nullptr};
+	} else if (_room->id == kTank && id == 1 && _selected == kTrident && flag(kTestedDoor) && !flag(kUpperWalkway)) {
+		return {restoredAction(334), nullptr};
+	} else if (_room->id == kTank && id == 4) {
+		const bool drained = flag(kTankDrained);
+		const bool cleaning = flag(kCleaning);
+		// The tube captions disappear only between draining the tank and the dive.
+		const bool showTubes = !drained || cleaning;
+		if (_selected == kTube && showTubes)
+			return {1, "EMPTY TANK USING THE TUBE"};
+		if (_selected == kTubes && showTubes)
+			return {1, "EMPTY TANK USING THE TUBES"};
+		if (_selected == kHose)
+			return {cleaning ? 1u : restoredAction(332), showTubes ? "EMPTY TANK USING THE MAKESHIFT HOSE" : nullptr};
+		if (_selected == kJugs) {
+			const uint action = cleaning ? 1 : restoredAction(337);
+			if (flag(kJugContents))
+				return {action, drained ? "USE WINE JUGS WITH TANK" : "FILL UP THE WINE JUGS"};
+			return {action, drained ? "EMPTY WINE JUGS INTO THE TANK" : "WATER DOWN THE WINE"};
 		}
 	}
 	return {1, nullptr};
@@ -1251,12 +1361,13 @@ void RunawayEngine::drawBrian() {
 		params.light[2] = 75;
 	}
 	int head = _idleHead.frame() ? _idleHead.frame() : -1;
-	if (_speechIndex >= 0 && !_npcSpeaking && !_walk.active())
+	if (_headMovement.active())
+		head = _headMovement.frame();
+	else if (_speechIndex >= 0 && !_npcSpeaking && !_walk.active())
 		head = _audio.mouth(_system->getMillis() - _speechStart);
 	bool ready;
 	if (_animation == kReachAnimation) {
-		const uint frame = _reverseReach ? MIN(_animationFrame, _animationLast - _animationFrame) : _animationFrame;
-		ready = _actor.setActionFrame(frame);
+		ready = _actor.setActionFrame(_reachFrames[_animationFrame]);
 	} else {
 		ready = _bodyIdle || _actor.setFrame(_facing, _walk.frame(), head);
 	}

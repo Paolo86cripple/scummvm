@@ -57,7 +57,7 @@ const ItemAction kItems[] = {
 };
 
 const Response kResponses[] = {
-	{303, 52}, {320, 20}, {323, 23}, {330, 27},
+	{320, 20}, {323, 23}, {330, 27},
 };
 
 const Topic kTopics[] = {
@@ -144,8 +144,9 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 303:
 		if (vm.isDemo())
-			return false;
-		vm.say(3);
+			vm.say(52, vm.flag(kKnowsBearScent));
+		else
+			vm.say(3);
 		break;
 	case 304:
 		if (!vm.isDemo()) {
@@ -166,12 +167,14 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(53, 2);
 		vm.hideItem();
 		break;
-	case 305:
-		vm.say(5, !vm.isDemo() && vm.flag(kLookedShelter) ? vm.randomVariant(2) : 0);
+	case 305: {
+		const uint variants = vm.restoredContentEnabled() ? 3 : 2;
+		vm.say(5, !vm.isDemo() && vm.flag(kLookedShelter) ? vm.randomVariant(variants) : 0);
 		vm.setFlag(kLookedShelter);
 		break;
+	}
 	case 306:
-		if (vm.isDemo() || !vm.flag(kLeftLookout)) {
+		if (!vm.flag(kLeftLookout)) {
 			vm.say(6);
 			vm.setFlag(kLeftLookout);
 		}
@@ -249,7 +252,12 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(17, vm.flag(kSwitchedBottles) ? 2 + vm.flag(kWazowskiAway) : vm.flag(kKnowsBearScent));
 		break;
 	case 318:
-		vm.say(18, vm.flag(kSwitchedBottles) ? 1 + vm.flag(kWazowskiAway) : 0);
+		if (vm.flag(kSwitchedBottles))
+			vm.say(18, 1 + vm.flag(kWazowskiAway));
+		else if (vm.restoredContentEnabled() && vm.flag(kKnowsBearScent) && vm.randomVariant(2))
+			vm.say(54);
+		else
+			vm.say(18);
 		break;
 	case 319:
 		vm.say(19, vm.flag(kKnowsBearScent) ? vm.randomVariant(2) : 0);
@@ -348,7 +356,11 @@ void RunawayEngine::talkToWazowski(const Topic &topic) {
 		case 2: setFlag(kAskedBears); break;
 		case 34: setFlag(kAskedStick); break;
 		case 45: setFlag(kAskedArchibald); break;
-		case 46: setFlag(kAskedLocation); break;
+		case 46:
+			setFlag(kAskedLocation);
+			if (_restoredContent)
+				say(80, 47);
+			break;
 		case 48: setFlag(kAskedMusic); break;
 		case 50: setFlag(kAskedGuitar); break;
 		default: break;

@@ -141,6 +141,94 @@ void RunawayEngine::combine(Item first, Item second) {
 		combineChapterOne(first, second);
 }
 
+const char *RunawayEngine::combinationCaption(Item first, Item second) const {
+	// Some combinations work both ways but only have a special caption in one order.
+	const Item a = MIN(first, second), b = MAX(first, second);
+	switch (chapterNumber()) {
+	case 1:
+		if (first == kWhiskey && second == kPuppy)
+			return "FILL CAPOTE'S TANK WITH WHISKEY";
+		if (first == kWater && second == kPuppy)
+			return "FILL CAPOTE'S TANK WITH WATER";
+		if (first == kWhiskey && second == kMonkey)
+			return "GIVE THE LEMUR MORE WHISKEY TO DRINK";
+		if (first == kWater && second == kMonkey)
+			return "THROW WATER AT THE LEMUR";
+		if ((first == kGlass || first == kTool) && second == kMonkey)
+			return "DO AWAY WITH THE LEMUR";
+		if (first == kGlass && second == kGoggles)
+			return flag(kCutStrap) ? "SCRATCH THE GLASS ON OTTO'S GOGGLES" : "CUT THE STRAP ON OTTO'S GOGGLES";
+		if (first == kGlass && second == kKey && flag(kTriedWeld) && !flag(kFiledKey))
+			return "SMOOTHEN THE WELDING ON THE KEY USING THE GLASS";
+		if (a == kTool && b == kMagnifier && flag(kNeedHandle) && !flag(kExtendedHandle))
+			return "FIT MAGNIFYING GLASS ONTO THE END OF THE TOOL";
+		if (first == kStrap)
+			return "TIE STRAP TO @";
+		break;
+	case 2:
+		if (a == kLittleDemon && b == kSteelCable)
+			return "TIE LITTLE DEMON UP WITH THE STEEL CABLE";
+		if (a == kLittleDemon && b == kRope)
+			return "TIE LITTLE DEMON UP WITH THE ROPE";
+		if (a == kCoordinates && b == kGPS)
+			return "ENTER COORDINATES INTO THE GPS";
+		if (first == kTalc && second == kCigarHolder) {
+			if (has(kChalk) || flag(kGaveChalk))
+				return "FILL CHALK MOULD";
+			if (flag(kChalkMould) == 2)
+				return "PUT MORE TALCUM POWDER INTO THE CIGAR HOLDER";
+			return "USE TALCUM POWDER WITH THE CIGAR HOLDER";
+		}
+		break;
+	case 3:
+		if (a == kStenchazol && b == kProbes)
+			return "OPEN BOTTLE OF STENCHAZOL USING PROBES";
+		break;
+	case 4:
+		if (a == kClaw && b == kStick)
+			return "PUT BEAR CLAW ON THE HOCKEY STICK";
+		if (first == kChainsaw)
+			return "CUT @ WITH THE CHAINSAW";
+		if (first == kKnife && second != kChainsaw)
+			return "CUT @ WITH THE KNIFE";
+		if (!_demo && second == kChainsaw) {
+			if (first == kKnife)
+				return "OPEN CHAINSAW WITH THE KNIFE";
+			if (first == kGasTank && flag(kFuelMix))
+				return "FILL THE CHAINSAW GAS TANK";
+		}
+		break;
+	case 5:
+		if (a == kTies && b == kTubes) {
+			if (flag(kJoinedTubes))
+				return "STRENGTHEN CONNECTION BETWEEN THE TUBES";
+			return first == kTies ? "ATTACH TUBES USING PLASTIC TIES" : "JOIN TUBES TOGETHER USING PLASTIC TIES";
+		}
+		if (a == kTies && b == kJugs)
+			return first == kTies ? "ATTACH WINE JUGS USING PLASTIC TIES" : "JOIN WINE JUGS TOGETHER USING PLASTIC TIES";
+		if (a == kTies && b == kHourglass)
+			return "REINFORCE HOURGLASS USING PLASTIC TIES";
+		if (a == kTies && b == kWatchFork)
+			return "REINFORCE WATCH-FORK USING PLASTIC TIES";
+		if (a == kSand && b == kJugs)
+			return "PUT SAND INTO THE WINE JUGS";
+		if (a == kHourglass && b == kTrident)
+			return "ATTACH TRIDENT TO HOURGLASS";
+		if (first == kSand)
+			return "BURY @ IN THE SAND";
+		if (first == kTrident && second != kWatchFork)
+			return "STAB @";
+		if (first == kSaw)
+			return "CUT @ WITH THE SAW";
+		if (first == kMarker)
+			return "DRAW ALL OVER @";
+		break;
+	case 6:
+		return chapterSixCombination(first, second).caption;
+	}
+	return "USE # WITH @";
+}
+
 void RunawayEngine::refuseItem() {
 	// Unrelated items and hotspots share the same pool of generic refusals.
 	const uint pick = randomVariant(35);
@@ -164,18 +252,27 @@ void RunawayEngine::refuseItem() {
 }
 
 void RunawayEngine::enableQuestion(uint question, bool enabled) {
-	for (uint i = 0; i < _room->topicCount; ++i) {
-		if (_room->topics[i].question == question)
-			_available[i] = enabled;
+	for (Topic &topic : _topics) {
+		if (topic.question == question)
+			topic.available = enabled;
+	}
+}
+
+void RunawayEngine::setAnswer(uint question, byte answer, int nextPage) {
+	for (Topic &topic : _topics) {
+		if (topic.question != question)
+			continue;
+		topic.answer = answer;
+		if (nextPage >= 0)
+			topic.next = nextPage;
 	}
 }
 
 void RunawayEngine::beginDialogue(uint variant) {
 	if (variant != 255) {
 		_page = _demo ? 0 : variant;
-		_available.resize(_room->topicCount);
-		for (uint i = 0; i < _room->topicCount; ++i)
-			_available[i] = _room->topics[i].available;
+		// Keep the chosen answers and enabled questions until this conversation ends.
+		_topics.assign(_room->topics, _room->topics + _room->topicCount);
 		if (chapterTwo())
 			beginChapterTwoDialogue(variant);
 		else if (chapterThree())
@@ -193,16 +290,17 @@ void RunawayEngine::beginDialogue(uint variant) {
 void RunawayEngine::listTopics() {
 	_topicIndices.clear();
 	Common::Array<Common::U32String> texts;
-	for (uint i = 0; i < _room->topicCount; ++i) {
-		if (_available[i] && _room->topics[i].page == _page) {
+	for (uint i = 0; i < _topics.size(); ++i) {
+		const Topic &topic = _topics[i];
+		if (topic.available && topic.page == _page) {
 			_topicIndices.push_back(i);
 			texts.emplace_back();
-			const bool doorbell = _room->id == kSimonsHouse && _page == 0 && !_room->topics[i].slot;
-			const bool notebook = _room->id == kMilitaryCamp && _room->topics[i].question != 8;
+			const bool doorbell = _room->id == kSimonsHouse && _page == 0 && !topic.slot;
+			const bool notebook = _room->id == kMilitaryCamp && topic.question != 8;
 			const bool names = _room->id == kBeachBar && (_page == 15 || _page == 24 || _page == 32 || _page == 40);
-			const uint row = notebook || (_room->id == kBallRoom && _room->topics[i].slot != 9) ? 90 :
+			const uint row = notebook || (_room->id == kBallRoom && topic.slot != 9) ? 90 :
 				_room->id == kKaiTalk || names ? 81 : doorbell ? 2 : _room->id == kCabin && _page == 30 ? 85 : 80;
-			const int line = _audio.findLine(speechRoom() * 10000U + row * 1000 + _room->topics[i].question * 10);
+			const int line = _audio.findLine(speechRoom() * 10000U + row * 1000 + topic.question * 10);
 			if (line >= 0)
 				_audio.readLine(line, texts.back());
 		}
@@ -245,6 +343,7 @@ void RunawayEngine::cancelDialogue() {
 	case kCabin: question = _page == 30 ? 9 : 22; break;
 	case kPassage: question = 9; break;
 	case kOffice:
+		_askAboutSong = false;
 		if (!_page) {
 			const byte greeting = randomVariant(4);
 			setFlag(kHoundGreeting, greeting);
@@ -260,12 +359,11 @@ void RunawayEngine::cancelDialogue() {
 		return;
 	}
 
-	for (uint i = 0; i < _room->topicCount; ++i) {
-		const Topic &topic = _room->topics[i];
+	for (const Topic &topic : _topics) {
 		if (topic.question != question || topic.next != 255)
 			continue;
 		if (chapterFive())
-			chooseYachtTopic(topic);
+			chooseYachtTopic(topic, true);
 		else
 			choosePirateTopic(topic);
 		return;
@@ -275,11 +373,10 @@ void RunawayEngine::cancelDialogue() {
 void RunawayEngine::chooseTopic(uint index) {
 	if (index >= _topicIndices.size())
 		return;
-	const uint i = _topicIndices[index];
-	const Topic &topic = _room->topics[i];
+	Topic &topic = _topics[_topicIndices[index]];
 	_dialogue = false;
 	if (topic.once)
-		_available[i] = false;
+		topic.available = false;
 	if (chapterTwo())
 		chooseChapterTwoTopic(topic);
 	else if (chapterThree())
@@ -295,6 +392,13 @@ void RunawayEngine::chooseTopic(uint index) {
 void RunawayEngine::click(Common::Point mouse, bool alternate) {
 	_idleBody.interact(_roomTime);
 	_portraitRest = _roomTime;
+	if (_exitHotspot) {
+		const bool skip = !alternate && _system->getMillis() - _exitClickTime < kDoubleClickDelay &&
+				ABS(mouse.x - _exitClick.x) <= 4 && ABS(mouse.y - _exitClick.y) <= 4 &&
+				hotspotAt(mouse) == _exitHotspot;
+		useHotspot(_exitHotspot, skip);
+		return;
+	}
 	if (_speechIndex >= 0) {
 		advanceSpeech();
 		return;
@@ -363,23 +467,13 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 		return;
 	}
 	if (const Hotspot *spot = hotspot(id)) {
-		const bool use = spot->usingSecondary(_alternate);
-		const uint action = _selected ? itemAction(id).action : use ? spot->use : spot->look;
-		const int approach = _selected ? 0 : use ? spot->approachUse : spot->approachLook;
-		_selected = 0;
-		_alternate = false;
-		if (_room->id == kStatueHead && flag(kRaisedCatwalk)) {
-			faceStatueHotspot(id);
-		} else if (canWalkInRoom() && approach == 1 && spot->approach.x >= 0 && spot->approach.y > 0) {
-			_pendingAction = action;
-			walk(spot->approach, runawayFacingTo(spot->approach, spot->lookAt), true);
-			if (_walk.active())
-				return;
-			_pendingAction = 0;
-		} else if (spot->lookAt != Common::Point()) {
-			_facing = runawayFacingTo(_position, spot->lookAt);
+		if (!_selected && spot->usingSecondary(_alternate) && canSkipExit(id)) {
+			_exitHotspot = id;
+			_exitClick = mouse;
+			_exitClickTime = _system->getMillis();
+		} else {
+			useHotspot(id, false);
 		}
-		perform(action);
 	} else if (_room->id == kColiseum && !id) {
 		const uint action = _selected ? itemAction(0).action : 317;
 		_selected = 0;
@@ -392,6 +486,33 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 	}
 }
 
+void RunawayEngine::useHotspot(byte id, bool skip) {
+	_exitHotspot = 0;
+	const Hotspot *spot = hotspot(id);
+	const bool use = spot->usingSecondary(_alternate);
+	const uint action = _selected ? itemAction(id).action : use ? spot->use : spot->look;
+	const int approach = _selected ? 0 : use ? spot->approachUse : spot->approachLook;
+	_selected = 0;
+	_alternate = false;
+	if (skip) {
+		_walk.reset(_position);
+	} else if (_room->id == kStatueHead && flag(kRaisedCatwalk)) {
+		faceStatueHotspot(id);
+	} else if (canWalkInRoom() && approach == 1 && spot->approach.x >= 0 && spot->approach.y > 0) {
+		_pendingAction = action;
+		walk(spot->approach, runawayFacingTo(spot->approach, spot->lookAt), true);
+		if (_walk.active())
+			return;
+		_pendingAction = 0;
+	} else if (spot->lookAt != Common::Point()) {
+		_facing = runawayFacingTo(_position, spot->lookAt);
+	}
+	// Run the same action so puzzle state and first-visit dialogue are preserved.
+	_skippingExit = skip;
+	perform(action);
+	_skippingExit = false;
+}
+
 Common::U32String RunawayEngine::caption(byte id) const {
 	switch (MenuButtons::at(_mouse)) {
 	case 0: return _strings.translate(_inventory ? "CONTINUE PLAYING" : "INVENTORY");
@@ -402,7 +523,7 @@ Common::U32String RunawayEngine::caption(byte id) const {
 			return _strings.translate(itemName(_selected));
 		const Common::U32String target = _strings.translate(itemName(id));
 		if (_selected && _selected != id) {
-			const char *pattern = chapterSix() ? chapterSixCombination((Item)_selected, (Item)id).caption : "USE # WITH @";
+			const char *pattern = combinationCaption((Item)_selected, (Item)id);
 			return RunawayStrings::formatActionCaption(_strings.translate(pattern),
 				_strings.translate(itemName(_selected)), target);
 		}

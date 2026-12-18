@@ -40,7 +40,7 @@ const Hotspot kHotspots[] = {
 const ItemAction kItems[] = {
 	{kWhip, 7, 318, nullptr},
 	{kWhip, 8, 318, nullptr},
-	{kStenchazol, 8, 319, nullptr},
+	{kStenchazol, 8, 319, "RETURN SNAKE REPELLENT TO THE POOR WRETCH"},
 	{kAdelina, 3, 320, nullptr},
 	{kStrongBag, 3, 317, nullptr},
 };
@@ -96,6 +96,7 @@ void catchSpider(RunawayEngine &vm) {
 
 bool performAction(RunawayEngine &vm, uint action) {
 	switch (action) {
+	case 26: vm.sayGlobal(21, vm.randomVariant(2)); break;
 	case 301:
 		vm.say(1, vm.flag(kRaisedCatwalk));
 		break;
@@ -111,9 +112,11 @@ bool performAction(RunawayEngine &vm, uint action) {
 		if (!vm.flag(kVisitedGallery))
 			vm.say(4);
 		vm.approach(1446, 336, 1);
-		vm.say(4, vm.flag(kVisitedGallery) ? 3 + vm.randomVariant(2) : 1);
-		vm.animate(25, 1, 49);
-		vm.panTo(892, 0, 1740);
+		if (!vm.skippingExit()) {
+			vm.say(4, vm.flag(kVisitedGallery) ? 3 + vm.randomVariant(2) : 1);
+			vm.animate(25, 1, 49);
+			vm.panTo(892, 0, 1740);
+		}
 		if (!vm.flag(kVisitedGallery))
 			vm.say(4, 2);
 		vm.setFlag(kVisitedGallery);
@@ -185,7 +188,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(action - 300);
 		break;
 	case 320:
-		vm.sayGlobal(21, 3);
+		vm.sayGlobal(21, vm.restoredContentEnabled() ? 2 + vm.randomVariant(2) : 3);
 		break;
 	default:
 		return false;

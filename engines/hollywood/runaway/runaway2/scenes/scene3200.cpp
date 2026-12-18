@@ -66,6 +66,7 @@ void searchGraves(RunawayEngine &vm) {
 	}
 
 	vm.approach(vm.position().x, vm.position().y, 4);
+	vm.getIdea();
 	vm.say(19, 1);
 	vm.approach(1703, 511, 0);
 	vm.animate(15, 0, 165);
@@ -84,6 +85,7 @@ void searchGraves(RunawayEngine &vm) {
 void digUpBook(RunawayEngine &vm) {
 	vm.say(22);
 	vm.approach(1390, 413, 0);
+	vm.moveHead(RunawayHeadMovement::kDown, 1);
 	vm.say(22, 1);
 	vm.animate(21, 0, 74);
 	vm.say(22, 9);
@@ -131,7 +133,10 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.say(1, 1);
 		vm.setFlag(kSawGravePath);
 		break;
-	case 302: vm.goTo(3160); break;
+	case 302:
+		vm.approach(61, 539, 0xff);
+		vm.goTo(3160);
+		break;
 	case 303: vm.say(3, vm.randomVariant(2)); break;
 	case 304:
 		if (!vm.flag(kVisitedHut) && !vm.flag(kKaiInHut))

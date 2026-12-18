@@ -230,7 +230,7 @@ RunawayEngine::Combination RunawayEngine::chapterSixCombination(Item first, Item
 	// Keep the original action numbers together with the cursor text for each pair.
 	const Item a = MIN(first, second), b = MAX(first, second);
 	if (a == kDemonDog && b == kSoap)
-		return {70, first == kSoap ? "LATHER UP DEMON DOG" : "UNLEASH RAGE ON DEMON DOG"};
+		return {70, first == kSoap || _strings.language() == Common::ES_ESP ? "LATHER UP DEMON DOG" : "UNLEASH RAGE ON DEMON DOG"};
 	if (b == kDemonDog && (a == kPaperweight || a == kNail || a == kLetterOpener || a == kBoard))
 		return {68, "UNLEASH RAGE ON DEMON DOG"};
 	if (a == kDemonDog || b == kDemonDog)
@@ -318,14 +318,16 @@ void RunawayEngine::beginPirateDialogue() {
 	case kPassage:
 		for (int n = 0; n < 5; ) {
 			const uint i = randomVariant(8);
-			if (!_available[i]) {
-				_available[i] = true;
+			if (!_topics[i].available) {
+				_topics[i].available = true;
 				++n;
 			}
 		}
 		break;
 	case kOffice:
 		_crossedPirates = _crossingTime = 0;
+		// Only the introductory conversation starts with Brian choosing a pirate name.
+		_askAboutSong = _restoredContent && _page == 0;
 		enableQuestion(20, !flag(kAskedDuties));
 		enableQuestion(21, flag(kAskedDuties));
 		enableQuestion(22, flag(kAskedDuties) && !flag(kSignedCertificate));
@@ -335,6 +337,16 @@ void RunawayEngine::beginPirateDialogue() {
 		enableQuestion(36, flag(kPassedThirdQuestion) && !flag(kPassedQuiz));
 		enableQuestion(49, !flag(kSignedCertificate));
 		enableQuestion(50, flag(kAskedTests) && !flag(kSignedCertificate));
+		if (flag(kAskedDuties) && flag(kAskedTests) && !flag(kSignedCertificate)) {
+			setAnswer(22, 25);
+			setAnswer(49, 25);
+		}
+		if (flag(kStartedPirateQuiz)) {
+			setAnswer(28, 29);
+			setAnswer(76, 29);
+		}
+		if (flag(kAskedGrogRules) && randomVariant(2))
+			setAnswer(46, 47);
 		break;
 	default: break;
 	}

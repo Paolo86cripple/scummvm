@@ -116,12 +116,21 @@ bool performAction(RunawayEngine &vm, uint action) {
 		const uint pick = vm.randomVariant(3);
 		if (pick < 2)
 			vm.say(2, pick);
+		else if (vm.restoredContentEnabled())
+			vm.say(80);
 		vm.approach(555, 469, 1);
 		vm.animate(4, 109, 120);
 		vm.converse();
 		break;
 	}
-	case 303: vm.say(3, vm.flag(kSawToys)); break;
+	case 303:
+		if (vm.randomVariant(2)) {
+			vm.say(3);
+		} else {
+			vm.moveHead(RunawayHeadMovement::kDown, 1);
+			vm.say(3, 1);
+		}
+		break;
 	case 304:
 		if (vm.flag(kConsole) > 1)
 			vm.say(4, 2);

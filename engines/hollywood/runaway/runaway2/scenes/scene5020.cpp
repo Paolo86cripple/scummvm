@@ -26,6 +26,8 @@ namespace Runaway2 {
 
 namespace {
 
+const uint32 kFirstCrewLine = 51006000;
+
 const Hotspot kHotspots[] = {
 	{nullptr, {}, {}, 0, 0, 0, 0, 0, 0, nullptr},
 	{"DOOR", {497, 805}, {508, 602}, 301, 302, 0, 1, 4, 4, "ENTER THE CABIN"},
@@ -94,14 +96,20 @@ void pourGrog(RunawayEngine &vm) {
 	vm.animate(40, 0, 149);
 	vm.animate(40, 150, 240, true);
 	vm.reply(21, 21, 34);
-	vm.animate(40, 241, 311, true);
+	vm.animate(40, 241, vm.restoredContentEnabled() ? 271 : 311, true);
 	vm.reply(21, 22, 17);
+	if (vm.restoredContentEnabled()) {
+		vm.animate(40, 272, 311, true);
+		vm.reply(21, 23, 34);
+	}
 	vm.animate(8, 109, 136);
 	vm.approach(623, 776, 4);
 	vm.say(21, 24);
 	vm.approach(623, 776, 0);
+	vm.moveHead(RunawayHeadMovement::kUp, 1);
 	vm.reply(21, 25, 17);
 	vm.say(21, 26);
+	vm.moveHead(RunawayHeadMovement::kUp, 1);
 	vm.reply(21, 27, 34);
 	vm.animate(8, 57, 80, true);
 	for (uint i = 28; i <= 34; ++i) {
@@ -111,7 +119,8 @@ void pourGrog(RunawayEngine &vm) {
 	}
 	vm.changeFlag(kPiratesGone);
 	vm.changeFlag(kFullGrog, 0);
-	vm.changeFlag(kSeedPile, 2);
+	if (vm.restoredContentEnabled())
+		vm.say(21, 40);
 }
 
 bool performAction(RunawayEngine &vm, uint action) {
@@ -145,7 +154,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	}
 	case 307:
-		vm.say(7, vm.flag(kSawPirates) ? 1 + vm.randomVariant(2) : 0);
+		vm.moveHead(RunawayHeadMovement::kUp, 2);
+		vm.say(7, vm.flag(kSawPirates) ? vm.randomVariant(3) : 0);
 		vm.setFlag(kSawPirates);
 		break;
 	case 309:
@@ -167,11 +177,14 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	}
 	case 313:
-		vm.say(13, vm.flag(kSeedPile) == 3 ? 2 : vm.flag(kSeedPile) == 1);
+		if (vm.flag(kSeedPile) == 2)
+			vm.say(13, 2);
+		else
+			vm.say(13, vm.flag(kSeedPile) ? vm.randomVariant(2) : 0);
 		break;
-	case 314:
-		if (vm.flag(kSeedPile) == 0 || vm.flag(kSeedPile) == 2) {
-			const bool five = vm.flag(kPiratesGone);
+	case 314: {
+		const bool five = vm.flag(kPiratesGone);
+		if (vm.flag(kSeedPile) == (five ? 2 : 0)) {
 			vm.say(14, five ? 4 : 0);
 			vm.animate(28, 0, 48);
 			vm.changeFlag(kFiveSeeds, five);
@@ -181,6 +194,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.say(14, 2 + vm.randomVariant(2));
 		}
 		break;
+	}
 	case 315:
 		vm.say(15, sill == 2);
 		break;
@@ -298,14 +312,15 @@ void RunawayEngine::enterBalcony(uint entry) {
 	} else if (!flag(kVisitedBalcony)) {
 		static const byte colors[] = {34, 17, 34, 34, 17, 17, 34, 17, 34, 34, 17, 17, 17, 34, 43};
 		for (uint i = 0; i < ARRAYSIZE(colors); ++i) {
-			if (i == 1)
+			if (i == 1 || i == 7) {
+				if (i == 7) {
+					approach(479, 787, 4);
+					reach(2, 0);
+				}
 				approach(479, 787, 0);
-			else if (i == 3)
+				moveHead(RunawayHeadMovement::kUp, 2);
+			} else if (i == 3) {
 				animate(8, 1, 24, true);
-			else if (i == 7) {
-				approach(479, 787, 4);
-				reach(2, 0);
-				approach(479, 787, 0);
 			} else if (i == 12) {
 				animate(8, 25, 54, true);
 			}
@@ -313,7 +328,14 @@ void RunawayEngine::enterBalcony(uint entry) {
 		}
 		approach(479, 787, 4);
 		setFlag(kVisitedBalcony);
-	} else if (!flag(kPiratesGone)) {
+	} else if (flag(kPiratesGone)) {
+		// The pirates finish eating while Brian is away from the balcony.
+		if (flag(kSeedPile) == 1) {
+			setFlag(kSeedPile, 2);
+			if (_restoredContent)
+				say(21, 41);
+		}
+	} else {
 		const uint exchange = randomVariant(10);
 		if (exchange < 3)
 			startBackgroundDialogue(50200200 + exchange * 20, exchange == 1 ? 17 : 34, 2, exchange == 1 ? 34 : 17);
@@ -328,6 +350,10 @@ void RunawayEngine::updateBalconyDialogue(uint elapsed) {
 			stopBackgroundDialogue();
 		return;
 	}
+	// Give scripted actions priority over the off-screen crew.
+	const bool busy = _speechIndex >= 0 || !_commands.empty() || _animation || _pendingAction;
+	if (busy && _backgroundLine >= 0 && _audio.lineId(_backgroundLine) >= kFirstCrewLine)
+		stopBackgroundDialogue();
 	if (_inventory || _roomTime % 80 >= elapsed)
 		return;
 
@@ -341,7 +367,7 @@ void RunawayEngine::updateBalconyDialogue(uint elapsed) {
 			_npcFrame = (id / 10) % 2 ? 38 : 1;
 		return;
 	}
-	if (_speechIndex >= 0 || !_commands.empty() || _animation)
+	if (busy)
 		return;
 	if (_roomTimer >= 80) {
 		_roomTimer -= 80;
@@ -354,8 +380,15 @@ void RunawayEngine::updateBalconyDialogue(uint elapsed) {
 		{30, 34, 2}, {32, 34, 2}, {34, 17, 1}, {35, 34, 1}, {36, 17, 1},
 		{37, 34, 1}, {38, 17, 1}, { 9, 34, 2}, {39, 17, 1}, {40, 34, 1}
 	};
-	const auto &exchange = exchanges[randomVariant(ARRAYSIZE(exchanges))];
-	startBackgroundDialogue(50200000 + exchange.line * 10, exchange.color, exchange.count, 17);
+	const uint choice = randomVariant(ARRAYSIZE(exchanges) + (_restoredContent ? 3 : 0));
+	if (choice < ARRAYSIZE(exchanges)) {
+		const auto &exchange = exchanges[choice];
+		startBackgroundDialogue(50200000 + exchange.line * 10, exchange.color, exchange.count, 17);
+	} else {
+		// The off-screen crew have two short exchanges and a four-line breakfast joke.
+		const uint crew = choice - ARRAYSIZE(exchanges);
+		startBackgroundDialogue(kFirstCrewLine + crew * 1000, 34, crew == 2 ? 4 : 2, 17);
+	}
 	_roomTimer = (byte)((20 + randomVariant(40)) * 12) * 80;
 }
 

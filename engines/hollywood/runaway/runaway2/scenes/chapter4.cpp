@@ -140,9 +140,12 @@ void RunawayEngine::enterChapterFour(uint entry) {
 		effect(95);
 		animate(25, 0, 31);
 		if (entry == 2074) {
+			setPosition(640, 524, 5);
 			say(0);
+			moveHead(RunawayHeadMovement::kUp, 1);
 			say(0, 1);
 			approach(590, 540, 5);
+			moveHead(RunawayHeadMovement::kUp, 1);
 			say(0, 2);
 		}
 		break;
@@ -441,6 +444,8 @@ void RunawayEngine::beginChapterFourDialogue(uint variant) {
 		enableQuestion(52, !flag(kDeliveredMat));
 		enableQuestion(53, !flag(kDeliveredSticks));
 		enableQuestion(54, !flag(kDeliveredSalmon));
+		if (flag(kAgreedPrice))
+			setAnswer(55, 56, 0);
 	}
 }
 

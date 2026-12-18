@@ -78,7 +78,8 @@ bool performAction(RunawayEngine &vm, uint action) {
 		else if (vm.has(kGPS))
 			vm.say(2, 4);
 		else {
-			vm.say(2, vm.flag(kVisitedKoala) ? 3 : 2);
+			if (!vm.skippingExit())
+				vm.say(2, vm.flag(kVisitedKoala) ? 3 : 2);
 			vm.approach(578, 427, 0);
 			vm.animate(11, 0, 39);
 			vm.goTo(3210);
@@ -116,21 +117,31 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.setFlag(kSawMotorboat);
 		break;
 	case 312:
-		if (!vm.flag(kSawMotorboat)) {
-			vm.say(11);
-			vm.setFlag(kSawMotorboat);
+		if (!vm.flag(kVisitedBoat)) {
+			if (!vm.flag(kSawMotorboat)) {
+				vm.say(11);
+				vm.setFlag(kSawMotorboat);
+			}
+			vm.say(12);
 		}
-		vm.say(12);
+		vm.approach(0, 394, 0xff);
 		vm.goTo(3130);
 		break;
 	case 313:
-		vm.approach(679, 423, 0);
+		if (!vm.flag(kSawPlasticBottle)) {
+			vm.approach(679, 423, 0);
+			vm.moveHead(RunawayHeadMovement::kDown, 2);
+			vm.changeFlag(kSawPlasticBottle);
+		}
 		vm.say(13);
-		vm.setFlag(kSawPlasticBottle);
 		break;
 	case 314:
-		if (!vm.flag(kSawPlasticBottle))
+		if (!vm.flag(kSawPlasticBottle)) {
+			vm.moveHead(RunawayHeadMovement::kDown, 2);
 			vm.say(13);
+			vm.delay(1000);
+		}
+		vm.sayGlobal(18, vm.randomVariant(3));
 		vm.reach(4, 0);
 		vm.changeFlag(kTookTalc);
 		vm.receive(kTalc, 14, 0);
@@ -148,7 +159,11 @@ bool performAction(RunawayEngine &vm, uint action) {
 			vm.sayGlobal(4);
 		break;
 	case 319:
-		vm.approach(570, 396, 0);
+		if (!vm.flag(kSawRope)) {
+			vm.approach(570, 396, 0);
+			vm.moveHead(RunawayHeadMovement::kDown, 2);
+			vm.changeFlag(kSawRope);
+		}
 		vm.say(19);
 		break;
 	case 320:
@@ -160,16 +175,29 @@ bool performAction(RunawayEngine &vm, uint action) {
 		break;
 	case 321:
 		if (!vm.flag(kHeardAboutLeg)) {
-			vm.say(18, 1);
+			if (vm.restoredContentEnabled() && vm.randomVariant(2))
+				vm.say(21);
+			else
+				vm.say(18, 1);
 			break;
 		}
 		if (vm.flag(kDugTurtle)) {
 			vm.say(21, 6);
 			break;
 		}
+		vm.getIdea();
 		vm.say(21, 1);
 		vm.approach(584, 580, 7);
-		vm.animate(24, 0, 215);
+		if (vm.restoredContentEnabled()) {
+			vm.animate(24, 0, 134, true);
+			vm.say(21, 2);
+			vm.animate(24, 135, 169, true);
+			vm.say(21, 3);
+			vm.animate(24, 170, 215, true);
+			vm.say(21, 4);
+		} else {
+			vm.animate(24, 0, 215);
+		}
 		vm.changeFlag(kDugTurtle);
 		vm.receive(kBogusLeg, 21, 5);
 		vm.setPosition(584, 580, 4);
