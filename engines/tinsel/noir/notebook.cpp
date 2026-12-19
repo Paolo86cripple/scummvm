@@ -29,6 +29,7 @@
 #include "tinsel/multiobj.h"
 #include "tinsel/noir/sysreel.h"
 #include "tinsel/pdisplay.h"
+#include "tinsel/play.h"
 #include "tinsel/polygons.h"
 #include "tinsel/timers.h"
 
@@ -313,6 +314,7 @@ void Notebook::pageFlip(bool up) {
 	setNextPage(_currentPage + (up ? -1 : 1));
 	SysReel reel = (up ? SysReel::NOTEPAD_FLIPUP : SysReel::NOTEPAD_FLIPDOWN);
 	InitNotebookAnim(&_pageObject, _pageAnim, reel, 19);
+	PlaySoundReels(_vm->_systemReel->get(reel));
 	_state = BOOKSTATE::PAGEFLIP;
 }
 
@@ -435,8 +437,12 @@ bool Notebook::handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 			handleEvent(PLR_ESCAPE, coOrds);
 			return true;
 		default:
-			int clue = GetPointedClue(coOrds);
-			if (clue) {
+			int clue = GetPointedClue(coOrds, true);
+			if (clue && _vm->_dialogs->getInvObjectT3(clue)->isNotebookTitle()) {
+				// An index entry (or a page title): go to its page.
+				if (!_vm->_dialogs->isConvWindow())
+					followClue(clue);
+			} else if (clue) {
 				if (_vm->_dialogs->isConvWindow())
 					_vm->_dialogs->convAction(NOOBJECT, clue);
 				else

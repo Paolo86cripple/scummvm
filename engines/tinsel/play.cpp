@@ -393,6 +393,44 @@ static void ResSoundReel(CORO_PARAM, const void *param) {
 	CORO_END_CODE;
 }
 
+struct SoundReelStart {
+	SCNHANDLE hFilm;
+	int column;
+	int speed;
+};
+
+static void PlainSoundReel(CORO_PARAM, const void *param) {
+	// get the stuff copied to process when it was created
+	const SoundReelStart start = *(const SoundReelStart *)param;
+
+	CORO_BEGIN_CONTEXT;
+	CORO_END_CONTEXT(_ctx);
+
+	CORO_BEGIN_CODE(_ctx);
+
+	CORO_INVOKE_ARGS(SoundReel, (CORO_SUBCTX, start.hFilm, start.column, start.speed, 0, 0));
+
+	CORO_KILL_SELF();
+	CORO_END_CODE;
+}
+
+/**
+ * Plays just the sound reels of a film, for films that are shown by other
+ * means (e.g. Noir's notebook page-turn system reels).
+ */
+void PlaySoundReels(SCNHANDLE hFilm) {
+	if (!hFilm)
+		return;
+	const FILM *pFilm = (const FILM *)_vm->_handle->LockMem(hFilm);
+	for (int i = 0; i < (int)FROM_32(pFilm->numreels); i++) {
+		const MULTI_INIT *pmi = pFilm->reels[i].GetMultiInit();
+		if ((int32)FROM_32(pmi->mulID) == -2) {
+			SoundReelStart start = { hFilm, i, ONE_SECOND / (int)FROM_32(pFilm->frate) };
+			CoroScheduler.createProcess(PID_REEL, PlainSoundReel, &start, sizeof(start));
+		}
+	}
+}
+
 static void SoundReelWaitCheck() {
 	if (--g_soundReelWait == 0) {
 		for (int i = 0; i < MAX_SOUNDREELS; i++) {

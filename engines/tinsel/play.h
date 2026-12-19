@@ -48,6 +48,7 @@ void RestoreActorReels(SCNHANDLE hFilm, int actor, int x, int y, OBJECT **playfi
 
 void PokeInPalette(const MULTI_INIT *pmi);
 
+void PlaySoundReels(SCNHANDLE hFilm);
 void NoSoundReels();
 void SaveSoundReels(SOUNDREELS *psr);
 void RestoreSoundReels(SOUNDREELS *psr);
