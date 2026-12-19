@@ -270,9 +270,11 @@ void RunawayEngine::setAnswer(uint question, byte answer, int nextPage) {
 
 void RunawayEngine::beginDialogue(uint variant) {
 	if (variant != 255) {
-		_page = _demo ? 0 : variant;
+		const bool useDemoTopics = _room->id == kShelter && variant != 0;
+		const Room &room = useDemoTopics ? kDemoShelter : *_room;
+		_page = useDemoTopics ? 0 : variant;
 		// Keep the chosen answers and enabled questions until this conversation ends.
-		_topics.assign(_room->topics, _room->topics + _room->topicCount);
+		_topics.assign(room.topics, room.topics + room.topicCount);
 		if (chapterTwo())
 			beginChapterTwoDialogue(variant);
 		else if (chapterThree())
@@ -299,6 +301,7 @@ void RunawayEngine::listTopics() {
 			const bool notebook = _room->id == kMilitaryCamp && topic.question != 8;
 			const bool names = _room->id == kBeachBar && (_page == 15 || _page == 24 || _page == 32 || _page == 40);
 			const uint row = notebook || (_room->id == kBallRoom && topic.slot != 9) ? 90 :
+				_room->id == kShelter && topic.answer == 255 ? 62 :
 				_room->id == kKaiTalk || names ? 81 : doorbell ? 2 : _room->id == kCabin && _page == 30 ? 85 : 80;
 			const int line = _audio.findLine(speechRoom() * 10000U + row * 1000 + topic.question * 10);
 			if (line >= 0)
@@ -318,10 +321,23 @@ void RunawayEngine::listTopics() {
 }
 
 void RunawayEngine::cancelDialogue() {
-	// Escape uses a farewell even on pages that don't offer one.
-	uint question;
+	// Most conversations have a single farewell on the first page.
+	int question = -1;
 	_dialogue = false;
 	switch (_room->id) {
+	case kHighway: question = 7; break;
+	case kMonkShack: question = _page < 20 ? 16 : _page < 40 ? 48 : 82; break;
+	case kRitualHut: question = 21; break;
+	case kMilitaryCamp: question = 8; break;
+	case kBallRoom: question = 24; break;
+	case kCove:
+		leaveCove(true);
+		return;
+	case kSimonsHouse:
+		say(80, 7);
+		reply(90);
+		finishDoorbell();
+		return;
 	case kSeaLock: question = 29; break;
 	case kWheelhouse:
 		if (flag(kCleaning)) {
@@ -352,20 +368,18 @@ void RunawayEngine::cancelDialogue() {
 			reply(90, 11);
 			reply(90, 12 + greeting);
 		}
-		_page = 10;
 		question = 37;
 		break;
 	default:
-		return;
+		break;
 	}
 
 	for (const Topic &topic : _topics) {
-		if (topic.question != question || topic.next != 255)
+		const bool farewell = question < 0 ? topic.page == 0 && topic.available : topic.question == question;
+		if (!farewell || topic.next != 255)
 			continue;
-		if (chapterFive())
-			chooseYachtTopic(topic, true);
-		else
-			choosePirateTopic(topic);
+		_page = topic.page;
+		runTopic(topic, true);
 		return;
 	}
 }
@@ -377,6 +391,10 @@ void RunawayEngine::chooseTopic(uint index) {
 	_dialogue = false;
 	if (topic.once)
 		topic.available = false;
+	runTopic(topic, false);
+}
+
+void RunawayEngine::runTopic(const Topic &topic, bool cancelled) {
 	if (chapterTwo())
 		chooseChapterTwoTopic(topic);
 	else if (chapterThree())
@@ -384,7 +402,7 @@ void RunawayEngine::chooseTopic(uint index) {
 	else if (chapterFour())
 		chooseChapterFourTopic(topic);
 	else if (chapterFive())
-		chooseYachtTopic(topic);
+		chooseYachtTopic(topic, cancelled);
 	else if (chapterSix())
 		choosePirateTopic(topic);
 }
@@ -407,7 +425,12 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 		_commandDelay = 0;
 		return;
 	}
-	if (!_commands.empty() || _animation || _pendingAction || _zoomDirection || _portraitIdleStart)
+	if (!_commands.empty()) {
+		if (!alternate)
+			skipWalk();
+		return;
+	}
+	if (_animation || actionBlocksInput() || _zoomDirection || _portraitIdleStart)
 		return;
 	if (_dialogue) {
 		const int choice = _choices.choiceAt(mouse);
@@ -426,7 +449,7 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 	if (mouse.y < kRunawayViewportTop || mouse.y >= kRunawayViewportTop + kRunawayViewportHeight) {
 		switch (MenuButtons::at(mouse)) {
 		case 0:
-			if (_room->id == kGlobe || _room->id == kIslandMap)
+			if (_pendingAction || _room->id == kGlobe || _room->id == kIslandMap)
 				return;
 			_inventory = !_inventory;
 			_alternate = false;
@@ -467,6 +490,7 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 		return;
 	}
 	if (const Hotspot *spot = hotspot(id)) {
+		_pendingAction = 0;
 		if (!_selected && spot->usingSecondary(_alternate) && canSkipExit(id)) {
 			_exitHotspot = id;
 			_exitClick = mouse;
@@ -483,6 +507,7 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 		perform(321);
 	} else if (!_selected && canWalkInRoom()) {
 		walk(Common::Point(mouse.x + _camera.x, mouse.y - kRunawayViewportTop + _camera.y), 0xff);
+		_pendingAction = 0;
 	}
 }
 
@@ -492,20 +517,25 @@ void RunawayEngine::useHotspot(byte id, bool skip) {
 	const bool use = spot->usingSecondary(_alternate);
 	const uint action = _selected ? itemAction(id).action : use ? spot->use : spot->look;
 	const int approach = _selected ? 0 : use ? spot->approachUse : spot->approachLook;
+	// Mode 3 continues through the exit without turning or stopping.
+	const bool walkThrough = approach == 3 && atBeach();
 	_selected = 0;
 	_alternate = false;
 	if (skip) {
 		_walk.reset(_position);
 	} else if (_room->id == kStatueHead && flag(kRaisedCatwalk)) {
 		faceStatueHotspot(id);
-	} else if (canWalkInRoom() && approach == 1 && spot->approach.x >= 0 && spot->approach.y > 0) {
+	} else if (canWalkInRoom() && (approach == 1 || walkThrough) && spot->approach.x >= 0 && spot->approach.y > 0) {
 		_pendingAction = action;
-		walk(spot->approach, runawayFacingTo(spot->approach, spot->lookAt), true);
+		walk(spot->approach, walkThrough ? 0xff : runawayFacingTo(spot->approach, spot->lookAt), true, !walkThrough);
 		if (_walk.active())
 			return;
 		_pendingAction = 0;
-	} else if (spot->lookAt != Common::Point()) {
-		_facing = runawayFacingTo(_position, spot->lookAt);
+	} else {
+		if (atBeach() && _walk.active())
+			_walk.reset(_position);
+		if (spot->lookAt != Common::Point())
+			_facing = runawayFacingTo(_position, spot->lookAt);
 	}
 	// Run the same action so puzzle state and first-visit dialogue are preserved.
 	_skippingExit = skip;
@@ -722,7 +752,7 @@ void RunawayEngine::drawSubtitle(byte color, const Common::U32String &text) {
 }
 
 void RunawayEngine::updateCursor() {
-	const bool visible = _speechIndex < 0 && _commands.empty() && !_animation && !_pendingAction;
+	const bool visible = _speechIndex < 0 && _commands.empty() && !_animation && !actionBlocksInput();
 	CursorMan.showMouse(visible);
 	if (!visible)
 		return;

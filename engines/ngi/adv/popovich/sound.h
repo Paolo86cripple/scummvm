@@ -35,11 +35,15 @@ class NGIArchive;
 namespace Popovich {
 
 enum {
+	// the duplicates of a sound: 7 until 200502, 30 from 200601 (Sound_ctorDefault 41EB00)
+	kSlotCountMax = 30,
 	kSlotCount = 7,
 	kPlayLooping = 1,
 	// Sound +212 dwFlags: the sound is positional by the ani that plays it
 	kFlagByAni = 1
 };
+
+class PSound;
 
 // a buffer with the 5 dwords of the original (buffer, ani, copy, position, loop)
 struct SoundSlot {
@@ -55,6 +59,14 @@ struct SoundSlot {
 	int _volume = 0;
 	int _pan = 0;
 	bool _paused = false;
+	/** lostpilots: the buffer plays logically but holds no mixer channel (silent) */
+	bool _culled = false;
+	/** the sound of the buffer, set by the start */
+	PSound *_owner = nullptr;
+	/** start time (game ms, shifted by pauses), the play flags and the pause time of the last start */
+	uint32 _startTime = 0;
+	uint32 _pausedAt = 0;
+	int _playFlags = 0;
 };
 
 class PSound {
@@ -67,9 +79,11 @@ public:
 	Common::String _path;
 	byte *_data = nullptr;
 	uint _dataSize = 0;
+	/** the length of the wave in ms (lostpilots culling) */
+	uint32 _lengthMs = 0;
 	/** +48 and +52..+64: the main buffer; +68: seven duplicates */
 	SoundSlot _main;
-	SoundSlot _dups[kSlotCount];
+	SoundSlot _dups[kSlotCountMax];
 
 	PSound() {}
 	// Sound_ctorFromVar (428740)
@@ -81,8 +95,9 @@ public:
 	void updateVolume();
 	// Sound_free (428DC0), vtable slot 6
 	void free();
-	// Sound_play (4289C0), vtable slot 7
-	void play(int flags, int aniId, int aniCopyId);
+	// Sound_play (4289C0), slot 7; 200601 (41EE20): volume and pan of the buffer, -1 follows the ani
+	// returns the buffer that plays (the scene queues of 200601 keep it), null when there is none
+	SoundSlot *play(int flags, int aniId, int aniCopyId, int volume = -1, int pan = -1);
 	// Sound_stop (428BB0)
 	void stop();
 	// Sound_updatePanAll (428C30)
@@ -94,16 +109,25 @@ public:
 	// Sound_pause (429510), Sound_resume (429540)
 	void pause();
 	void resume();
-	/** The buffer plays now (the debug tools ask it) */
-	static bool isPlaying(const SoundSlot &slot);
 
-private:
-	bool createBuffer();
-	void startSlot(SoundSlot &slot, int flags);
+	// the state and the IDirectSoundBuffer calls of a buffer (the debug tools ask isPlaying)
+	static bool isPlaying(const SoundSlot &slot);
 	static void setVolume(SoundSlot &slot, int volume);
 	static void setPan(SoundSlot &slot, int pan);
 	static void stopSlot(SoundSlot &slot);
+
+private:
+	// the duplicates in use: 30 from 200601
+	int slotCount() const;
+	bool createBuffer();
+	void startSlot(SoundSlot &slot, int flags);
+	// the start of Sound_play for one buffer
+	void playSlot(SoundSlot &slot, int flags, int aniId, int aniCopyId, int volume, int pan);
 	static void applyMixer(SoundSlot &slot);
+	// lostpilots: silent buffers hold no mixer channel
+	bool cullsSilent() const;
+	void playStream(SoundSlot &slot, uint32 offsetMs);
+	static void updateCulling(SoundSlot &slot);
 	static bool slotPause(SoundSlot &slot);
 	static bool slotResume(SoundSlot &slot);
 };

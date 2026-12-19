@@ -89,6 +89,10 @@ Common::Error RunawayEngine::saveGameStream(Common::WriteStream *stream, bool) {
 	const Common::Span<byte> flags = savedFlags(_room->id, _flags);
 	stream->write(flags.data(), flags.size());
 	stream->writeUint32LE(_roomTimer);
+	if (_room->id == kBeachBar) {
+		stream->writeUint16LE(_npcFrame);
+		stream->writeByte(_barLoops);
+	}
 	return stream->err() ? Common::kWritingFailed : Common::kNoError;
 }
 
@@ -127,6 +131,13 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 			stream->read(saved.data(), saved.size()) != saved.size())
 		return Common::kReadingFailed;
 	const uint32 roomTimer = stream->readUint32LE();
+	uint barFrame = 0, barLoops = 0;
+	if (room->id == kBeachBar) {
+		barFrame = stream->readUint16LE();
+		barLoops = stream->readByte();
+		if ((barFrame > 82 && barFrame != 190 && (barFrame < 201 || barFrame > 296)) || barLoops > 9)
+			return Common::kReadingFailed;
+	}
 	const uint32 maxRoomTimer = room->id == kBreakers ? 60000 : room->id == kTemple ? 59000 : room->id == kMilitaryCamp ? 34000 :
 			(room->id == kBeachHummer || (entry >= 2000 && entry < 3000)) ? 44000 : 30000;
 	if (roomTimer > maxRoomTimer || stream->err() || stream->eos())
@@ -147,15 +158,15 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kEnteredJungle: case kJumped: case kMetArchibald: case kTriedHeater: case kCheckedBarrel:
 		case kSawPignon: case kTrapInspection: case kChalkMould: case kTookDetector: case kGavePhoto:
 		case kAskedHut: case kOrderedSearch: case kLeavingKoala: case kTriedLeg: case kTriedGraves: case kSawDressingTable:
-		case kCheckedMat: case kCheckedWire: case kTriedHood: case kJoshuaTalks: case kSawExtinguisher: case kSawFins:
+		case kCheckedMat: case kCheckedWire: case kTriedHood: case kMetJoshua: case kJoshuaTalks: case kSawExtinguisher: case kSawFins:
 		case kJugContents: case kDeanGreeting: case kAskedPad: case kDivePlan:
 		case kSuitVerb: case kSawSuit: case kTankVerb: case kTestedDoor:
 		case kBlockedDoor: case kLockedIn: case kMagnetRequest: case kStairsRemarks: maximum = 2; break;
-		case kJoshuaReplies: maximum = 15; break;
 		case kGlobeAngle: maximum = 35; break;
 		case kCampEvents: case kMetLokelani: case kCoveReplies: maximum = 7; break;
+		case kBeachEvents: maximum = 31; break;
 		case kHoundTune: maximum = 8; break;
-		case kPortraits: maximum = 63; break;
+		case kChapterFourReplies: case kPortraits: maximum = 63; break;
 		case kBreakerSwitches: maximum = 127; break;
 		default: break;
 		}
@@ -172,6 +183,10 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 	_commands.clear();
 	if (_room->id == kRiver)
 		_npcFrame = flag(kMadeHole) ? 61 : 0;
+	if (_room->id == kBeachBar) {
+		_npcFrame = barFrame;
+		_barLoops = barLoops;
+	}
 	_roomTimer = roomTimer;
 	_items = Common::move(items);
 	_position = position;

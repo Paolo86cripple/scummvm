@@ -2037,9 +2037,15 @@ bool removeMessageHandler(int16 id, int pos) {
 		}
 
 		if (pos == -1 || curPos == pos) {
-			prevItem->nextItem = curItem->nextItem;
+			if (prevItem) {
+				prevItem->nextItem = curItem->nextItem;
+				updateMessageHandlerIndex(prevItem->nextItem, -1);
+			} else {
+				// removeMessageHandler (41E800): the head leaves
+				g_ngi->_messageHandlers = curItem->nextItem;
+			}
+
 			delete curItem;
-			updateMessageHandlerIndex(prevItem->nextItem, -1);
 
 			return true;
 		}
@@ -2059,8 +2065,13 @@ void addMessageHandler(int (*callback)(Command *), int16 id) {
 
 	MessageHandler *curItem = g_ngi->_messageHandlers;
 
-	if (!curItem)
+	if (!curItem) {
+		// addMessageHandler (41E780): an empty list gets the head (no loader fills it)
+		if (g_ngi->usesEngine2006())
+			addMessageHandlerByIndex(callback, 0, id);
+
 		return;
+	}
 
 	int index = 0;
 	for (MessageHandler *i = g_ngi->_messageHandlers->nextItem; i; i = i->nextItem) {

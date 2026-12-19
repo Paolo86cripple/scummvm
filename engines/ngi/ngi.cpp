@@ -225,6 +225,10 @@ bool NGIEngine::doSetScene(const Entrance &entrance) {
 	return _game->doSetScene(entrance);
 }
 
+bool NGIEngine::canLoadGameStateCurrently(Common::U32String *) {
+	return _game->canLoadGameState();
+}
+
 bool NGIEngine::canSaveGameStateCurrently(Common::U32String *) {
 	return _game->canSaveGameState();
 }
@@ -507,6 +511,9 @@ void NGIEngine::presentRect(int x, int y, int width, int height) {
 		return;
 	}
 
+	if (_game->presentArea(area, hostFormat))
+		return;
+
 	Graphics::Surface part = _backgroundSurface.rawSurface().getSubArea(area);
 	Common::ScopedPtr<Graphics::Surface, Graphics::SurfaceDeleter> converted(part.convertTo(hostFormat));
 
@@ -528,6 +535,7 @@ Common::Error NGIEngine::initScreen(int width, int height) {
 		vrtBind16();
 	}
 	_backgroundSurface.create(width + 2 * _wideOfs, height, format);
+	_game->screenCreated();
 	if (_gameVersion >= 202104 && usesXMLProject()) {
 		// the texture sizes of the project are needed (CRender::Init is part of CGame::Create)
 		if (!_gameProject && _gameLoader)
@@ -718,7 +726,9 @@ Common::Error NGIEngine::run() {
 			break;
 		const uint32 now = _system->getMillis();
 		const uint32 elapsed = now - lastUpdate;
-		if (deterministic || timedUpdates || _game->updateDue(elapsed) || (!_game->hasOwnTiming() && !_normalSpeed)) {
+		// the game tests its clock on every pass (Lostpilots::updateDue keeps the time of the frames)
+		const bool due = _game->updateDue(elapsed);
+		if (deterministic || timedUpdates || due || (!_game->hasOwnTiming() && !_normalSpeed)) {
 			lastUpdate = now;
 			// CGame::Update discounts long stalls on Android.
 			uint32 step = _game->frameMs();
@@ -977,6 +987,11 @@ void NGIEngine::drawFrame(byte brightness) {
 }
 
 Common::Error NGIEngine::updateScreen(uint32 elapsed, byte &brightness, bool redraw) {
+	if (_game->updateScreen(elapsed)) {
+		++_updateTicks;
+		return Common::kNoError;
+	}
+
 	const bool timedUpdates = _gameVersion >= 201501;
 	if (!timedUpdates) {
 		_mouseVirtX = _mouseScreenPos.x + _sceneRect.left;

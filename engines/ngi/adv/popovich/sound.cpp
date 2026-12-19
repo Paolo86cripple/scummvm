@@ -46,6 +46,17 @@ namespace Popovich {
 // (a pointer: created with the first list, deleted with the last)
 static Common::Array<PSoundList *> *g_soundLists = nullptr;
 
+// the clock of the culled buffers, the game ms of the updates (the recorder replays it)
+static uint32 g_soundClock = 0;
+
+static uint32 soundNow() {
+	return g_soundClock;
+}
+
+void soundClockAdvance(uint32 ms) {
+	g_soundClock += ms;
+}
+
 // wave bytes of a file or of a member of the library, 0 size when there is none
 static byte *readWave(const Common::Path &path, NGIArchive *lib, uint &size) {
 	Common::SeekableReadStream *stream = nullptr;
@@ -86,6 +97,10 @@ static int8 mixerBalance(int pan) {
 	return (int8)CLIP(pan / 78, -127, 127);
 }
 
+int PSound::slotCount() const {
+	return g_ngi->usesEngine2006() ? kSlotCountMax : kSlotCount;
+}
+
 // Sound_ctorFromVar (428740)
 PSound::PSound(int sceneId, GameVar *var, NGIArchive *lib) {
 	_id = var->getAttrAsInt("id");
@@ -102,7 +117,7 @@ PSound::PSound(int sceneId, GameVar *var, NGIArchive *lib) {
 
 		_data = readWave(Common::Path(name, '\\'), lib, _dataSize);
 	} else {
-		const Common::String dir = g_ngi->_gameProject->_objectIds.findName(sceneId);
+		const Common::String dir = g_ngi->_game->soundDirName(sceneId);
 
 		// genSoundFileName (431960)
 		if (_flags & 2)
@@ -121,7 +136,7 @@ PSound::~PSound() {
 // sound_loadWavBuffer (43C900): the wave is read and checked
 bool PSound::createBuffer() {
 	if (!_data && !_path.empty()) {
-		_data = readWave(Common::Path(_path, '\\'), nullptr, _dataSize);
+		_data = readWave(Common::Path(g_ngi->_game->waveFileName(_path), '\\'), nullptr, _dataSize);
 
 		if (!_data)
 			warning("Cannot open the wave %s", _path.c_str());
@@ -135,6 +150,8 @@ bool PSound::createBuffer() {
 
 	if (!check)
 		return false;
+
+	_lengthMs = check->getLength().msecs();
 
 	delete check;
 
@@ -157,17 +174,47 @@ void PSound::updateVolume() {
 void PSound::free() {
 	stop();
 
-	for (int i = kSlotCount - 1; i >= 0; i--)
+	for (int i = slotCount() - 1; i >= 0; i--)
 		_dups[i]._buffer = false;
 
 	_main._buffer = false;
 }
 
+// a culled buffer plays logically until the natural end of the wave (a loop never ends)
 bool PSound::isPlaying(const SoundSlot &slot) {
-	return slot._buffer && !slot._paused && g_ngi->_mixer->isSoundHandleActive(slot._handle);
+	if (!slot._buffer || slot._paused)
+		return false;
+
+	if (slot._culled)
+		return (slot._playFlags & kPlayLooping) || soundNow() - slot._startTime < slot._owner->_lengthMs;
+
+	return g_ngi->_mixer->isSoundHandleActive(slot._handle);
+}
+
+// lostpilots only (the mixer has 32 channels, DirectSound mixes any number of buffers)
+bool PSound::cullsSilent() const {
+	return g_ngi->_game->cullsSilentSounds() && _lengthMs != 0;
+}
+
+// a silent buffer gives its channel back, it comes back with the wave position of the clock
+void PSound::updateCulling(SoundSlot &slot) {
+	if (!slot._buffer || slot._paused || !slot._owner || !slot._owner->cullsSilent())
+		return;
+
+	const bool silent = slot._volume <= -10000;
+
+	if (slot._culled && !silent) {
+		slot._culled = false;
+		slot._owner->playStream(slot, soundNow() - slot._startTime);
+	} else if (!slot._culled && silent && g_ngi->_mixer->isSoundHandleActive(slot._handle)) {
+		g_ngi->_mixer->stopHandle(slot._handle);
+		slot._culled = true;
+	}
 }
 
 void PSound::applyMixer(SoundSlot &slot) {
+	updateCulling(slot);
+
 	if (!g_ngi->_mixer->isSoundHandleActive(slot._handle))
 		return;
 
@@ -194,14 +241,33 @@ void PSound::stopSlot(SoundSlot &slot) {
 	g_ngi->_mixer->stopHandle(slot._handle);
 
 	slot._paused = false;
+	slot._culled = false;
 }
 
 // IDirectSoundBuffer::SetCurrentPosition(0) and Play(0, 0, flags)
 void PSound::startSlot(SoundSlot &slot, int flags) {
+	debug(1, "Sound: start %08i %s flags %d", _id, _title.c_str(), flags);
+
 	g_ngi->_mixer->stopHandle(slot._handle);
 
 	slot._paused = false;
+	slot._culled = false;
+	slot._owner = this;
+	slot._playFlags = flags;
+	slot._startTime = soundNow();
 
+	// a silent buffer starts without a channel
+	if (cullsSilent() && slot._volume <= -10000) {
+		slot._culled = true;
+
+		return;
+	}
+
+	playStream(slot, 0);
+}
+
+// the stream of the wave on the mixer, offsetMs into the wave (a loop wraps)
+void PSound::playStream(SoundSlot &slot, uint32 offsetMs) {
 	Common::MemoryReadStream *data = new Common::MemoryReadStream(_data, _dataSize, DisposeAfterUse::NO);
 	Audio::SeekableAudioStream *wave = Audio::makeWAVStream(data, DisposeAfterUse::YES);
 
@@ -210,64 +276,48 @@ void PSound::startSlot(SoundSlot &slot, int flags) {
 
 	Audio::AudioStream *stream = wave;
 
-	if (flags & kPlayLooping)
+	if (offsetMs && _lengthMs) {
+		if (slot._playFlags & kPlayLooping)
+			offsetMs %= _lengthMs;
+
+		if (offsetMs >= _lengthMs) {
+			delete wave;
+
+			return;
+		}
+
+		wave->seek(Audio::Timestamp(offsetMs));
+	}
+
+	if (slot._playFlags & kPlayLooping)
 		stream = new Audio::LoopingAudioStream(wave, 0);
 
 	g_ngi->_mixer->playStream(Audio::Mixer::kSFXSoundType, &slot._handle, stream, -1, mixerVolume(slot._volume),
 			mixerBalance(slot._pan));
 }
 
-// Sound_play (4289C0)
-void PSound::play(int flags, int aniId, int aniCopyId) {
-	if (!_main._buffer) {
-		updateVolume();
+// Sound_play (4289C0), 200601 (41EE20): the start of a buffer. The 200601 build sets volume and pan
+// (SetVolume and SetPan, or the ani of the slot as it was) before Play and stores the ani after it
+void PSound::playSlot(SoundSlot &slot, int flags, int aniId, int aniCopyId, int volume, int pan) {
+	slot._culled = false;
 
-		if (!_main._buffer)
-			return;
+	if (g_ngi->usesEngine2006()) {
+		if (volume == -1) {
+			setPanAndVolumeByStaticAni(slot);
+		} else {
+			setVolume(slot, volume);
+			setPan(slot, pan);
+		}
 
-		startSlot(_main, flags);
+		startSlot(slot, flags);
 
-		_main._aniId = aniId;
-		_main._aniCopyId = aniCopyId;
-		_main._savedPos = 0;
-		_main._loop = (flags & kPlayLooping) ? 1 : 0;
-
-		setPanAndVolumeByStaticAni(_main);
-
-		return;
-	}
-
-	if (!isPlaying(_main) && !_main._savedPos) {
-		startSlot(_main, flags);
-
-		_main._aniId = aniId;
-		_main._aniCopyId = aniCopyId;
-		_main._savedPos = 0;
-		_main._loop = (flags & kPlayLooping) ? 1 : 0;
-
-		setPanAndVolumeByStaticAni(_main);
+		slot._aniId = aniId;
+		slot._aniCopyId = aniCopyId;
+		slot._savedPos = 0;
+		slot._loop = (flags & kPlayLooping) ? 1 : 0;
 
 		return;
 	}
-
-	int index = 0;
-
-	while (_dups[index]._buffer) {
-		if (!isPlaying(_dups[index]) && !_dups[index]._savedPos)
-			break;
-
-		if (++index >= kSlotCount)
-			return;
-	}
-
-	SoundSlot &slot = _dups[index];
-
-	// IDirectSound::DuplicateSoundBuffer
-	if (!slot._buffer)
-		slot._buffer = _main._buffer;
-
-	if (!slot._buffer)
-		return;
 
 	startSlot(slot, flags);
 
@@ -279,9 +329,52 @@ void PSound::play(int flags, int aniId, int aniCopyId) {
 	setPanAndVolumeByStaticAni(slot);
 }
 
+// Sound_play (4289C0), 41EE20: the buffer that plays (null on the first play in 4289C0)
+SoundSlot *PSound::play(int flags, int aniId, int aniCopyId, int volume, int pan) {
+	if (!_main._buffer) {
+		updateVolume();
+
+		if (!_main._buffer)
+			return nullptr;
+
+		playSlot(_main, flags, aniId, aniCopyId, volume, pan);
+
+		return g_ngi->usesEngine2006() ? &_main : nullptr;
+	}
+
+	if (!isPlaying(_main) && !_main._savedPos) {
+		playSlot(_main, flags, aniId, aniCopyId, volume, pan);
+
+		return &_main;
+	}
+
+	int index = 0;
+
+	while (_dups[index]._buffer) {
+		if (!isPlaying(_dups[index]) && !_dups[index]._savedPos)
+			break;
+
+		if (++index >= slotCount())
+			return nullptr;
+	}
+
+	SoundSlot &slot = _dups[index];
+
+	// IDirectSound::DuplicateSoundBuffer
+	if (!slot._buffer)
+		slot._buffer = _main._buffer;
+
+	if (!slot._buffer)
+		return nullptr;
+
+	playSlot(slot, flags, aniId, aniCopyId, volume, pan);
+
+	return &slot;
+}
+
 // Sound_stop (428BB0)
 void PSound::stop() {
-	for (int i = 0; i < kSlotCount; i++) {
+	for (int i = 0; i < slotCount(); i++) {
 		SoundSlot &slot = _dups[i];
 
 		// Stop and Release
@@ -348,7 +441,7 @@ void PSound::updatePanAll() {
 
 	setPanAndVolumeByStaticAni(_main);
 
-	for (int i = 0; i < kSlotCount; i++) {
+	for (int i = 0; i < slotCount(); i++) {
 		if (!_dups[i]._buffer)
 			break;
 
@@ -367,8 +460,10 @@ int PSound::getStatus() {
 // SoundSlot_pause (429570)
 bool PSound::slotPause(SoundSlot &slot) {
 	if (slot._buffer && isPlaying(slot)) {
-		g_ngi->_mixer->pauseHandle(slot._handle, true);
+		if (!slot._culled)
+			g_ngi->_mixer->pauseHandle(slot._handle, true);
 
+		slot._pausedAt = soundNow();
 		slot._paused = true;
 		slot._savedPos = 1;
 	}
@@ -382,10 +477,15 @@ bool PSound::slotResume(SoundSlot &slot) {
 		if (isPlaying(slot))
 			return false;
 
-		g_ngi->_mixer->pauseHandle(slot._handle, false);
+		if (!slot._culled)
+			g_ngi->_mixer->pauseHandle(slot._handle, false);
 
+		// the clock of the wave does not run during the pause
+		slot._startTime += soundNow() - slot._pausedAt;
 		slot._paused = false;
 		slot._savedPos = 0;
+
+		updateCulling(slot);
 	}
 
 	return true;
@@ -395,7 +495,7 @@ bool PSound::slotResume(SoundSlot &slot) {
 void PSound::pause() {
 	slotPause(_main);
 
-	for (int i = 0; i < kSlotCount; i++)
+	for (int i = 0; i < slotCount(); i++)
 		slotPause(_dups[i]);
 }
 
@@ -403,7 +503,7 @@ void PSound::pause() {
 void PSound::resume() {
 	slotResume(_main);
 
-	for (int i = 0; i < kSlotCount; i++)
+	for (int i = 0; i < slotCount(); i++)
 		slotResume(_dups[i]);
 }
 
@@ -460,11 +560,14 @@ bool PSoundList::loadFromVar(int sceneId, GameVar *var) {
 	if (!any)
 		return true;
 
-	// useSoundLibs (47FFF8): the waves are in the libraries unless the command line says -sl
-	NGIArchive *current = g_ngi->_currArchive;
+	// useSoundLibs (47FFF8): the waves are in the libraries unless the command line says -sl;
+	// 200601 never sets dword_5152C8, the waves are loose files (SoundList_loadFromXml 41F420)
+	if (!g_ngi->usesEngine2006()) {
+		NGIArchive *current = g_ngi->_currArchive;
 
-	_lib = makeNGIArchive(Common::Path(Common::String::format("%08i.nls", sceneId)));
-	g_ngi->_currArchive = current;
+		_lib = makeNGIArchive(Common::Path(Common::String::format("%08i.nls", sceneId)));
+		g_ngi->_currArchive = current;
+	}
 
 	for (GameVar *child = var->_subVars; child; child = child->_nextVarObj) {
 		if (!scumm_stricmp(child->_varName.c_str(), "SOUND"))
