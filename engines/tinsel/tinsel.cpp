@@ -1736,6 +1736,11 @@ const char *TinselEngine::getTextFile(LANGUAGE lang) {
 			if (_vm->getLanguage() == Common::EN_USA)
 				lang = TXT_US;
 
+		// Noir ships a single set of files: accept the plain name
+		// (e.g. italian.txt) when the per-CD one (italian1.txt) is absent
+		if (TinselVersion == 3 && !Common::File::exists(_textFiles[lang][cd]) &&
+				Common::File::exists(_textFiles[lang][0]))
+			cd = 0;
 	} else
 		cd = 0;
 

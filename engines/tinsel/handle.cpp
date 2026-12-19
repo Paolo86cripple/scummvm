@@ -759,6 +759,10 @@ SCNHANDLE Handle::FindLanguageSceneHandle(const char *fileName) {
 			return i << SCNHANDLE_SHIFT;
 		}
 	}
+	// Fall back to the English scene when the language has no entry in the index
+	if (nameString != "english.scn")
+		return FindLanguageSceneHandle("english.scn");
+
 	error("Can't find handle for language scene\n");
 }
 

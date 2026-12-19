@@ -873,7 +873,9 @@ static const TinselGameDescription gameDescriptions[] = {
 			"CD",
 			AD_ENTRY2s("dw3.scn",		"16104acdc66cda903f860acac02a96bd", AD_NO_SIZE,
 					   "english.smp",	"94e510fd33c5c4a67b274bf5c068a87a", AD_NO_SIZE),
-			Common::EN_ANY,
+			// The text/scene language is chosen with the "language" option,
+			// so that translated text files (italian.txt/.scn, ...) can be used
+			Common::UNK_LANG,
 			Common::kPlatformWindows,
 			ADGF_UNSTABLE,
 			NOIR_GUIOPTIONS
