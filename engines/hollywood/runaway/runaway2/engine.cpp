@@ -157,6 +157,8 @@ Common::Error RunawayEngine::run() {
 				case kSkip:
 					if (_speechIndex >= 0)
 						advanceSpeech();
+					else
+						skipWalk();
 					break;
 				case kCycleAction:
 					click(_mouse, true);
@@ -185,17 +187,14 @@ Common::Error RunawayEngine::run() {
 						advanceSpeech();
 					else if (_commandDelay)
 						_commandDelay = 0;
+					else if (skipWalk())
+						break;
 					else if ((_inventory || _selected) && !_shownItem) {
 						_inventory = false;
 						_selected = 0;
-					} else if (_dialogue && _room->id == kSimonsHouse) {
-						_dialogue = false;
-						say(80, 7);
-						reply(90);
-						finishDoorbell();
-					} else if (_dialogue && (chapterFive() || chapterSix())) {
+					} else if (_dialogue) {
 						cancelDialogue();
-					} else if (!_dialogue) {
+					} else {
 						_menuRequested = true;
 					}
 					break;
@@ -817,6 +816,20 @@ uint RunawayEngine::animationFrameTime() const {
 	return kAnimationFrameTime;
 }
 
+bool RunawayEngine::skipWalk() {
+	if (!atBeach() || _inventory || _walkInBackground)
+		return false;
+	if (_exitHotspot) {
+		useHotspot(_exitHotspot, true);
+		return true;
+	}
+	if (!_walk.active())
+		return false;
+	_walk.finish(_position, _facing);
+	updateCamera();
+	return true;
+}
+
 void RunawayEngine::update(uint32 now) {
 	const uint elapsed = MIN<uint32>(now - _lastTick, 250);
 	_lastTick = now;
@@ -861,11 +874,11 @@ void RunawayEngine::update(uint32 now) {
 				_audio.playFootstep(_maps[5 * 256 + mask], _position.x);
 			}
 		}
-		if (!_walk.active() && _pendingAction) {
-			const uint action = _pendingAction;
-			_pendingAction = 0;
-			perform(action);
-		}
+	}
+	if (!_walk.active() && _pendingAction) {
+		const uint action = _pendingAction;
+		_pendingAction = 0;
+		perform(action);
 	}
 	const uint frameTime = animationFrameTime();
 	if (_animation && now - _animationTick >= frameTime) {

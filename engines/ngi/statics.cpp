@@ -1555,10 +1555,13 @@ L12:
 		oid = currMovement()->_id;
 		setCurMovement(nullptr);
 
-		Command *ex = new Command(_id, kCmdMessage, kMsgAniMovementEnded, 0, 0, 0, 1, 0, 0, 0);
-		ex->_param = _copyId;
-		ex->_excFlags = 2;
-		ex->postMessage();
+		// AniObject_stopMovement (41C120): lostpilots does not post the end of the movement
+		if (!g_ngi->usesEngine2006()) {
+			Command *ex = new Command(_id, kCmdMessage, kMsgAniMovementEnded, 0, 0, 0, 1, 0, 0, 0);
+			ex->_param = _copyId;
+			ex->_excFlags = 2;
+			ex->postMessage();
+		}
 	}
 
 	int mqid = _messageQueueId;
@@ -1798,7 +1801,12 @@ void AniObject::setStatic(int objId, bool mirror, bool useMirror) {
 			}
 		}
 	} else if (currMovement() || currStatics()) {
-		g_ngi->_aniHandler->attachObject(_id);
+		// the 2006 build: AniHandler_attachObject (42D770) takes the object itself
+		if (g_ngi->usesEngine2006())
+			g_ngi->_aniHandler->attachObject(this);
+		else
+			g_ngi->_aniHandler->attachObject(_id);
+
 		g_ngi->_aniHandler->putObjectToStatic(this, objId);
 	} else {
 		setCurStatics(getStatic(objId));
@@ -2292,11 +2300,14 @@ void AniObject::startSliding(int movementId, int messageQueueId, int x, int y, c
 	_counter = _initialCounter;
 	_targetFrame = someDynamicPhaseIndex;
 
-	Command *ex = new Command(_id, kCmdMessage, kMsgAniMovementStarted, 0, 0, movementId, 1, 0, 0, 0);
+	// AniObject_startSliding (41BEF0): lostpilots does not post the start of the movement
+	if (!g_ngi->usesEngine2006()) {
+		Command *ex = new Command(_id, kCmdMessage, kMsgAniMovementStarted, 0, 0, movementId, 1, 0, 0, 0);
 
-	ex->_param = _copyId;
-	ex->_excFlags = 2;
-	ex->postMessage();
+		ex->_param = _copyId;
+		ex->_excFlags = 2;
+		ex->postMessage();
+	}
 }
 
 bool AniObject::startAnimEx(int movid, int parId, int flag1, int flag2) {
@@ -2426,12 +2437,15 @@ bool AniObject::startMovement(int movementId, int messageQueueId, int dynPhaseId
 	debugC(1, kDebugAnimation, "movement start: t %u ani %d copy %d movement %d pos %g,%g topleft %d,%d flags %x mirror %d frame %d", g_system->getMillis(), _id, _copyId, movementId, _x, _y,
 		static_cast<int>(getPositionF().x), static_cast<int>(getPositionF().y), _flags, mirror, currMovement()->_curFrame);
 
-	Command *newex = new Command(_id, kCmdMessage, kMsgAniMovementStarted, 0, 0, movementId, 1, 0, 0, 0);
+	// AniObject_startMovement (41BC10): lostpilots does not post the start of the movement
+	if (!g_ngi->usesEngine2006()) {
+		Command *newex = new Command(_id, kCmdMessage, kMsgAniMovementStarted, 0, 0, movementId, 1, 0, 0, 0);
 
-	newex->_param = _copyId;
-	newex->_excFlags = 2;
+		newex->_param = _copyId;
+		newex->_excFlags = 2;
 
-	newex->postMessage();
+		newex->postMessage();
+	}
 
 	return true;
 }

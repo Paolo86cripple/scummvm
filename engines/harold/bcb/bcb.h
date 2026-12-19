@@ -27,10 +27,12 @@
 #include "common/array.h"
 #include "common/events.h"
 #include "common/fs.h"
+#include "common/macresman.h"
 #include "common/rect.h"
 #include "common/str-enc.h"
 #include "common/ustr.h"
 #include "engines/engine.h"
+#include "graphics/managed_surface.h"
 #include "graphics/surface.h"
 #include "harold/bcb/captions.h"
 #include "harold/bcb/text_renderer.h"
@@ -72,6 +74,12 @@ enum BCBAction {
 	kBCBActionInteract,
 	kBCBActionEscape,
 	kBCBActionSkip,
+	kBCBActionPause,
+	kBCBActionUp,
+	kBCBActionDown,
+	kBCBActionLeft,
+	kBCBActionRight,
+	kBCBActionSelect,
 	kBCBActionChoice1,
 	kBCBActionChoice2,
 	kBCBActionChoice3,
@@ -113,7 +121,7 @@ private:
 	bool transitionFromLogoToTitle();
 	bool startNewGameFromTitle();
 	bool playNumberedMovie(int movieId, bool blankScreenMovie = false);
-	Common::SeekableReadStream *createMovieReadStream(int movieId) const;
+	Common::SeekableReadStream *createMovieReadStream(int movieId);
 	void stopActiveMovie();
 	void playUiSound();
 	void startMenuBackgroundMusic();
@@ -148,7 +156,7 @@ private:
 	void resetTransientRuntimeState();
 	bool loadScriptData();
 	Common::Error loadOriginalText();
-	bool loadByteFile(const char *fileName, Common::Array<byte> &data) const;
+	bool loadByteFile(const char *fileName, Common::Array<byte> &data);
 	void processGameStateDispatcher(bool runScriptBeforeDispatch);
 	bool dispatchGameStateControlCode(uint32 dispatcherControlCode);
 	bool dispatchMapMoveControls();
@@ -158,6 +166,7 @@ private:
 	bool dispatchEndingStillDisplayState();
 	const Graphics::Surface *getComputerBitmap();
 	bool showComputerScreen();
+	void drawComputerTabs(int selected);
 	void drawComputerChoiceGroupControls();
 	void drawComputerConditionalChoiceControls(const ButtonControlRecord *choiceButtonRecords, int firstStateIndex, int stateCount);
 	void drawComputerButton(const ButtonControlRecord &sourceButton, const ButtonControlRecord &destButton);
@@ -219,32 +228,39 @@ private:
 	void handleSceneChoiceClick(const Common::Point &mousePosition);
 	void handleSceneChoiceSelection(int buttonIndex);
 	bool handleComputerClick(const Common::Point &mousePosition);
-	bool handleComputerKey(Common::KeyCode keycode);
 	void applyPendingClockTickDelta();
 	void notifyGameClockTicksChanged();
 	void drawClockAndChipIndicator(bool present = true);
 	void drawAnalogClockAndChip(int baseHourOffset, int gameClockTicks, bool present = true);
 	void renderClockAndChipToSurface(Graphics::Surface &surface, int baseHourOffset, int gameClockTicks);
 	Graphics::Surface *loadBitmap(const char *fileName);
-	Graphics::Surface *loadProgramBitmap(const char *fileName) const;
+	Graphics::Surface *loadProgramBitmap(const char *fileName);
 	const Graphics::Surface *getUiBitmap(const char *fileName);
 	Graphics::Surface *loadImageFromStream(Common::SeekableReadStream *stream, const char *fileName) const;
-	Graphics::Surface *loadDiscBitmap(const char *relativePath) const;
-	Graphics::Surface *loadDiscBitmapFromAnyDisc(const char *relativePath) const;
-	Common::SeekableReadStream *createProgramReadStream(const char *relativePath) const;
-	Common::SeekableReadStream *createDiscReadStream(int discNumber, const char *relativePath) const;
-	Common::SeekableReadStream *createActiveDiscReadStream(const char *relativePath) const;
-	Common::SeekableReadStream *createDiscImageReadStream(int discNumber, const char *relativePath, Common::String &resolvedPath, bool searchAllDiscs = false) const;
+	Graphics::Surface *loadDiscBitmap(const char *relativePath);
+	Graphics::Surface *loadDiscBitmapFromAnyDisc(const char *relativePath);
+	Common::SeekableReadStream *createProgramReadStream(const char *relativePath);
+	Common::SeekableReadStream *createDiscReadStream(int discNumber, const char *relativePath);
+	Common::SeekableReadStream *createActiveDiscReadStream(const char *relativePath);
+	Common::SeekableReadStream *createDiscImageReadStream(int discNumber, const char *relativePath, Common::String &resolvedPath, bool searchAllDiscs = false);
 	void blitScreenWithLineReveal(const Graphics::Surface &surface, bool presentFinalFrame = true);
 	void drawTitleButton(uint buttonIndex, bool pressed);
 	void handleLeftButtonDown(const Common::Point &mousePosition);
 	void handleKeymapperAction(Common::CustomEventType action);
-	bool handleEscapeAction();
-	void handleSkipKey();
+	void handleEscapeAction();
+	void handlePauseAction();
+	void handleSkipAction();
+	void getNavigationControls(Common::Array<Common::Rect> &controls) const;
+	void restoreNavigationFocus();
+	void handleNavigation(Common::CustomEventType action);
+	void focusControl(Common::Rect rect);
+	void clearControlFocus(bool present = true);
+	void adjustSystemVolume(int delta);
 	void handleSceneChoiceKeyboardSelection(int choiceNumber);
 	bool parseCheatNumber(const Common::String &text, uint32 &value) const;
 	void addCheatTime(int minutes);
 	void jumpToCheatSequence(uint sequenceId);
+	bool pollInputEvent(Common::Event &event);
 	bool pollEvents();
 	bool pollEvents(bool handleClicks);
 	void serviceCursorRefresh(bool screenUpdated = false);
@@ -311,6 +327,7 @@ private:
 		Common::ScopedPtr<Graphics::Surface, Graphics::SurfaceDeleter> bitmap;
 	} _preparedComputerCard;
 	Audio::SoundHandle _uiSoundHandle;
+	Common::MacResManager _macApplication;
 	uint32 _gameState[0x100] = {};
 	uint32 _scriptValueStack[0x100] = {};
 	int _scriptStackDepth = 0;
@@ -343,7 +360,19 @@ private:
 	uint32 _lastTimerTick = 0;
 	int _lastLoggedGameClockTicks = -1;
 	uint32 _lastCursorRefreshMillis = 0;
+	uint32 _lastMouseActivityMillis = 0;
 	Common::Point _mousePosition;
+	bool _navigationActive = false;
+	Common::Rect _lastTitleControl;
+	Common::Rect _lastSystemControl;
+	Common::Rect _lastSlotControl;
+	Common::Rect _lastMapLocation;
+	Common::Array<Common::Rect> _mapNavigationBounds;
+	int _lastComputerChoiceId = -1;
+	int _lastConversationId = 0;
+	int _lastConversationButton = 0;
+	Common::Rect _focusedControl;
+	Graphics::ManagedSurface _focusBacking;
 	bool _activeMovieOnBlankScreen = false;
 	bool _activeMovieCursorHidden = false;
 	bool _activeMovieCursorWasVisible = false;

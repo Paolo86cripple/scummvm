@@ -23,6 +23,7 @@
 #define NGI_GAMEMODULE_H
 
 #include "common/error.h"
+#include "common/rect.h"
 #include "graphics/pixelformat.h"
 #include "common/str.h"
 
@@ -50,6 +51,8 @@ public:
 	virtual bool doSetScene(const Entrance &entrance) = 0;
 	/** The game state may be saved now */
 	virtual bool canSaveGameState() = 0;
+	/** The game state may be loaded (the XML games of 2015 and later, the games that have saves) */
+	virtual bool canLoadGameState();
 	virtual Common::Error loadGameState(int slot) = 0;
 	virtual Common::Error saveGameState(int slot, const Common::String &description, bool isAutosave) = 0;
 
@@ -96,9 +99,17 @@ public:
 	virtual bool handleSoundMessage(Command *cmd) { return false; }
 	/** The scene of the id, null when there is none (the project of the game) */
 	virtual Scene *findScene(int sceneId);
+	/** The scenes are the repositories of the project, no current scene of the engine (debug tools) */
+	virtual bool hasRepositoryScenes() { return false; }
+	/** The update and the drawing of a frame; false: the engine does it */
+	virtual bool updateScreen(uint32 elapsed) { return false; }
 	virtual void updateScrollSpeed() {}
 	/** The format of the virtual screen (the format of the host is the default) */
 	virtual Graphics::PixelFormat screenFormat(const Graphics::PixelFormat &host);
+	/** The virtual screen is created */
+	virtual void screenCreated() {}
+	/** Present area of the virtual screen with a conversion of the game; false: the engine converts */
+	virtual bool presentArea(const Common::Rect &area, const Graphics::PixelFormat &host);
 	/** The 32 bit pictures are blitted with the arithmetic of the Ngi32 DLL (vrtPutDib) */
 	virtual bool usesVrtPutDib() { return false; }
 	/** The state of an object for the interactions (the game variable of its name) */
@@ -114,6 +125,12 @@ public:
 	virtual void onVideoEnd() {}
 	/** The scene object of a scene file (createSceneObjectByClass 405EB0) */
 	virtual Scene *createScene(int sceneId);
+	/** The directory of the sounds of a scene in SOUNDS (loose waves) */
+	virtual Common::String soundDirName(int sceneId);
+	/** The sounds with the volume at the minimum hold no mixer channel (the mixer has 32 of them) */
+	virtual bool cullsSilentSounds() { return false; }
+	/** The file name on the host of a loose wave (the path is in the encoding of the game) */
+	virtual Common::String waveFileName(const Common::String &path) { return path; }
 	/** The fade of a scene: the step of the brightness */
 	virtual int sceneFadeStep() { return 20; }
 

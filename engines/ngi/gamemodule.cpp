@@ -31,6 +31,7 @@
 #include "ngi/adv/fullpipe/module.h"
 #include "ngi/aw/pilot7/module.h"
 #include "ngi/adv/popovich/module.h"
+#include "ngi/aw/lostpilots/module.h"
 
 namespace NGI {
 
@@ -44,6 +45,10 @@ uint32 GameModule::frameMs() {
 
 uint32 GameModule::passDelay(uint32 sinceUpdate, bool fastUpdates, bool timedUpdates) {
 	return fastUpdates ? 1 : timedUpdates ? 10 : 5;
+}
+
+bool GameModule::canLoadGameState() {
+	return !_vm->usesXMLProject() || _vm->_gameVersion >= 201501;
 }
 
 BehaviorController *GameModule::createBehaviorController() {
@@ -70,6 +75,10 @@ Graphics::PixelFormat GameModule::screenFormat(const Graphics::PixelFormat &host
 	return host;
 }
 
+bool GameModule::presentArea(const Common::Rect &area, const Graphics::PixelFormat &host) {
+	return false;
+}
+
 int GameModule::stateOfObject(const Common::String &name) {
 	return _vm->getStateId(name);
 }
@@ -80,6 +89,10 @@ InteractionController *GameModule::createInteractionController() {
 
 MctlCompound *GameModule::createMctlCompound() {
 	return new MctlCompound();
+}
+
+Common::String GameModule::soundDirName(int sceneId) {
+	return _vm->_gameProject->_objectIds.findName(sceneId);
 }
 
 Scene *GameModule::createScene(int sceneId) {
@@ -93,6 +106,9 @@ GameModule *createGameModule(NGIEngine *vm) {
 
 	case GID_POPOVICH:
 		return Popovich::createModule(vm);
+
+	case GID_LOSTPILOTS:
+		return Lostpilots::createModule(vm);
 
 	default:
 		return Fullpipe::createModule(vm);
