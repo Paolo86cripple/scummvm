@@ -286,6 +286,58 @@ MODULE_OBJS = \
 	adv/popovich/scene65.o \
 	adv/popovich/scene67.o \
 	adv/popovich/scene68.o \
+	adv/dobrynya/behavior.o \
+	adv/dobrynya/framework.o \
+	adv/dobrynya/module.o \
+	adv/dobrynya/overrides.o \
+	adv/dobrynya/inventory.o \
+	adv/dobrynya/sceneobjects.o \
+	adv/dobrynya/start.o \
+	adv/dobrynya/scene31.o \
+	adv/dobrynya/scene33.o \
+	adv/dobrynya/scene35.o \
+	adv/dobrynya/scene36.o \
+	adv/dobrynya/scene37.o \
+	adv/dobrynya/intro.o \
+	adv/dobrynya/debugmenu.o \
+	adv/dobrynya/game.o \
+	adv/dobrynya/handlers.o \
+	adv/dobrynya/ui.o \
+	adv/dobrynya/menus.o \
+	adv/dobrynya/geometry.o \
+	adv/dobrynya/grid.o \
+	adv/dobrynya/interact.o \
+	adv/dobrynya/perspective.o \
+	adv/dobrynya/queue.o \
+	adv/dobrynya/xmlload.o \
+	adv/dobrynya/elisei.o \
+	adv/dobrynya/depthlist.o \
+	adv/dobrynya/numdisplay.o \
+	adv/dobrynya/widgets.o \
+	adv/dobrynya/shapes.o \
+	adv/dobrynya/scene61.o \
+	adv/dobrynya/scene65.o \
+	adv/dobrynya/scene63.o \
+	adv/dobrynya/scene56.o \
+	adv/dobrynya/scene55mini.o \
+	adv/dobrynya/scene55.o \
+	adv/dobrynya/scene54.o \
+	adv/dobrynya/scene53.o \
+	adv/dobrynya/scene52.o \
+	adv/dobrynya/scene51.o \
+	adv/dobrynya/scene47.o \
+	adv/dobrynya/scene44.o \
+	adv/dobrynya/scene46.o \
+	adv/dobrynya/scene45.o \
+	adv/dobrynya/scene43.o \
+	adv/dobrynya/scene42.o \
+	adv/dobrynya/scene41.o \
+	adv/dobrynya/scene11.o \
+	adv/dobrynya/scene14.o \
+	adv/dobrynya/scene21.o \
+	adv/dobrynya/scene25.o \
+	adv/dobrynya/scene26.o \
+	adv/dobrynya/scene27.o \
 	aw/lostpilots/framework.o \
 	aw/lostpilots/module.o \
 	aw/lostpilots/core.o \
@@ -478,6 +530,7 @@ MODULE_OBJS += \
 	debugger/dt-scenedesign-arcade.o \
 	debugger/dt-scenedesign-data.o \
 	debugger/dt-scenedesign-scene.o \
+	debugger/dt-selftest-lp.o \
 	debugger/dt-selftest.o \
 	debugger/dt-sounds-data.o \
 	debugger/dt-sounds.o

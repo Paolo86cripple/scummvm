@@ -694,7 +694,7 @@ bool Intro::doIntro(bool floppyIntro) {
 	return true;
 }
 
-void Intro::doIbassIntro(Common::String filename) {
+bool Intro::doIbassIntro(Common::String filename) {
 	Video::QuickTimeDecoder *qtDecoder = new Video::QuickTimeDecoder();
 	if (!qtDecoder->loadFile(Common::Path(filename)))
 		error("Couldn't open %s", filename.c_str());
@@ -721,6 +721,7 @@ void Intro::doIbassIntro(Common::String filename) {
 		_system->delayMillis(10);
 	}
 	delete qtDecoder;
+	return !continuePlaying;
 }
 
 bool Intro::nextPart(uint16 *&data) {
