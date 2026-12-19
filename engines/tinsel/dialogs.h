@@ -399,6 +399,7 @@ private:
 	void confActionSpecial(int i);
 	bool rePosition();
 	bool languageChange();
+	void rotateLanguage(int direction);
 	void primeSceneHopper();
 	void freeSceneHopper();
 	void rememberChosenScene();

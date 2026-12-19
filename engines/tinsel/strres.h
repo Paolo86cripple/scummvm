@@ -87,6 +87,7 @@ LANGUAGE TextLanguage();
 LANGUAGE SampleLanguage();
 
 int NumberOfLanguages();
+bool LanguagePresent(LANGUAGE thisOne);
 SCNHANDLE LanguageDesc(LANGUAGE thisOne);
 SCNHANDLE LanguageFlag(LANGUAGE thisOne);
 

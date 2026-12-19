@@ -967,6 +967,27 @@ Dialogs::~Dialogs() {
 	}
 }
 
+/**
+ * Noir: the language selector of the sound menu. Picks the previous or next
+ * installed language and applies it right away, like the other Noir options.
+ */
+void Dialogs::rotateLanguage(int direction) {
+	LANGUAGE next = _displayedLanguage;
+
+	for (int n = 0; n < NUM_LANGUAGES; n++) {
+		next = (LANGUAGE)((next + direction + NUM_LANGUAGES) % NUM_LANGUAGES);
+		if (LanguagePresent(next))
+			break;
+	}
+	if (!LanguagePresent(next) || next == _displayedLanguage)
+		return;
+
+	_displayedLanguage = next;
+	ChangeLanguage(next);
+	_vm->_config->_language = next;
+	addBoxes(false);
+}
+
 bool Dialogs::languageChange() {
 	LANGUAGE nLang = _vm->_config->_language;
 
@@ -5031,6 +5052,11 @@ void Dialogs::menuAction(int i, bool dbl) {
 				_buttonEffect.box = &cd.box[i];
 				_buttonEffect.press = false;
 			}
+			break;
+
+		case ROTATE:
+			if (TinselVersion == 3 && !_noLanguage)
+				rotateLanguage(cd.box[i].bi == IX2_LEFT1 ? -1 : 1);
 			break;
 
 		case RGROUP:

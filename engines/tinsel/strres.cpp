@@ -370,6 +370,16 @@ void LanguageFacts(int language, SCNHANDLE hDescription, SCNHANDLE hFlagFilm) {
 
 	g_languages[language].hDescription = hDescription;
 	g_languages[language].hFlagFilm	 = hFlagFilm;
+
+	// Noir: a declared language can only be selected in the options menu
+	// when its text file is actually installed
+	if (TinselVersion == 3)
+		g_languages[language].bPresent = hDescription != 0 &&
+			Common::File::exists(Common::Path(_vm->getTextFile((LANGUAGE)language)));
+}
+
+bool LanguagePresent(LANGUAGE thisOne) {
+	return g_languages[thisOne].bPresent;
 }
 
 /**

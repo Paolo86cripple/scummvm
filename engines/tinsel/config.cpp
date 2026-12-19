@@ -60,7 +60,7 @@ void Config::writeToDisk() {
 	//ConfMan.setBool("swap_buttons", _swapButtons ? 1 : 0);
 
 	// Store language for multilingual versions
-	if ((_vm->getFeatures() & GF_USE_3FLAGS) || (_vm->getFeatures() & GF_USE_4FLAGS) || (_vm->getFeatures() & GF_USE_5FLAGS)) {
+	if (TinselVersion == 3 || (_vm->getFeatures() & GF_USE_3FLAGS) || (_vm->getFeatures() & GF_USE_4FLAGS) || (_vm->getFeatures() & GF_USE_5FLAGS)) {
 		Common::Language lang;
 		switch (_language) {
 		case TXT_FRENCH:
