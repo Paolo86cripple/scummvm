@@ -57,6 +57,7 @@ static float ConvertAngle(uint32 angle) {
 
 Spriter::Spriter() {
 	_textureGenerated = false;
+	_trackBounds = false;
 	_sequenceGeneration = 0;
 	_completedSequences = 0;
 	_modelMain.startFrame = 0;
@@ -642,7 +643,10 @@ Common::Rect Spriter::Draw(int direction, int x, int y, int z, int tDelta) {
 	                         _modelMain.position.y(), _modelMain.position.z() + shadowZ * 10.0f);
 	_modelShadow.rotation.set(_modelMain.rotation.x(), ConvertAngle(renderedDirection + 1024), _modelMain.rotation.z());
 	RenderModel(_modelShadow);
+	_modelBounds = Common::Rect();
+	_trackBounds = true;
 	RenderModel(_modelMain);
+	_trackBounds = false;
 
 	return Common::Rect {0, 0};
 }
@@ -913,7 +917,28 @@ void Spriter::RunRenderProgram(Model &model, bool preprocess) {
 					FindSimilarVertices(mesh, vertices, sameVertices);
 					MergeVertices(mesh, sameVertices);
 				} else {
+					const uint firstNew = vertices.size();
 					TransformMesh(mesh, vertices);
+					if (_trackBounds && _renderPass != LIGHT_FACES) {
+						// Vertices are now in camera space: project them the
+						// same way TransformSceneXYZChecked does.
+						const float focal = (_view.screenRect.right - _view.screenRect.left) * 0.5f;
+						for (uint i = firstNew; i < vertices.size(); ++i) {
+							const float depth = vertices[i].z();
+							if (depth < 0.1f)
+								continue;
+							const int sx = CLIP<int>(_view.centerX + (int)roundf(vertices[i].x() / depth * focal), -4000, 4000);
+							const int sy = CLIP<int>(_view.centerY + (int)roundf(vertices[i].y() / depth * focal), -4000, 4000);
+							if (_modelBounds.isEmpty())
+								_modelBounds = Common::Rect(sx, sy, sx + 1, sy + 1);
+							else {
+								_modelBounds.left = MIN<int>(_modelBounds.left, sx);
+								_modelBounds.top = MIN<int>(_modelBounds.top, sy);
+								_modelBounds.right = MAX<int>(_modelBounds.right, sx + 1);
+								_modelBounds.bottom = MAX<int>(_modelBounds.bottom, sy + 1);
+							}
+						}
+					}
 					if (_renderPass == LIGHT_FACES) {
 						AccumulateLight(mesh, vertices);
 					} else {

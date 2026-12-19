@@ -302,6 +302,18 @@ void Background::DrawBackgnd() {
 				const int animDelta = pMover3D ? pMover3D->animSpeed : 0x10000;
 				Common::Rect modelRect = _vm->_spriter->Draw(sprDir, sprX, sprY, sprZ, animDelta);
 
+				// Remember where the model really is on screen, for hotspots
+				if (pMover3D != nullptr) {
+					const Common::Rect &b = _vm->_spriter->ModelBounds();
+					pMover3D->bHit3D = !b.isEmpty();
+					if (pMover3D->bHit3D) {
+						pMover3D->hitX1 = b.left;
+						pMover3D->hitY1 = b.top;
+						pMover3D->hitX2 = b.right - 1;
+						pMover3D->hitY2 = b.bottom - 1;
+					}
+				}
+
 				// Fall back to playfield rect when Draw returns empty bbox
 				if (modelRect.isEmpty())
 					modelRect = pPlay->rcClip;

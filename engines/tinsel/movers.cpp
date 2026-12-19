@@ -506,7 +506,7 @@ void GetMoverMidTop(MOVER *pMover, int *aniX, int *aniY) {
 int GetMoverLeft(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's leftmost position
 	if (pMover->type == MOVER_3D) {
-		return pMover->objX - T3_MOVER_HALF_WIDTH;
+		return pMover->bHit3D ? pMover->hitX1 : pMover->objX - T3_MOVER_HALF_WIDTH;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's leftmost position
 		return MultiLeftmost(pMover->actorObj);
@@ -519,7 +519,7 @@ int GetMoverLeft(MOVER *pMover) {
 int GetMoverRight(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's rightmost position
 	if (pMover->type == MOVER_3D) {
-		return pMover->objX + T3_MOVER_HALF_WIDTH;
+		return pMover->bHit3D ? pMover->hitX2 : pMover->objX + T3_MOVER_HALF_WIDTH;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's rightmost position
 		return MultiRightmost(pMover->actorObj);
@@ -533,7 +533,7 @@ int GetMoverTop(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's topmost position
 
 	if (pMover->type == MOVER_3D) {
-		return pMover->objY - T3_MOVER_TOP_OFFSET;
+		return pMover->bHit3D ? pMover->hitY1 : pMover->objY - T3_MOVER_TOP_OFFSET;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's topmost position
 		return MultiHighest(pMover->actorObj);
@@ -546,7 +546,7 @@ int GetMoverTop(MOVER *pMover) {
 int GetMoverBottom(MOVER *pMover) {
 	assert(pMover); // Getting null moving actor's bottommost position
 	if (pMover->type == MOVER_3D) {
-		return pMover->objY + T3_MOVER_BOTTOM_OFFSET;
+		return pMover->bHit3D ? pMover->hitY2 : pMover->objY + T3_MOVER_BOTTOM_OFFSET;
 	} else {
 		assert(pMover->actorObj); // Getting null moving actor's bottommost position
 		return MultiLowest(pMover->actorObj);
@@ -1064,6 +1064,7 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 	_ctx->solveCooldown = 0;
 
 	InitMover(pMover);
+	pMover->bHit3D = false;
 	InitialPathChecks(pMover, rpos->X, rpos->Y);
 
 	if (pMover->type == MOVER_3D) {

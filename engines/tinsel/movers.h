@@ -128,6 +128,8 @@ struct MOVER {
 									// position state for MOVER_3D, like the
 									// PS1 mover's +0x38/+0x3C/+0x40)
 	bool		bPos3D;				// posX/Y/Z hold a valid position
+	bool		bHit3D;				// hitX1.. hold the model's projected screen bounds
+	int			hitX1, hitY1, hitX2, hitY2;
 	int			dir3D;				// Facing angle, 0x1000 = full circle
 	int			animSpeed;
 	uint		nextIdleAnim;

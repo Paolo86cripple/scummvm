@@ -228,6 +228,10 @@ private:
 
 	bool _modelIdle;
 
+	// Screen-space bounds of the main model, filled while it is rendered
+	Common::Rect _modelBounds;
+	bool _trackBounds;
+
 	uint _animId;
 	uint _animSpeed;
 	uint _animDelay;
@@ -267,6 +271,8 @@ public:
 	uint CompletedSequences() const { return _completedSequences; }
 	bool HasOverlay() const { return !_modelMain.hunksOverlay.empty(); }
 	Common::Rect Draw(int direction, int x, int y, int z, int tDelta);
+	// Projected bounds of the main model as of the last Draw (empty if none)
+	const Common::Rect &ModelBounds() const { return _modelBounds; }
 
 private:
 	const Math::Matrix4& MatrixCurrent() const;
