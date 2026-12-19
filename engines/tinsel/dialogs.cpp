@@ -6312,11 +6312,12 @@ extern void InventoryProcess(CORO_PARAM, const void *) {
 
 	CORO_BEGIN_CODE(_ctx);
 
-	if (NumberOfLanguages() <= 1)
-		_vm->_dialogs->_noLanguage = true;
-
 	while (1) {
 		CORO_SLEEP(1); // allow scheduling
+
+		// Languages are declared by the master script, which may run after
+		// this process starts: keep checking instead of deciding once
+		_vm->_dialogs->_noLanguage = NumberOfLanguages() <= 1;
 
 		_vm->_dialogs->redraw();
 

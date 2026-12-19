@@ -208,7 +208,9 @@ static bool syncSaveGameHeader(Common::Serializer &s, SaveGameHeader &hdr) {
 		if (_vm && s.isLoading()) {
 			// If the engine is loaded, ensure the Scn/Gra usage is correct, and it's the correct language
 			if ((hdr.scnFlag != ((_vm->getFeatures() & GF_SCNFILES) != 0)) ||
-					(hdr.language != _vm->_config->_language))
+					// Noir's language only selects the text, so a saved game
+					// can be loaded whichever language is active
+					(TinselVersion != 3 && hdr.language != _vm->_config->_language))
 				return false;
 		}
 	}
