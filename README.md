@@ -24,12 +24,10 @@ your own copy of each game.
 | Tex Murphy: Overseer (Access, 1998) | English Windows (GOG) | `texmurphy` |
 | The X-Files Game (HyperBole, 1998) | English DVD edition | new `xfiles`, a C++ port of [Shiloh](https://github.com/Asterber/shiloh) |
 
-Every game on this list plays from New Game to the ending. For all of them
-but Discworld Noir this was checked by a full playthrough using only the
-inputs a player has: no cheat codes, no debugger, no setting game variables,
-no skipping puzzles. Discworld Noir was played to the ending before that rule
-existed, and its own run under the rule is under way. From now on a game is
-added to Blue only after such a run reaches the ending.
+Every game on this list plays from New Game to the ending. For each of them
+this was checked by a full playthrough using only the inputs a player has: no
+cheat codes, no debugger, no setting game variables, no skipping puzzles. A
+game is added to Blue only after such a run reaches the ending.
 
 What each one gives you over the original executable is what ScummVM gives
 every game: it runs on a modern 64-bit Windows with no compatibility layer,

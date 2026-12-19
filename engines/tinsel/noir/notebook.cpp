@@ -36,7 +36,8 @@
 namespace Tinsel {
 
 bool Notebook::sync(Common::Serializer &s, bool apply) {
-	uint32 count = _numPages, page = _currentPage;
+	// A page past the last written one is blank; it is saved as the first page.
+	uint32 count = _numPages, page = (_currentPage < _numPages ? _currentPage : 1);
 	s.syncAsUint32LE(count);
 	s.syncAsUint32LE(page);
 	if (count < 1 || count > MAX_PAGES || page >= MAX_PAGES)
@@ -125,11 +126,12 @@ void Notebook::addHyperlink(int32 id1, int32 id2) {
 }
 
 void Notebook::clearNotebookPage() {
-	if (_prevPage != -1) {
+	if (_prevPage != -1 && (uint32)_prevPage < _numPages) {
 		_pages[_prevPage].clear();
 	}
 	_prevPage = -1;
-	_pages[_currentPage].clear();
+	if (_currentPage < _numPages)
+		_pages[_currentPage].clear();
 }
 
 void Notebook::refresh() {
@@ -137,7 +139,8 @@ void Notebook::refresh() {
 	auto film = GetSystemReelFilm(reel);
 	InitStepAnimScript(&_anim, _object, film->reels->script, ONE_SECOND / film->frate);
 	clearNotebookPage();
-	if (_currentPage != 0) {
+	// The original turns on past the last written page and shows blank pages.
+	if (_currentPage != 0 && _currentPage < _numPages) {
 		_pages[_currentPage].fillIn();
 	}
 }
@@ -389,7 +392,8 @@ bool Notebook::handlePointer(const Common::Point &point) {
 	auto inside  = _polygons->isInsideNotebook(point);
 	if (inside) {
 		auto hit = pointedLine(point);
-		_pages[_currentPage].handlePointAtLine(hit);
+		if (_currentPage < _numPages)
+			_pages[_currentPage].handlePointAtLine(hit);
 		return true; // We handled the pointer
 	}
 	return false;
