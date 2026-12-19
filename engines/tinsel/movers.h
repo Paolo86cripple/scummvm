@@ -177,6 +177,7 @@ void PositionMover(MOVER *pMover, int x, int y);
 void GetMoverPosition(MOVER *pMover, int *aniX, int *aniY);
 void GetMoverMidTop(MOVER *pMover, int *aniX, int *aniY);
 int GetMoverLeft(MOVER *pMover);
+bool GetMoverHitBounds(MOVER *pMover, int *left, int *top, int *right, int *bottom);
 int GetMoverRight(MOVER *pMover);
 int GetMoverTop(MOVER *pMover);
 int GetMoverBottom(MOVER *pMover);

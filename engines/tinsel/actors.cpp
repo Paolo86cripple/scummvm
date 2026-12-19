@@ -1297,12 +1297,17 @@ bool Actor::InHotSpot(int ano, int curX, int curY) {
 	int	aWidth;		// Width		 }
 	unsigned topEighth, botEighth, leftEighth, rightEighth;
 
+	// Noir 3D actors are pointed at using their real on-screen bounds
+	if (TinselVersion != 3 || !GetMoverHitBounds(GetMover(ano), &aLeft, &aTop, &aRight, &aBot)) {
+		aLeft = GetActorLeft(ano);
+		aRight = GetActorRight(ano);
+		aTop = GetActorTop(ano);
+		aBot = GetActorBottom(ano);
+	}
+
 	// First check if within broad range
-	if (curX < (aLeft = GetActorLeft(ano))		// too far left
-		||  curX > (aRight = GetActorRight(ano))	// too far right
-		||  curY < (aTop = GetActorTop(ano))		// too high
-		||  curY > (aBot = GetActorBottom(ano)) )	// too low
-			return false;
+	if (curX < aLeft || curX > aRight || curY < aTop || curY > aBot)
+		return false;
 
 	GetActorTagPortion(ano, &topEighth, &botEighth, &leftEighth, &rightEighth);
 

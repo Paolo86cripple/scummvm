@@ -422,10 +422,13 @@ void PlaySoundReels(SCNHANDLE hFilm) {
 	if (!hFilm)
 		return;
 	const FILM *pFilm = (const FILM *)_vm->_handle->LockMem(hFilm);
+	const int frate = (int)FROM_32(pFilm->frate);
+	if (frate <= 0)
+		return;
 	for (int i = 0; i < (int)FROM_32(pFilm->numreels); i++) {
 		const MULTI_INIT *pmi = pFilm->reels[i].GetMultiInit();
 		if ((int32)FROM_32(pmi->mulID) == -2) {
-			SoundReelStart start = { hFilm, i, ONE_SECOND / (int)FROM_32(pFilm->frate) };
+			SoundReelStart start = { hFilm, i, ONE_SECOND / frate };
 			CoroScheduler.createProcess(PID_REEL, PlainSoundReel, &start, sizeof(start));
 		}
 	}

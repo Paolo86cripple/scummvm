@@ -442,10 +442,9 @@ bool Notebook::handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 			return true;
 		default:
 			int clue = GetPointedClue(coOrds, true);
-			if (clue && _vm->_dialogs->getInvObjectT3(clue)->isNotebookTitle()) {
+			if (clue && !_vm->_dialogs->isConvWindow() && _vm->_dialogs->getInvObjectT3(clue)->isNotebookTitle()) {
 				// An index entry (or a page title): go to its page.
-				if (!_vm->_dialogs->isConvWindow())
-					followClue(clue);
+				followClue(clue);
 			} else if (clue) {
 				if (_vm->_dialogs->isConvWindow())
 					_vm->_dialogs->convAction(NOOBJECT, clue);
