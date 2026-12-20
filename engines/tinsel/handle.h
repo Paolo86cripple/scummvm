@@ -63,6 +63,7 @@ public:
 	void UnlockScene(SCNHANDLE offset);
 
 	bool IsCdPlayHandle(SCNHANDLE offset);
+	bool CanLockMem(SCNHANDLE offset);
 
 	void TouchMem(SCNHANDLE offset);
 

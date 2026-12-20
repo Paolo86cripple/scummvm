@@ -469,8 +469,8 @@ int Actor::NextTaggedActor(int previous) {
 	while (++previous < _numTaggedActors) {
 		pMover = GetMover(_taggedActors[previous].id);
 
-		// No tag on lead actor while he's moving
-		if ((_taggedActors[previous].id) == GetLeadId() && MoverMoving(pMover)) {
+		// No tag on lead actor while he's moving (Noir lets you point at him)
+		if (TinselVersion != 3 && (_taggedActors[previous].id) == GetLeadId() && MoverMoving(pMover)) {
 			_taggedActors[previous].tagFlags &= ~(POINTING | TAGWANTED);
 			continue;
 		}

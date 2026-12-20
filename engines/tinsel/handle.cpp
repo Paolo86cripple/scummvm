@@ -521,6 +521,21 @@ const PROCESS_STRUC *Handle::GetProcessData(SCNHANDLE offset, uint32 count) {
 }
 
 /**
+ * Returns false if LockMem() would fail because the data is in the CD play
+ * file but outside of the part that is currently loaded.
+ */
+bool Handle::CanLockMem(SCNHANDLE offset) {
+	const uint32 handle = offset >> SCNHANDLE_SHIFT;
+
+	if (handle >= _numHandles)
+		return false;
+	const MEMHANDLE *pH = _handleTable + handle;
+	if (MEMFLAGS(pH) & fPreload)
+		return true;
+	return handle != _cdPlayHandle || (offset >= _cdBaseHandle && offset < _cdTopHandle);
+}
+
+/**
  * Compute and return the address specified by a SCNHANDLE.
  * @param offset			Handle and offset to data
  */

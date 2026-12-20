@@ -2843,7 +2843,9 @@ void Dialogs::addBox(int *pi, const int i) {
 		MultiSetZPosition(_iconArray[*pi], Z_INV_ITEXT);
 		*pi += 1;
 
-		// Current language's flag
+		// Current language's flag (it may live in CD data that is not loaded now)
+		if (!_vm->_handle->CanLockMem(LanguageFlag(_displayedLanguage)))
+			break;
 		pFilm = (const FILM *)_vm->_handle->LockMem(LanguageFlag(_displayedLanguage));
 		_iconArray[*pi] = addObject(&pFilm->reels[0], -1);
 		MultiSetAniXYZ(_iconArray[*pi], x + FLAGX, y + FLAGY, Z_INV_BRECT + 1);
