@@ -860,7 +860,12 @@ void LoadBasicChunks() {
 		assert(!game.numProcesses || cptr);
 		GlobalProcesses(game.numProcesses, cptr);
 
-		_vm->_handle->SetCdPlayHandle(game.cdPlayHandle);
+		// Noir has no CdPlay(): its executable takes the CD play file number
+		// per scene and never uses it for ordinary graphics. The field read
+		// from the game chunk is not a CD play file, and treating it as one
+		// made locking its (ordinary) data fail with "Overlapping CD-plays".
+		if (TinselVersion == 2)
+			_vm->_handle->SetCdPlayHandle(game.cdPlayHandle);
 	}
 }
 
