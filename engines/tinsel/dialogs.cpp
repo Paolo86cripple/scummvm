@@ -968,6 +968,40 @@ Dialogs::~Dialogs() {
 }
 
 /**
+ * Whether the first reel of a film, its frames and their bitmaps can all be
+ * locked without hitting CD data that is not currently loaded.
+ */
+static bool filmGraphicsAvailable(SCNHANDLE hFilm) {
+	Handle *h = _vm->_handle;
+
+	if (!hFilm || !h->CanLockMem(hFilm))
+		return false;
+	const FILM *pFilm = (const FILM *)h->LockMem(hFilm);
+	if (FROM_32(pFilm->numreels) < 1)
+		return false;
+
+	if (!h->CanLockMem(FROM_32(pFilm->reels[0].mobj)))
+		return false;
+	const MULTI_INIT *pmi = pFilm->reels[0].GetMultiInit();
+
+	if (!h->CanLockMem(FROM_32(pmi->hMulFrame)))
+		return false;
+	const FRAME *pFrame = pmi->GetFrame();
+
+	for (; *pFrame; ++pFrame) {
+		const SCNHANDLE hImg = FROM_32(*pFrame);
+		if (!h->CanLockMem(hImg))
+			return false;
+		const IMAGE *pImg = (const IMAGE *)h->LockMem(hImg);
+		if (!h->CanLockMem(FROM_32(pImg->hImgBits)))
+			return false;
+		if (TinselVersion < 3 && !h->CanLockMem(FROM_32(pImg->hImgPal)))
+			return false;
+	}
+	return true;
+}
+
+/**
  * Noir: the language selector of the sound menu. Picks the previous or next
  * installed language and applies it right away, like the other Noir options.
  */
@@ -2844,9 +2878,12 @@ void Dialogs::addBox(int *pi, const int i) {
 		*pi += 1;
 
 		// Current language's flag. In Noir its graphics may live in CD data
-		// that is not loaded, which aborts in LockMem(): show the text only.
-		if (TinselVersion == 3)
+		// that is not loaded, which aborts in LockMem(): only draw it when
+		// everything it needs can be locked right now.
+		if (TinselVersion == 3 && !filmGraphicsAvailable(LanguageFlag(_displayedLanguage))) {
+			debug(1, "Language flag %08X not available, showing the name only", LanguageFlag(_displayedLanguage));
 			break;
+		}
 		pFilm = (const FILM *)_vm->_handle->LockMem(LanguageFlag(_displayedLanguage));
 		_iconArray[*pi] = addObject(&pFilm->reels[0], -1);
 		MultiSetAniXYZ(_iconArray[*pi], x + FLAGX, y + FLAGY, Z_INV_BRECT + 1);
