@@ -554,7 +554,7 @@ byte *Handle::LockMem(SCNHANDLE offset) {
 	} else if (handle == _cdPlayHandle) {
 		// Must be in currently loaded/loadable range
 		if (offset < _cdBaseHandle || offset >= _cdTopHandle)
-			error("Overlapping (in time) CD-plays");
+			error("Overlapping (in time) CD-plays (offset %08X, loaded range %08X-%08X)", offset, _cdBaseHandle, _cdTopHandle);
 
 		// May have been discarded, if so, we have to reload
 		if (!MemoryDeref(pH->_node)) {

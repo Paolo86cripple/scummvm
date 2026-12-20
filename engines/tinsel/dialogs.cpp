@@ -971,18 +971,14 @@ Dialogs::~Dialogs() {
  * Whether the first reel of a film, its frames and their bitmaps can all be
  * locked without hitting CD data that is not currently loaded.
  */
-static bool filmGraphicsAvailable(SCNHANDLE hFilm) {
+static bool reelGraphicsAvailable(const FILM *pFilm, int reel) {
 	Handle *h = _vm->_handle;
 
-	if (!hFilm || !h->CanLockMem(hFilm))
+	if (reel < 0 || reel >= (int)FROM_32(pFilm->numreels))
 		return false;
-	const FILM *pFilm = (const FILM *)h->LockMem(hFilm);
-	if (FROM_32(pFilm->numreels) < 1)
+	if (!h->CanLockMem(FROM_32(pFilm->reels[reel].mobj)))
 		return false;
-
-	if (!h->CanLockMem(FROM_32(pFilm->reels[0].mobj)))
-		return false;
-	const MULTI_INIT *pmi = pFilm->reels[0].GetMultiInit();
+	const MULTI_INIT *pmi = pFilm->reels[reel].GetMultiInit();
 
 	if (!h->CanLockMem(FROM_32(pmi->hMulFrame)))
 		return false;
@@ -999,6 +995,12 @@ static bool filmGraphicsAvailable(SCNHANDLE hFilm) {
 			return false;
 	}
 	return true;
+}
+
+static bool filmGraphicsAvailable(SCNHANDLE hFilm) {
+	if (!hFilm || !_vm->_handle->CanLockMem(hFilm))
+		return false;
+	return reelGraphicsAvailable((const FILM *)_vm->_handle->LockMem(hFilm), 0);
 }
 
 /**
@@ -2846,6 +2848,11 @@ void Dialogs::addBox(int *pi, const int i) {
 			break;
 		pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
 
+		if (TinselVersion == 3 && (!reelGraphicsAvailable(pFilm, IX2_LEFT1) || !reelGraphicsAvailable(pFilm, IX2_RIGHT1))) {
+			warning("Language selector arrows not available (winparts %08X), skipping the selector", _hWinParts);
+			break;
+		}
+
 		// Left one
 		if (!_noLanguage) {
 			_iconArray[*pi] = addObject(&pFilm->reels[IX2_LEFT1], -1);
@@ -2881,7 +2888,7 @@ void Dialogs::addBox(int *pi, const int i) {
 		// that is not loaded, which aborts in LockMem(): only draw it when
 		// everything it needs can be locked right now.
 		if (TinselVersion == 3 && !filmGraphicsAvailable(LanguageFlag(_displayedLanguage))) {
-			debug(1, "Language flag %08X not available, showing the name only", LanguageFlag(_displayedLanguage));
+			warning("Language flag %08X not available, showing the name only", LanguageFlag(_displayedLanguage));
 			break;
 		}
 		pFilm = (const FILM *)_vm->_handle->LockMem(LanguageFlag(_displayedLanguage));
