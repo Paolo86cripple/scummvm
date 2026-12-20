@@ -135,7 +135,7 @@ Command *Command_createFromXml(GameVar *node) {
 	command->_excFlags = varInt(node, "dwFlags");
 	command->_parId = varInt(node, "dwParent");
 	command->_wait = varInt(node, "bWait");
-	command->_field_3C = varInt(node, "bFree");
+	command->_freeWithQueue = varInt(node, "bFree");
 
 	return command;
 }
@@ -575,8 +575,8 @@ void Inventory_loadXml(GameVar *node, Inventory2 *inventory) {
 		item.pictureObjectHover = static_cast<int16>(varInt(child, "wImgInPlaceHot"));
 		item.pictureObjectSelected = static_cast<int16>(varInt(child, "wImgInPlaceSelected"));
 		item.pictureObjectExtra = static_cast<int16>(varInt(child, "wImgDescription"));
-		item.field_A = static_cast<int16>(varInt(child, "wMax"));
-		item.field_C = varInt(child, "nState");
+		item.max = static_cast<int16>(varInt(child, "wMax"));
+		item.state = varInt(child, "nState");
 		item.flags = varInt(child, "dwFlags");
 		inventory->addPoolItem(item);
 	}

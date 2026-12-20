@@ -358,8 +358,8 @@ void CHeroShef::melee() {
 
 // CHeroKollega_ctor (4043A0)
 CHeroKollega::CHeroKollega() {
-	_field1000 = 0;
-	_field1004 = -2;
+	_ladderOffX = 0;
+	_ladderOffY = -2;
 	_field1008 = 38;
 }
 
@@ -401,7 +401,7 @@ void CHeroKollega::endAction() {
 // CHeroKollega_vf36 (405170)
 int CHeroKollega::onAction1Up() {
 	if (_heroFlags & 0x10)
-		_field980 = 200;
+		_jumpTime = 200;
 
 	return _heroFlags & 0x10;
 }
@@ -537,12 +537,12 @@ int CHeroKollega::update(int ms) {
 // CHeroKollega_vf23 (4048D0)
 int CHeroKollega::afterMove(int ms) {
 	if (_heroFlags & 0x100) {
-		if (_field980 >= 200 || (_flags & 0x20)) {
+		if (_jumpTime >= 200 || (_flags & 0x20)) {
 			_heroFlags &= ~0x100;
-			_field980 = 0;
+			_jumpTime = 0;
 		} else {
 			odeBodyAddForce(_body, 0.0, -(double)_jumpForce, 0.0);
-			_field980 += ms;
+			_jumpTime += ms;
 		}
 	}
 
@@ -602,7 +602,7 @@ void CHeroKollega::onAction1() {
 	const double v = (double)(boost ? _jumpVel + _extraVelJump : _jumpVel);
 
 	odeBodySetGravityMode(_body, 1);
-	_field980 = 0;
+	_jumpTime = 0;
 	resetToStatics();
 
 	LPPoint force = getForce();
@@ -723,8 +723,8 @@ int CHeroKollega::startAirMove(int direction) {
 // CHeroSluga_ctor (403410)
 CHeroSluga::CHeroSluga() {
 	_heroFlags |= 0x20000000;
-	_field1000 = 9;
-	_field1004 = 4;
+	_ladderOffX = 9;
+	_ladderOffY = 4;
 	_field1008 = 38;
 	_boxes[0] = CFloatRect(-42.0, -48.0, 45.0, 46.0);
 	_boxes[1] = CFloatRect(-42.0, -33.0, 45.0, 46.0);

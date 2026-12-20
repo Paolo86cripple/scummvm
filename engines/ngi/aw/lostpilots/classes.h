@@ -631,7 +631,7 @@ class CVisibleObject : public CGameObject {
 	LP_RUNTIME_CLASS()
 public:
 	int _idVis;             // m_nIdVis (+272)
-	int _field276;          // 1
+	int _shown;             // 1
 
 	CVisibleObject();                                   // VisibleObject_ctorDefault (4520F0)
 	CVisibleObject(const CVisibleObject &src);          // VisibleObject_ctorCopy (452140)
@@ -996,13 +996,13 @@ public:
 	int _curSlot = 0;		// +644
 	CAnimatedObject _hud;		// +648: the HUD object
 	int _heroFlags = 6;		// +976: the state flags
-	int _field980 = 0;		// +980
+	int _jumpTime = 0;		// +980
 	int _idIconLive = 0;		// +984: m_nIdIconLive
 	int _idIconDead = 0;		// +988: m_nIdIconDead
 	Texture *_iconLive = nullptr;	// +992
 	Texture *_iconDead = nullptr;	// +996
-	int _field1000 = 0;		// +1000
-	int _field1004 = 0;		// +1004
+	int _ladderOffX = 0;		// +1000
+	int _ladderOffY = 0;		// +1004
 	int _field1008 = 0;		// +1008
 	int _idEndJumpSnd = 0;		// +1012: m_nIdEndJumpSnd
 	int _idEndFastJumpSnd = 0;	// +1016: m_nIdEndFastJumpSnd
