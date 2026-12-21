@@ -257,7 +257,7 @@ void ExCommand_saveToXml(const Command *cmd, GameVar *node) {
 	Popovich::GameVar_setAttrInt(node, "dwFlags", cmd->_excFlags);
 	Popovich::GameVar_setAttrInt(node, "dwParent", cmd->_parId);
 	Popovich::GameVar_setAttrInt(node, "bWait", cmd->_wait);
-	Popovich::GameVar_setAttrInt(node, "bFree", cmd->_field_3C);
+	Popovich::GameVar_setAttrInt(node, "bFree", cmd->_freeWithQueue);
 }
 
 // the save direction of loadEvent: an EXCOMMAND node of the member
@@ -647,11 +647,11 @@ int CGameObject::restartSound() {
 // ---- CVisibleObject ----
 
 // VisibleObject_ctorDefault (4520F0)
-CVisibleObject::CVisibleObject() : _idVis(0), _field276(1) {
+CVisibleObject::CVisibleObject() : _idVis(0), _shown(1) {
 }
 
 // VisibleObject_ctorCopy (452140)
-CVisibleObject::CVisibleObject(const CVisibleObject &src) : CGameObject(src), _idVis(src._idVis), _field276(src._field276) {
+CVisibleObject::CVisibleObject(const CVisibleObject &src) : CGameObject(src), _idVis(src._idVis), _shown(src._shown) {
 }
 
 // CVisibleObject_getRect (402060)
@@ -791,7 +791,7 @@ void ExCommand_initFromXml(Command *cmd, GameVar *node) {
 	cmd->_excFlags = node->getAttrAsInt("dwFlags");
 	cmd->_parId = node->getAttrAsInt("dwParent");
 	cmd->_wait = node->getAttrAsInt("bWait");
-	cmd->_field_3C = node->getAttrAsInt("bFree");
+	cmd->_freeWithQueue = node->getAttrAsInt("bFree");
 }
 
 // GameVar_findSubVarByAttrString (415C90): the child node of a class with sName = member

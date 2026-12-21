@@ -391,12 +391,12 @@ bool RunawayEngine::loadBackground(uint chunk) {
 	Common::Array<byte> pixels;
 	_backgroundChunk = chunk;
 	const bool closeup = (_room->id == kCabin && chunk == 31) || (_room->id == kLaunch && chunk == 20);
-	const uint width = closeup ? kRunawayScreenWidth : _room->width;
+	const uint width = closeup ? (uint)kRunawayScreenWidth : _room->width;
 	return _archive.readVariableChunk(chunk, pixels) && decodeRunawaySurface(pixels, width, _room->height, _background);
 }
 
 bool RunawayEngine::loadRoom(uint entry, bool restore) {
-	const uint previousGroup = _room ? _room->id / 1000 : 0;
+	const int previousGroup = _room ? _room->id / 1000 : 0;
 	_room = findRoom(entry, _demo);
 	if (!_room)
 		return false;
@@ -497,8 +497,8 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 	_npcBlink = false;
 	if (_room->id == kSurferCove && !flag(kKnifeRiding))
 		_npcFrame = 246;
-	else if (_room->id == kBronco && flag(kKnifeRiding))
-		_npcFrame = 1;
+	else if (_room->id == kBronco)
+		_npcFrame = flag(kKnifeRiding) ? 1 : flag(kBroncoFixed) ? 92 : 0;
 	else if (_room->id == kHighway) {
 		_npcFrame = entry == 3020 ? 54 : 33;
 		_trafficFrame[0] = _trafficFrame[1] = _turretFrame = 0;
@@ -507,7 +507,7 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		_flagFrames[0] = 2;
 		_flagFrames[1] = _flagFrames[2] = _gunFrames[0] = _gunFrames[1] = 0;
 	} else if (_room->id == kMonkShack) {
-		_npcFrame = 9;
+		_npcFrame = flag(kBroncoFixed) ? 8 : 9;
 		_overlayFrame = 1;
 	} else if (_room->id == kBeachBar) {
 		_npcFrame = entry == 3033 ? 651 : entry == 3032 || entry == 3034 ? 190 : 0;
@@ -803,6 +803,8 @@ bool RunawayEngine::canWalkInRoom() const {
 		return false;
 	case kPhotoStand:
 		return !flag(kBehindPanel);
+	case kMonkShack:
+		return !flag(kBroncoFixed);
 	case kStatueHead:
 		return !flag(kRaisedCatwalk);
 	case kCabin:

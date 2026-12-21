@@ -322,7 +322,45 @@ MODULE_OBJS = \
 	runaway/runaway2/scenes/scene7080.o \
 	runaway/runaway2/scenes/scene7100.o \
 	runaway/runaway2/scenes/scene7120.o \
-	runaway/runaway2/scenes/scene7130.o
+	runaway/runaway2/scenes/scene7130.o \
+	runaway/runaway3/almanac.o \
+	runaway/runaway3/engine.o \
+	runaway/runaway3/graphics.o \
+	runaway/runaway3/menu.o \
+	runaway/runaway3/ui.o \
+	runaway/runaway3/video.o \
+	runaway/runaway3/scenes/intro.o \
+	runaway/runaway3/saveload.o \
+	runaway/runaway3/scenes/scene.o \
+	runaway/runaway3/scenes/sound.o \
+	runaway/runaway3/scenes/chapter1.o \
+	runaway/runaway3/scenes/chapter2.o \
+	runaway/runaway3/scenes/chapter5.o \
+	runaway/runaway3/scenes/scene1010.o \
+	runaway/runaway3/scenes/scene1020.o \
+	runaway/runaway3/scenes/scene1030.o \
+	runaway/runaway3/scenes/scene1040.o \
+	runaway/runaway3/scenes/scene1050.o \
+	runaway/runaway3/scenes/scene1060.o \
+	runaway/runaway3/scenes/scene1100.o \
+	runaway/runaway3/scenes/scene2020.o \
+	runaway/runaway3/scenes/scene2030.o \
+	runaway/runaway3/scenes/scene2040.o \
+	runaway/runaway3/scenes/scene2050.o \
+	runaway/runaway3/scenes/scene2070.o \
+	runaway/runaway3/scenes/scene2080.o \
+	runaway/runaway3/scenes/scene2100.o \
+	runaway/runaway3/scenes/scene2150.o \
+	runaway/runaway3/scenes/scene2160.o \
+	runaway/runaway3/scenes/scene2190.o \
+	runaway/runaway3/scenes/scene2200.o \
+	runaway/runaway3/scenes/scene2990.o \
+	runaway/runaway3/scenes/scene5010.o \
+	runaway/runaway3/scenes/scene5030.o \
+	runaway/runaway3/scenes/scene5040.o \
+	runaway/runaway3/scenes/scene6020.o \
+	runaway/runaway3/scenes/scene6030.o \
+	runaway/runaway3/scenes/scene7010.o
 
 # This module can be built as a plugin
 ifeq ($(ENABLE_HOLLYWOOD), DYNAMIC_PLUGIN)
