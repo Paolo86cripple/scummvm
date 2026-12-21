@@ -2174,6 +2174,15 @@ int Dialogs::whichMenuBox(int curX, int curY, bool bSlides) {
 			if (_noLanguage)
 				break;
 
+			if (TinselVersion == 3) {
+				// The whole box: a click selects the next language
+				if (curY > cd.box[i].ypos && curY < cd.box[i].ypos + cd.box[i].h && curX > cd.box[i].xpos && curX < cd.box[i].xpos + cd.box[i].w) {
+					cd.box[i].bi = IX2_RIGHT1;
+					return i;
+				}
+				break;
+			}
+
 			if (curY > cd.box[i].ypos && curY < cd.box[i].ypos + cd.box[i].h) {
 				// Left one?
 				if (curX > cd.box[i].xpos - ROTX1 && curX < cd.box[i].xpos - ROTX1 + cd.box[i].w) {
@@ -2293,7 +2302,8 @@ void Dialogs::invBoxes(bool InBody, int curX, int curY) {
 			               _invD[_activeInv].inventoryY + cd.box[cd.pointBox].ypos,
 			               Z_INV_ICONS + 1);
 		} else if (cd.box[cd.pointBox].boxType == ROTATE) {
-			if (_noLanguage)
+			// Noir has no arrow graphics to highlight
+			if (_noLanguage || TinselVersion == 3)
 				return;
 
 			pfilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
@@ -2846,23 +2856,23 @@ void Dialogs::addBox(int *pi, const int i) {
 	case ROTATE:
 		if (TinselVersion == 3 && _noLanguage)
 			break;
-		pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
-
-		if (TinselVersion == 3 && (!reelGraphicsAvailable(pFilm, IX2_LEFT1) || !reelGraphicsAvailable(pFilm, IX2_RIGHT1))) {
-			warning("Language selector arrows not available (winparts %08X), skipping the selector", _hWinParts);
-			break;
-		}
-
-		// Left one
+		// Noir has no winparts film: its selector is just the label, the name
+		// of the language and its flag, and a click switches to the next one.
+		// Only the other Tinsel 2 games draw left and right arrows.
 		if (!_noLanguage) {
-			_iconArray[*pi] = addObject(&pFilm->reels[IX2_LEFT1], -1);
-			MultiSetAniXYZ(_iconArray[*pi], x - ROTX1, y, Z_INV_BRECT + 1);
-			*pi += 1;
+			if (TinselVersion != 3) {
+				pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
 
-			// Right one
-			_iconArray[*pi] = addObject(&pFilm->reels[IX2_RIGHT1], -1);
-			MultiSetAniXYZ(_iconArray[*pi], x + ROTX1, y, Z_INV_BRECT + 1);
-			*pi += 1;
+				// Left one
+				_iconArray[*pi] = addObject(&pFilm->reels[IX2_LEFT1], -1);
+				MultiSetAniXYZ(_iconArray[*pi], x - ROTX1, y, Z_INV_BRECT + 1);
+				*pi += 1;
+
+				// Right one
+				_iconArray[*pi] = addObject(&pFilm->reels[IX2_RIGHT1], -1);
+				MultiSetAniXYZ(_iconArray[*pi], x + ROTX1, y, Z_INV_BRECT + 1);
+				*pi += 1;
+			}
 
 			// Stick in the text
 			assert(cd.box[i].textMethod == TM_INDEX);
