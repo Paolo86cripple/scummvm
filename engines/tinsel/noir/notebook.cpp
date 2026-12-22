@@ -327,7 +327,12 @@ void Notebook::show(bool isOpen, bool keepPage) {
 
 	_state = (isOpen ? BOOKSTATE::OPENED : BOOKSTATE::OPEN_ANIMATING);
 	setNextPage(keepPage && _currentPage ? _currentPage : 1);
-	refresh();
+	// While the book is still opening, refresh() would replace the opening
+	// animation with the open-book reel, which never reports ScriptFinished:
+	// the state would stay OPEN_ANIMATING (clues unusable) until a page flip.
+	// stepAnimScripts() refreshes when the opening animation ends.
+	if (isOpen)
+		refresh();
 	DisableTags(); // Tags disabled in Notebook
 	DisablePointing(); // Pointing disabled in Notebook
 }
