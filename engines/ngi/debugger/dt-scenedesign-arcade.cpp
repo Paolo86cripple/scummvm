@@ -19,7 +19,7 @@
  *
  */
 
-// The provider of the arcade scenes (CScene of lostpilots): objects with a
+// The provider of the arcade scenes (CScene of lostpilots and vladimir): objects with a
 // region, ODE bodies
 
 #include "graphics/managed_surface.h"
@@ -30,6 +30,7 @@
 #include "ngi/aw/lostpilots/classes.h"
 #include "ngi/aw/lostpilots/framework.h"
 #include "ngi/aw/lostpilots/physics.h"
+#include "ngi/aw/vladimir/framework.h"
 #include "ngi/debugger/dt-internal.h"
 #include "ngi/debugger/dt-scenedesign-data.h"
 
@@ -94,7 +95,7 @@ void describeObject(SceneElement &element, CGameObject *object) {
 		object->_region._data._right, object->_region._data._bottom);
 
 	if (CVisibleObject *visible = dynamic_cast<CVisibleObject *>(object))
-		element.detail("picture id %d, shown %d", visible->_idVis, visible->_shown);
+		element.detail("picture id %d, shown %d", visible->_idVis, visible->_visibleFlag);
 
 	if (CAwPicture *picture = dynamic_cast<CAwPicture *>(object)) {
 		// the region of a picture may be empty: the place is then that of its tiles or texture
@@ -283,6 +284,12 @@ bool sceneFamilyArcadeCollect(SceneDesign &design) {
 	design._notes.push_back(Common::String::format("children %u, visible %u, physical %u, grid %d x %d cells of %d x %d", scene->_children.size(), scene->_visible.size(),
 		scene->_physObjects.size(), scene->_gridColumns, scene->_gridRows, scene->_cellWidth, scene->_cellHeight));
 
+	Vladimir::CVladimirScene *level = dynamic_cast<Vladimir::CVladimirScene *>(scene);
+
+	if (level)
+		design._notes.push_back(Common::String::format("vladimir level: visible x %d, ground y %d, enemies left %d, attack descriptions %u", level->_topLeftX, level->_topLeftY,
+			level->_enemiesLeft, level->_data.size()));
+
 	return true;
 }
 
@@ -309,7 +316,7 @@ void drawPicture(Graphics::ManagedSurface &target, CAwPicture *picture) {
 		return;
 	}
 
-	if (!picture->_texture || !picture->_shown)
+	if (!picture->_texture || !picture->_visibleFlag)
 		return;
 
 	const Bitmap *bitmap = picture->_texture->getPixelData();

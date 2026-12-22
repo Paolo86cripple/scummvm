@@ -230,6 +230,8 @@ void ngiDibRleTo8888(const byte *rle, int size, int width, int height, uint32 *p
 // skipped, 4 or more equal pixels are a fill, the rest are literals
 void ngiDib8888ToRle(const uint32 *pixels, int width, int height, Common::Array<byte> &rle) {
 	rle.clear();
+	// Array::resize does not grow geometrically: reserve the worst case, or every put copies it
+	rle.reserve(width * height * 8 + height * 16 + 16);
 
 	auto put = [&rle](uint32 value) {
 		const uint size = rle.size();
@@ -337,7 +339,7 @@ void ngiGetFntInfo(const byte *file, FontInfo *info) {
 	info->_height = READ_LE_UINT32(file + 4);
 	info->_spacing = READ_LE_UINT32(file + 8);
 	info->_color = 0xFFFF;
-	info->_field4 = READ_LE_UINT32(file + 12);
+	info->_header12 = READ_LE_UINT32(file + 12);
 }
 
 // ngiGetTextWidth (Ngi32 10006F20)
@@ -471,6 +473,11 @@ bool drawPatternLine(Graphics::ManagedSurface &surface, uint32 color, uint32 pat
 }
 
 } // End of anonymous namespace
+
+// vrtPutPixel (import of vladimir, 502892)
+void vrtPutPixel(uint32 color, int mode, int x, int y) {
+	warning("STUB/untested: vrtPutPixel");
+}
 
 // vrtLine (Ngi32 10005970): the screen is the clip rectangle, the origin is 0, 0
 void vrtLine(uint32 color, uint32 pattern, int x1, int y1, int x2, int y2) {

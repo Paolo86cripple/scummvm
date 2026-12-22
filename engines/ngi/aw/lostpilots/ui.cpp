@@ -240,7 +240,7 @@ int CLogo::handleMessage(Command *cmd, int parId) {
 	return 1;
 }
 
-// Logo_vfn21 (450210)
+// Logo_unload (450210)
 int CLogo::unload() {
 	int result = 0;
 
@@ -253,7 +253,7 @@ int CLogo::unload() {
 	return result;
 }
 
-// Logo_vfn20 (450240)
+// Logo_load (450240)
 int CLogo::load() {
 	int result = 0;
 
@@ -433,9 +433,9 @@ int CAwButtonHint::handleMessage(Command *cmd, int parId) {
 	CGameObject *object = scene->findActiveObjectById(cmd->_param);
 
 	if (object && object->getId() == cmd->_param)
-		static_cast<CHero *>(object)->goIdle();
+		static_cast<CHeroBase *>(object)->goIdle();
 	else
-		static_cast<CHero *>(scene->getCurrentHero())->goIdle();
+		static_cast<CHeroBase *>(scene->getCurrentHero())->goIdle();
 
 	return 1;
 }

@@ -216,7 +216,7 @@ PhysObjParams::PhysObjParams() {
 static int findObjectId(const Common::String &name) {
 	uint32 id = 0;
 	if (!g_ngi->_gameProject->_objectIds.findId(name, id))
-		warning("Unknown object id '%s'", name.c_str());
+		warning("Unknown object id '%s'", transCyrillic(name));
 	return id;
 }
 
@@ -705,7 +705,7 @@ void PhysListener::init(const XmlNode &node) {
 			g_ngi->physMaterials().setMaterials(node[i]);
 	}
 
-	_field188 = false;
+	_unused188 = false;
 	_gravity.x = 0.0f;
 	_gravity.y = 10.0f;
 	_velocityIterations = 8;

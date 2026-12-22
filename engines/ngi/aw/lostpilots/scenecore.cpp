@@ -351,7 +351,7 @@ int CScene::draw(void *screen) {
 	return _debugFlag;
 }
 
-// Scene_enter (44E350): the pictures of the scene load from its repository
+// Scene_load (44E350): the pictures of the scene load from its repository
 int CScene::load() {
 	CProject *project = getProject();
 	CRepository *previous = project->_currentRepo;
@@ -367,7 +367,7 @@ int CScene::load() {
 	return (int)_visible.size();
 }
 
-// Scene_vfn21 (44E3C0)
+// Scene_unload (44E3C0)
 int CScene::unload() {
 	for (uint i = 0; i < _visible.size(); i++)
 		_visible[i]->unload();
@@ -614,7 +614,7 @@ int CScene::loadScene() {
 				child->setPosition(pos.x, pos.y);
 
 				if (isKindOf(child, "CHero") && isKindOf(common[k], "CHero")) {
-					static_cast<CHero *>(child)->copyState(static_cast<CHero *>(common[k]));
+					static_cast<CHeroBase *>(child)->copyState(static_cast<CHeroBase *>(common[k]));
 				} else if (isKindOf(child, "CAwInvDisplay") && isKindOf(common[k], "CAwInvDisplay")) {
 					static_cast<CAwInvDisplay *>(child)->_anotherPos = static_cast<CAwInvDisplay *>(common[k])->_anotherPos;
 				}
@@ -703,11 +703,46 @@ void CScene::rebuildGrid() {
 	}
 }
 
+// Scene_insertInGrid (453480): the rectangle is clipped to the scene, false when it is outside
+static bool clipRectToScene(int *rect, int width, int height) {
+	if (rect[0] > 0 && rect[2] < width && rect[1] > 0 && rect[3] < height)
+		return true;
+
+	if (rect[0] <= 0 && rect[2] <= 0)
+		return false;
+
+	if (rect[0] >= width && rect[2] >= width)
+		return false;
+
+	if (rect[1] <= 0 && rect[3] <= 0)
+		return false;
+
+	if (rect[1] >= height && rect[3] >= height)
+		return false;
+
+	if (rect[0] <= 0)
+		rect[0] = 1;
+
+	if (rect[2] >= width)
+		rect[2] = width - 1;
+
+	if (rect[1] <= 0)
+		rect[1] = 1;
+
+	if (rect[3] >= height)
+		rect[3] = height - 1;
+
+	return true;
+}
+
 // Scene_insertInGrid (44AB70): the object goes into every cell its rectangle covers
 bool CScene::insertInGrid(CGameObject *obj) {
 	int rect[4];
 
 	static_cast<CPhysicalObject *>(obj)->getGridRect(rect);
+
+	if (g_ngi->_gameVersion >= 200605 && !clipRectToScene(rect, _sceneWidth, _sceneHeight))
+		return false;
 
 	const int first = _gridColumns * (rect[1] / _cellHeight) + rect[0] / _cellWidth;
 
@@ -753,6 +788,20 @@ void CScene::sortGridCells() {
 				break;
 			}
 		}
+	}
+
+	if (g_ngi->_gameVersion >= 200605) {
+		// CScene_sortGridCells (453800): what does not fit into the grid any more leaves the project
+		for (int i = 0; i < (int)_physObjects.size(); i++) {
+			CPhysicalObject *object = _physObjects[i];
+
+			if (!(object->_flags & 8) && !insertInGrid(object) && !(object->_flags & 0x2000)) {
+				i--;
+				object->removeFromProject();
+			}
+		}
+
+		return;
 	}
 
 	for (uint i = 0; i < _physObjects.size(); i++) {
@@ -956,7 +1005,7 @@ bool Scene_isQueuePlaying(CScene *scene, int queueId) {
 void CScene::setCursor(CGameObject *hero, int flag) {
 	if (flag) {
 		if (_hero)
-			static_cast<CHero *>(_hero)->onControlLost();
+			static_cast<CHeroBase *>(_hero)->onControlLost();
 
 		setCursorId(hero);
 	}
@@ -983,7 +1032,7 @@ void CScene::setCursorId(CGameObject *obj) {
 void CScene::setDebug(int value) {
 	for (uint i = 0; i < _visible.size(); i++) {
 		if (isKindOf(_visible[i], "CFpsIndicator"))
-			static_cast<CFpsIndicator *>(_visible[i])->_shown = value;
+			static_cast<CFpsIndicator *>(_visible[i])->_visibleFlag = value;
 	}
 
 	_debugFlag = value;
@@ -993,7 +1042,7 @@ void CScene::setDebug(int value) {
 void CScene::toggleDebug() {
 	for (uint i = 0; i < _visible.size(); i++) {
 		if (isKindOf(_visible[i], "CFpsIndicator"))
-			static_cast<CFpsIndicator *>(_visible[i])->_shown = _visible[i]->_shown == 0;
+			static_cast<CFpsIndicator *>(_visible[i])->_visibleFlag = _visible[i]->_visibleFlag == 0;
 	}
 
 	_debugFlag = _debugFlag == 0;

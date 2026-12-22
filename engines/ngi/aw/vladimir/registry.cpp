@@ -1,0 +1,181 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/textconsole.h"
+
+#include "ngi/ngi.h"
+#include "ngi/aw/vladimir/attacks.h"
+#include "ngi/aw/vladimir/bullets.h"
+#include "ngi/aw/vladimir/kids.h"
+#include "ngi/aw/vladimir/bears.h"
+#include "ngi/aw/vladimir/bosses.h"
+#include "ngi/aw/vladimir/hero.h"
+#include "ngi/aw/vladimir/pecheneg.h"
+#include "ngi/aw/vladimir/generators.h"
+#include "ngi/aw/vladimir/hud.h"
+#include "ngi/aw/vladimir/items.h"
+#include "ngi/aw/vladimir/polygon.h"
+#include "ngi/aw/vladimir/spawner.h"
+#include "ngi/aw/vladimir/ui.h"
+#include "ngi/aw/vladimir/framework.h"
+
+// The class registry of vladimir: the classes of the game that the layer does not have
+
+namespace NGI {
+
+namespace Vladimir {
+
+using namespace Lostpilots;
+
+// the warning of a stand-in comes once per class
+static void warnOnce(const char *name) {
+	static const char *warned[80];
+	static int count = 0;
+
+	for (int i = 0; i < count; i++) {
+		if (!strcmp(warned[i], name))
+			return;
+	}
+
+	if (count < ARRAYSIZE(warned))
+		warned[count++] = name;
+
+	warning("STUB/untested: %s is a stand-in, the node is not read", name);
+}
+
+// A class that is not ported yet: it makes the node, warns once and reads nothing
+template<class Base>
+class StandIn : public Base {
+public:
+	explicit StandIn(const char *name) : _name(name) {
+	}
+
+	const ClassInfo *getRuntimeClass() const override {
+		return findClassInfo(_name);
+	}
+
+	int serialize(GameVar *node, int save, int flag) override {
+		warnOnce(_name);
+
+		return 0;
+	}
+
+private:
+	const char *_name;
+};
+
+// name, the base of the C++ class, size, CreateObject, the base of the original
+#define STAND_INS(X) \
+	X(CHeroLostPilots, CHeroBase, 1032, 0x46DD90, "CHero") \
+	X(CRandomNumberDebugger, CVisibleObject, 608, 0x419590, "CVisibleObject") \
+
+
+#define STAND_IN_FACTORY(Name, Base, Size, Addr, BaseName) \
+	static CSerializable *create##Name() { \
+		return new StandIn<Base>(#Name); \
+	}
+
+#define STAND_IN_ROW(Name, Base, Size, Addr, BaseName) \
+	{ #Name, Size, Addr, &create##Name, BaseName },
+
+STAND_INS(STAND_IN_FACTORY)
+
+template<class T>
+static CSerializable *make() {
+	return new T();
+}
+
+// the rows of the tables, the stand-ins of the classes of the dialogs are not in the list
+static const ClassInfo g_classInfosScene[] = {
+	{ "CVladimirScene", 3000, 0x49F840, &make<CVladimirScene>, "CScene" },
+	STAND_INS(STAND_IN_ROW)
+};
+
+static ClassInfo g_classTable[ARRAYSIZE(g_classInfosScene) + kDialogClassCount + 2 + kBulletClassCount + kPathBulletClassCount + kAttackClassCount + 1 + kHeroClassCount + kPechenegClassCount + kGeneratorClassCount + kBossClassCount];
+
+// CVladimirScene registers itself with the name of the table
+const ClassInfo *CVladimirScene::getRuntimeClass() const {
+	return findClassInfo("CVladimirScene");
+}
+
+// the second table: the rows of the classes of the game, searched before the lostpilots table
+void registerClasses() {
+	int count = 0;
+
+	for (int i = 0; i < kDialogClassCount; i++)
+		g_classTable[count++] = g_classInfosDialogs[i];
+
+	for (uint i = 0; i < ARRAYSIZE(g_classInfosScene); i++)
+		g_classTable[count++] = g_classInfosScene[i];
+
+	for (int i = 0; i < kPechenegClassCount; i++)
+		g_classTable[count++] = g_classInfosPecheneg[i];
+
+	// the other classes of the game
+	g_classTable[count++] = kPolygonClass;
+	g_classTable[count++] = kSpawnerClass;
+
+	for (int i = 0; i < kBulletClassCount; i++)
+		g_classTable[count++] = kBulletClasses[i];
+
+	for (int i = 0; i < kPathBulletClassCount; i++)
+		g_classTable[count++] = kPathBulletClasses[i];
+
+	for (int i = 0; i < kAttackClassCount; i++)
+		g_classTable[count++] = kAttackClasses[i];
+
+	g_classTable[count++] = kLoc1EnemyClass;
+	g_classTable[count++] = kHeroClass;
+	g_classTable[count++] = kHeroKnyazVladimirClass;
+	g_classTable[count++] = kHKVHelperDataClass;
+	g_classTable[count++] = kImmortalPicClass;
+	g_classTable[count++] = kAwStripClass;
+	g_classTable[count++] = kCounterClass;
+	g_classTable[count++] = kNumberClass;
+	g_classTable[count++] = kMultyNumberClass;
+	g_classTable[count++] = kObjGenDescriptorClass;
+	g_classTable[count++] = kObjectGeneratorClass;
+	g_classTable[count++] = kBonusClass;
+	g_classTable[count++] = kVladimirBonusClass;
+	g_classTable[count++] = kBonusGenDescriptorClass;
+	g_classTable[count++] = kBonusGeneratorClass;
+	g_classTable[count++] = kStatusPanelClass;
+	g_classTable[count++] = kAwInvBonusClass;
+	g_classTable[count++] = kAwMovingKillerClass;
+	g_classTable[count++] = kArmageddonClass;
+	g_classTable[count++] = kCloudClass;
+	g_classTable[count++] = kKryvzhaClass;
+	g_classTable[count++] = kLoc8KryvzhaClass;
+	g_classTable[count++] = kLoc9KryvzhaClass;
+	g_classTable[count++] = kPechenegKuryaClass;
+	g_classTable[count++] = kLoc5BearClass;
+	g_classTable[count++] = kLoc5BearBullet9Class;
+	g_classTable[count++] = kLoc5BearProtectedClass;
+	g_classTable[count++] = kEvilTeleportControllerClass;
+	g_classTable[count++] = kRessurectFireClass;
+
+	g_extraClassInfos = g_classTable;
+	g_extraClassCount = count;
+}
+
+} // End of namespace Vladimir
+
+} // End of namespace NGI

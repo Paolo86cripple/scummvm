@@ -139,7 +139,7 @@ bool PSound::createBuffer() {
 		_data = readWave(Common::Path(g_ngi->_game->waveFileName(_path), '\\'), nullptr, _dataSize);
 
 		if (!_data)
-			warning("Cannot open the wave %s", _path.c_str());
+			warning("Cannot open the wave %s", transCyrillic(_path));
 	}
 
 	if (!_data)
@@ -246,7 +246,7 @@ void PSound::stopSlot(SoundSlot &slot) {
 
 // IDirectSoundBuffer::SetCurrentPosition(0) and Play(0, 0, flags)
 void PSound::startSlot(SoundSlot &slot, int flags) {
-	debug(1, "Sound: start %08i %s flags %d", _id, _title.c_str(), flags);
+	debug(1, "Sound: start %08i %s flags %d", _id, transCyrillic(_title), flags);
 
 	g_ngi->_mixer->stopHandle(slot._handle);
 
@@ -255,6 +255,10 @@ void PSound::startSlot(SoundSlot &slot, int flags) {
 	slot._owner = this;
 	slot._playFlags = flags;
 	slot._startTime = soundNow();
+
+	// Play fails with DSERR_INVALIDPARAM for a flag it does not know: the sound stays silent
+	if (flags & ~kPlayKnownFlags)
+		return;
 
 	// a silent buffer starts without a channel
 	if (cullsSilent() && slot._volume <= -10000) {
@@ -329,8 +333,43 @@ void PSound::playSlot(SoundSlot &slot, int flags, int aniId, int aniCopyId, int 
 	setPanAndVolumeByStaticAni(slot);
 }
 
+// the buffers that hold a mixer channel now
+static int activeVoices() {
+	int count = 0;
+
+	if (!g_soundLists)
+		return 0;
+
+	for (uint i = 0; i < g_soundLists->size(); i++) {
+		const Common::Array<PSound *> &sounds = (*g_soundLists)[i]->_sounds;
+
+		for (uint j = 0; j < sounds.size(); j++) {
+			PSound *sound = sounds[j];
+
+			if (!sound)
+				continue;
+
+			if (PSound::isPlaying(sound->_main) && !sound->_main._culled)
+				count++;
+
+			for (int k = 0; k < kSlotCountMax; k++) {
+				if (PSound::isPlaying(sound->_dups[k]) && !sound->_dups[k]._culled)
+					count++;
+			}
+		}
+	}
+
+	return count;
+}
+
 // Sound_play (4289C0), 41EE20: the buffer that plays (null on the first play in 4289C0)
 SoundSlot *PSound::play(int flags, int aniId, int aniCopyId, int volume, int pan) {
+	// Sound_play (41EF30) has no limit, a start above the host mixer limit is dropped
+	const int voices = g_ngi->_game->maxSoundVoices();
+
+	if (voices && !(flags & kPlayLooping) && activeVoices() >= voices)
+		return nullptr;
+
 	if (!_main._buffer) {
 		updateVolume();
 
@@ -548,6 +587,12 @@ void PSoundList::free() {
 		delete _sounds[i];
 
 	_sounds.clear();
+}
+
+// SoundList_freeAll (41F4F0)
+void PSoundList::freeBuffers() {
+	for (uint i = 0; i < _sounds.size(); i++)
+		_sounds[i]->free();
 }
 
 // SoundList_loadFromVar (429050)

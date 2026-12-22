@@ -46,8 +46,8 @@ struct FontInfo {
 	uint32 _color = 0xFFFF;
 	/** [3] the file */
 	const byte *_file = nullptr;
-	/** [4] header +12 */
-	int _field4 = 0;
+	/** [4] header +12, no reader in vrtPutText and ngiGetTextWidth */
+	int _header12 = 0;
 };
 
 /** vrtPutDib: the part src at (x, y), blend mode 1 if alpha < 255; false for other pictures */
@@ -64,6 +64,8 @@ int ngiGetTextWidth(const FontInfo *info, const char *text);
 void vrtPutText(const FontInfo *info, const char *text, int x, int y);
 /** vrtLine (10005970): the pixels of the pattern (all bits set: solid), clipped to the screen */
 void vrtLine(uint32 color, uint32 pattern, int x1, int y1, int x2, int y2);
+/** vrtPutPixel (vladimir import, debug circle only): a STUB, it warns and draws nothing */
+void vrtPutPixel(uint32 color, int mode, int x, int y);
 /** vrtRectangle: both corners are inside, colour 0x00RRGGBB; alpha < 255 is blend mode 1 */
 void vrtRectangle(uint32 color, int x1, int y1, int x2, int y2, byte alpha = 0xFF);
 

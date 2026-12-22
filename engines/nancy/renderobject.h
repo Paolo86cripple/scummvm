@@ -73,6 +73,11 @@ public:
 	void setMasked(bool isMasked);
 	bool isMasked() const { return _isMasked; }
 
+	// A picture with alpha whose pixels are all opaque hides what is behind it,
+	// and is copied without blending
+	void setOpaque(bool isOpaque) { _isOpaque = isOpaque; }
+	bool isOpaque() const { return _isOpaque; }
+
 	// Nancy26: the part of the screen the object gets drawn in; empty for all of it
 	void setClipRect(const Common::Rect &clip);
 	const Common::Rect &getClipRect() const { return _clipRect; }
@@ -125,6 +130,11 @@ public:
 	uint32 getTieOrder() const { return _tieOrder; }
 	void setTieOrder(uint32 order) { _tieOrder = order; }
 
+	// What decides between the parts of one record, which share its z and its
+	// tie order. Parts with a higher one are drawn over the others.
+	uint8 getPartOrder() const { return _partOrder; }
+	void setPartOrder(uint8 order) { _partOrder = order; }
+
 	// What comes before the z order: Nancy19 to Nancy20 draw each stream in a
 	// layer of its own. The UI is in front of all of them.
 	static const int32 kUILayer = 0x7FFFFFFF;
@@ -165,8 +175,10 @@ protected:
 	bool _isNativeResolution = false;
 	bool _isStencil = false;
 	bool _isMasked = false;
+	bool _isOpaque = false;
 	uint16 _z;
 	uint32 _tieOrder = 0;
+	uint8 _partOrder = 0;
 	int32 _layer = 0;
 	double _exactZ = kNoExactZ;
 	Common::Rect _drawnScreenPosition;

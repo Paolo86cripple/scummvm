@@ -3,6 +3,7 @@ MODULE := engines/ngi
 # the solver must give the same bits as the plain double arithmetic of the original (no fused multiply-add)
 $(MODULE)/physics/ode/%.o: CXXFLAGS += -ffp-contract=off
 $(MODULE)/aw/lostpilots/%.o: CXXFLAGS += -ffp-contract=off
+$(MODULE)/aw/vladimir/%.o: CXXFLAGS += -ffp-contract=off
 
 # ODE/OPCODE read floats as integers through casts (IR(x) in OPCODE), which strict aliasing breaks
 $(MODULE)/physics/ode/%.o: CXXFLAGS += -fno-strict-aliasing
@@ -390,6 +391,40 @@ MODULE_OBJS = \
 	aw/pilot7/scrollscene.o \
 	aw/pilot7/splitscene.o \
 	aw/pilot7/ui.o \
+	aw/vladimir/armageddon.o \
+	aw/vladimir/attacks.o \
+	aw/vladimir/bears.o \
+	aw/vladimir/bullets.o \
+	aw/vladimir/cloud.o \
+	aw/vladimir/damage.o \
+	aw/vladimir/dialogs.o \
+	aw/vladimir/generators.o \
+	aw/vladimir/glue.o \
+	aw/vladimir/help.o \
+	aw/vladimir/hero.o \
+	aw/vladimir/hero_data.o \
+	aw/vladimir/hud.o \
+	aw/vladimir/items.o \
+	aw/vladimir/kids.o \
+	aw/vladimir/knyaz.o \
+	aw/vladimir/kryvzha.o \
+	aw/vladimir/kurya.o \
+	aw/vladimir/module.o \
+	aw/vladimir/pathbullets.o \
+	aw/vladimir/pecheneg.o \
+	aw/vladimir/pecheneg_level.o \
+	aw/vladimir/pecheneg_shooter.o \
+	aw/vladimir/pecheneg_walker.o \
+	aw/vladimir/polygon.o \
+	aw/vladimir/project.o \
+	aw/vladimir/registry.o \
+	aw/vladimir/render.o \
+	aw/vladimir/repository.o \
+	aw/vladimir/scene.o \
+	aw/vladimir/spawner.o \
+	aw/vladimir/start.o \
+	aw/vladimir/teleport.o \
+	aw/vladimir/zcontroller.o \
 	debugger/frametimes.o \
 	debugger/loaddump.o \
 	debugger/physicstest.o \
