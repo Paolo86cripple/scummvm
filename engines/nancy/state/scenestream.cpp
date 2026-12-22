@@ -599,6 +599,18 @@ void SceneStreamManager::loadNow(const Common::String &name) {
 	_running = running;
 }
 
+void SceneStreamManager::runNow(const Common::String &name) {
+	SceneStream *stream = find(name);
+	if (!stream) {
+		return;
+	}
+
+	SceneStream *running = _running;
+	_running = stream;
+	stream->update();
+	_running = running;
+}
+
 void SceneStreamManager::end(const Common::String &name) {
 	SceneStream *stream = name.empty() ? _running : find(name);
 	if (!stream) {
@@ -707,6 +719,13 @@ void SceneStreamManager::changeScene(const Common::String &name, const Common::S
 
 Common::String SceneStreamManager::getSceneName(const Common::String &name) const {
 	if (name.equalsIgnoreCase(getMainStreamName())) {
+#ifdef ENABLE_NANCY_V4
+		// Nancy22's managers run before the scene of a saved game loads, and
+		// wait for one to be there
+		if (g_nancy->getGameType() >= kGameTypeNancy19 && !findScriptScene(name)) {
+			return Common::String();
+		}
+#endif
 		return NancySceneState.getMainSceneName();
 	}
 
@@ -1010,9 +1029,10 @@ void SceneStreamManager::handleScriptInput(NancyInput &input) {
 		sendScriptMouseEvent(entries, Script::kEventLeftDown, point, inViewport, _running);
 	}
 
+	// A click goes out before the release of the button, as in the original
 	if (input.input & NancyInput::kLeftMouseButtonUp) {
-		sendScriptMouseEvent(entries, Script::kEventLeftUp, point, inViewport, _running);
 		sendScriptMouseEvent(entries, Script::kEventLeftClick, point, inViewport, _running);
+		sendScriptMouseEvent(entries, Script::kEventLeftUp, point, inViewport, _running);
 	}
 
 	if (input.input & NancyInput::kRightMouseButtonDown) {
@@ -1020,8 +1040,8 @@ void SceneStreamManager::handleScriptInput(NancyInput &input) {
 	}
 
 	if (input.input & NancyInput::kRightMouseButtonUp) {
-		sendScriptMouseEvent(entries, Script::kEventRightUp, point, inViewport, _running);
 		sendScriptMouseEvent(entries, Script::kEventRightClick, point, inViewport, _running);
+		sendScriptMouseEvent(entries, Script::kEventRightUp, point, inViewport, _running);
 	}
 
 	// Every record tracks mouse wheel events, one notch at a time; up is 1

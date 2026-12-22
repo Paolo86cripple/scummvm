@@ -136,6 +136,10 @@ void CAwInvItem::freeImages() {
 int CAwInvItem::startMove(void *surface, int x, int y) {
 	Texture *image;
 
+	// CAwInvItem_vf6 (47B3F0) draws nothing without the normal image
+	if (g_ngi->_gameVersion >= 200605 && !_imageNormal)
+		return 0;
+
 	if (_itemFlags & 2)
 		image = _imageHot;
 	else if (_itemFlags & 4)
@@ -206,6 +210,10 @@ int CAwInvStock::takeItem(CGameObject *hero, int idItem, CAwPickable *pickable) 
 		}
 	}
 
+	// CAwInvStock_takeItem (47BD60): the hero takes the item itself
+	if (hero && found && g_ngi->_gameVersion >= 200605)
+		return static_cast<CHeroBase *>(hero)->pickUp(found);
+
 	if (hero && found)
 		return CHero_addInvItem(static_cast<CHero *>(hero), found);
 
@@ -227,9 +235,15 @@ CAwPickable::CAwPickable() : _idInvItem(0), _centerX(0), _centerY(0), _origX(0),
 CAwPickable::CAwPickable(const CAwPickable &src) : CAwPicture(src), _idInvItem(src._idInvItem), _centerX(src._centerX),
 		_centerY(src._centerY), _origX(src._origX), _origY(src._origY), _origX2(src._origX2), _bobY(src._bobY),
 		_pickFlags(src._pickFlags), _idSnd(src._idSnd) {
+	// CAwPickable_ctorCopy (479D90): the points are copied, the slot of the generator is not
+	for (uint i = 0; i < src._offsetPoints.size(); i++)
+		_offsetPoints.push_back(new CFloatPoint(*static_cast<CFloatPoint *>(src._offsetPoints[i])));
 }
 
+// CAwPickable_dtorBody (47A070)
 CAwPickable::~CAwPickable() {
+	for (uint i = 0; i < _offsetPoints.size(); i++)
+		delete _offsetPoints[i];
 }
 
 // CAwPickable_clone (45AF30)
@@ -241,11 +255,69 @@ CGameObject *CAwPickable::clone() {
 int CAwPickable::serialize(GameVar *node, int save, int flag) {
 	CAwPicture::serialize(node, save, flag);
 
+	if (flag && g_ngi->_gameVersion >= 200605) {
+		if (save) {
+			GameVar *array;
+
+			Serializable_saveArrayBegin(array, "m_aOffsetPoints");
+
+			for (uint i = 0; i < _offsetPoints.size(); i++)
+				Serializable_saveArrayItem(array, _offsetPoints[i], save, flag);
+
+			Popovich::GameVar_addSubVar(node, array);
+		} else {
+			Serializable_loadArray(node, "m_aOffsetPoints", _offsetPoints, flag);
+		}
+	}
+
 	Serializable_int(node, save, "m_nIdInvItem", _idInvItem);
 	Serializable_int(node, save, "m_dwPickFlags", _pickFlags);
 	Serializable_int(node, save, "m_nIdSnd", _idSnd);
 
 	return _idSnd;
+}
+
+// the bob of CAwPickable_vf9 (47A5C0) writes the origin without touching the bounds
+static void bobTo(CAwPickable *pickable, int x, int y) {
+	if (g_ngi->_gameVersion >= 200605) {
+		pickable->_region._pos._x = (double)x;
+		pickable->_region._pos._y = (double)y;
+		pickable->_region._pos._z = 0.0;
+	} else {
+		pickable->setPosition(x, y);
+	}
+}
+
+// CAwPickable_tryPick (47A4A0): the hero at the point takes the item, then the picture is gone
+int CAwPickable::tryPick(int x, int y) {
+	CGameObject *hero = getCurrentScene()->findObjectInCell(x, y, nullptr, nullptr, 2);
+
+	if (!hero)
+		return 0;
+
+	if (!getProject()->_invStock->takeItem(hero, _idInvItem, this))
+		return 0;
+
+	sound_playById(_idSnd, 0, 0, -1);
+
+	CScene *scene = getCurrentScene();
+
+	if (!scene)
+		return 0;
+
+	Command *cmd = new Command(0, 17, 114, 0, 0, 0, 1, 0, 0, 0);
+
+	cmd->_param = _bonusSlot;
+	cmd->_auxParam = _bonusId;
+	cmd->_excFlags |= 3;
+	cmd->_parentId &= ~0xFFFF;
+	cmd->postMessage();
+
+	Scene_removeChild(scene, this);
+
+	delete this;
+
+	return 1;
 }
 
 // CAwPickable_vf8 (45B130)
@@ -259,7 +331,7 @@ int CAwPickable::update(int ms) {
 			const int y = pos[1] - 1;
 
 			getPosition(pos);
-			setPosition(pos[0], y);
+			bobTo(this, pos[0], y);
 
 			getPosition(pos);
 
@@ -276,7 +348,7 @@ int CAwPickable::update(int ms) {
 			const int y = pos[1] + 1;
 
 			getPosition(pos);
-			setPosition(pos[0], y);
+			bobTo(this, pos[0], y);
 
 			getPosition(pos);
 
@@ -288,6 +360,19 @@ int CAwPickable::update(int ms) {
 				_bobY = pos[1] - 5;
 			}
 		}
+	}
+
+	if (g_ngi->_gameVersion >= 200605) {
+		int result = tryPick(_centerX, _centerY);
+
+		// the picture is deleted by a successful try
+		for (uint i = 0; !result && i < _offsetPoints.size(); i++) {
+			const CFloatPoint *point = static_cast<CFloatPoint *>(_offsetPoints[i]);
+
+			result = tryPick(_centerX + (int)(int64)point->_x, _centerY + (int)(int64)point->_y);
+		}
+
+		return result;
 	}
 
 	// FaItem_ctorFromArchive (a point), Scene_findObjectInCell: the hero at the center of the picture
@@ -361,6 +446,9 @@ CAwAniPickable::CAwAniPickable() {
 
 // CAwAniPickable_copyCtor (45B620): the animation is a new one
 CAwAniPickable::CAwAniPickable(const CAwAniPickable &src) : CAwPickable(src) {
+	// CAwAniPickable_copyCtor (47ABA0): the animation is assigned
+	if (g_ngi->_gameVersion >= 200605)
+		_dxAni.assign(src._dxAni);
 }
 
 CAwAniPickable::~CAwAniPickable() {
@@ -394,6 +482,10 @@ int CAwAniPickable::serialize(GameVar *node, int save, int flag) {
 
 // CAwAniPickable_vf8 (45B7B0)
 int CAwAniPickable::update(int ms) {
+	// CAwAniPickable_vf9 (47AD40): a clone of the generator is loaded on its first update
+	if (g_ngi->_gameVersion >= 200605 && _dxAni._movement._phases.empty())
+		load();
+
 	_dxAni.update(ms);
 
 	return CAwPickable::update(ms);
@@ -414,7 +506,11 @@ int CAwAniPickable::load() {
 	// the size of the frame of the animation: the float pair at +24 of its record
 	CDxAnimatedObject_getFrameSize(&_dxAni, size);
 
-	_centerX = (int)((double)pos[0] + size[0] * 0.5);
+	// vladimir (47AD80): the x is the position
+	if (g_ngi->_gameVersion >= 200605)
+		_centerX = pos[0];
+	else
+		_centerX = (int)((double)pos[0] + size[0] * 0.5);
 
 	getPosition(pos);
 
@@ -435,6 +531,10 @@ int CAwAniPickable::draw(void *screen, const WinPoint *a2) {
 	const WinPoint *offset = a2;
 	int pos[2];
 
+	// vladimir (47AED0): a copy of the template loads its animation at the first draw
+	if (g_ngi->_gameVersion >= 200605 && _dxAni._movement._phases.empty())
+		load();
+
 	getPosition(pos);
 
 	WinPoint point;
@@ -449,15 +549,19 @@ int CAwAniPickable::draw(void *screen, const WinPoint *a2) {
 
 // AwInvDisplay_ctorDefault (489DE0)
 CAwInvDisplay::CAwInvDisplay() : _idHitpointImage(0), _hitpointImage(nullptr), _hero(nullptr), _idHero(0),
-		_anotherPos(0, 0), _field_1328(0) {
+		_anotherPos(0, 0), _unusedPad(0) {
 }
 
 // AwInvDisplay_ctorCopy (489EE0)
 CAwInvDisplay::CAwInvDisplay(const CAwInvDisplay &src) : CVisibleObject(src), _bgrImage(src._bgrImage),
 		_selectionImage(src._selectionImage), _heroSelectionImage(src._heroSelectionImage),
 		_idHitpointImage(src._idHitpointImage), _hitpointImage(src._hitpointImage), _hero(src._hero),
-		_idHero(src._idHero), _anotherPos(src._anotherPos), _field_1328(src._field_1328) {
+		_idHero(src._idHero), _anotherPos(src._anotherPos), _unusedPad(src._unusedPad) {
 	loadImages();
+}
+
+CHero *CAwInvDisplay::lpHero() const {
+	return static_cast<CHero *>(_hero);
 }
 
 // AwInvDisplay_setHero (489EB0)
@@ -531,15 +635,19 @@ int CAwInvDisplay::unload() {
 // AwInvDisplay_getCurInvItem (48A5D0)
 CAwInvItem *CAwInvDisplay::getCurInvItem() {
 	if (_hero)
-		return CHero_getCurInvItem(_hero);
+		return CHero_getCurInvItem(lpHero());
 
 	return nullptr;
 }
 
 // AwInvDisplay_addInvItem (48A5F0)
 int CAwInvDisplay::addItem(CAwInvItem *item) {
+	// CAwInvDisplay_vf20 (47C6C0): the hero takes the item itself
+	if (_hero && g_ngi->_gameVersion >= 200605)
+		return _hero->pickUp(item);
+
 	if (_hero)
-		return CHero_addInvItem(_hero, item);
+		return CHero_addInvItem(lpHero(), item);
 
 	return 0;
 }
@@ -547,7 +655,7 @@ int CAwInvDisplay::addItem(CAwInvItem *item) {
 // AwInvDisplay_cycleInvItem (48A610)
 int CAwInvDisplay::cycleInvItem(int step) {
 	if (_hero)
-		return CHero_cycleInvItem(_hero, step);
+		return CHero_cycleInvItem(lpHero(), step);
 
 	return 0;
 }
@@ -560,19 +668,19 @@ CAwInvItem *CAwInvDisplay::getLastItem() {
 	int slot = 1;
 
 	do {
-		if (!CHero_getInvItem(_hero, slot))
+		if (!CHero_getInvItem(lpHero(), slot))
 			break;
 
 		++slot;
 	} while (slot < 4);
 
-	return CHero_getInvItem(_hero, slot - 1);
+	return CHero_getInvItem(lpHero(), slot - 1);
 }
 
 // AwInvDisplay_removeInvItemById (48A650)
 int CAwInvDisplay::removeItem(CAwInvItem *item) {
 	if (_hero)
-		return CHero_removeInvItemById(_hero, item);
+		return CHero_removeInvItemById(lpHero(), item);
 
 	return 0;
 }
@@ -580,7 +688,7 @@ int CAwInvDisplay::removeItem(CAwInvItem *item) {
 // AwInvDisplay_postLoad (48A670)
 int CAwInvDisplay::postLoad() {
 	if (!_hero)
-		_hero = dynamic_cast<CHero *>(Scene_getChildById(getCurrentScene(), _idHero));
+		_hero = dynamic_cast<CHeroBase *>(Scene_getChildById(getCurrentScene(), _idHero));
 
 	return 1;
 }
@@ -651,12 +759,12 @@ int CAwInvDisplay::draw(void *screen, const WinPoint *offset) {
 
 	getPosition(pos);
 
-	CHero_drawIcon(_hero, pos[0] + 6, iconY, iconFlag);
+	CHero_drawIcon(lpHero(), pos[0] + 6, iconY, iconFlag);
 
 	int offsetX = 0;
 
 	for (int slot = 0; slot < 4; slot++) {
-		CAwInvItem *item = CHero_getInvItem(_hero, slot);
+		CAwInvItem *item = CHero_getInvItem(lpHero(), slot);
 
 		if (item) {
 			getPosition(pos);
@@ -677,7 +785,7 @@ int CAwInvDisplay::draw(void *screen, const WinPoint *offset) {
 
 	getPosition(pos);
 
-	point.x = pos[0] + 25 * CHero_getCurSlot(_hero) + 83;
+	point.x = pos[0] + 25 * CHero_getCurSlot(lpHero()) + 83;
 	point.y = selectionY;
 
 	_selectionPicture.draw(screen, &point);
@@ -969,12 +1077,12 @@ int CAwInvCtrl::draw(void *screen) {
 	return CScene::draw(screen);
 }
 
-// j_Scene_enter (48B120)
+// j_Scene_load (48B120)
 int CAwInvCtrl::load() {
 	return CScene::load();
 }
 
-// j_Scene_vfn21 (48B130)
+// j_Scene_unload (48B130)
 int CAwInvCtrl::unload() {
 	return CScene::unload();
 }

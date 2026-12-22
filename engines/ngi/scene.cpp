@@ -506,7 +506,7 @@ bool SceneTag::load(MfcArchive &file) {
 
 	_tag = file.readPascalString();
 
-	debugC(6, kDebugLoading, "sceneId: %d  tag: %s", _sceneId, _tag.c_str());
+	debugC(6, kDebugLoading, "sceneId: %d  tag: %s", _sceneId, transCyrillic(_tag));
 
 	return true;
 }
@@ -1957,7 +1957,7 @@ VisibleObject *Scene::findRoamingObject(uint key) const {
 	return nullptr;
 }
 
-// _Rb_tree::_M_insert_unique into the map +156 (AddRoamingObjects 12300C, sub_123D0C)
+// _Rb_tree::_M_insert_unique into the map +156 (AddRoamingObjects 12300C, AddRoamingObject 123D0C)
 void Scene::insertRoamingObject(VisibleObject *object) {
 	const uint key = object->getKey();
 	uint pos = 0;
@@ -2144,7 +2144,7 @@ bool Scene::onMouseLKeyUp(uint32 id, float x, float y) {
 				if (g_ngi->_gameVersion >= 201501) {
 					InteractionController *interactions = getGameLoaderInteractionController();
 					if (Interact *interact = interactions->findInteraction(sceneX, sceneY)) {
-						debugC(1, kDebugInfo, "INFO t %u INTERACTION %s at %d,%d starts (object %d)", g_system->getMillis(), interact->_actionName.c_str(), (int)sceneX, (int)sceneY,
+						debugC(1, kDebugInfo, "INFO t %u INTERACTION %s at %d,%d starts (object %d)", g_system->getMillis(), transCyrillic(interact->_actionName), (int)sceneX, (int)sceneY,
 							interact->_objectId);
 						interactions->tryStartInteract(this, interact);
 					}

@@ -48,7 +48,7 @@ enum {
 	kMsgObject = 17
 };
 
-// dword_51682C: the frame of the destroy movement from which the object is not solid any more
+// the frame of the destroy movement from which the object is not solid any more (51682C)
 static int g_destructFrame = 0;
 
 // dMassSetZero and dMassSetParameters (mass, no centre, inertia 1 1 1) on the body
@@ -440,7 +440,10 @@ int CDestructableObject::update(int ms) {
 
 	if (_destroyed) {
 		if (hasMovement()) {
-			if (g_destructFrame != 0 && _curFrame >= g_destructFrame)
+			// CDestructableObject_update (4921D0) reads the frame of the movement itself
+			const int frame = g_ngi->_gameVersion >= 200605 ? getCurPhaseIndex() : _curFrame;
+
+			if (g_destructFrame != 0 && frame >= g_destructFrame)
 				_flags &= ~kFlagSolid;
 		} else {
 			removeFromProject();
@@ -753,7 +756,8 @@ int CAwCylinderKiller::attachBody(PhysWorld *world) {
 		odeJointAttach(_plane, _body, nullptr);
 	}
 
-	if (_geom) {
+	// CAwCylinderKiller_attachBody (4871F0) does not look at the old geom again
+	if (g_ngi->_gameVersion < 200605 && _geom) {
 		odeGeomDestroy(_geom);
 		_geom = nullptr;
 	}
@@ -771,6 +775,10 @@ int CAwCylinderKiller::attachBody(PhysWorld *world) {
 	else
 		diameter = (r.right - r.left) * kPixelToMeter;
 
+	// the diameter is kept as a float
+	if (g_ngi->_gameVersion >= 200605)
+		diameter = (float)diameter;
+
 	_geom = odeCreateCCylinder(nullptr, diameter * 0.5, 1.0);
 	odeGeomSetBody(_geom, _body);
 	odeGeomSetPosition(_geom, (r.left + r.right) * kHalfPixelToMeter, (r.top + r.bottom) * kHalfPixelToMeter, 0.0);
@@ -785,7 +793,7 @@ int CAwCylinderKiller::attachBody(PhysWorld *world) {
 
 // ---- CEater ----
 
-// the objects of the work zone (dword_5167F0)
+// the objects of the work zone (5167F0)
 static Common::Array<CGameObject *> &eaterObjects() {
 	static Common::Array<CGameObject *> objects;
 
@@ -889,7 +897,7 @@ int CEater::handleMessage(Command *msg, int parId) {
 
 // ---- CTransporter ----
 
-// the objects of the belt zone (dword_516814)
+// the objects of the belt zone (516814)
 static Common::Array<CGameObject *> &transporterObjects() {
 	static Common::Array<CGameObject *> objects;
 
@@ -1583,22 +1591,6 @@ int CMassiveBullet::attachBody(PhysWorld *world) {
 	return result;
 }
 
-// MassiveBullet_dropJointsTo (483570)
-void CMassiveBullet::dropJointsTo(PhysBody *other) {
-	int i = 0;
-
-	while (i < odeBodyGetNumJoints(_body)) {
-		PhysJoint *joint = odeBodyGetJoint(_body, i);
-
-		if (odeJointGetBody(joint, 0) == other || odeJointGetBody(joint, 1) == other) {
-			odeJointAttach(joint, nullptr, nullptr);
-			i--;
-		}
-
-		i++;
-	}
-}
-
 // MassiveBullet_onContact (483030)
 int CMassiveBullet::onContact(CCollision *info) {
 	CPhysicalObject *other = static_cast<CPhysicalObject *>(info->_other);
@@ -1616,7 +1608,7 @@ int CMassiveBullet::onContact(CCollision *info) {
 				_sndPlays = 1;
 			}
 
-			if (((other->_categoryBits & 2) && isKindOf(other, "CHero") && !(static_cast<CHero *>(other)->_heroFlags & 0x10)) || (other->_flags & 0x10)) {
+			if (((other->_categoryBits & 2) && isKindOf(other, "CHero") && !(static_cast<CHeroBase *>(other)->_heroFlags & 0x10)) || (other->_flags & 0x10)) {
 				Command cmd;
 
 				cmd._param = StaticGameObject_getId(this);
@@ -1798,7 +1790,7 @@ int CMassiveSource::fire() {
 
 // ---- CVolumeBullet ----
 
-// g_volumeObjects: the scratch array of Scene_moveObject (dword_5167D8)
+// g_volumeObjects: the scratch array of Scene_moveObject (5167D8)
 static Common::Array<CGameObject *> &volumeObjects() {
 	static Common::Array<CGameObject *> objects;
 
@@ -1855,14 +1847,22 @@ int CVolumeBullet::postLoad() {
 int CVolumeBullet::onContact(CCollision *info) {
 	if ((info->_other->_flags & kFlagSolid) && _state != 1) {
 		calcAttackRect();
-		explode(info->_other);
+
+		// CVolumeBullet_onContact (497580): the result of the explosion
+		const int result = explode(info->_other);
+
+		return g_ngi->_gameVersion >= 200605 ? result : 0;
 	}
+
+	// 497580: a solid object of an exploded bullet gives 1
+	if (g_ngi->_gameVersion >= 200605)
+		return info->_other->_flags & kFlagSolid ? 1 : 0;
 
 	return 0;
 }
 
 // VolumeBullet_explode (484A60)
-void CVolumeBullet::explode(CGameObject *victim) {
+int CVolumeBullet::explode(CGameObject *victim) {
 	if (!victim)
 		victim = getCurrentScene()->findObjectInRowOfCells(CVisibleObject_getRect(this), "CHero", nullptr, -1);
 
@@ -1895,7 +1895,8 @@ void CVolumeBullet::explode(CGameObject *victim) {
 	odeBodyAddForce(_body, 0.0, 0.0, 0.0);
 	odeBodySetLinearVel(_body, 0.0, 0.0, 0.0);
 	resetToStatics();
-	playMovement(_idMoveExplode, 0);
+
+	return playMovement(_idMoveExplode, 0);
 }
 
 // VolumeBullet_update (484D20)

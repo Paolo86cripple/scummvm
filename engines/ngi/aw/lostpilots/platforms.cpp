@@ -140,6 +140,52 @@ int CFloatingPlatform::serialize(GameVar *node, int save, int flag) {
 	return _platformFlags;
 }
 
+// CFloatingPlatform_carryRider (47DA30): the line follows, what stands on it gets the speed
+void CFloatingPlatform::carryRider(const CFloatPoint &force) {
+	if (!_line)
+		return;
+
+	const WinPoint p = posInt(this);
+
+	_line->moveBodyTo(p.x, p.y - 3);
+	odeBodySetLinearVel(_line->_body, 0, 0, 0);
+
+	if (_timer >= 0 && !(_platformFlags & kPlatformCarry))
+		return;
+
+	Common::Array<CGameObject *> found;
+
+	_platformFlags &= ~kPlatformCarry;
+	_timer = 100;
+
+	WinRect rect;
+
+	getRect(&rect);
+
+	if (!getCurrentScene()->findObjectsInRect(rect, &found, nullptr, this))
+		return;
+
+	for (uint i = 0; i < found.size(); i++) {
+		CGameObject *object = found[i];
+		CPhysicalObject *physical = dynamic_cast<CPhysicalObject *>(object);
+
+		// guard: the original reads the category of any object
+		if ((object->_flags & kFlagActive) || _line == object || !physical || (physical->_categoryBits & 0x60))
+			continue;
+
+		WinRect objectRect;
+		WinRect ownRect;
+
+		CVisibleObject_getRect(object, &objectRect);
+		getRect(&ownRect);
+
+		if (objectRect.bottom < ownRect.bottom) {
+			carryObject(object, (float)force._x, odeBodyGetLinearVel(_body)[0], _body);
+			_platformFlags |= kPlatformCarry;
+		}
+	}
+}
+
 // CFloatingPlatform_vf23 (46E6E0)
 int CFloatingPlatform::afterMove(int ms) {
 	CPhysicalObject::afterMove(ms);
@@ -173,6 +219,12 @@ int CFloatingPlatform::afterMove(int ms) {
 		}
 	}
 
+	if (g_ngi->_gameVersion >= 200605) {
+		carryRider(force);
+
+		return 0;
+	}
+
 	if (_line) {
 		const WinPoint p = posInt(this);
 
@@ -180,7 +232,7 @@ int CFloatingPlatform::afterMove(int ms) {
 		odeBodySetLinearVel(_line->_body, 0, 0, 0);
 
 		if (_timer < 0 || (_platformFlags & kPlatformCarry)) {
-			Common::Array<CGameObject *> found; // dword_516C28
+			Common::Array<CGameObject *> found; // the scratch array of the platform (516C28)
 
 			_platformFlags &= ~kPlatformCarry;
 			_timer = 300;
@@ -567,7 +619,7 @@ int CMovingBlock::onContact(CCollision *info) {
 // CMovingBlock_vf23 (47E290)
 int CMovingBlock::afterMove(int ms) {
 	if (!(_platformFlags & kPlatformPaused) && (_platformFlags & kPlatformCarry)) {
-		Common::Array<CGameObject *> found; // dword_516C28
+		Common::Array<CGameObject *> found; // the scratch array of the platform (516C28)
 
 		_platformFlags &= ~kPlatformCarry;
 

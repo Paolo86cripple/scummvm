@@ -30,7 +30,7 @@ namespace NGI {
 
 namespace Lostpilots {
 
-// dbl_516060: the length that FloatPoint_normalize leaves behind
+// the length that FloatPoint_normalize leaves behind (516060)
 double g_vectorLength = 0.0;
 
 // ---- the serialization layer ----
@@ -64,6 +64,13 @@ const char *Serializable_className(const char *name) {
 
 // Serializable_findRuntimeClass (450DB0)
 static const ClassInfo *Serializable_findRuntimeClass(const char *nodeName) {
+	for (int i = 0; i < g_extraClassCount; i++) {
+		const ClassInfo *info = &g_extraClassInfos[i];
+
+		if (!strcmp(nodeName, Serializable_className(info->name)))
+			return info;
+	}
+
 	for (int i = 0; i < kClassCount; i++) {
 		const ClassInfo *info = &g_classInfos[i];
 
@@ -280,11 +287,11 @@ int CSerializable::serialize(GameVar *node, int save, int flag) {
 // ---- CStaticGameObject ----
 
 // StaticGameObject_ctor (450EE0)
-CStaticGameObject::CStaticGameObject() : _field4(0), _id(0), _flags(0) {
+CStaticGameObject::CStaticGameObject() : _unusedType(0), _id(0), _flags(0) {
 }
 
 // StaticGameObject_ctorCopy (450F60)
-CStaticGameObject::CStaticGameObject(const CStaticGameObject &src) : CSerializable(), _field4(0), _id(src._id), _flags(src._flags), _name(src._name) {
+CStaticGameObject::CStaticGameObject(const CStaticGameObject &src) : CSerializable(), _unusedType(0), _id(src._id), _flags(src._flags), _name(src._name) {
 }
 
 // StaticGameObject_setName (451130)
@@ -408,6 +415,12 @@ WinRect CFloatRect::toRect() const {
 	r.bottom = (int)(int64)(_bottom + (_bottom < 0.0 ? -0.5 : 0.5));
 
 	return r;
+}
+
+// CFloatRect_equalsRect (45C5D0): the corners cut to integers
+bool CFloatRect::equalsRect(const WinRect &r) const {
+	return (uint32)(int64)_bottom == (uint32)r.bottom && (uint32)(int64)_top == (uint32)r.top &&
+		(uint32)(int64)_left == (uint32)r.left && (uint32)(int64)_right == (uint32)r.right;
 }
 
 // FloatRect_offset (452E00)
@@ -552,11 +565,11 @@ void CRegion::unused(int a1) {
 // ---- CGameObject ----
 
 // CGameObject_ctorDefault (451E30)
-CGameObject::CGameObject() : _field264(-1) {
+CGameObject::CGameObject() : _unusedId(-1) {
 }
 
 // GameObject_ctorCopy (451EB0)
-CGameObject::CGameObject(const CGameObject &src) : CStaticGameObject(src), _field264(src._field264) {
+CGameObject::CGameObject(const CGameObject &src) : CStaticGameObject(src), _unusedId(src._unusedId) {
 	_region.setOrigin(src._region.getOrigin());
 	_region._data = src._region._data;
 	_region.updateBounds();
@@ -644,14 +657,19 @@ int CGameObject::restartSound() {
 	return 0;
 }
 
+// vladimir slot 29 (407810)
+int CGameObject::onRemove() {
+	return 1;
+}
+
 // ---- CVisibleObject ----
 
 // VisibleObject_ctorDefault (4520F0)
-CVisibleObject::CVisibleObject() : _idVis(0), _shown(1) {
+CVisibleObject::CVisibleObject() : _idVis(0), _visibleFlag(1) {
 }
 
 // VisibleObject_ctorCopy (452140)
-CVisibleObject::CVisibleObject(const CVisibleObject &src) : CGameObject(src), _idVis(src._idVis), _shown(src._shown) {
+CVisibleObject::CVisibleObject(const CVisibleObject &src) : CGameObject(src), _idVis(src._idVis), _visibleFlag(src._visibleFlag) {
 }
 
 // CVisibleObject_getRect (402060)
@@ -754,11 +772,26 @@ int nextPowerOfTwo(int value) {
 
 // randomRange (48B1C0); rand() of the original is the engine generator
 int randomRange(int a, int b) {
-	return (int)(int64)((double)g_ngi->_rnd.getRandomNumber(32767) * (double)0.00003051851f * (double)(a - b) + (double)b);
+	// randomRange (4A11B0): vladimir counts the upper bound in
+	const int span = g_ngi->_gameVersion >= 200605 ? a - b + 1 : a - b;
+
+	return (int)(int64)((double)g_ngi->_rnd.getRandomNumber(32767) * (double)0.00003051851f * (double)span + (double)b);
 }
 
 // GameObject_removeFromProject (4545A0): the object leaves the scene and is deleted
 void CGameObject::removeFromProject() {
+	if (g_ngi->_gameVersion >= 200605) {
+		// GameObject_removeFromProject (45DEB0)
+		if (!onRemove())
+			return;
+
+		// guard: the original reads +316 of any object, the id of the cycled sound of an animated one
+		CAnimatedObject *animated = dynamic_cast<CAnimatedObject *>(this);
+
+		if (animated && animated->_idCycledSnd)
+			animated->runQueue();
+	}
+
 	CScene *scene = static_cast<CScene *>(getCurrentSceneEntry());
 
 	if (scene)

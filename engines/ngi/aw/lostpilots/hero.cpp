@@ -422,7 +422,7 @@ int CHero::getStateMovementId(int state) {
 int CHero::resetState() {
 	_heroFlags = 6;
 	_flags |= 1;
-	_jumpTime = 0;
+	_jumpPushMs = 0;
 	_curHitpoints = _maxHitpoints;
 
 	for (int i = 0; i < 4; i++) {
@@ -449,7 +449,9 @@ int CHero::useItem(CAwInvItem *item) {
 }
 
 // CHero_vf38 (465BA0)
-int CHero::copyState(CHero *src) {
+int CHero::copyState(CHeroBase *base) {
+	CHero *src = static_cast<CHero *>(base);
+
 	for (int i = 0; i < 4; i++) {
 		delete _inv[i];
 		_inv[i] = src->_inv[i] ? new CAwInvItem(*src->_inv[i]) : nullptr;
@@ -610,7 +612,7 @@ bool CHero::ladderInDirection() {
 	if (_heroFlags & 0x80) {
 		y = CVisibleObject_getRect(this).bottom + 1;
 	} else if (_heroFlags & 0x40) {
-		y = CVisibleObject_getRect(this).bottom - _field1008;
+		y = CVisibleObject_getRect(this).bottom - _ladderGripHeight;
 	} else {
 		const int top = CVisibleObject_getRect(this).top;
 
@@ -1143,8 +1145,8 @@ int CHero::update(int ms) {
 					moveBodyTo(ladderPos[0], (int)(int64)(world._top - (double)dy));
 				}
 
-				_offX = _ladderOffX;
-				_offY = _ladderOffY;
+				_offX = _idleOffX;
+				_offY = _idleOffY;
 				setIdleStatics(0);
 				_collideBits |= 8;
 				odeBodySetLinearVel(_body, 0.0, 0.0, 0.0);
@@ -1165,7 +1167,7 @@ int CHero::update(int ms) {
 				int ladderPos[2];
 
 				ladder->getPosition(ladderPos);
-				moveBodyTo(ladderPos[0], (int)(int64)(world._top - (double)half + (double)_field1008));
+				moveBodyTo(ladderPos[0], (int)(int64)(world._top - (double)half + (double)_ladderGripHeight));
 			}
 
 			playMovement(getMoveId(18, 0), 0);

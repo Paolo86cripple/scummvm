@@ -265,10 +265,11 @@ Common::Rect RecordGraphic::getDrawArea() {
 	return Common::Rect(viewport->screenPosition.width(), viewport->screenPosition.height());
 }
 
-void RecordGraphic::setScriptZ(double z, const SceneContext &context, uint32 recordOrder) {
+void RecordGraphic::setScriptZ(double z, const SceneContext &context, uint32 recordOrder, uint8 partOrder) {
 	const uint32 tieOrder = g_nancy->getGameType() < kGameTypeNancy26 ? recordOrder : 0;
-	if (tieOrder != getTieOrder()) {
+	if (tieOrder != getTieOrder() || partOrder != getPartOrder()) {
 		setTieOrder(tieOrder);
+		setPartOrder(partOrder);
 		g_nancy->_graphics->reorderObject(this);
 	}
 
@@ -476,6 +477,33 @@ void placePicture(RecordGraphic &graphic, Graphics::ManagedSurface &image, const
 	// whole image would
 	Common::Rect texelArea(source.left - 1, source.top - 1, source.right + 1, source.bottom + 1);
 	texelArea.clip(Common::Rect(image.w, image.h));
+
+	// Only the part of the picture the area drawn shows needs its texels, with
+	// the ones around it that filtering mixes in. The 16 tiles of Nancy25's map
+	// are 1000x1000, and the viewport shows a small part of them as it zooms.
+	if (canDraw && isFiltered) {
+		double minX = rowStartX;
+		double maxX = rowStartX;
+		double minY = rowStartY;
+		double maxY = rowStartY;
+		for (int corner = 1; corner < 4; ++corner) {
+			const double across = (corner & 1) ? out.w : 0.0;
+			const double down = (corner & 2) ? out.h : 0.0;
+			const double x = rowStartX + across * stepXAcross + down * stepXDown;
+			const double y = rowStartY + across * stepYAcross + down * stepYDown;
+			minX = MIN(minX, x);
+			maxX = MAX(maxX, x);
+			minY = MIN(minY, y);
+			maxY = MAX(maxY, y);
+		}
+
+		texelArea.clip(Common::Rect(
+			source.left + CLIP<int>((int)floor(minX) - 2, -kLimit, kLimit),
+			source.top + CLIP<int>((int)floor(minY) - 2, -kLimit, kLimit),
+			source.left + CLIP<int>((int)ceil(maxX) + 2, -kLimit, kLimit),
+			source.top + CLIP<int>((int)ceil(maxY) + 2, -kLimit, kLimit)));
+	}
+
 	const double texelOffsetX = source.left - texelArea.left;
 	const double texelOffsetY = source.top - texelArea.top;
 	Common::Array<uint32> texels;
@@ -1440,9 +1468,15 @@ void OverrideRecord::updateGraphics() {
 		memcpy(shown.getPixels(), _renderSurface.getPixels(), shown.pitch * shown.h);
 		_canvas->addChangedArea(changed);
 		_canvas->setNeedsRedraw(true);
+
+		const GraphicsManager::AlphaCoverage coverage = GraphicsManager::getAlphaCoverage(shown);
+		_isCanvasClear = coverage == GraphicsManager::kCoversNothing;
+		_canvas->setOpaque(coverage == GraphicsManager::kCoversAll);
 	}
 
-	_canvas->setVisible(true, false);
+	// The faders of Nancy24 stay up when they are done, the ones that fade in
+	// with nothing to see
+	_canvas->setVisible(!_isCanvasClear, false);
 }
 
 // this:Done()
@@ -3476,6 +3510,10 @@ void MovieRecord::applyPosition() {
 			surface.clear(0);
 			_player.drawFrame(surface, source, Common::Point(0, 0));
 			_isFrameDrawn = true;
+
+			// The cinematics of Nancy24 come with alpha, and cover what is behind
+			// them: blending them over it every frame made them choppy
+			_graphic.setOpaque(GraphicsManager::getAlphaCoverage(surface) == GraphicsManager::kCoversAll);
 		}
 
 		_graphic.setTransparent(false);
@@ -3499,6 +3537,7 @@ void MovieRecord::applyPosition() {
 	Common::Rect clipped = source;
 	clipped.clip(Common::Rect(_frame.w, _frame.h));
 	placePicture(_graphic, _frame, clipped, _dest, transform, modColor);
+	_graphic.setOpaque(false);
 }
 
 void MovieRecord::runOnce() {

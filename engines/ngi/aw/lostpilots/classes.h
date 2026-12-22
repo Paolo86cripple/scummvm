@@ -77,6 +77,7 @@ class CAwModalObject;
 class CAwInvStock;
 class CAwInvItem;
 class CHero;
+class CHeroBase;
 class CMovingBlock;
 class CDialogSequence;
 class CCharacter;
@@ -116,6 +117,8 @@ class CInputController : public CSerializable {
 public:
 	// +4 CObArray of CKeyToMessage (data +8, count +12)
 	Common::Array<CKeyToMessage *> _keys;
+	// 200605 +24: the indexes of the keys that are held (CInputController_addPressed 465F40)
+	Common::Array<int> _pressed;
 
 	CInputController();
 	CInputController(const CInputController &) = delete;
@@ -140,6 +143,10 @@ public:
 	// CInputController_findByMessage (45D4C0), CInputController_findByKey (45D4F0): -1 when none
 	int findByMessage(int idMessage) const;
 	int findByKey(int key) const;
+	// CInputController_addPressed (465F40), removePressed (4660D0), isPressed (466120): 200605
+	void addPressed(int index);
+	void removePressed(int index);
+	bool isPressed(int value, int byMessage) const;
 };
 // ---- end CInputController ----
 
@@ -148,7 +155,7 @@ public:
 class CStaticGameObject : public CSerializable {
 	LP_RUNTIME_CLASS()
 public:
-	int _field4;
+	int _unusedType;        // +4: 0, copied by the clones, read nowhere
 	int _id;                // m_nId (+8)
 	int _flags;             // m_nFlags (+12)
 	Common::String _name;   // m_sName (+16)
@@ -183,6 +190,7 @@ public:
 	CFloatPoint(const CFloatPoint &src) : CSerializable(), _x(src._x), _y(src._y), _z(src._z) {} // 4524F0
 	CFloatPoint(double x, double y) : _x(x), _y(y), _z(0) {}                // FloatPoint_ctor2 (452530)
 	CFloatPoint(double x, double y, double z) : _x(x), _y(y), _z(z) {}      // FloatPoint_ctor3 (452570)
+	explicit CFloatPoint(const WinPoint &p) : _x((double)p.x), _y((double)p.y), _z(0) {} // vladimir 45BC50
 
 	CFloatPoint &operator=(const CFloatPoint &src);                         // FloatPoint_assign (452690)
 	void fromIntPoint(const WinPoint &p);                                   // FloatPoint_fromIntPoint (4526E0)
@@ -215,6 +223,7 @@ public:
 
 	CFloatRect &operator=(const CFloatRect &src);                           // FloatRect_assign (452DA0)
 	WinRect toRect() const;                                                 // FloatRect_toRect (452CD0)
+	bool equalsRect(const WinRect &r) const;                                // vladimir CFloatRect_equalsRect (45C5D0)
 	void offset(const CFloatPoint &p);                                      // FloatRect_offset (452E00)
 	CFloatPoint center() const;                                             // FloatRect_center (452E30)
 
@@ -257,7 +266,7 @@ class CGameObject : public CStaticGameObject {
 	LP_RUNTIME_CLASS()
 public:
 	CRegion _region;        // m_Rgn (+24)
-	int _field264;          // -1
+	int _unusedId;          // +264: -1, copied by the clones, read nowhere
 
 	CGameObject();                                      // CGameObject_ctorDefault (451E30)
 	CGameObject(const CGameObject &src);                // GameObject_ctorCopy (451EB0)
@@ -278,6 +287,8 @@ public:
 	virtual int postLoad(); // common_returnTrue (4520C0)
 	virtual CGameObject *clone(); // CGameObject_clone (401090)
 	virtual int restartSound(); // nullsub_1 (401A30)
+	// vladimir slot 29 (407810): true when removeFromProject may go on, CCharacter posts message 116
+	virtual int onRemove();
 };
 // ---- end CGameObject ----
 
@@ -354,8 +365,9 @@ public:
 	virtual void updateFrame(int ms); // Scene_update2 (44C150): the camera and the scroll world
 	virtual void *getScrollPos(void *out); // Scene_getScrollPos (4489C0)
 	virtual int draw(void *screen); // CScene_draw (44A1B0)
-	virtual int load(); // Scene_enter (44E350)
-	virtual int unload(); // Scene_vfn21 (44E3C0)
+	virtual int load(); // Scene_load (44E350)
+	virtual int unload(); // Scene_unload (44E3C0)
+	virtual void setScroll(int x, int y); // CScene_vf23 (vladimir 453C10): the scroll rectangle to (x, y)
 
 	// the cell of the object grid (+648): one array of objects
 	struct Cell {
@@ -574,9 +586,11 @@ public:
 	CInputController _keys;        // +992
 	CNewKeyDialog *_newKeyDialog;  // +1016
 	int _curKey;                   // +1020
+	int _idSndWarn;                // 200605 +1044: m_nIdSndWarn, played for a key that is in use
 
 	CDefineKeysDialog();
 
+	virtual int serialize(GameVar *node, int save, int flag); // CDefineKeysDialog_vf5 (4015B0), 200605
 	virtual int handleMessage(Command *cmd, int parId); // CDefineKeysDialog_vf6 (4017C0)
 	virtual int update(int ms); // CDefineKeysDialog_vf8 (4015F0)
 	virtual int open(int deleteOnClose, CAwDialog *parent); // CDefineKeysDialog_vf22 (4015B0)
@@ -631,7 +645,7 @@ class CVisibleObject : public CGameObject {
 	LP_RUNTIME_CLASS()
 public:
 	int _idVis;             // m_nIdVis (+272)
-	int _shown;             // 1
+	int _visibleFlag;       // +276: 1, the picture draws only with it (m_bVisible)
 
 	CVisibleObject();                                   // VisibleObject_ctorDefault (4520F0)
 	CVisibleObject(const CVisibleObject &src);          // VisibleObject_ctorCopy (452140)
@@ -688,6 +702,7 @@ class CAwDlgItem : public CAwPicture {
 public:
 	CAwDialog *_dialog;    // +336
 	uint32 _itemFlags;     // +340: m_dwItemFlags, 1 hot, 2 closes the dialog, 4 closes the chain, 6 both
+	int _idSndHot;         // 200605 +344: m_nIdSndHot, the sound of the item that gets hot
 
 	CAwDlgItem();
 
@@ -753,8 +768,14 @@ public:
 	int _queueId = 0; // +312
 	int _idCycledSnd = 0;
 	AniObject *_ani = nullptr; // +320
+	int _disableDirec = 0; // +324 (200605): m_bDisableDirectX, the movements of the repository are not wrapped
 	// CAnimatedObject_syncOffset (4616F0) ... runQueue (4620C0)
 	void syncOffset(int x, int y);
+	// 200605: getCurPhaseIndex (476620), setAniPos (4767A0), syncOffset (476650), release (476BB0)
+	int getCurPhaseIndex() const;
+	void setAniPos(int x, int y);
+	void syncPhaseOffset();
+	void releaseFromRepo();
 	bool hasMovement() const;
 	bool setFrame(int frame);
 	int startMovement(int movementId);
@@ -770,9 +791,10 @@ public:
 	virtual int debugDraw(void *screen, WinPoint *offset); // CAwDynamicDxPicture_vf9 (45EA20)
 	virtual int postLoad(); // CAnimatedObject_vf13 (461BB0)
 	virtual int load(); // CAnimatedObject_vf16 (461AF0)
+	virtual int unload(); // 476B80 (200605)
 	virtual int draw(void *screen, const WinPoint *offset); // CAnimatedObject_vf18 (461670)
 	virtual int playMovement(int movementId, int cycled); // CAnimatedObject_vf19 (461CC0)
-	virtual int createAni(int a1); // CAnimatedObject_vf20 (461B60)
+	virtual int createAni(CRepository *repo); // CAnimatedObject_vf20 (461B60)
 };
 // ---- end CAnimatedObject ----
 
@@ -823,6 +845,8 @@ public:
 	void setVelState(const LPPoint &v); // PhysicalObject_setPrevPos (453DC0): the velocity of the state
 	void setForce(const LPPoint &f); // PhysicalObject_setVel (454260): the force of the state
 	LPPoint getForce() const; // PhysicalObject_getVelCopy (454290)
+	LPPoint getVelocity() const; // vladimir PhysicalObject_getVelocity (45D460): the velocity of the state
+	void dampHorizontalSpeed(float limit, float factor); // vladimir CPhysicalObject_dampHorizontalSpeed (45DAD0)
 	void stop(); // PhysicalObject_stop (4542C0)
 	int setSpeedX(float speed, int dir, int owner); // PhysicalObject_setSpeedX (454790)
 	void releaseBody(); // PhysicalObject_releaseBody (454A40)
@@ -893,11 +917,23 @@ public:
 	int _idMoveExplode = 0;	// +496: m_nIdMoveExplode
 	int _attackHitpoints = 0; // +500: m_nAttackHitpoints
 	int _idExplodeSnd = 0;	// +504: m_nIdExplodeSnd
+	// 200605 (vladimir 536 bytes): the movements by key and the start offset
+	Common::Array<CSerializable *> _moveIds;	// +476: CMovementId (key +4, id +8), owned
+	int _startOfsX = 0;	// +508: m_ptStartOfs
+	int _startOfsY = 0;	// +512
 
 	CBullet();
-	void explode(CGameObject *other); // CBullet_explode (470790)
+	CBullet(const CBullet &src);	// CBullet_copyCtor (47F510)
+	~CBullet();
+	virtual int explode(CGameObject *other); // CBullet_explode (470790, 480250 slot 31 from 200605)
+	int sendHit(CGameObject *other);	// CBullet_sendHit (480310)
+	void setSpeed(int x, int y);	// CBullet_setSpeed (47F6A0)
+	int getState() const;		// CBullet_getState (480240)
+	int findMoveId(int key) const;	// CBullet_findMoveId (4802D0)
+	int dropJointsTo(PhysBody *other);	// MassiveBullet_dropJointsTo (483570, 45E150)
 
 	virtual int serialize(GameVar *node, int save, int flag); // CBullet_vf5 (470300)
+	virtual int handleMessage(Command *cmd, int parId); // CBullet_vf7 (480420), 200605
 	virtual int update(int ms); // CBullet_vf8 (470560)
 	virtual int debugDraw(void *screen, WinPoint *offset); // CBullet_vf9 (470500)
 	virtual int draw(void *screen, const WinPoint *offset); // CBullet_vf18 (4704E0)
@@ -957,6 +993,7 @@ public:
 	Common::Array<CRegion *> _geoms; // +596: m_aGeoms
 	DialogPart *_dialog = nullptr;	// +612
 	DialogItem *_dialogItem = nullptr;	// +616: a copy, deleted by clearDialog
+	AniObject *_aniCache = nullptr;	// +556 (200605): the AniObject of the object, 46C650 sets it
 
 	CCharacter();
 	CCharacter(const CCharacter &src);	// CCharacter_copyCtor (463710)
@@ -984,26 +1021,43 @@ public:
 	virtual int attachBody(PhysWorld *world); // CCharacter_vf22 (464830)
 	virtual int getMoveId(int role, int reverse); // CCharacter_vf29 (4647A0)
 	virtual int startTalkMovement(); // nullsub_2 (403E10)
+	// 200605: CCharacter_vf18 (46CD20) and CCharacter_vf29 (46BEF0)
+	virtual int unload();
+	virtual int onRemove();
 };
 // ---- end CCharacter ----
 
+// ---- CHeroBase ----
+// the part of a hero that the shared code uses: the flags and the hooks of the scene and project
+class CHeroBase : public CCharacter {
+public:
+	int _heroFlags = 6;		// the state flags
+
+	virtual int resetState();		// CHero_vf32 (469120): the reset of the hero
+	virtual int goIdle();		// CHero_vf33 (4685F0): back to the idle state
+	virtual int onControlLost();		// CHero_vf37 (4693D0): the scene takes the cursor away (vladimir: nullsub_8, slot 36)
+	virtual int copyState(CHeroBase *src);	// CHero_vf38 (465BA0): the state is copied from another hero
+	virtual int setInvincible(int on);	// vladimir slot 37 (CHeroKnyazVladimir_vf37, 405E20)
+	virtual int pickUp(CAwInvItem *item);	// vladimir slot 35 (CHeroKnyazVladimir_vf35, 4041E0)
+};
+// ---- end CHeroBase ----
+
 // ---- CHero ----
-// base CCharacter, size 0x400, vtable 0x4f79d4, create 0x4658d0
-class CHero : public CCharacter {
+// base CHeroBase, size 0x400, vtable 0x4f79d4, create 0x4658d0
+class CHero : public CHeroBase {
 	LP_RUNTIME_CLASS()
 public:
 	CAwInvItem *_inv[4];		// +628: the inventory slots
 	int _curSlot = 0;		// +644
 	CAnimatedObject _hud;		// +648: the HUD object
-	int _heroFlags = 6;		// +976: the state flags
-	int _jumpTime = 0;		// +980
+	int _jumpPushMs = 0;		// +980: the ms of the upward push of the jump (to 200)
 	int _idIconLive = 0;		// +984: m_nIdIconLive
 	int _idIconDead = 0;		// +988: m_nIdIconDead
 	Texture *_iconLive = nullptr;	// +992
 	Texture *_iconDead = nullptr;	// +996
-	int _ladderOffX = 0;		// +1000
-	int _ladderOffY = 0;		// +1004
-	int _field1008 = 0;		// +1008
+	int _idleOffX = 0;		// +1000: the offset of the idle sprite (m_nOffX off the ladder)
+	int _idleOffY = 0;		// +1004: m_nOffY off the ladder
+	int _ladderGripHeight = 0;		// +1008: the height of the ladder grip above the feet
 	int _idEndJumpSnd = 0;		// +1012: m_nIdEndJumpSnd
 	int _idEndFastJumpSnd = 0;	// +1016: m_nIdEndFastJumpSnd
 
@@ -1046,7 +1100,7 @@ public:
 	virtual void onAction2(); // nullsub_2 (403E10)
 	virtual int onAction1Up(); // nullsub_2 (403E10)
 	virtual int onControlLost(); // CHero_vf37 (4693D0)
-	virtual int copyState(CHero *src); // CHero_vf38 (465BA0)
+	virtual int copyState(CHeroBase *src); // CHero_vf38 (465BA0)
 	virtual int pushWall(); // CHero_vf39 (468990)
 	virtual int beginWalk(int direction); // CHero_vf40 (468B10)
 	virtual int stopWalk(int direction); // CHero_vf41 (468CA0)
@@ -1458,6 +1512,8 @@ public:
 	int _timer = 0;					// +544
 
 	CFloatingPlatform();					// CFloatingPlatform_ctor (46E100)
+
+	void carryRider(const CFloatPoint &force);		// CFloatingPlatform_carryRider (47DA30)
 
 	virtual int serialize(GameVar *node, int save, int flag); // CFloatingPlatform_vf5 (46E2A0)
 	virtual int handleMessage(Command *cmd, int parId); // CFloatingPlatform_vf6 (46F110)
@@ -1878,7 +1934,7 @@ public:
 	WinRect _attack;		// +520
 
 	void calcAttackRect();		// VolumeBullet_calcAttackRect (484C90)
-	void explode(CGameObject *victim);	// VolumeBullet_explode (484A60)
+	virtual int explode(CGameObject *victim);	// VolumeBullet_explode (484A60, 4975C0)
 
 	virtual int serialize(GameVar *node, int save, int flag); // VolumeBullet_serialize (484980)
 	virtual int update(int ms); // VolumeBullet_update (484D20)
@@ -2044,7 +2100,7 @@ class CJumpDebugger : public CVisibleObject {
 public:
 	int _idControlledHero = 0;		// +280
 	Common::Array<WinPoint> _trail;		// +284: the positions of the hero (CArray of 8 byte elements)
-	CHero *_hero = nullptr;			// +304
+	CHeroBase *_hero = nullptr;		// +304
 
 	CJumpDebugger();			// CJumpDebugger_ctor (414150)
 
@@ -2331,8 +2387,8 @@ public:
 	virtual int update(int ms); // Logo_onFinish (450120)
 	virtual void updateFrame(int ms); // Logo_update (4500D0)
 	virtual int draw(void *screen); // Logo_draw (450140)
-	virtual int load(); // Logo_vfn20 (450240)
-	virtual int unload(); // Logo_vfn21 (450210)
+	virtual int load(); // Logo_load (450240)
+	virtual int unload(); // Logo_unload (450210)
 
 	// Logo_setImages (450190)
 	void setImages(CAwPicture *image1, CFader *image2);
@@ -2575,18 +2631,16 @@ public:
 	bool canOpenMenu();                                             // Project_canOpenMenu (458DF0)
 	FontInfo *getFontInfo();                                        // Project_getFontInfo (459830)
 	FontInfo *getFontInfo2();                                       // Project_getFontInfo2 (459880)
-	int handleMessage(Command *msg, int arg);                       // Project_handleMessage (458AB0)
-	int changeScene(int sceneId);                                   // Project_changeScene (459510)
+	void loadSceneMusic(int sceneId);                               // the SCENEMUSIC of the scene (vladimir 462A70 and 463230)
 	int changeSceneTo(int sceneA, int sceneB);                      // Project_changeSceneTo (459D60)
-	int enterScene(int sceneId);                                    // Project_enterScene (458E10)
+	int enterScene(int sceneId, int modalFlag = 1);                 // Project_enterScene (458E10)
 	int onKey(int key);                                             // Project_onKey (4599E0)
 	void hideCursor();                                              // Project_hideCursor (4594C0)
 	void showCursor();                                              // Project_showCursor (4594E0)
 	void showDialog(const Common::String &movie);                   // Project_showDialog (458EC0)
 	void showYesNo(const CAwDlgYesNoParams &params, const Command &event, int idSnd); // Project_showYesNo (458F40)
-	void beginDraw();                                               // Project_beginDraw (459300)
-	void beginDraw2();                                              // Project_beginDraw2 (459320)
-	void drawModalChain(int idPicture, int x, int y, int mode);     // Project_drawModalChain (459340)
+	void beginDraw(float progress = 0.0f);                          // Project_beginDraw (459300)
+	void beginDraw2(float progress = 0.0f);                         // Project_beginDraw2 (459320)
 	void update(uint ms);                                           // Project_update (459060)
 	void runModalRecursive(CAwModalObject *object);                 // Project_runModalRecursive (459270)
 	void runModalChain();                                           // Project_runModalChain (459190)
@@ -2594,6 +2648,11 @@ public:
 	virtual int serialize(GameVar *node, int save, int flag); // Project_serialize (457DB0)
 	virtual void saveProgress(); // nullsub_1 (401A30)
 	virtual int drawNoScene(); // Project_drawNoScene (459220)
+	// vladimir: the project handler, the scene change, the loading bar and the hook before it
+	virtual int handleMessage(Command *msg, int parId);               // Project_handleMessage (458AB0)
+	virtual int changeScene(int sceneId);                           // Project_changeScene (459510)
+	virtual void drawModalChain(int idPicture, int x, int y, int mode, float progress = 0.0f); // Project_drawModalChain (459340)
+	virtual void beforeSceneChange(int sceneId, int targetId);                    // nullsub (vladimir 461580)
 };
 // ---- end CProject ----
 
@@ -2623,10 +2682,10 @@ public:
 	void setIconPos(int x, int y);
 	void setPickable(CAwPickable *pickable);
 	// AwInvItem_loadImages (45A890), AwInvItem_freeImages (45A8F0)
-	void loadImages();
-	void freeImages();
+	virtual void loadImages();
+	virtual void freeImages();
 	// AwInvItem_startMove (45A940): draws the icon of the state
-	int startMove(void *surface, int x, int y);
+	virtual int startMove(void *surface, int x, int y);
 };
 // ---- end CAwInvItem ----
 
@@ -2665,10 +2724,16 @@ public:
 	int _bobY;             // +360: the y of the bobbing
 	uint32 _pickFlags;   // +364: 1 bobs, 2 up, 4 down
 	int _idSnd;           // +368
+	// 200605 (vladimir 400 bytes): more points that pick up, and the bonus slot of the generator
+	Common::Array<CSerializable *> _offsetPoints;	// +344: CFloatPoint, owned
+	int _bonusSlot = 0;	// +336: message 17 / 114
+	int _bonusId = 0;	// +340
 
 	CAwPickable();
 	CAwPickable(const CAwPickable &src);
 	~CAwPickable();
+
+	int tryPick(int x, int y);	// CAwPickable_tryPick (47A4A0)
 
 	virtual int serialize(GameVar *node, int save, int flag); // CAwPickable_vf5 (45B050)
 	virtual int update(int ms); // CAwPickable_vf8 (45B130)
@@ -2761,6 +2826,12 @@ public:
 	float _v1 = 0.0f;
 	DxTexturePtr _texture;
 	Common::String _file;
+	// vladimir (200605): the alpha of the texture is scaled from a copy of its alpha (+56, +60, +68)
+	int _dynAlpha = 0;
+	float _alpha = 1.0f;
+	DxTexturePtr _alphaCopy;
+	// CDxPhase_setAlpha (468AC0)
+	int setAlpha(float alpha);
 	// CDxPhase_loadTexture (45F140), draw (45F310), drawStretched (45F4E0), release (45F6E0)
 	bool loadTexture(const Common::String &file);
 	void draw(float x, float y);
@@ -2782,6 +2853,9 @@ public:
 	int _loopDelay = 0;
 	int _curPhase = 0;
 	int _timer = 0;
+	float _alpha = 1.0f; // +52 (200605)
+	// CDxMovement_setAlpha (469310)
+	int setAlpha(float alpha);
 	// CDxMovement_clearPhases (45FB50) .. copyFrom (45FC80)
 	void clearPhases();
 	void draw(const WinPoint *offset);
@@ -2894,6 +2968,11 @@ public:
 	// Members
 	CDxMovement _movement; // +280
 	int _dxAniFlags = 19; // +332
+	// 200605: CDxAnimatedObject_start (477560), stop (4775B0), setAlpha (4775D0)
+	int start(int loop);
+	void stop();
+	int setAlpha(float alpha);
+	void assign(const CDxAnimatedObject &src);
 	virtual int serialize(GameVar *node, int save, int flag); // CDxAnimatedObject_vf5 (462250)
 	virtual int update(int ms); // CDxAnimatedObject_vf8 (462360)
 	virtual int load(); // CDxAnimatedObject_vf16 (4622C0)
@@ -3308,7 +3387,7 @@ public:
 	virtual int debugDraw(void *screen, WinPoint *offset); // CSwPool_vf9 (476540)
 	virtual int postLoad(); // CSwPool_vf13 (475FC0)
 	virtual int load(); // CSwPool_vf16 (476190)
-	virtual int unload(); // loc_4761B0 (4761B0)
+	virtual int unload(); // CSwPool_vf17 (4761B0)
 	virtual int draw(void *screen, const WinPoint *offset); // CSwPool_vf18 (476470)
 	virtual int activate(int invId); // CSwPool_vf21 (475D10)
 	virtual void *getGridRect(void *out); // CSwPool_vf28 (476140)
@@ -3899,7 +3978,6 @@ public:
 	int _bulletFlags = 0;	// +512: 1 hits the ground, 2 turns into a static block, 4 falls fast
 	int _sndPlays = 0;		// +516
 
-	void dropJointsTo(PhysBody *other);	// MassiveBullet_dropJointsTo (483570)
 
 	virtual int serialize(GameVar *node, int save, int flag); // MassiveBullet_serialize (482EB0)
 	virtual int handleMessage(Command *cmd, int parId); // MassiveBullet_onMessage (483380)
@@ -4199,13 +4277,15 @@ public:
 	Texture *_hitpointImage;             // +632: the texture of nIdHitpointImage
 	CAwPicture _selectionPicture;        // +640
 	CAwPicture _heroSelectionPicture;    // +976
-	CHero *_hero;                        // +1312
+	CHeroBase *_hero;                    // +1312
 	int _idHero;                        // +1316
 	Common::Point _anotherPos;         // +1320
-	int _field_1328;                     // +1328
+	int _unusedPad;                     // +1328: 0, copied by the clones, read nowhere
 
 	CAwInvDisplay();
 	CAwInvDisplay(const CAwInvDisplay &src);
+
+	CHero *lpHero() const;	// the hero of lostpilots (a vladimir hero is a CHeroBase only)
 
 	virtual int serialize(GameVar *node, int save, int flag); // AwInvDisplay_serialize (48A320)
 	virtual int postLoad(); // AwInvDisplay_postLoad (48A670)
@@ -4259,8 +4339,8 @@ public:
 	virtual int handleMessage(Command *cmd, int parId); // AwInvCtrl_onMessage (48AAE0)
 	virtual void updateFrame(int ms); // nullsub_24 (48A710)
 	virtual int draw(void *screen); // AwInvCtrl_draw (48ADA0)
-	virtual int load(); // j_Scene_enter (48B120)
-	virtual int unload(); // j_Scene_vfn21 (48B130)
+	virtual int load(); // j_Scene_load (48B120)
+	virtual int unload(); // j_Scene_unload (48B130)
 
 	// AwInvCtrl_onKey (48AB10), AwInvCtrl_initFromScene (48AC30), AwInvCtrl_collectDisplays (48ADB0)
 	void onKey(int key);
@@ -4320,6 +4400,9 @@ struct ClassInfo {
 };
 
 extern const ClassInfo g_classInfos[];
+// the classes that a game on top of the layer adds or replaces, searched first
+extern const ClassInfo *g_extraClassInfos;
+extern int g_extraClassCount;
 const ClassInfo *findClassInfo(const char *name);
 CSerializable *createObject(const char *name);
 extern const int kClassCount;

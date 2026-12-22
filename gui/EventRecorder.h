@@ -263,14 +263,18 @@ private:
 
 	bool checkForKeyCode(const Common::Event &event);
 	/**
-	 * @return false because we don't want to remap the given event again. This already happened on
-	 * recording the event. We record the custom events already, not the raw backend events.
+	 * Recorded events were mapped when they were recorded and must not be mapped again.
+	 * Raw input added to a record file has not been mapped yet.
 	 */
-	bool allowMapping() const override { return false; }
+	bool allowMapping() const override { return _deliveringRawInput; }
+	bool _deliveringRawInput = false;
 
 	volatile uint32 _lastMillis;
 	uint32 _lastMixerTime;
 	uint32 _lastPresentTime = 0;
+	uint32 _idleClock = 0;
+	uint32 _idleSince = 0;
+	uint32 _idlePolls = 0;
 	uint32 _lastScreenshotTime;
 	uint32 _screenshotPeriod;
 	Common::PlaybackFile *_playbackFile;
