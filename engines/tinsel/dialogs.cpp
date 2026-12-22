@@ -233,6 +233,7 @@ enum PARTS_INDEX {
 #define MD_XRBUTL ((TinselVersion >= 2) ? 173 : 105)
 #define MD_XRBUTR ((TinselVersion >= 2) ? 195 : 114)
 #define ROTX1 60 // Rotate button's offsets from the center
+#define ROT3_ARROW_W 40 // Width of the clickable area of a Noir language arrow
 
 #define MAX_NAME_RIGHT ((TinselVersion >= 2) ? 417 : 213)
 
@@ -2175,10 +2176,21 @@ int Dialogs::whichMenuBox(int curX, int curY, bool bSlides) {
 				break;
 
 			if (TinselVersion == 3) {
-				// The whole box: a click selects the next language
-				if (curY > cd.box[i].ypos && curY < cd.box[i].ypos + cd.box[i].h && curX > cd.box[i].xpos && curX < cd.box[i].xpos + cd.box[i].w) {
-					cd.box[i].bi = IX2_RIGHT1;
-					return i;
+				if (curY > cd.box[i].ypos && curY < cd.box[i].ypos + cd.box[i].h) {
+					// The arrows are drawn ROTX1 left and right of the box position
+					if (curX >= cd.box[i].xpos - ROTX1 && curX < cd.box[i].xpos - ROTX1 + ROT3_ARROW_W) {
+						cd.box[i].bi = IX2_LEFT1;
+						return i;
+					}
+					if (curX >= cd.box[i].xpos + ROTX1 && curX < cd.box[i].xpos + ROTX1 + ROT3_ARROW_W) {
+						cd.box[i].bi = IX2_RIGHT1;
+						return i;
+					}
+					// Anywhere else in the box: next language
+					if (curX > cd.box[i].xpos && curX < cd.box[i].xpos + cd.box[i].w) {
+						cd.box[i].bi = IX2_RIGHT1;
+						return i;
+					}
 				}
 				break;
 			}
@@ -2302,9 +2314,25 @@ void Dialogs::invBoxes(bool InBody, int curX, int curY) {
 			               _invD[_activeInv].inventoryY + cd.box[cd.pointBox].ypos,
 			               Z_INV_ICONS + 1);
 		} else if (cd.box[cd.pointBox].boxType == ROTATE) {
-			// Noir has no arrow graphics to highlight
-			if (_noLanguage || TinselVersion == 3)
+			if (_noLanguage)
 				return;
+
+			if (TinselVersion == 3) {
+				// Show the second picture of the arrow's system reel
+				rotateIndex = cd.box[cd.pointBox].bi;
+				SCNHANDLE hArrow = _vm->_systemReel->get(rotateIndex == IX2_LEFT1 ? SysReel::LEFT : SysReel::RIGHT);
+				if (!filmGraphicsAvailable(hArrow))
+					return;
+				pfilm = (const FILM *)_vm->_handle->LockMem(hArrow);
+				if (FROM_32(pfilm->numreels) > 1 && reelGraphicsAvailable(pfilm, 1)) {
+					_iconArray[HL1] = InsertReelObj(&pfilm->reels[1]);
+					MultiSetAniXYZ(_iconArray[HL1],
+					               _invD[_activeInv].inventoryX + cd.box[cd.pointBox].xpos + (rotateIndex == IX2_LEFT1 ? -ROTX1 : ROTX1),
+					               _invD[_activeInv].inventoryY + cd.box[cd.pointBox].ypos,
+					               Z_INV_ICONS + 1);
+				}
+				return;
+			}
 
 			pfilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
 
@@ -2856,9 +2884,7 @@ void Dialogs::addBox(int *pi, const int i) {
 	case ROTATE:
 		if (TinselVersion == 3 && _noLanguage)
 			break;
-		// Noir has no winparts film: its selector is just the label, the name
-		// of the language and its flag, and a click switches to the next one.
-		// Only the other Tinsel 2 games draw left and right arrows.
+		// Noir has no winparts film: its arrows are system reels
 		if (!_noLanguage) {
 			if (TinselVersion != 3) {
 				pFilm = (const FILM *)_vm->_handle->LockMem(_hWinParts);
@@ -2872,6 +2898,18 @@ void Dialogs::addBox(int *pi, const int i) {
 				_iconArray[*pi] = addObject(&pFilm->reels[IX2_RIGHT1], -1);
 				MultiSetAniXYZ(_iconArray[*pi], x + ROTX1, y, Z_INV_BRECT + 1);
 				*pi += 1;
+			} else {
+				for (int dir = 0; dir < 2; dir++) {
+					SCNHANDLE hArrow = _vm->_systemReel->get(dir == 0 ? SysReel::LEFT : SysReel::RIGHT);
+					if (!filmGraphicsAvailable(hArrow)) {
+						warning("Language arrow %08X not available", hArrow);
+						continue;
+					}
+					pFilm = (const FILM *)_vm->_handle->LockMem(hArrow);
+					_iconArray[*pi] = addObject(&pFilm->reels[0], -1);
+					MultiSetAniXYZ(_iconArray[*pi], x + (dir == 0 ? -ROTX1 : ROTX1), y, Z_INV_BRECT + 1);
+					*pi += 1;
+				}
 			}
 
 			// Stick in the text
