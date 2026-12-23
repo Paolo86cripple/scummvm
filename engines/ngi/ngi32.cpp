@@ -522,8 +522,6 @@ void vrtRectangle(uint32 color, int x1, int y1, int x2, int y2, byte alpha) {
 namespace {
 
 enum {
-	kScreenWidth = 800,
-	kScreenHeight = 600,
 	kColorKey = 0x1000000
 };
 
@@ -533,16 +531,28 @@ const uint32 kTypeCB565 = MKTAG('C', 'B', 5, 'e');
 
 // the context of vrtBind (10004D00) and the palette pointer (100130B8)
 struct Screen16 {
+	int _width = 800;
+	int _height = 600;
 	int _originX = 0;
 	int _originY = 0;
 	int _clipLeft = 0;
 	int _clipTop = 0;
-	int _clipRight = kScreenWidth - 1;
-	int _clipBottom = kScreenHeight - 1;
+	int _clipRight = 799;
+	int _clipBottom = 599;
+	// the stack of the pushed clip rectangles (+80, +84): the pointer counts down from 32
+	int _clipSp = 32;
+	int _clipStack[32][4] = {};
 	uint32 _palette[256] = {};
+	// the gamma ramp factor of vrtFade
+	float _fade = 1.0f;
 };
 
 Screen16 g_screen16;
+
+// the 2002 Ngi32.dll differs from the one of pilot7 in a few functions
+bool isDll2002() {
+	return g_ngi && g_ngi->usesEngine2002();
+}
 
 // vrtColorTo565 (100053C0)
 uint16 colorTo565(uint32 color) {
@@ -560,6 +570,14 @@ struct Blend565 {
 		_blue = ((color & 0x1F) << 3) * alpha;
 		_green = ((color & 0x7E0) >> 3) * alpha;
 		_red = ((color & 0xF800) >> 8) * alpha;
+		_inverse = 255 - alpha;
+	}
+
+	// vrtRectangle of the 2002 DLL (10002CA0): the colour 0x00RRGGBB is blended as it is
+	void prepareRaw(uint32 color, byte alpha) {
+		_blue = (color & 0xFF) * alpha;
+		_green = ((color >> 8) & 0xFF) * alpha;
+		_red = ((color >> 16) & 0xFF) * alpha;
 		_inverse = 255 - alpha;
 	}
 
@@ -647,7 +665,7 @@ void fillRow(uint16 *dest, int count, uint color, bool blendMode, byte alpha) {
 
 bool isScreen16(const Graphics::ManagedSurface &surface) {
 	return surface.format.bytesPerPixel == 2 && surface.format.rBits() == 5 && surface.format.gBits() == 6 && surface.format.bBits() == 5 &&
-			surface.w >= kScreenWidth && surface.h >= kScreenHeight;
+			surface.w >= g_screen16._width && surface.h >= g_screen16._height;
 }
 
 } // End of anonymous namespace
@@ -662,12 +680,17 @@ const uint32 *ngiGetPalettePointer() {
 	return g_screen16._palette;
 }
 
-// vrtBind (10004D00): the clip rectangle is the screen, the origin 0, 0
-void vrtBind16() {
+// vrtBind (10004D00): the clip rectangle is the whole screen, the origin 0, 0
+void vrtBind16(int width, int height) {
+	g_screen16._width = width;
+	g_screen16._height = height;
 	g_screen16._originX = g_screen16._originY = 0;
 	g_screen16._clipLeft = g_screen16._clipTop = 0;
-	g_screen16._clipRight = kScreenWidth - 1;
-	g_screen16._clipBottom = kScreenHeight - 1;
+	g_screen16._clipRight = width - 1;
+	g_screen16._clipBottom = height - 1;
+	g_screen16._clipSp = 32;
+	g_screen16._fade = 1.0f;
+	memset(g_screen16._clipStack, 0, sizeof(g_screen16._clipStack));
 }
 
 // vrtSetOrigin (10004E90)
@@ -681,9 +704,9 @@ void vrtSetClipRect(int left, int top, int right, int bottom) {
 	Screen16 &screen = g_screen16;
 
 	screen._clipLeft = MAX(0, screen._originX + left);
-	screen._clipRight = MIN(kScreenWidth - 1, screen._originX + right);
+	screen._clipRight = MIN(screen._width - 1, screen._originX + right);
 	screen._clipTop = MAX(0, screen._originY + top);
-	screen._clipBottom = MIN(kScreenHeight - 1, screen._originY + bottom);
+	screen._clipBottom = MIN(screen._height - 1, screen._originY + bottom);
 }
 
 // vrtGetClipRect (10004F40)
@@ -695,10 +718,11 @@ void vrtGetClipRect(int *rect) {
 }
 
 // vrtPutDib (10006340) and vrtPutDib16 (10005B20)
-Common::Rect vrtPutDib16(Graphics::ManagedSurface &surface, const Dib16 &dib, bool blendMode, byte alpha) {
+Common::Rect vrtPutDib16(Graphics::ManagedSurface &surface, const Dib16 &dib, int blendMode, byte alpha) {
 	const Screen16 &screen = g_screen16;
 
-	if ((dib._type != kTypeRB && dib._type != kTypeCB && dib._type != kTypeCB565) || !dib._data || !isScreen16(surface)) {
+	// the 2002 DLL draws every other type as CB 00 00
+	if ((!isDll2002() && dib._type != kTypeRB && dib._type != kTypeCB && dib._type != kTypeCB565) || !dib._data || !isScreen16(surface)) {
 		warning("vrtPutDib: Supported: DIB_RLE, DIB_CMP, DIB_565");
 
 		return Common::Rect();
@@ -721,6 +745,14 @@ Common::Rect vrtPutDib16(Graphics::ManagedSurface &surface, const Dib16 &dib, bo
 	const Common::Rect changed(MAX(left, screen._clipLeft), firstRow, MIN(right, screen._clipRight) + 1, lastRow + 1);
 	const byte *data = dib._data;
 	const byte *end = data + dib._size;
+
+	// the DLL calls a null row function (RB: it stops with this text)
+	if (blendMode != 0 && blendMode != 1) {
+		if (dib._type == kTypeRB)
+			error("vrtPutDib : RLE Fill : Invalid alpha blend mode");
+
+		error("vrtPutDib: invalid alpha blend mode");
+	}
 
 	if (dib._type == kTypeRB) {
 		// bottom row first: 0 ends a row, 0x100 the picture, 0x200 skips, else a fill or bytes
@@ -788,7 +820,7 @@ Common::Rect vrtPutDib16(Graphics::ManagedSurface &surface, const Dib16 &dib, bo
 				}
 
 				if (y <= lastRow)
-					fillRow(screenLine(surface, y) + start, count, screen._palette[word >> 8], blendMode, alpha);
+					fillRow(screenLine(surface, y) + start, count, screen._palette[word >> 8], blendMode == 1, alpha);
 
 				continue;
 			}
@@ -935,7 +967,7 @@ void ngiReverseDib(const Dib16 &dib, int size, Common::Array<byte> &mirrored) {
 }
 
 // vrtRectangle (10005980)
-Common::Rect vrtRectangle16(Graphics::ManagedSurface &surface, uint32 color, int x1, int y1, int x2, int y2, bool blendMode, byte alpha) {
+Common::Rect vrtRectangle16(Graphics::ManagedSurface &surface, uint32 color, int x1, int y1, int x2, int y2, int blendMode, byte alpha) {
 	const Screen16 &screen = g_screen16;
 	int left = screen._originX + x1;
 	int right = screen._originX + x2;
@@ -953,8 +985,27 @@ Common::Rect vrtRectangle16(Graphics::ManagedSurface &surface, uint32 color, int
 	if (right - left + 1 <= 0)
 		return Common::Rect();
 
+	if (blendMode != 0 && blendMode != 1)
+		error("vrtRectangle : Invalid alpha blend mode");
+
+	if (blendMode == 1 && isDll2002()) {
+		// 10002CA0, 10002D40: the 2002 DLL blends the colour 0x00RRGGBB, not its 565 value
+		Blend565 blend;
+
+		blend.prepareRaw(color, alpha);
+
+		for (int y = top; y <= bottom; y++) {
+			uint16 *dest = screenLine(surface, y) + left;
+
+			for (int x = 0; x < right - left + 1; x++)
+				dest[x] = blend.blend(dest[x]);
+		}
+
+		return Common::Rect(left, top, right + 1, bottom + 1);
+	}
+
 	for (int y = top; y <= bottom; y++)
-		fillRow(screenLine(surface, y) + left, right - left + 1, colorTo565(color), blendMode, alpha);
+		fillRow(screenLine(surface, y) + left, right - left + 1, colorTo565(color), blendMode == 1, alpha);
 
 	return Common::Rect(left, top, right + 1, bottom + 1);
 }
@@ -964,7 +1015,8 @@ Common::Rect vrtPutText16(Graphics::ManagedSurface &surface, const FontInfo *inf
 	if (!isScreen16(surface))
 		return Common::Rect();
 
-	const uint16 color = colorTo565(info->_color);
+	// the 2002 DLL stores the colour as the word that is drawn
+	const uint16 color = isDll2002() ? info->_color : colorTo565(info->_color);
 	const int first = x;
 
 	for (; *text; text++) {
@@ -972,12 +1024,15 @@ Common::Rect vrtPutText16(Graphics::ManagedSurface &surface, const FontInfo *inf
 		const int width = READ_LE_UINT32(record + 4);
 		const byte *glyph = info->_file + kGlyphs + READ_LE_UINT32(record);
 
+		// sub_100034E0 of the 2002 DLL: a glyph of the width 0 draws one pixel in every row
+		const int columns = isDll2002() ? MAX(width, 1) : width;
+
 		for (int row = 0; row < info->_height; row++) {
-			for (int column = 0; column < width; column++) {
+			for (int column = 0; column < columns; column++) {
 				const int px = x + column;
 				const int py = y + row;
 
-				if (glyph[row * width + column] && px >= 0 && px < kScreenWidth && py >= 0 && py < kScreenHeight)
+				if (glyph[row * columns + column] && px >= 0 && px < g_screen16._width && py >= 0 && py < g_screen16._height)
 					screenLine(surface, py)[px] = color;
 			}
 		}
@@ -985,7 +1040,1063 @@ Common::Rect vrtPutText16(Graphics::ManagedSurface &surface, const FontInfo *inf
 		x += width + info->_spacing;
 	}
 
-	return Common::Rect(MAX(first, 0), MAX(y, 0), MIN<int>(x, kScreenWidth), MIN<int>(y + info->_height, kScreenHeight));
+	return Common::Rect(MAX(first, 0), MAX(y, 0), MIN<int>(x, g_screen16._width), MIN<int>(y + info->_height, g_screen16._height));
+}
+
+// vrtPushClipRect (10006640)
+void vrtPushClipRect(int left, int top, int right, int bottom) {
+	Screen16 &screen = g_screen16;
+
+	// guard: the DLL writes below the stack of the context
+	if (screen._clipSp <= 0) {
+		warning("vrtPushClipRect: the clip stack is full");
+
+		return;
+	}
+
+	int *slot = screen._clipStack[--screen._clipSp];
+
+	slot[0] = screen._clipLeft;
+	slot[1] = screen._clipTop;
+	slot[2] = screen._clipRight;
+	slot[3] = screen._clipBottom;
+	screen._clipLeft = MAX(0, left);
+	screen._clipTop = MAX(0, top);
+	screen._clipRight = MIN(screen._width - 1, right);
+	screen._clipBottom = MIN(screen._height - 1, bottom);
+}
+
+// vrtPopClipRect (100066B0)
+void vrtPopClipRect() {
+	Screen16 &screen = g_screen16;
+
+	// guard: the DLL reads beyond the stack of the context
+	if (screen._clipSp >= 32) {
+		warning("vrtPopClipRect: the clip stack is empty");
+
+		return;
+	}
+
+	const int *slot = screen._clipStack[screen._clipSp++];
+
+	screen._clipLeft = slot[0];
+	screen._clipTop = slot[1];
+	screen._clipRight = slot[2];
+	screen._clipBottom = slot[3];
+}
+
+// vrtPushClipY (100066E0): only the rows of the slot are kept
+void vrtPushClipY(int top, int bottom) {
+	Screen16 &screen = g_screen16;
+
+	if (screen._clipSp <= 0) {
+		warning("vrtPushClipY: the clip stack is full");
+
+		return;
+	}
+
+	int *slot = screen._clipStack[--screen._clipSp];
+
+	slot[1] = screen._clipTop;
+	slot[3] = screen._clipBottom;
+	screen._clipTop = MAX(slot[1], top);
+	screen._clipBottom = MIN(slot[3], bottom);
+}
+
+// vrtPopClipY (10006730)
+void vrtPopClipY() {
+	Screen16 &screen = g_screen16;
+
+	if (screen._clipSp >= 32) {
+		warning("vrtPopClipY: the clip stack is empty");
+
+		return;
+	}
+
+	const int *slot = screen._clipStack[screen._clipSp++];
+
+	screen._clipTop = slot[1];
+	screen._clipBottom = slot[3];
+}
+
+namespace {
+
+// sub_10004E90 of the line and the pixel: the pixel and the area it makes
+class Plotter16 {
+public:
+	Plotter16(Graphics::ManagedSurface &surface, uint16 pixel) : _surface(surface), _pixel(pixel) {}
+
+	void plot(int x, int y) {
+		const Common::Rect pixel(x, y, x + 1, y + 1);
+
+		screenLine(_surface, y)[x] = _pixel;
+
+		if (_drawn)
+			_area.extend(pixel);
+		else
+			_area = pixel;
+
+		_drawn = true;
+	}
+
+	const Common::Rect &area() const {
+		return _area;
+	}
+
+private:
+	Graphics::ManagedSurface &_surface;
+	const uint16 _pixel;
+	Common::Rect _area;
+	bool _drawn = false;
+};
+
+bool inClip16(int x, int y) {
+	const Screen16 &screen = g_screen16;
+
+	return x <= screen._clipRight && x >= screen._clipLeft && y <= screen._clipBottom && y >= screen._clipTop;
+}
+
+} // End of anonymous namespace
+
+// vrtLine (100052E0): sub_10004EB0 of the 2002 DLL
+Common::Rect vrtLine16(Graphics::ManagedSurface &surface, uint32 color, uint32 pattern, int x1, int y1, int x2, int y2) {
+	const Screen16 &screen = g_screen16;
+
+	if (!isScreen16(surface))
+		return Common::Rect();
+
+	Plotter16 line(surface, colorTo565(color));
+	int ax = screen._originX + x1;
+	int bx = screen._originX + x2;
+	int ay = screen._originY + y1;
+	int by = screen._originY + y2;
+
+	if (ax == bx) {
+		if (ax >= screen._clipLeft && ax <= screen._clipRight) {
+			if (ay > by)
+				SWAP(ay, by);
+
+			if (ay <= screen._clipBottom && by >= screen._clipTop) {
+				ay = MAX(ay, screen._clipTop);
+				by = MIN(by, screen._clipBottom);
+
+				for (int y = ay; y <= by; y++) {
+					if ((1u << ((ax + y) & 0x1F)) & pattern)
+						line.plot(ax, y);
+				}
+			}
+		}
+	} else if (ay == by) {
+		if (ay >= screen._clipTop && ay <= screen._clipBottom) {
+			if (ax > bx)
+				SWAP(ax, bx);
+
+			if (ax <= screen._clipRight && bx >= screen._clipLeft) {
+				ax = MAX(ax, screen._clipLeft);
+				bx = MIN(bx, screen._clipRight);
+
+				for (int x = ax; x <= bx; x++) {
+					if ((1u << ((x + ay) & 0x1F)) & pattern)
+						line.plot(x, ay);
+				}
+			}
+		}
+	} else {
+		const int dx = ABS(bx - ax);
+		const int dy = ABS(by - ay);
+
+		if (dx < dy) {
+			if (ay > by) {
+				SWAP(ay, by);
+				SWAP(ax, bx);
+			}
+
+			const int step = 2 * (bx > ax) - 1;
+			int slope = 2 * dx - dy;
+			int counter = ax + ay + 1;
+
+			if (((1u << ((ax + ay) & 0x1F)) & pattern) && inClip16(ax, ay))
+				line.plot(ax, ay);
+
+			for (int y = ay + 1; y <= by; y++) {
+				if (slope < 0) {
+					slope += 2 * dx;
+				} else {
+					ax += step;
+					slope += 2 * (dx - dy);
+				}
+
+				if (((1u << (counter++ & 0x1F)) & pattern) && inClip16(ax, y))
+					line.plot(ax, y);
+			}
+		} else {
+			if (ax > bx) {
+				SWAP(ay, by);
+				SWAP(ax, bx);
+			}
+
+			const int step = 2 * (by > ay) - 1;
+			int slope = 2 * dy - dx;
+			int counter = ax + ay + 1;
+
+			if (((1u << ((ax + ay) & 0x1F)) & pattern) && inClip16(ax, ay))
+				line.plot(ax, ay);
+
+			for (int x = ax + 1; x <= bx; x++) {
+				if (slope < 0) {
+					slope += 2 * dy;
+				} else {
+					ay += step;
+					slope += 2 * (dy - dx);
+				}
+
+				if (((1u << (counter++ & 0x1F)) & pattern) && inClip16(x, ay))
+					line.plot(x, ay);
+			}
+		}
+	}
+
+	return line.area();
+}
+
+// vrtPutPixel (100049B0)
+Common::Rect vrtPutPixel16(Graphics::ManagedSurface &surface, uint32 color, int x, int y) {
+	const int px = g_screen16._originX + x;
+	const int py = g_screen16._originY + y;
+
+	if (!isScreen16(surface) || !inClip16(px, py))
+		return Common::Rect();
+
+	Plotter16 pixel(surface, colorTo565(color));
+
+	pixel.plot(px, py);
+
+	return pixel.area();
+}
+
+// vrtPutNgb (10004A40): the spans or rows of the frame cut by the clip rectangle
+Common::Rect vrtPutNgb16(Graphics::ManagedSurface &surface, const Ngb &ngb, int blendMode, byte alpha) {
+	const Screen16 &screen = g_screen16;
+	const byte *data = ngb._data.data();
+	const uint32 size = ngb._data.size();
+
+	if (size < 16 || !isScreen16(surface))
+		return Common::Rect();
+
+	const int left = screen._originX + ngb._x0;
+	const int right = screen._originX + ngb._x1;
+	const int top = screen._originY + ngb._y0;
+	const int bottom = screen._originY + ngb._y1;
+
+	if (left > screen._clipRight || right < screen._clipLeft || top > screen._clipBottom || bottom < screen._clipTop)
+		return Common::Rect();
+
+	const int first = MAX(screen._clipTop, top);
+	const int last = MIN(screen._clipBottom, bottom);
+
+	if (first > last)
+		return Common::Rect();
+
+	// the DLL calls a null row function
+	if (blendMode != 0 && blendMode != 1)
+		error("vrtPutNgb: invalid alpha blend mode");
+
+	const Common::Rect changed(MAX(left, screen._clipLeft), first, MIN(right, screen._clipRight) + 1, last + 1);
+
+	if (!ngb._raw) {
+		int y = first;
+		int x = left;
+		uint32 pos = 0;
+
+		if (static_cast<uint32>(16 + 4 * (first - top) + 4) <= size)
+			pos = READ_LE_UINT32(data + 16 + 4 * (first - top));
+
+		while (pos + 4 <= size) {
+			const uint32 command = READ_LE_UINT32(data + pos);
+			uint32 source = pos + 4;
+
+			if (command & 0x8000) {
+				if (++y > last || static_cast<uint32>(16 + 4 * (y - top) + 4) > size)
+					break;
+
+				x = left;
+				pos = READ_LE_UINT32(data + 16 + 4 * (y - top));
+				continue;
+			}
+
+			int start = x + static_cast<int>(command & 0xFFFF);
+			int count = static_cast<int16>(command >> 16);
+			const int end = start + count;
+
+			x = end;
+			pos = source + count;
+
+			if (source + count > size)
+				break;
+
+			if (screen._clipLeft - start > 0) {
+				count -= screen._clipLeft - start;
+
+				if (count <= 0)
+					continue;
+
+				source += screen._clipLeft - start;
+				start = screen._clipLeft;
+			}
+
+			if (end - 1 > screen._clipRight) {
+				count += screen._clipRight - end + 1;
+
+				if (count <= 0)
+					continue;
+			}
+
+			if (blendMode)
+				rowPaletteAlpha(screenLine(surface, y) + start, data + source, count, alpha, -1);
+			else
+				rowPalette(screenLine(surface, y) + start, data + source, count);
+		}
+
+		return changed;
+	}
+
+	// 8 bit and 565 rows, the key byte makes both tags go through the palette
+	const bool is565 = ngb._is565;
+	const int bytes = is565 ? 2 : 1;
+	const int stride = bytes * (right - left + 1);
+	int xs = left;
+	uint32 row = 16 + stride * (first - top);
+
+	if (screen._clipLeft - left > 0) {
+		row += bytes * (screen._clipLeft - left);
+		xs = screen._clipLeft;
+	}
+
+	const int count = MIN(right, screen._clipRight) - xs + 1;
+
+	for (int y = first; y <= last; y++, row += stride) {
+		if (row + (ngb._keyed ? 1 : bytes) * count > size)
+			break;
+
+		uint16 *dest = screenLine(surface, y) + xs;
+
+		if (ngb._keyed) {
+			if (blendMode)
+				rowPaletteAlpha(dest, data + row, count, alpha, ngb._key);
+			else
+				rowPaletteKey(dest, data + row, count, ngb._key);
+		} else if (is565) {
+			if (blendMode)
+				row565Alpha(dest, data + row, count, alpha, false);
+			else
+				row565(dest, data + row, count, false);
+		} else if (blendMode) {
+			rowPaletteAlpha(dest, data + row, count, alpha, -1);
+		} else {
+			rowPalette(dest, data + row, count);
+		}
+	}
+
+	return changed;
+}
+
+// vrtGetCmp (10006410)
+void vrtGetCmp16(const Graphics::ManagedSurface &surface, Ngb &frame) {
+	const int width = g_screen16._width;
+	const int height = g_screen16._height;
+
+	frame = Ngb();
+	frame._x1 = width - 1;
+	frame._y1 = height - 1;
+	frame._raw = true;
+	frame._is565 = true;
+	frame._data.resize(16 + 2 * width * height);
+
+	byte *head = frame._data.data();
+
+	memset(head, 0, 16);
+	WRITE_LE_UINT16(head + 4, frame._x1);
+	WRITE_LE_UINT16(head + 6, frame._y1);
+	WRITE_LE_UINT32(head + 12, 0x01F0CD16);
+
+	for (int y = 0; y < height && y < surface.h; y++)
+		memcpy(head + 16 + 2 * width * y, surface.getBasePtr(0, y), 2 * MIN(width, static_cast<int>(surface.w)));
+}
+
+// vrtPutNgbWithShadow (10004E80)
+void vrtPutNgbWithShadow16() {
+	error("vrtPutNgbWithShadow is not implemented");
+}
+
+// vrtPutShadedDib (10005A00), vrtPutDibWithShadow (10005A10)
+void vrtPutShadedDib16() {
+	error("vrtPutShadedDib is not implemented");
+}
+
+void vrtPutDibWithShadow16() {
+	error("vrtPutDibWithShadow is not implemented");
+}
+
+namespace {
+
+// sub_100033B0, sub_10003400, sub_10003450, sub_10003490: the pixel is at position >> 16
+void stretchRow(uint16 *dest, const byte *src, int count, uint32 position, uint32 step, bool is565, bool key, byte keyIndex) {
+	for (int i = 0; i < count; i++, position += step) {
+		const uint index = position >> 16;
+
+		if (is565) {
+			const uint16 pixel = READ_LE_UINT16(src + 2 * index);
+
+			if (!key || pixel)
+				dest[i] = pixel;
+		} else if (!key || src[index] != keyIndex) {
+			dest[i] = g_screen16._palette[src[index]];
+		}
+	}
+}
+
+} // End of anonymous namespace
+
+// vrtStretchDib (10005D60): the nearest pixel in 16.16 steps; the RLE pictures are not drawn
+Common::Rect vrtStretchDib16(Graphics::ManagedSurface &surface, const Dib16 &dib, int width, int height) {
+	const Screen16 &screen = g_screen16;
+
+	if (!dib._data || !isScreen16(surface))
+		return Common::Rect();
+
+	int left = dib._x + screen._originX;
+	int right = left + width - 1;
+	int top = dib._y + screen._originY;
+	int bottom = top + height - 1;
+
+	if (left > screen._clipRight)
+		return Common::Rect();
+
+	if (right < screen._clipLeft || top > screen._clipBottom || bottom < screen._clipTop || top > bottom)
+		return Common::Rect();
+
+	// guard: the DLL divides by zero
+	if (width <= 0)
+		return Common::Rect();
+
+	int count = width;
+	uint32 position = 0;
+	const int stepX = (dib._width << 16) / width;
+
+	if (screen._clipLeft - left > 0) {
+		count = width - (screen._clipLeft - left);
+		position = stepX * (screen._clipLeft - left);
+		left = screen._clipLeft;
+	}
+
+	if (right - screen._clipRight > 0) {
+		count -= right - screen._clipRight;
+		right = screen._clipRight;
+	}
+
+	bottom = MIN(bottom, screen._clipBottom);
+
+	const int stepY = (dib._height << 16) / height;
+	int source = stepY >> 1;
+
+	if (screen._clipTop - top > 0) {
+		source += (screen._clipTop - top) * stepY;
+		top = screen._clipTop;
+	}
+
+	if (dib._type == kTypeRB)
+		error("vrtStretchDib: DIB_RLE is not implemented");
+
+	const bool is565 = dib._type == kTypeCB565;
+	const bool key = (dib._flags & kColorKey) != 0;
+	const int pitch = ((is565 ? 2 : 1) * dib._width + 3) & ~3;
+	const byte *last = dib._data + pitch * (dib._height - 1);
+
+	if (count <= 0)
+		return Common::Rect();
+
+	for (int y = top; y <= bottom; y++, source += stepY) {
+		const byte *row = last - pitch * (source >> 16);
+
+		// guard: the rows are read from the data of the picture
+		if (row < dib._data || row + (is565 ? 2 : 1) * dib._width > dib._data + dib._size)
+			continue;
+
+		stretchRow(screenLine(surface, y) + left, row, count, position, stepX, is565, key, dib._flags & 0xFF);
+	}
+
+	return Common::Rect(left, top, right + 1, bottom + 1);
+}
+
+// vrtApplyFX (10006770): sub_10003530 and sub_100035A0 on the pixels of the rectangle
+Common::Rect vrtApplyFX16(Graphics::ManagedSurface &surface, int fx, int x1, int y1, int x2, int y2) {
+	const Screen16 &screen = g_screen16;
+	int left = screen._originX + x1;
+	int right = screen._originX + x2;
+	int top = screen._originY + y1;
+	int bottom = screen._originY + y2;
+
+	if (!isScreen16(surface) || left > screen._clipRight || right < screen._clipLeft || top > screen._clipBottom || bottom < screen._clipTop)
+		return Common::Rect();
+
+	left = MAX(left, screen._clipLeft);
+	right = MIN(right, screen._clipRight);
+	top = MAX(top, screen._clipTop);
+	bottom = MIN(bottom, screen._clipBottom);
+
+	if (right - left + 1 <= 0)
+		return Common::Rect();
+
+	// the DLL calls a null row function
+	if (fx != 0 && fx != 1)
+		error("vrtApplyFX: unknown fx %d", fx);
+
+	for (int y = top; y <= bottom; y++) {
+		uint16 *row = screenLine(surface, y);
+
+		for (int x = left; x <= right; x++) {
+			const uint pixel = row[x];
+
+			if (fx == 0) {
+				const uint sum = 2 * ((pixel & 0x1F) << 3) + 4 * ((pixel & 0x7E0) >> 3) + 2 * ((pixel & 0xF800) >> 8);
+				const uint level = sum >> 4;
+
+				row[x] = ((level << 8) & 0xF800) | ((level << 3) & 0x7E0) | (level >> 3);
+			} else if (static_cast<int>((pixel & 0x7E0) >> 2) - 8 * static_cast<int>(pixel & 0x1F) - static_cast<int>((pixel & 0xF800) >> 8) >= 80) {
+				const uint level = MIN<uint>(((pixel & 0x7E0) >> 3) + 80, 255);
+
+				row[x] = ((level << 8) & 0xF800) | ((level << 3) & 0x7E0) | (level >> 3);
+			}
+		}
+	}
+
+	return Common::Rect(left, top, right + 1, bottom + 1);
+}
+
+// vrtFade (10006880): the factor of the gamma ramp at the time, < 0 when there is nothing to do
+float vrtFadeFactor(int mode, uint32 elapsed, float seconds, bool *last) {
+	double start;
+	double span;
+
+	*last = false;
+
+	if (!(seconds > 0.0f))
+		return -1.0f;
+
+	if (mode == 2) {
+		start = 1.0;
+		span = -1.0;
+	} else if (mode == 1) {
+		start = 0.0;
+		span = 1.0;
+	} else {
+		return -1.0f;
+	}
+
+	const float rate = 1.0f / seconds;
+	const double time = static_cast<double>(elapsed) * 0.001 * rate;
+	float step = static_cast<float>(time);
+
+	if (!(time < 1.0))
+		step = 1.0f;
+
+	*last = !(step < 1.0f);
+
+	return static_cast<float>(step * span + start);
+}
+
+// the entry of the ramp scaled by the factor
+uint16 vrtFadeRamp(uint16 value, float factor) {
+	return static_cast<uint16>(static_cast<int>(static_cast<double>(value) * factor));
+}
+
+float vrtGetFade() {
+	return g_screen16._fade;
+}
+
+void vrtSetFade(float factor) {
+	g_screen16._fade = factor;
+}
+
+// the channel after the ramp: it starts as value * 257, the display takes the high byte
+byte vrtGammaChannel(byte value) {
+	return vrtFadeRamp(value * 257, g_screen16._fade) >> 8;
+}
+
+void vrtFade(int mode, float seconds) {
+	const uint32 start = g_system->getMillis();
+
+	for (;;) {
+		bool last;
+		const float factor = vrtFadeFactor(mode, g_system->getMillis() - start, seconds, &last);
+
+		if (factor < 0.0f)
+			return;
+
+		g_screen16._fade = factor;
+		g_ngi->presentRect(0, 0, g_screen16._width, g_screen16._height);
+		g_system->updateScreen();
+
+		if (last)
+			return;
+
+		Common::Event event;
+
+		while (g_system->getEventManager()->pollEvent(event)) {
+			if (event.type == Common::EVENT_QUIT || event.type == Common::EVENT_RETURN_TO_LAUNCHER)
+				return;
+		}
+
+		g_system->delayMillis(10);
+	}
+}
+
+// The 8 bit virtual screen of the 1997 builds (Ngi32 of 199705)
+
+namespace {
+
+// the shade tables of vrtSetFadeTable, 256 bytes for every level
+Common::Array<byte> &fadeTables() {
+	static Common::Array<byte> tables;
+
+	return tables;
+}
+
+// the rows of a DIB are written inside the screen, the key is not copied
+void copyRow8(Graphics::ManagedSurface &surface, int x, int y, const byte *source, int count, int keyColor) {
+	if (y < 0 || y >= surface.h)
+		return;
+
+	byte *dest = static_cast<byte *>(surface.getBasePtr(0, y));
+
+	for (int i = 0; i < count; i++) {
+		const int column = x + i;
+
+		if (column < 0 || column >= surface.w)
+			continue;
+
+		if (keyColor >= 0 && source[i] == keyColor)
+			continue;
+
+		dest[column] = source[i];
+	}
+}
+
+void fillRow8(Graphics::ManagedSurface &surface, int x, int y, byte value, int count) {
+	if (y < 0 || y >= surface.h)
+		return;
+
+	byte *dest = static_cast<byte *>(surface.getBasePtr(0, y));
+
+	for (int i = 0; i < count; i++) {
+		const int column = x + i;
+
+		if (column >= 0 && column < surface.w)
+			dest[column] = value;
+	}
+}
+
+} // End of anonymous namespace
+
+// rsLoadFadeTable and vrtSetFadeTable: the tables of the member, one after the other
+void ngiSetFadeTables(const byte *data, uint size) {
+	fadeTables().clear();
+
+	if (data && size >= 256) {
+		fadeTables().resize(size);
+		memcpy(fadeTables().data(), data, size);
+	}
+}
+
+// the level is round_half_even((count - 1) * ratio), 0 up to count - 1
+const byte *ngiGetFadeTable(float ratio) {
+	const int count = fadeTables().size() >> 8;
+
+	if (!count)
+		return nullptr;
+
+	// the Ngi32 of 199705 rounds the product to a float first (sub_1000BF50), later ones do not
+	const float product = static_cast<float>(count - 1) * ratio;
+	const double value = g_ngi->_gameVersion >= 199907 ? static_cast<double>(count - 1) * ratio : product;
+	int level = static_cast<int>(value);
+	const double fraction = value - level;
+
+	if (fraction > 0.5 || (fraction == 0.5 && (level & 1)))
+		level++;
+
+	level = CLIP(level, 0, count - 1);
+
+	return &fadeTables()[256 * level];
+}
+
+// vrtPutDib (10007AE0), 8 bit: the rows are stored from the bottom
+Common::Rect vrtPutDib8(Graphics::ManagedSurface &surface, const Dib16 &dib, int keyColor) {
+	const int width = dib._width;
+	const int height = dib._height;
+	const byte *data = dib._data;
+	const uint32 size = dib._size;
+
+	if (!width || !height || !data)
+		return Common::Rect();
+
+	if (dib._type == kTypeCB) {
+		const int stride = 4 * ((width + 3) / 4);
+
+		for (int row = 0; row < height; row++) {
+			if (static_cast<uint32>(stride) * (row + 1) > size)
+				break;
+
+			copyRow8(surface, dib._x, dib._y + height - 1 - row, data + stride * row, width, keyColor);
+		}
+	} else if (dib._type == kTypeRB) {
+		// the opcodes of the run length of Windows, a delta leaves the screen as it is
+		uint32 pos = 0;
+		int column = 0;
+		int row = 0;
+
+		while (pos + 1 < size) {
+			const uint count = data[pos];
+
+			if (count) {
+				fillRow8(surface, dib._x + column, dib._y + height - 1 - row, data[pos + 1], count);
+				column += count;
+				pos += 2;
+				continue;
+			}
+
+			const uint code = data[pos + 1];
+
+			pos += 2;
+
+			if (code == 0) {
+				column = 0;
+				row++;
+			} else if (code == 1) {
+				break;
+			} else if (code == 2) {
+				if (pos + 1 >= size)
+					break;
+
+				column += data[pos];
+				row += data[pos + 1];
+				pos += 2;
+			} else {
+				if (pos + code > size)
+					break;
+
+				copyRow8(surface, dib._x + column, dib._y + height - 1 - row, data + pos, code, -1);
+				column += code;
+				pos += code;
+
+				if (pos & 1)
+					pos++;
+			}
+		}
+	} else {
+		warning("STUB/untested: vrtPutDib: the picture tag %08x", dib._type);
+		return Common::Rect();
+	}
+
+	return Common::Rect(dib._x, dib._y, dib._x + width, dib._y + height).findIntersectingRect(surface.getBounds());
+}
+
+// vrtPutShadedDib (10007C20): the colours of the picture go through the table, the key stays
+Common::Rect vrtPutShadedDib8(Graphics::ManagedSurface &surface, const Dib16 &dib, const byte *table) {
+	if (!table || !dib._data)
+		return vrtPutDib8(surface, dib, -1);
+
+	Common::Array<byte> shaded(dib._size);
+
+	if (dib._size)
+		memcpy(shaded.data(), dib._data, dib._size);
+
+	Dib16 copy = dib;
+
+	copy._data = shaded.data();
+
+	if (dib._type == kTypeCB) {
+		const int stride = 4 * ((dib._width + 3) / 4);
+		const bool keyed = (dib._flags & 0x1000000) != 0;
+		const byte key = dib._flags & 0xFF;
+
+		for (int row = 0; row < dib._height && static_cast<uint32>(stride) * (row + 1) <= static_cast<uint32>(dib._size); row++) {
+			for (int i = 0; i < dib._width; i++) {
+				byte &pixel = shaded[stride * row + i];
+
+				if (!keyed || pixel != key)
+					pixel = table[pixel];
+			}
+		}
+
+		return vrtPutDib8(surface, copy, keyed ? key : -1);
+	}
+
+	// run length: the runs and the literals go through the table, the opcodes stay
+	uint32 pos = 0;
+
+	while (pos + 1 < static_cast<uint32>(dib._size)) {
+		const uint count = shaded[pos];
+
+		if (count) {
+			shaded[pos + 1] = table[shaded[pos + 1]];
+			pos += 2;
+			continue;
+		}
+
+		const uint code = shaded[pos + 1];
+
+		pos += 2;
+
+		if (code == 1)
+			break;
+
+		if (code == 2) {
+			pos += 2;
+		} else if (code >= 3) {
+			for (uint i = 0; i < code && pos + i < static_cast<uint32>(dib._size); i++)
+				shaded[pos + i] = table[shaded[pos + i]];
+
+			pos += code;
+
+			if (pos & 1)
+				pos++;
+		}
+	}
+
+	return vrtPutDib8(surface, copy, -1);
+}
+
+// FlipVerticalCmp (4181A0) and FlipVerticalRle (418080): the rows in the reverse order
+void ngiFlipDibVertical(const Dib16 &dib, Common::Array<byte> &flipped) {
+	flipped.clear();
+
+	if (!dib._data || dib._size <= 0)
+		return;
+
+	flipped.resize(dib._size);
+	memcpy(flipped.data(), dib._data, dib._size);
+
+	if (dib._type == kTypeCB) {
+		const int stride = 4 * ((dib._width + 3) / 4);
+
+		for (int row = 0; row < dib._height && stride * (row + 1) <= dib._size; row++)
+			memcpy(&flipped[stride * (dib._height - 1 - row)], dib._data + stride * row, stride);
+
+		return;
+	}
+
+	// the first word of the first row stays behind, as in the original
+	const int words = dib._size / 2;
+
+	if (words < 3)
+		return;
+
+	WRITE_LE_UINT16(&flipped[2 * (words - 1)], 0x100);
+
+	int target = 0;
+	int begin = words - 3;
+	int end = words - 2;
+
+	while (begin > 0) {
+		while (begin > 0 && READ_LE_UINT16(dib._data + 2 * begin) != 0)
+			begin--;
+
+		const int count = end - begin;
+
+		memcpy(&flipped[2 * target], dib._data + 2 * (begin + 1), 2 * count);
+		target += count;
+		end = begin;
+		begin--;
+	}
+}
+
+// ngiGetNgbWidth/Height, ngiSetNgbOrigin and ngiShiftNgbOrigin work on the header of the frame
+bool Ngb::load(const byte *file, uint size) {
+	if (size < 16)
+		return false;
+
+	_x0 = READ_LE_INT16(&file[0]);
+	_y0 = READ_LE_INT16(&file[2]);
+	_x1 = READ_LE_INT16(&file[4]);
+	_y1 = READ_LE_INT16(&file[6]);
+	_key = file[8];
+	_keyed = file[9];
+
+	const uint32 magic = READ_LE_UINT32(&file[12]);
+
+	_is565 = false;
+
+	if (magic == 0x01EFCDAB) {
+		_raw = false;
+	} else if (magic == 0x01F0CDAB) {
+		_raw = true;
+	} else if (magic == 0x01F0CD16) {
+		_raw = true;
+		_is565 = true;
+	} else {
+		return false;
+	}
+
+	_data.resize(size);
+	memcpy(_data.data(), file, size);
+
+	return true;
+}
+
+void Ngb::setOrigin(int x, int y) {
+	_x1 += x - _x0;
+	_x0 = x;
+	_y1 += y - _y0;
+	_y0 = y;
+}
+
+void Ngb::shiftOrigin(int dx, int dy) {
+	_x0 += dx;
+	_x1 += dx;
+	_y0 += dy;
+	_y1 += dy;
+}
+
+// ngiSetNgbOriginX (10001080), ngiSetNgbOriginY (100010A0)
+void Ngb::setOriginX(int x) {
+	_x1 += x - _x0;
+	_x0 = x;
+}
+
+void Ngb::setOriginY(int y) {
+	_y1 += y - _y0;
+	_y0 = y;
+}
+
+// vrtPutNgb (10006490) and vrtPutNgbWithShadow: the clip is the screen
+Common::Rect vrtPutNgb8(Graphics::ManagedSurface &surface, const Ngb &ngb, const byte *shadowTable) {
+	const int x0 = ngb._x0;
+	const int x1 = ngb._x1;
+	const int y0 = ngb._y0;
+	const int y1 = ngb._y1;
+	const int clipRight = surface.w - 1;
+	const int clipBottom = surface.h - 1;
+
+	if (clipRight < x0 || x1 < 0 || y0 > clipBottom || y1 < 0)
+		return Common::Rect();
+
+	const int top = MAX(0, y0);
+	const int bottom = MIN(clipBottom, y1);
+	const uint32 size = ngb._data.size();
+	const byte *data = ngb._data.data();
+
+	for (int y = top; y <= bottom; y++) {
+		byte *row = static_cast<byte *>(surface.getBasePtr(0, y));
+
+		if (ngb._raw) {
+			const int width = x1 - x0 + 1;
+			const int start = MAX(x0, 0);
+			const int end = MIN(x1, clipRight);
+			const uint32 offset = 16 + static_cast<uint32>(width) * (y - y0) + (start - x0);
+
+			if (offset + (end - start + 1) > size)
+				continue;
+
+			for (int x = start; x <= end; x++) {
+				const byte source = data[offset + x - start];
+
+				if (!shadowTable) {
+					if (!ngb._keyed || source != ngb._key)
+						row[x] = source;
+				} else if (!ngb._keyed || source != 0) {
+					row[x] = source == 1 ? shadowTable[row[x]] : source;
+				}
+			}
+
+			continue;
+		}
+
+		const uint32 rowOffsetPos = 16 + 4 * (y - y0);
+
+		if (rowOffsetPos + 4 > size)
+			continue;
+
+		uint32 pos = READ_LE_UINT32(&data[rowOffsetPos]);
+		int x = x0;
+
+		while (pos + 4 <= size) {
+			const uint32 value = READ_LE_UINT32(&data[pos]);
+
+			if (value & 0x8000)
+				break;
+
+			const int skip = value & 0xFFFF;
+			const int count = value >> 16;
+			const int spanStart = x + skip;
+
+			pos += 4;
+
+			if (pos + count > size)
+				break;
+
+			const byte *source = data + pos;
+
+			pos += count;
+			x = spanStart + count;
+
+			for (int i = 0; i < count; i++) {
+				const int column = spanStart + i;
+
+				if (column < 0 || column > clipRight)
+					continue;
+
+				row[column] = !shadowTable ? source[i] : (source[i] == 1 ? shadowTable[row[column]] : source[i]);
+			}
+		}
+	}
+
+	return Common::Rect(MAX(0, x0), top, MIN(clipRight, x1) + 1, bottom + 1);
+}
+
+// vrtRectangle (10007230), 8 bit: the colour goes through the table of the shade, no alpha
+Common::Rect vrtRectangle8(Graphics::ManagedSurface &surface, int color, int x1, int y1, int x2, int y2, const byte *table) {
+	const Common::Rect area = Common::Rect(x1, y1, x2 + 1, y2 + 1).findIntersectingRect(surface.getBounds());
+
+	if (area.isEmpty())
+		return Common::Rect();
+
+	// a colour with the bit 0x10000 is never mapped, the bit is dropped
+	const byte value = (table && !(color & 0x10000)) ? table[color & 0xFF] : (color & 0xFF);
+
+	for (int y = area.top; y < area.bottom; y++)
+		fillRow8(surface, area.left, y, value, area.width());
+
+	return area;
+}
+
+// vrtTextOut (the import 21): every glyph is a DIB of the font, drawn at x, then x advances
+Common::Rect vrtTextOut8(Graphics::ManagedSurface &surface, const Dib16 &font, const uint32 *offsets, const byte *advances, const byte *text, int length, int x, int y) {
+	static bool warned = false;
+
+	if (!warned) {
+		warning("STUB/untested: vrtTextOut8");
+		warned = true;
+	}
+
+	Common::Rect area;
+
+	for (int i = 0; i < length; i++) {
+		Dib16 glyph = font;
+
+		glyph._x = x;
+		glyph._y = y;
+		glyph._data = font._data + offsets[text[i]];
+		glyph._size = MAX<int>(0, font._size - static_cast<int>(offsets[text[i]]));
+
+		const Common::Rect drawn = vrtPutDib8(surface, glyph, -1);
+
+		if (!drawn.isEmpty())
+			area.extend(drawn);
+
+		x += advances[text[i]];
+	}
+
+	return area;
 }
 
 } // End of namespace NGI

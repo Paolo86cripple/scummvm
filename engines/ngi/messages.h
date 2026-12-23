@@ -167,6 +167,9 @@ class Command : public Message {
 
 	virtual Command *createClone();
 
+	/** ExCommand_dropSpecial (46CE40, 200008): the command of the story start loses its object */
+	void dropSpecial();
+
 	/** CCommand::GetParamFloat: the attribute of the XML command, the default when it has none */
 	float getParamFloat(const char *name, float defaultValue) const;
 	/** CCommand::SetParamFloat (10F494): sets the attribute and keeps the x, y, z fields in step */
@@ -256,9 +259,19 @@ class MessageQueue : public GameObject {
 	int _state = 0;
 	/** +56: the current command, -1 when not running; the commands stay in the queue */
 	int _curIndex = -1;
+	/** MessageQueue +48 (199705): the queue holds the commands of another queue and frees none of
+	    them but the owned ones (_excFlags 2) */
+	bool _sharesCommands = false;
 
   private:
 	Common::List<Command *> _commands;
+
+	/** MessageQueue_next (40A990) and MessageQueue_update (40A8D0), 199705 */
+	void next1997();
+	void update1997();
+	/** MessageQueue_next (46DAE0) and MessageQueue_update (46D940), 200008 */
+	void next2000();
+	void update2000();
 
  public:
 	MessageQueue();
@@ -425,6 +438,9 @@ public:
 	void clear();
 
 	int compact();
+
+	/** dword_4E95A0 (200008): a queue that ends deletes its parent instead of going on with it */
+	bool _deleteParent = false;
 };
 
 struct MessageHandler {

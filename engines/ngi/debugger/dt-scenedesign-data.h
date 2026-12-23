@@ -182,7 +182,8 @@ void sceneDesignPick(const SceneDesign &design, const bool *layerOn, float x, fl
 enum SceneFamily {
 	kSdFamilyNone,
 	kSdFamilyScene,  // the shared Scene of all games but the arcade ones (dt-scenedesign-scene.cpp)
-	kSdFamilyArcade  // the CScene of lostpilots and vladimir with their ODE bodies (dt-scenedesign-arcade.cpp)
+	kSdFamilyArcade, // the CScene of lostpilots and vladimir with their ODE bodies (dt-scenedesign-arcade.cpp)
+	kSdFamilyScript  // the scenes of the script driven game: grid, objects, characters (dt-scenedesign-newrobinson.cpp)
 };
 
 /** The family of the running game, kSdFamilyNone when there is nothing to show */
@@ -199,7 +200,7 @@ bool sceneDesignCamera(Common::Rect &screen, Common::Point &toScreen);
     (RGBA, transparent where nothing is) */
 bool sceneDesignRenderBackground(const SceneDesign &design, const SceneBackgroundOptions &options, Graphics::ManagedSurface &surface);
 
-// the two families (the dispatcher is in dt-scenedesign.cpp)
+// the families (the dispatcher is in dt-scenedesign.cpp)
 uint64 sceneFamilySceneKey();
 bool sceneFamilySceneCollect(SceneDesign &design);
 bool sceneFamilySceneCamera(Common::Rect &screen, Common::Point &toScreen);
@@ -209,11 +210,18 @@ bool sceneFamilyArcadeCollect(SceneDesign &design);
 bool sceneFamilyArcadeCamera(Common::Rect &screen, Common::Point &toScreen);
 bool sceneFamilyArcadeBackground(const SceneDesign &design, const SceneBackgroundOptions &options, Graphics::ManagedSurface &surface);
 
+uint64 sceneFamilyScriptKey();
+bool sceneFamilyScriptCollect(SceneDesign &design);
+bool sceneFamilyScriptCamera(Common::Rect &screen, Common::Point &toScreen);
+bool sceneFamilyScriptBackground(const SceneDesign &design, const SceneBackgroundOptions &options, Graphics::ManagedSurface &surface);
+
 // ---- helpers for the providers ----
 
 /** The pixels of a Bitmap of the engine (any of its surfaces) put at the position: the
     picture as the game draws it */
 void sdBlitBitmap(Graphics::ManagedSurface &target, const Bitmap &bitmap, int x, int y);
+/** The same with a decoded RGBA picture (alpha 0 is not drawn) */
+void sdBlitSurface(Graphics::ManagedSurface &target, const Graphics::ManagedSurface &surface, int x, int y);
 /** "0x1234 (visible, ...)" from a table of bit names */
 struct SdFlagName {
 	uint32 _mask;

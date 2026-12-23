@@ -39,6 +39,7 @@
 #include "ngi/adv/popovich/framework.h"
 #include "ngi/adv/dobrynya/framework.h"
 #include "ngi/debugger/dt-internal.h"
+#include "ngi/debugger/dt-graphics-data.h"
 #include "ngi/debugger/dt-scenedesign-data.h"
 
 namespace NGI {
@@ -110,11 +111,24 @@ const SdFlagName kLinkFlags[] = {
 };
 
 Scene *currentScene() {
-	return g_ngi ? g_ngi->_currentScene : nullptr;
+	return g_ngi ? g_ngi->_game->runningScene() : nullptr;
 }
 
 Common::String nameOf(GameObject *object) {
 	return toUtf8(object->getName());
+}
+
+// the name of the scene; a scene without one has the tag of the project (SceneTag_load)
+Common::String sceneNameOf(Scene *scene) {
+	if (!scene->_sceneName.empty() || !g_ngi->_gameProject || !g_ngi->_gameProject->_sceneTagList || g_ngi->usesXMLProject())
+		return toUtf8(scene->_sceneName);
+
+	for (const SceneTag &tag : *g_ngi->_gameProject->_sceneTagList) {
+		if (tag._sceneId == scene->_sceneId)
+			return toUtf8(tag._tag);
+	}
+
+	return Common::String();
 }
 
 // the motion controller of the scene: Sc2 of the loader before the XML games, the scene
@@ -165,6 +179,8 @@ struct Collector {
 	void pictures();
 	void animations();
 	void hitAreas();
+	void pictureGrids();
+	void queues();
 	void interactions();
 	void entrances();
 	void walk();
@@ -207,7 +223,16 @@ void describeAni(SceneElement &element, AniObject *ani) {
 	element._flags = static_cast<uint16>(ani->_flags);
 	element._flagsText = sdFlagsText(element._flags, kAniFlags);
 
-	const Common::Rect bounds = ani->getBounds();
+	Common::Rect bounds = ani->getBounds();
+
+	// the 2000 scenes are not started: an object without a statics shows its first one
+	if (g_ngi->usesEngine2000() && !ani->currStatics() && !ani->currMovement() && !ani->_staticsList.empty()) {
+		const Statics *first = ani->_staticsList[0];
+		const Dims size = first->getDimensions();
+		const Common::Point corner = Common::Point(ani->pivotX(), ani->pivotY()) - first->getSomeXY();
+
+		bounds = Common::Rect(corner.x, corner.y, corner.x + size.x, corner.y + size.y);
+	}
 
 	element._shape = SceneShape::rect(bounds.left, bounds.top, bounds.right, bounds.bottom);
 
@@ -355,6 +380,82 @@ void Collector::hitAreas() {
 			element._shape = SceneShape::rect(grid->_x, grid->_y, grid->_x + grid->_cellWidth * grid->_xCells, grid->_y + grid->_cellHeight * rows);
 			element.detail("cells %d x %d of %d x %d, %u not empty", grid->_xCells, rows, grid->_cellWidth, grid->_cellHeight, used);
 		}
+	}
+}
+
+// the object id of every cell of a picture (its hit table); a cell is the picture scale
+void Collector::pictureGrids() {
+	const int tile = g_ngi->_pictureScale;
+
+	if (tile <= 0)
+		return;
+
+	for (uint i = 0; i < _scene->_pictureObjects.size(); i++) {
+		PictureObject *picture = _scene->_pictureObjects[i];
+
+		if (!picture->_picture)
+			continue;
+
+		const Dims size = picture->_picture->getDimensions();
+		const int cols = Texture::gridCells(size.x);
+		const int rows = Texture::gridCells(size.y);
+
+		if (cols <= 0 || rows <= 0)
+			continue;
+
+		SceneGrid cells;
+		uint used = 0;
+
+		cells._name = "Hit table";
+		cells.makeRegular(picture->_x, picture->_y, tile, tile, cols, rows);
+
+		for (int row = 0; row < rows; row++) {
+			for (int col = 0; col < cols; col++) {
+				const int value = static_cast<uint16>(picture->_picture->getPixelAtPosEx(col, row));
+
+				cells._values[row * cols + col] = value;
+				cells._colors[row * cols + col] = value ? sdColor(255, 90 + (value * 53) % 160, 200 - (value * 29) % 150, 90) : 0;
+				used += value != 0;
+			}
+		}
+
+		if (!used)
+			continue;
+
+		_design._grids.push_back(cells);
+
+		SceneElement &element = _design.add(kSdHit, "Hit table");
+
+		element._id = static_cast<uint16>(picture->_id);
+		element._name = nameOf(picture);
+		element._z = picture->_z;
+		element._hasZ = true;
+		element._grid = _design._grids.size() - 1;
+		element._shape = SceneShape::rect(picture->_x, picture->_y, picture->_x + cols * tile, picture->_y + rows * tile);
+		element.detail("cells %d x %d of %d x %d, %u with an object id (the id of the object in the cell)", cols, rows, tile, tile, used);
+	}
+}
+
+// the message queues of the scene have no place: the commands are the details
+void Collector::queues() {
+	for (uint i = 0; i < _scene->_messageQueues.size(); i++) {
+		MessageQueue *queue = _scene->_messageQueues[i];
+		SceneElement &element = _design.add(kSdTrigger, "MessageQueue");
+
+		element._id = static_cast<uint16>(queue->_id);
+		element._name = nameOf(queue);
+		element.detail("%u commands, flags 0x%x", queue->getCount(), queue->_objectFlags);
+
+		for (uint j = 0; j < queue->getCount() && j < 40; j++) {
+			const Command *command = queue->getCommandByIndex(j);
+
+			if (command)
+				element.detail("%u: kind %d parent %d message %d at %d, %d, %d param %d", j, command->_cmd, command->_parentId, command->_messageNum, command->_x,
+					command->_y, command->_z, command->_param);
+		}
+
+		if (queue->getCount() > 40)
+			element.detail("(%u more)", queue->getCount() - 40);
 	}
 }
 
@@ -980,6 +1081,12 @@ bool sceneFamilySceneCamera(Common::Rect &screen, Common::Point &toScreen) {
 
 		toScreen = Common::Point(wide, 0);
 		screen = Common::Rect(scroll.x, scroll.y, scroll.x + g_ngi->_backgroundSurface.w - 2 * wide, scroll.y + g_ngi->_backgroundSurface.h);
+	} else if (g_ngi->usesEngine2000()) {
+		// the scenes play in the area of the display that the game gives (_sceneRect is inclusive)
+		const Common::Rect &view = g_ngi->_sceneRect;
+
+		toScreen = g_ngi->_game->playOrigin();
+		screen = Common::Rect(view.left, view.top, view.right + 1, view.bottom + 1);
 	} else {
 		toScreen = Common::Point();
 		screen = g_ngi->_sceneRect;
@@ -997,7 +1104,7 @@ bool sceneFamilySceneCollect(SceneDesign &design) {
 	design._key = sceneFamilySceneKey();
 	design._gid = g_ngi->getGameGID();
 	design._sceneId = scene->_sceneId;
-	design._sceneName = toUtf8(scene->_sceneName);
+	design._sceneName = sceneNameOf(scene);
 	design._family = "Scene";
 
 	sceneFamilySceneCamera(design._screen, design._toScreen);
@@ -1023,6 +1130,12 @@ bool sceneFamilySceneCollect(SceneDesign &design) {
 	collector.pictures();
 	collector.animations();
 	collector.hitAreas();
+
+	if (g_ngi->usesEngine2000()) {
+		collector.pictureGrids();
+		collector.queues();
+	}
+
 	collector.interactions();
 	collector.entrances();
 	collector.walk();
@@ -1056,6 +1169,21 @@ void sortByZ(Common::Array<VisibleObject *> &list) {
 void drawTexture(Graphics::ManagedSurface &target, Texture *texture, int x, int y) {
 	if (!texture)
 		return;
+
+	// the 1997 and 2000 pictures are drawn from the file data by the Graphics decoder
+	if (g_ngi->usesEngine1997() || g_ngi->usesEngine2000()) {
+		Scene *scene = currentScene();
+		GfxPicture picture;
+
+		if (scene && gfxDecodeTexture(texture, scene->_sceneId, &scene->_palette, picture) && picture.valid()) {
+			Graphics::ManagedSurface surface;
+
+			gfxPictureToSurface(picture, false, surface);
+			sdBlitSurface(target, surface, x, y);
+		}
+
+		return;
+	}
 
 	const Bitmap *bitmap = texture->getPixelData();
 
@@ -1127,7 +1255,8 @@ bool sceneFamilySceneBackground(const SceneDesign &design, const SceneBackground
 	}
 
 	Common::Array<VisibleObject *> list;
-	const uint start = (g_ngi->usesEngine2005() || g_ngi->_gameVersion >= 201501 || options._hiddenPictures) ? 0 : 1;
+	const bool isOldLine = g_ngi->usesEngine1997() || g_ngi->usesEngine2000();
+	const uint start = (g_ngi->usesEngine2005() || isOldLine || g_ngi->_gameVersion >= 201501 || options._hiddenPictures) ? 0 : 1;
 
 	for (uint i = start; i < scene->_pictureObjects.size(); i++)
 		list.push_back(scene->_pictureObjects[i]);
@@ -1152,7 +1281,8 @@ bool sceneFamilySceneBackground(const SceneDesign &design, const SceneBackground
 	for (uint i = 0; i < list.size(); i++) {
 		VisibleObject *object = list[i];
 
-		if (!(object->_flags & 4) && !options._hiddenPictures)
+		// Scene_draw (40F380, 199705) draws every picture whatever its flags
+		if (!(object->_flags & 4) && !options._hiddenPictures && !(isOldLine && object->_objtype == kObjTypePictureObject))
 			continue;
 
 		drawObject(surface, object);

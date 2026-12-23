@@ -1,0 +1,429 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include "common/system.h"
+
+#include "graphics/cursorman.h"
+
+#include "ngi/determinism.h"
+#include "ngi/ngi.h"
+#include "ngi/adv/newbarmalei/menu.h"
+#include "ngi/adv/newbarmalei/module.h"
+#include "ngi/adv/barmalei/motion.h"
+#include "ngi/adv/newbarmalei/newbarmalei.h"
+#include "ngi/adv/newbarmalei/quiz.h"
+#include "ngi/adv/barmalei/scene.h"
+#include "ngi/adv/barmalei/statusbar.h"
+
+namespace NGI {
+
+namespace Newbarmalei {
+
+Game::Game() : _parrot(*this), _flock(*this), _borrow(*this) {
+}
+
+// App_ExitInstance (464550): the progress is written to game.lvl
+Game::~Game() {
+	if (_play)
+		saveProgress();
+
+	// WM_DESTROY (461B20): Stage_unloadScene, then Game_shutdown (462A50)
+	if (_scene)
+		unloadScene();
+
+	g_ngi->_globalMessageQueueList->compact();
+
+	// GlobalMessageQueueList_dtor_ (46E120) does not delete the queues that are left
+	g_ngi->_globalMessageQueueList->Common::Array<MessageQueue *>::clear();
+}
+
+// Stage_drawLoadingScreen (459FF0)
+void Game::drawLoadingScreen(bool fade, bool fadeToBlack) {
+	byte zero[1024] = {};
+
+	if (fade)
+		fadePalette(0, 256, -1, true);
+	else if (fadeToBlack)
+		fadePalette(0, 256, -1, false);
+	else
+		setPalette(zero);
+
+	_play->rectangle(0, 0, 0, 800, 600);
+	_top->rectangle(0, 0, 0, 800, 40);
+	_bottom->rectangle(0, 0, 0, 800, 600);
+	flush(*_top);
+	flush(*_bottom);
+
+	Scene *waiting = sceneById(2316);
+
+	if (waiting) {
+		PictureObject *picture = waiting->pictureById(2454, 0);
+
+		if (picture) {
+			picture->_x = g_ngi->_sceneRect.left + 380;
+			picture->_y = g_ngi->_sceneRect.top + 220;
+			picture->_picture->_x = picture->_x;
+			picture->_picture->_y = picture->_y;
+			drawTexture(picture->_picture, picture->_x, picture->_y, 0, 0);
+		}
+
+		flush(*_play);
+		setScenePalette(waiting, false, false);
+		_hasCurrent = false;
+	}
+}
+
+// Game_drawStatusBar (460BE0)
+void Game::drawStatusBar(bool clear) {
+	if (_status && _play && _bottom) {
+		const bool tables = _fade.count() > 0;
+
+		if (tables)
+			_play->setFadeTable(nullptr);
+
+		_ctx = _bottom.get();
+
+		const Common::Rect saved = g_ngi->_sceneRect;
+
+		g_ngi->_sceneRect = Common::Rect(0, 0, saved.width() - 1, 59);
+		_status->render();
+		flush(*_bottom);
+		_ctx = _play.get();
+		g_ngi->_sceneRect = saved;
+
+		if (tables)
+			_play->setFadeTable(&_fade);
+	} else if (clear && _bottom) {
+		_bottom->rectangle(0, 0, 0, 800, 80);
+		flush(*_bottom);
+	}
+}
+
+// off_4E1D98
+void Game::post(Message *message, bool owned) {
+	if (_handler)
+		_handler(*this, message);
+
+	if (owned)
+		delete message;
+}
+
+// Scene_playRandomAmbientMessage (44B1B0)
+void Game::playRandomAmbientMessage() {
+	// crash guard: a list without entries sends nothing
+	if (!_ambientList || !_ambientCount || randomNumber() % 30)
+		return;
+
+	const int kind = _ambientList[randomNumber() % _ambientCount];
+	Message *message = new Message(0, kind, 0, 0, 0, 1, 0, 0, 0);
+
+	globalHandler(*this, message);
+	delete message;
+}
+
+// globalMessageHandler (47D240)
+void Game::globalHandler(Game &game, Message *message) {
+	Core::globalHandler(game, message);
+}
+
+// the messages that the scene code posts to the window (WndProc 461B20)
+void Game::postWindowMessage(int message, int value) {
+	_posted.push_back(Common::Pair<int, int>(message, value));
+}
+
+void Game::pumpEvents() {
+	Common::Event event;
+	Common::EventManager *manager = g_system->getEventManager();
+
+	while (manager->pollEvent(event))
+		_events.push_back(event);
+
+	while (!_posted.empty()) {
+		const Common::Pair<int, int> posted = _posted.front();
+
+		_posted.remove_at(0);
+
+		switch (posted.first) {
+		case 0x464:
+			sendWindowInput(1001, _mouse.x, _mouse.y);
+			break;
+
+		case 0x484:
+			sendWindowInput(1007, _mouse.x, _mouse.y);
+			break;
+
+		case 0x4A8:
+			_mouse.x = posted.second;
+			g_system->warpMouse(_mouse.x, _mouse.y + 40);
+
+			if (_mouseEnabled)
+				sendWindowInput(1006, _mouse.x, _mouse.y);
+
+			break;
+
+		case 0x4A9:
+			_mouse.y = posted.second - 40;
+			g_system->warpMouse(_mouse.x, posted.second);
+
+			if (_mouseEnabled)
+				sendWindowInput(1006, _mouse.x, _mouse.y);
+
+			break;
+
+		default:
+			break;
+		}
+	}
+
+	while (!_events.empty()) {
+		event = _events.front();
+		_events.pop_front();
+		handleEvent(event);
+	}
+}
+
+// the message of a key or of the mouse for the handler
+void Game::sendWindowInput(int kind, int x, int y, int z) {
+	post(new Message(0, kind, x, y, z, 1, 0, 0, 0));
+}
+
+// WndProc (461B20): the keys, the mouse
+void Game::handleEvent(const Common::Event &event) {
+	switch (event.type) {
+	case Common::EVENT_MOUSEMOVE:
+		_mouse = Common::Point(event.mouse.x, event.mouse.y - 40);
+
+		if (_mouseEnabled)
+			sendWindowInput(1006, _mouse.x, _mouse.y);
+
+		break;
+
+	case Common::EVENT_LBUTTONDOWN:
+		_mouse = Common::Point(event.mouse.x, event.mouse.y - 40);
+
+		if (_idleTimer)
+			_idleTimer->start();
+
+		sendWindowInput(1001, _mouse.x, _mouse.y);
+		break;
+
+	case Common::EVENT_LBUTTONUP:
+		_mouse = Common::Point(event.mouse.x, event.mouse.y - 40);
+		sendWindowInput(1007, _mouse.x, _mouse.y);
+		break;
+
+	// WM_ACTIVATEAPP (28) and WM_PALETTECHANGED (0x311)
+	case Common::EVENT_FOCUS_GAINED:
+		_active = true;
+		_redrawCount += 5;
+		break;
+
+	case Common::EVENT_FOCUS_LOST:
+		_active = false;
+		break;
+
+	case Common::EVENT_SCREEN_CHANGED:
+		_redrawCount += 5;
+		break;
+
+	case Common::EVENT_RBUTTONDOWN:
+		if (_idleTimer)
+			_idleTimer->start();
+
+		sendWindowInput(3340, 0, 0);
+		break;
+
+	case Common::EVENT_KEYDOWN:
+		if (_idleTimer)
+			_idleTimer->start();
+
+		switch (event.kbd.keycode) {
+		case Common::KEYCODE_RETURN:
+			sendWindowInput(2000, 0, 0, 1);
+			break;
+
+		case Common::KEYCODE_SPACE:
+			post(new Message(1717, 2004, 0, 0, 0, 1, 0, 0, 0));
+			break;
+
+		case Common::KEYCODE_LEFT:
+			_lastKeyTime = g_system->getMillis();
+			sendWindowInput(1004, 0, 0);
+			break;
+
+		case Common::KEYCODE_UP:
+			_lastKeyTime = g_system->getMillis();
+			sendWindowInput(1002, 0, 0);
+			break;
+
+		case Common::KEYCODE_RIGHT:
+			_lastKeyTime = g_system->getMillis();
+			sendWindowInput(1005, 0, 0);
+			break;
+
+		case Common::KEYCODE_DOWN:
+			_lastKeyTime = g_system->getMillis();
+			sendWindowInput(1003, 0, 0);
+			break;
+
+		case Common::KEYCODE_ESCAPE:
+		case Common::KEYCODE_F12:
+			// the menu is there: it closes, else it opens
+			if (_menu)
+				closeMenu();
+			else
+				openMenu(-1);
+
+			break;
+
+		case Common::KEYCODE_q:
+			if (_menu) {
+				_active = false;
+				g_ngi->quitGame();
+			}
+
+			break;
+
+		case Common::KEYCODE_F1:
+			if (_menu)
+				closeMenu();
+			else if (_menuAllowed)
+				openMenu(musicTrack());
+
+			break;
+
+		case Common::KEYCODE_F3:
+			if (_hintLineAllowed)
+				_hintsOn = !_hintsOn;
+
+			break;
+
+		default:
+			break;
+		}
+		break;
+
+	case Common::EVENT_KEYUP:
+		switch (event.kbd.keycode) {
+		case Common::KEYCODE_RETURN:
+			sendWindowInput(2004, 0, 0, 1);
+			break;
+
+		case Common::KEYCODE_UP:
+			sendWindowInput(3012, 0, 0);
+			break;
+
+		case Common::KEYCODE_DOWN:
+			sendWindowInput(3013, 0, 0);
+			break;
+
+		case Common::KEYCODE_LEFT:
+			sendWindowInput(3014, 0, 0);
+			break;
+
+		case Common::KEYCODE_RIGHT:
+			sendWindowInput(3015, 0, 0);
+			break;
+
+		default:
+			break;
+		}
+		break;
+
+	default:
+		break;
+	}
+}
+
+// App_onIdle (464690): 1/24 s, 1/12 s in the scene 702; a recorded run ticks at every call
+void Game::onIdle(uint32 now) {
+	if (!_active || _paused || !_scene)
+		return;
+
+	const uint32 limit = _scene->_sceneId != 702 ? 41 : 83;
+
+	if (!determinismActive() && _frameLimiter && now - _lastTick < limit)
+		return;
+
+	_lastTick = now;
+	tick();
+}
+
+// Game_tick (461460)
+void Game::tick() {
+	if (_redrawCount && _active) {
+		setScenePalette(false, true);
+		_redrawCount--;
+	}
+
+	if (_menu && (_menu->_state == 2)) {
+		tickMenu();
+
+		return;
+	}
+
+	tickMenu();
+
+	_frameCount++;
+
+	if (_scene)
+		_scene->render();
+
+	drawStatusBar();
+	drawHintText();
+	updateFps();
+	flush(*_play);
+
+	const int sceneId = _scene ? _scene->_sceneId : 0;
+
+	if (_menu && (_step == 0 || _step == 2 || _step == 9 || (_step >= 13 && _step <= 15) || (_step >= 17 && _step <= 19))) {
+		_menu->drawShadow();
+
+		return;
+	}
+
+	if (_scene && (!(_frameCount % 2) || sceneId == 9 || sceneId == 135 || _step == 19 || sceneId == 702)) {
+		tickTimed(_idleTimer);
+		post(new Message(0, 1008, 0, 0, 0, 1, 0, 0, 0));
+
+		if (_scene)
+			_scene->update(1);
+
+		if (_hero && (_hero->_flags & 1) && _hero->currMovement()) {
+			const int id = _hero->currMovement()->_id;
+
+			if (id != 295 && id != 523 && _idleTimer)
+				_idleTimer->start();
+		}
+
+		if (_advancePending)
+			advance(-1);
+	} else {
+		if (_menu)
+			_menu->drawShadow();
+
+		post(new Message(0, 2001, 0, 0, 0, 1, 0, 0, 0));
+	}
+}
+
+} // End of namespace Newbarmalei
+
+} // End of namespace NGI

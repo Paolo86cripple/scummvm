@@ -27,6 +27,9 @@
 #include "ngi/ngi.h"
 #include "ngi/debugger/debugtools.h"
 #include "ngi/debugger/dt-internal.h"
+#include "ngi/adv/mdream/album.h"
+#include "ngi/adv/mdream/dispatcher.h"
+#include "ngi/adv/mdream/loose.h"
 
 namespace NGI {
 namespace DT {
@@ -79,6 +82,8 @@ void updateSelfTest() {
 
 	if (all || what == "archives")
 		selfTestArchives();
+	if (what == "archivemd5")
+		selfTestArchiveMd5();
 	if (all || what == "graphics")
 		selfTestGraphics();
 	if (all || what == "animations")
@@ -87,10 +92,28 @@ void updateSelfTest() {
 		selfTestSounds();
 	if (all || what == "scenedesign")
 		selfTestSceneDesign();
-	if (all || what == "lostpilots")
-		selfTestLostpilots();
-	if (all || what == "engine2005")
-		selfTestEngine2005();
+	if (what == "dispatch")
+		Mdream::selfTestDispatch();
+	if (what == "dispatch_a")
+		Mdream::selfTestDispatchA();
+	if (what == "dispatch_b")
+		Mdream::selfTestDispatchB();
+	if (what == "dispatch_c")
+		Mdream::selfTestDispatchC();
+	if (what == "czech_a")
+		Mdream::selfTestCzechA();
+	if (what == "czech_b")
+		Mdream::selfTestCzechB();
+	if (what == "czech_c")
+		Mdream::selfTestCzechC();
+	if (what == "album")
+		Mdream::selfTestAlbum();
+	if (what == "loose")
+		Mdream::selfTestLoose();
+	if (what == "looseload")
+		Mdream::selfTestLoad();
+	if (what == "fade")
+		Mdream::selfTestFade();
 
 	debug("DT selftest %s done", what.c_str());
 	g_ngi->quitGame();

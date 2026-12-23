@@ -318,6 +318,22 @@ void sdBlitBitmap(Graphics::ManagedSurface &target, const Bitmap &bitmap, int x,
 		target.simpleBlitFrom(*bitmap._surface, sub, destination, bitmap._flipping, bitmap._surface->format.aBits() > 0);
 }
 
+void sdBlitSurface(Graphics::ManagedSurface &target, const Graphics::ManagedSurface &surface, int x, int y) {
+	if (x < -10000 || x > 10000 || y < -10000 || y > 10000)
+		return;
+
+	Common::Rect sub(0, 0, surface.w, surface.h);
+
+	sub.translate(x, y);
+	sub.clip(Common::Rect(0, 0, target.w, target.h));
+	sub.translate(-x, -y);
+
+	if (sub.isEmpty())
+		return;
+
+	target.simpleBlitFrom(surface, sub, Common::Point(MAX(x, 0), MAX(y, 0)), Graphics::FLIP_NONE, true);
+}
+
 static bool gridCellHit(const SceneGrid &grid, float x, float y) {
 	for (int row = 0; row < grid._rows; row++) {
 		for (int col = 0; col < grid._cols; col++) {
@@ -392,6 +408,9 @@ SceneFamily sceneDesignFamily() {
 	if (g_ngi->_game->hasRepositoryScenes())
 		return kSdFamilyArcade;
 
+	if (g_ngi->_game->hasScriptMembers())
+		return kSdFamilyScript;
+
 	return kSdFamilyScene;
 }
 
@@ -401,6 +420,8 @@ uint64 sceneDesignKey() {
 		return sceneFamilySceneKey();
 	case kSdFamilyArcade:
 		return sceneFamilyArcadeKey();
+	case kSdFamilyScript:
+		return sceneFamilyScriptKey();
 	default:
 		return 0;
 	}
@@ -418,6 +439,9 @@ bool sceneDesignCollect(SceneDesign &design) {
 	case kSdFamilyArcade:
 		ok = sceneFamilyArcadeCollect(design);
 		break;
+	case kSdFamilyScript:
+		ok = sceneFamilyScriptCollect(design);
+		break;
 	default:
 		break;
 	}
@@ -434,6 +458,8 @@ bool sceneDesignCamera(Common::Rect &screen, Common::Point &toScreen) {
 		return sceneFamilySceneCamera(screen, toScreen);
 	case kSdFamilyArcade:
 		return sceneFamilyArcadeCamera(screen, toScreen);
+	case kSdFamilyScript:
+		return sceneFamilyScriptCamera(screen, toScreen);
 	default:
 		return false;
 	}
@@ -445,6 +471,8 @@ bool sceneDesignRenderBackground(const SceneDesign &design, const SceneBackgroun
 		return sceneFamilySceneBackground(design, options, surface);
 	case kSdFamilyArcade:
 		return sceneFamilyArcadeBackground(design, options, surface);
+	case kSdFamilyScript:
+		return sceneFamilyScriptBackground(design, options, surface);
 	default:
 		return false;
 	}

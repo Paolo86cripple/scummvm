@@ -19,7 +19,6 @@
  *
  */
 
-
 #ifndef NGI_DT_INTERNAL_H
 #define NGI_DT_INTERNAL_H
 
@@ -39,6 +38,9 @@ class ManagedSurface;
 }
 
 namespace NGI {
+
+struct Dib16;
+
 namespace DT {
 
 /** A picture that lives as a texture of the ImGui backend */
@@ -118,6 +120,7 @@ void cleanupArchives();
 /** The data layer of the tool without ImGui (--start-movie=dttest=...): lines "DT archives ..."
  * in the log */
 void selfTestArchives();
+void selfTestArchiveMd5();
 
 // dt-graphics.cpp: the pictures of the archives and of the scene, one by one
 void initGraphics();
@@ -156,12 +159,6 @@ void cleanupSceneDesign();
 /** The data layer of the tool without ImGui (--start-movie=dttest=...): lines "DT scenedesign
  * ..." in the log */
 void selfTestSceneDesign();
-
-/** dt-selftest-lp.cpp: the 2006 engine pieces that lostpilots runs through ("DT lostpilots ...") */
-void selfTestLostpilots();
-
-/** dt-selftest-lp.cpp: the 200502 and 200601 engine pieces ("DT engine2005 ...") */
-void selfTestEngine2005();
 
 } // namespace DT
 } // namespace NGI

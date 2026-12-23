@@ -35,6 +35,7 @@
 #include "ngi/statics.h"
 #include "ngi/debugger/dt-internal.h"
 #include "ngi/debugger/dt-animations-data.h"
+#include "ngi/debugger/dt-graphics-data.h"
 
 namespace NGI {
 namespace DT {
@@ -48,9 +49,9 @@ struct AnimData::PrivateScene {
 
 namespace {
 
-// The animations of the Windows archives (200311, 200408) live in <scene>.nl as <n>.ani files
+// The animations of these games live in <scene>.nl as <n>.ani files
 bool canReadArchive() {
-	return !g_ngi->usesXMLProject() && (g_ngi->getGameGID() == GID_FULLPIPE || g_ngi->getGameGID() == GID_PILOT7);
+	return !g_ngi->usesXMLProject() && g_ngi->_game->readsSceneArchives();
 }
 
 Common::Point phaseAnchor(Phase *phase) {
@@ -178,11 +179,27 @@ bool bitmapToRgba(const Bitmap *bitmap, bool mirror, Graphics::ManagedSurface &o
 }
 
 // The picture of a phase in a surface of its own (XML projects: loaded for it and released)
-bool phaseToRgba(Phase *phase, bool mirror, Graphics::ManagedSurface &out) {
+bool phaseToRgba(Phase *phase, bool mirror, Graphics::ManagedSurface &out, const Scene *scene, int sceneId) {
 	Texture *texture = phase->getTexture();
 
 	if (!texture)
 		return false;
+
+	// the 1997 and 2000 pictures are drawn from the file data: the decoder of the Graphics tool
+	// reads them (the 2000 scenes read from their archive have no palette: the .COL of it)
+	if (g_ngi->usesEngine1997() || g_ngi->usesEngine2000()) {
+		GfxPicture picture;
+
+		if (!scene && g_ngi->usesEngine1997())
+			return false;
+
+		if (!gfxDecodeTexture(texture, sceneId, scene ? &scene->_palette : nullptr, picture) || !picture.valid())
+			return false;
+
+		gfxPictureToSurface(picture, mirror, out);
+
+		return true;
+	}
 
 	const bool xml = g_ngi->usesXMLProject();
 	const bool wasLoaded = texture->isTextureLoaded();
@@ -247,7 +264,7 @@ void AnimData::dropPrivate() {
 
 	// ~AniObject detaches every object of the shared handler: a handler of its own takes that
 	AniHandler *game = g_ngi->_aniHandler.release();
-	NGIArchive *current = g_ngi->_currArchive;
+	Common::Archive *current = g_ngi->_currArchive;
 
 	g_ngi->_aniHandler.reset(new AniHandler());
 
@@ -266,8 +283,10 @@ Scene *AnimData::memoryScene(int sceneId) {
 	if (g_ngi->_game->hasRepositoryScenes())
 		return awRepositoryScene(sceneId);
 
-	if (g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == sceneId)
-		return g_ngi->_currentScene;
+	Scene *running = g_ngi->_game->runningScene();
+
+	if (running && running->_sceneId == sceneId)
+		return running;
 
 	if (!g_ngi->_gameProject)
 		return nullptr;
@@ -290,6 +309,14 @@ Scene *AnimData::memoryScene(int sceneId) {
 }
 
 Common::Array<AnimSceneInfo> AnimData::scenes() {
+	Common::Array<AnimSceneInfo> script;
+
+	if (g_ngi->_game->hasScriptMembers()) {
+		nrScenes(script);
+
+		return script;
+	}
+
 	Common::Array<AnimSceneInfo> result;
 
 	if (g_ngi->_game->hasRepositoryScenes()) {
@@ -301,6 +328,8 @@ Common::Array<AnimSceneInfo> AnimData::scenes() {
 	if (!g_ngi->_gameProject || !g_ngi->_gameProject->_sceneTagList)
 		return result;
 
+	Scene *running = g_ngi->_game->runningScene();
+
 	for (SceneTag &tag : *g_ngi->_gameProject->_sceneTagList) {
 		AnimSceneInfo info;
 
@@ -310,7 +339,7 @@ Common::Array<AnimSceneInfo> AnimData::scenes() {
 		if (info.name.empty())
 			info.name = idName(tag._sceneId);
 
-		info.current = g_ngi->_currentScene && g_ngi->_currentScene->_sceneId == tag._sceneId;
+		info.current = running && running->_sceneId == tag._sceneId;
 
 		if (memoryScene(tag._sceneId))
 			info.source = kAnimSceneMemory;
@@ -321,7 +350,7 @@ Common::Array<AnimSceneInfo> AnimData::scenes() {
 	}
 
 	// the running scene may not be in the list (the common scene, the loader scene)
-	if (g_ngi->_currentScene) {
+	if (running) {
 		bool found = false;
 
 		for (const AnimSceneInfo &info : result)
@@ -330,8 +359,8 @@ Common::Array<AnimSceneInfo> AnimData::scenes() {
 		if (!found) {
 			AnimSceneInfo info;
 
-			info.sceneId = g_ngi->_currentScene->_sceneId;
-			info.name = gameText(g_ngi->_currentScene->_sceneName);
+			info.sceneId = running->_sceneId;
+			info.name = gameText(running->_sceneName);
 			info.current = true;
 			info.source = kAnimSceneMemory;
 			result.push_back(info);
@@ -353,7 +382,7 @@ bool AnimData::loadPrivate(int sceneId) {
 		return false;
 	}
 
-	NGIArchive *current = g_ngi->_currArchive;
+	Common::Archive *current = g_ngi->_currArchive;
 	NGIArchive *archive = makeNGIArchive(genFileName(0, sceneId, "nl"));
 	Common::ArchiveMemberList members;
 
@@ -423,7 +452,7 @@ bool AnimData::resolve(int sceneId, SceneView &view, bool allowLoad) {
 				view.anis.push_back(ani);
 		}
 
-		if (g_ngi->_currentScene == scene) {
+		if (g_ngi->_game->runningScene() == scene) {
 			// the hero is taken out of the list of the scene
 			AniObject *hero = g_ngi->_aniMan;
 			bool known = false;
@@ -483,6 +512,12 @@ void AnimData::fillObject(AniObject *ani, AnimObjectInfo &info, int sceneId, boo
 }
 
 bool AnimData::objects(int sceneId, Common::Array<AnimObjectInfo> &result) {
+	if (g_ngi->_game->hasScriptMembers()) {
+		_error.clear();
+
+		return nrObjects(sceneId, result);
+	}
+
 	SceneView view;
 
 	result.clear();
@@ -516,6 +551,12 @@ AniObject *AnimData::find(const AnimRef &ref) {
 }
 
 bool AnimData::statics(const AnimRef &ref, Common::Array<AnimStaticsInfo> &result) {
+	if (g_ngi->_game->hasScriptMembers()) {
+		result.clear();
+
+		return true;
+	}
+
 	AniObject *ani = find(ref);
 
 	result.clear();
@@ -550,6 +591,9 @@ bool AnimData::statics(const AnimRef &ref, Common::Array<AnimStaticsInfo> &resul
 }
 
 bool AnimData::movements(const AnimRef &ref, Common::Array<AnimMovementInfo> &result) {
+	if (g_ngi->_game->hasScriptMembers())
+		return nrMovements(ref, result);
+
 	AniObject *ani = find(ref);
 
 	result.clear();
@@ -603,6 +647,9 @@ bool AnimData::movements(const AnimRef &ref, Common::Array<AnimMovementInfo> &re
 }
 
 bool AnimData::phases(const AnimRef &ref, int movementId, Common::Array<AnimPhaseInfo> &result) {
+	if (g_ngi->_game->hasScriptMembers())
+		return nrPhases(ref, movementId, result);
+
 	AniObject *ani = find(ref);
 
 	result.clear();
@@ -644,6 +691,12 @@ bool AnimData::phases(const AnimRef &ref, int movementId, Common::Array<AnimPhas
 		info.loaded = phase->isTextureLoaded();
 		commandText(phase, info.commandKind, info.commandMessage);
 
+		// the 2000 phases carry a message (and the scene code adds a second one) instead of a command
+		if (g_ngi->usesEngine2000()) {
+			info.message = phase->_messageNum;
+			info.secondMessage = phase->_secondMessage;
+		}
+
 		if (g_ngi->usesXMLProject())
 			info.durationMs = base->_loopDelay + phase->_delayMs + base->_loopDelay * phase->_delayRelative;
 		else
@@ -670,6 +723,9 @@ bool AnimData::phases(const AnimRef &ref, int movementId, Common::Array<AnimPhas
 }
 
 AnimLiveState AnimData::live(const AnimRef &ref) {
+	if (g_ngi->_game->hasScriptMembers())
+		return nrLive(ref);
+
 	AnimLiveState state;
 	AniObject *ani = nullptr;
 
@@ -709,6 +765,9 @@ AnimLiveState AnimData::live(const AnimRef &ref) {
 }
 
 bool AnimData::renderStatics(const AnimRef &ref, int staticsId, Graphics::ManagedSurface &out) {
+	if (g_ngi->_game->hasScriptMembers())
+		return false;
+
 	AniObject *ani = find(ref);
 
 	if (!ani)
@@ -719,10 +778,13 @@ bool AnimData::renderStatics(const AnimRef &ref, int staticsId, Graphics::Manage
 	if (!statics)
 		return false;
 
-	return phaseToRgba(statics, false, out);
+	return phaseToRgba(statics, false, out, memoryScene(ref.sceneId), ref.sceneId);
 }
 
 bool AnimData::renderPhase(const AnimRef &ref, int movementId, int phase, Graphics::ManagedSurface &out) {
+	if (g_ngi->_game->hasScriptMembers())
+		return nrRenderPhase(ref, movementId, phase, out);
+
 	AniObject *ani = find(ref);
 
 	if (!ani)
@@ -739,7 +801,7 @@ bool AnimData::renderPhase(const AnimRef &ref, int movementId, int phase, Graphi
 		return false;
 
 	// Movement::draw: the phases of a mirrored movement are the ones of the other, reversed
-	return phaseToRgba(item, movement->_currMovement != nullptr, out);
+	return phaseToRgba(item, movement->_currMovement != nullptr, out, memoryScene(ref.sceneId), ref.sceneId);
 }
 
 uint32 AnimData::checksum(const Graphics::ManagedSurface &surface) {
@@ -756,6 +818,9 @@ uint32 AnimData::checksum(const Graphics::ManagedSurface &surface) {
 }
 
 Common::String AnimData::describeSupport() const {
+	if (g_ngi->_game->hasScriptMembers())
+		return "The objects and the characters play scripts: a script is a movement, its frames are the phases.";
+
 	if (canReadArchive())
 		return "The scenes that are not in memory are read from their archives (a private copy).";
 

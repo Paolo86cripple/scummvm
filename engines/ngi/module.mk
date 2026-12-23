@@ -28,6 +28,7 @@ MODULE_OBJS = \
 	input.o \
 	interaction.o \
 	inventory.o \
+	mcicd.o \
 	messagehandlers.o \
 	messagequeuebuilder.o \
 	messages.o \
@@ -38,6 +39,7 @@ MODULE_OBJS = \
 	movieplayer.o \
 	ngi.o \
 	ngi32.o \
+	ngi32vrt.o \
 	ngiarchive.o \
 	objectbuilder.o \
 	pathmanager.o \
@@ -62,6 +64,163 @@ MODULE_OBJS = \
 	xmlproject.o \
 	xmlwriter.o \
 	zcontroller.o \
+	adv/anigames/ambient.o \
+	adv/anigames/app.o \
+	adv/anigames/core.o \
+	adv/anigames/inifile.o \
+	adv/anigames/input.o \
+	adv/anigames/module.o \
+	adv/anigames/palettes.o \
+	adv/anigames/profile.o \
+	adv/anigames/resources.o \
+	adv/anigames/resources_tables.o \
+	adv/anigames/scene.o \
+	adv/anigames/server.o \
+	adv/anigames/sound.o \
+	adv/anigames/text.o \
+	adv/anigames/timer.o \
+	adv/anigames/winevents.o \
+	adv/anigames/client/activezone.o \
+	adv/anigames/client/ambient.o \
+	adv/anigames/client/animal.o \
+	adv/anigames/client/aniwin.o \
+	adv/anigames/client/automove.o \
+	adv/anigames/client/client.o \
+	adv/anigames/client/cutscenes.o \
+	adv/anigames/client/foto.o \
+	adv/anigames/client/gamesystem.o \
+	adv/anigames/client/lists.o \
+	adv/anigames/client/office.o \
+	adv/anigames/client/outros.o \
+	adv/anigames/client/panda.o \
+	adv/anigames/client/processor.o \
+	adv/anigames/client/pulser.o \
+	adv/anigames/client/scene.o \
+	adv/anigames/client/scenes.o \
+	adv/anigames/client/scheme.o \
+	adv/anigames/client/sea.o \
+	adv/anigames/client/sealaunch.o \
+	adv/anigames/client/seaworld.o \
+	adv/anigames/client/speechwin.o \
+	adv/anigames/client/stepsounds.o \
+	adv/anigames/client/tables.o \
+	adv/anigames/client/talks.o \
+	adv/anigames/client/targetframe.o \
+	adv/anigames/model/book.o \
+	adv/anigames/model/dealtable.o \
+	adv/anigames/model/equipeditor.o \
+	adv/anigames/model/equipment.o \
+	adv/anigames/model/events.o \
+	adv/anigames/model/fire.o \
+	adv/anigames/model/funds.o \
+	adv/anigames/model/gameclock.o \
+	adv/anigames/model/gamemodel.o \
+	adv/anigames/model/goals.o \
+	adv/anigames/model/grid.o \
+	adv/anigames/model/leogame.o \
+	adv/anigames/model/mapobjects.o \
+	adv/anigames/model/mapview.o \
+	adv/anigames/model/mathconst.o \
+	adv/anigames/model/office.o \
+	adv/anigames/model/savegame.o \
+	adv/anigames/model/scenario.o \
+	adv/anigames/model/score.o \
+	adv/anigames/model/status.o \
+	adv/anigames/model/yeardata.o \
+	adv/anigames/ui/bars.o \
+	adv/anigames/ui/book.o \
+	adv/anigames/ui/box.o \
+	adv/anigames/ui/button.o \
+	adv/anigames/ui/control.o \
+	adv/anigames/ui/dealdialog.o \
+	adv/anigames/ui/dialog.o \
+	adv/anigames/ui/dialogs.o \
+	adv/anigames/ui/equipdialog.o \
+	adv/anigames/ui/finaldialog.o \
+	adv/anigames/ui/fundsdialog.o \
+	adv/anigames/ui/goalscreens.o \
+	adv/anigames/ui/label.o \
+	adv/anigames/ui/list.o \
+	adv/anigames/ui/listmenu.o \
+	adv/anigames/ui/mainmenu.o \
+	adv/anigames/ui/mapcontext.o \
+	adv/anigames/ui/mappainter.o \
+	adv/anigames/ui/mapscreen.o \
+	adv/anigames/ui/mapwidgets.o \
+	adv/anigames/ui/messagedialog.o \
+	adv/anigames/ui/report.o \
+	adv/anigames/ui/saveload.o \
+	adv/anigames/ui/screen.o \
+	adv/anigames/ui/statscreen.o \
+	adv/anigames/ui/tabbar.o \
+	adv/anigames/ui/text.o \
+	adv/anigames/ui/textinput.o \
+	adv/anigames/ui/tooltip.o \
+	adv/anigames/ui/ui.o \
+	adv/anigames/ui/userform.o \
+	adv/barmalei/app.o \
+	adv/barmalei/borrow.o \
+	adv/barmalei/cdmusic.o \
+	adv/barmalei/core.o \
+	adv/barmalei/cursor.o \
+	adv/barmalei/data.o \
+	adv/barmalei/flock.o \
+	adv/barmalei/fls.o \
+	adv/barmalei/motion.o \
+	adv/barmalei/movie.o \
+	adv/barmalei/parrot.o \
+	adv/barmalei/picker.o \
+	adv/barmalei/queue.o \
+	adv/barmalei/scene.o \
+	adv/barmalei/scroll.o \
+	adv/barmalei/sound.o \
+	adv/barmalei/soundheroes.o \
+	adv/barmalei/soundlist.o \
+	adv/barmalei/statusbar.o \
+	adv/barmalei2000/boy.o \
+	adv/barmalei2000/demo.o \
+	adv/barmalei2000/game.o \
+	adv/barmalei2000/hero.o \
+	adv/barmalei2000/inventory.o \
+	adv/barmalei2000/menu.o \
+	adv/barmalei2000/module.o \
+	adv/barmalei2000/parrot.o \
+	adv/barmalei2000/savegame.o \
+	adv/barmalei2000/scene0106.o \
+	adv/barmalei2000/scene0135.o \
+	adv/barmalei2000/scene0183.o \
+	adv/barmalei2000/scene0568.o \
+	adv/barmalei2000/scene0842.o \
+	adv/barmalei2000/scene1673.o \
+	adv/barmalei2000/scene2805.o \
+	adv/barmalei2000/scene2835.o \
+	adv/barmalei2000/scene2860.o \
+	adv/barmalei2000/scene2886.o \
+	adv/barmalei2000/scene2887.o \
+	adv/barmalei2000/scene2917.o \
+	adv/barmalei2000/scene2937.o \
+	adv/barmalei2000/scene2950.o \
+	adv/barmalei2000/scene2962.o \
+	adv/barmalei2000/scene3104.o \
+	adv/barmalei2000/scene3105.o \
+	adv/barmalei2000/scene3106.o \
+	adv/barmalei2000/scene3180.o \
+	adv/barmalei2000/scene3229.o \
+	adv/barmalei2000/scene3242.o \
+	adv/barmalei2000/scene3290.o \
+	adv/barmalei2000/scene3330.o \
+	adv/barmalei2000/scene3331.o \
+	adv/barmalei2000/scene3403.o \
+	adv/barmalei2000/scene3404.o \
+	adv/barmalei2000/scene3418.o \
+	adv/barmalei2000/scene4747.o \
+	adv/barmalei2000/scenes.o \
+	adv/barmalei2000/sea.o \
+	adv/barmalei2000/stage.o \
+	adv/barmalei2000/stagetools.o \
+	adv/barmalei2000/statusbar.o \
+	adv/barmalei2000/tools.o \
+	adv/barmalei2000/unload.o \
 	adv/dobrynya/behavior.o \
 	adv/dobrynya/debugmenu.o \
 	adv/dobrynya/depthlist.o \
@@ -250,6 +409,121 @@ MODULE_OBJS = \
 	adv/fullpipe/mobile/tutorialmanager.o \
 	adv/fullpipe/mobile/upsell.o \
 	adv/fullpipe/mobile/waitscreen.o \
+	adv/halge/game.o \
+	adv/halge/help.o \
+	adv/halge/inventory.o \
+	adv/halge/mainroom.o \
+	adv/halge/module.o \
+	adv/halge/savedata.o \
+	adv/halge/scene0001.o \
+	adv/halge/scene0046.o \
+	adv/halge/scene0055.o \
+	adv/halge/scene0108.o \
+	adv/halge/scene0123.o \
+	adv/halge/scene0164.o \
+	adv/halge/scene0179.o \
+	adv/halge/scene0202.o \
+	adv/halge/scene0266.o \
+	adv/halge/scene0286.o \
+	adv/halge/scene0326.o \
+	adv/halge/scene0337.o \
+	adv/halge/scene0345.o \
+	adv/halge/scene0381.o \
+	adv/halge/scene0427.o \
+	adv/halge/scene0529.o \
+	adv/halge/scene0565.o \
+	adv/halge/scene0659.o \
+	adv/halge/scene0699.o \
+	adv/halge/scene0809.o \
+	adv/halge/scenes.o \
+	adv/halge/stage.o \
+	adv/halge/statusbar.o \
+	adv/halge/tools.o \
+	adv/halge/towertools.o \
+	adv/mdream/album_game.o \
+	adv/mdream/album_gfx.o \
+	adv/mdream/album_jigsaw.o \
+	adv/mdream/album_paint.o \
+	adv/mdream/album_puzzle15.o \
+	adv/mdream/album_screen.o \
+	adv/mdream/album_test.o \
+	adv/mdream/ani.o \
+	adv/mdream/cd.o \
+	adv/mdream/cursor.o \
+	adv/mdream/czech_a.o \
+	adv/mdream/czech_b.o \
+	adv/mdream/czech_c.o \
+	adv/mdream/dispatch_a.o \
+	adv/mdream/dispatch_b.o \
+	adv/mdream/dispatch_c.o \
+	adv/mdream/dispatcher.o \
+	adv/mdream/display.o \
+	adv/mdream/env.o \
+	adv/mdream/hero.o \
+	adv/mdream/loose.o \
+	adv/mdream/loose_load_test.o \
+	adv/mdream/loose_test.o \
+	adv/mdream/menu.o \
+	adv/mdream/module.o \
+	adv/mdream/movie.o \
+	adv/mdream/queue.o \
+	adv/mdream/runtime.o \
+	adv/mdream/scene.o \
+	adv/mdream/stage.o \
+	adv/newbarmalei/game.o \
+	adv/newbarmalei/menu.o \
+	adv/newbarmalei/module.o \
+	adv/newbarmalei/newbarmalei.o \
+	adv/newbarmalei/quiz.o \
+	adv/newbarmalei/scene0009.o \
+	adv/newbarmalei/scene0083.o \
+	adv/newbarmalei/scene0106.o \
+	adv/newbarmalei/scene0135.o \
+	adv/newbarmalei/scene0159.o \
+	adv/newbarmalei/scene0183.o \
+	adv/newbarmalei/scene0208.o \
+	adv/newbarmalei/scene0441.o \
+	adv/newbarmalei/scene0470.o \
+	adv/newbarmalei/scene0568.o \
+	adv/newbarmalei/scene0702.o \
+	adv/newbarmalei/scene0842.o \
+	adv/newbarmalei/scene0842boy.o \
+	adv/newbarmalei/scene0842fish.o \
+	adv/newbarmalei/scene0842layers.o \
+	adv/newbarmalei/scene0933.o \
+	adv/newbarmalei/scene1673.o \
+	adv/newbarmalei/scenes.o \
+	adv/newbarmalei/stage.o \
+	adv/newbarmalei/start.o \
+	adv/newbarmalei/unload.o \
+	adv/newrobinson/bar.o \
+	adv/newrobinson/barrun.o \
+	adv/newrobinson/character.o \
+	adv/newrobinson/charrun.o \
+	adv/newrobinson/game.o \
+	adv/newrobinson/input.o \
+	adv/newrobinson/interpreter.o \
+	adv/newrobinson/logo.o \
+	adv/newrobinson/menu.o \
+	adv/newrobinson/module.o \
+	adv/newrobinson/navmovie.o \
+	adv/newrobinson/objects.o \
+	adv/newrobinson/pathfind.o \
+	adv/newrobinson/reader.o \
+	adv/newrobinson/scene.o \
+	adv/newrobinson/scenerun.o \
+	adv/newrobinson/script.o \
+	adv/newrobinson/scriptrun.o \
+	adv/newrobinson/sound.o \
+	adv/newrobinson/startup.o \
+	adv/newrobinson/state.o \
+	adv/newrobinson/minigames/balloon.o \
+	adv/newrobinson/minigames/checkers.o \
+	adv/newrobinson/minigames/crypt.o \
+	adv/newrobinson/minigames/house.o \
+	adv/newrobinson/minigames/map.o \
+	adv/newrobinson/minigames/minigame.o \
+	adv/newrobinson/minigames/pipe.o \
 	adv/popovich/anihandler.o \
 	adv/popovich/aniobject.o \
 	adv/popovich/behavior.o \
@@ -574,18 +848,21 @@ MODULE_OBJS += \
 	debugger/debugtools.o \
 	debugger/dt-animations-aw.o \
 	debugger/dt-animations-data.o \
+	debugger/dt-animations-newrobinson.o \
 	debugger/dt-animations.o \
 	debugger/dt-archives-data.o \
 	debugger/dt-archives.o \
+	debugger/dt-b2kcheck.o \
 	debugger/dt-graphics-arcade.o \
 	debugger/dt-graphics-data.o \
+	debugger/dt-graphics-project.o \
 	debugger/dt-graphics.o \
 	debugger/dt-images.o \
 	debugger/dt-scenedesign-arcade.o \
 	debugger/dt-scenedesign-data.o \
+	debugger/dt-scenedesign-newrobinson.o \
 	debugger/dt-scenedesign-scene.o \
 	debugger/dt-scenedesign.o \
-	debugger/dt-selftest-lp.o \
 	debugger/dt-selftest.o \
 	debugger/dt-sounds-data.o \
 	debugger/dt-sounds.o

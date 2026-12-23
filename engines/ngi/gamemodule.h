@@ -23,11 +23,25 @@
 #define NGI_GAMEMODULE_H
 
 #include "common/error.h"
+#include "common/path.h"
 #include "common/rect.h"
 #include "graphics/pixelformat.h"
 #include "common/str.h"
 
+namespace Common {
+class Archive;
+class SeekableReadStream;
+}
+
 namespace NGI {
+
+namespace DT {
+struct SceneSound;
+}
+
+namespace Barmalei {
+class Core;
+}
 
 class AniObject;
 class BehaviorController;
@@ -36,6 +50,7 @@ class CursorController;
 class GameLoader;
 class InteractionController;
 class MctlCompound;
+class MfcArchive;
 class MessageQueue;
 class NGIEngine;
 class Scene;
@@ -69,6 +84,8 @@ public:
 
 	// start and end
 
+	/** GameProject::load: the version of the project data (the first game has none in the file) */
+	virtual uint32 readProjectVersion(MfcArchive &file);
 	/** Loads the game data and the start scene (scene -1: a save is loaded after it) */
 	virtual bool loadGameData(int scene) = 0;
 	virtual void restartGame() = 0;
@@ -96,6 +113,8 @@ public:
 	virtual void closeModalObject() = 0;
 	/** CMessageQueue callback 1 (queue 16 finished): the autosave of the classic builds */
 	virtual void messageQueueCallback1(MessageQueue *queue, int par) = 0;
+	/** Queue_execCommand (401A20, 199705): the command that the queue took off runs */
+	virtual void executeQueueCommand(MessageQueue *queue, Command *cmd);
 	/** The behaviors of the animations */
 	virtual BehaviorController *createBehaviorController();
 	/** The loader of the game data (CGame, GameLoader) and its input controller */
@@ -126,6 +145,8 @@ public:
 	virtual bool isInventoryDrawn();
 	/** The size of the game screen (800 x 600 unless the game says otherwise) */
 	virtual Common::Point screenSize() { return Common::Point(800, 600); }
+	/** Where the area of the scene starts on the game screen (games of the 2000 engine) */
+	virtual Common::Point playOrigin() { return Common::Point(); }
 	/** The format of the virtual screen (the format of the host is the default) */
 	virtual Graphics::PixelFormat screenFormat(const Graphics::PixelFormat &host);
 	/** The virtual screen is created */
@@ -159,6 +180,12 @@ public:
 	virtual int maxSoundVoices() { return 0; }
 	/** The file name on the host of a loose wave (the path is in the encoding of the game) */
 	virtual Common::String waveFileName(const Common::String &path) { return path; }
+	/** rsOpenLib: the library of a scene or of its waves (the .nl file of the name) */
+	virtual Common::Archive *createLibrary(const Common::Path &name);
+	/** A member that is a file of the game folder (the loose build); null when there is none */
+	virtual Common::SeekableReadStream *openLooseFile(const Common::Path &name) { return nullptr; }
+	/** The name of a member as the library has it (the directories of the name are dropped) */
+	virtual Common::String memberName(const Common::String &name);
 	/** The waves of a scene are in its .nls library (useSoundLibs 47FFF8), not loose files */
 	virtual bool usesSoundLibs();
 	/** The pan and volume of a sound by its animation are not touched without a current scene */
@@ -167,6 +194,28 @@ public:
 	virtual InventoryLayout inventoryLayout() { return InventoryLayout{ 36, -72, 2, 10, false }; }
 	/** The fade of a scene: the step of the brightness */
 	virtual int sceneFadeStep() { return 20; }
+	/** The debug tools list the NL files of the game folder and its subfolders up to this depth */
+	virtual int archiveFolderDepth() { return 0; }
+	/** The debug tools take a file of that lower case name for an NL file (.nl and .nls by default) */
+	virtual bool isArchiveName(const Common::String &lowerName);
+	/** Group and scene of an archive in a subfolder (lower case path), false: named by its folder */
+	virtual bool describeArchive(const Common::String &lowerPath, Common::String &group, int &sceneId) { return false; }
+	/** The member of the same archive that holds the palette of a picture; empty: the first palette */
+	virtual Common::String picturePalette(const Common::String &member) { return Common::String(); }
+	/** The NL files hold the scripts of a script driven game (.scn .ob .chr .fs .ngb .fad ...) */
+	virtual bool hasScriptMembers() { return false; }
+	/** The archives of the game have .ngb pictures and .fad shade tables (Archives tool) */
+	virtual bool hasNgbMembers() { return false; }
+	/** Scene sound lists a game keeps its own way (Sounds tool); false: the engine lists them */
+	virtual bool collectSceneSounds(Common::Array<DT::SceneSound> &rows) { return false; }
+	/** The running scene for the debug tools (_currentScene unless the game keeps its own) */
+	virtual Scene *runningScene();
+	/** The game of the Barmaley family that runs (the shared code asks for it), null for the others */
+	virtual Barmalei::Core *activeGame() { return nullptr; }
+	/** The game keeps several scenes of its project in memory at once */
+	virtual bool keepsLoadedScenes() { return false; }
+	/** The debug tools may read the animations of a scene from its NL file (.ani members) */
+	virtual bool readsSceneArchives() { return false; }
 
 protected:
 	NGIEngine *_vm;

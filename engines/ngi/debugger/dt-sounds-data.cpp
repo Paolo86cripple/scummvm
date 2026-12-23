@@ -30,7 +30,9 @@
 #include "common/system.h"
 
 #include "ngi/ngi.h"
+#include "ngi/gameloader.h"
 #include "ngi/objects.h"
+#include "ngi/scene.h"
 #include "ngi/sound.h"
 #include "ngi/soundmanager.h"
 #include "ngi/adv/popovich/sound.h"
@@ -72,7 +74,7 @@ static int numberOfName(const Common::String &name) {
 }
 
 bool SoundSource::valid() const {
-	if (isArchive())
+	if (isArchive() || _loose)
 		return true;
 
 	return _searchPath.empty() ? _node.exists() : SearchMan.hasFile(_searchPath);
@@ -169,7 +171,9 @@ bool readSoundSource(ArchiveIndex &index, const SoundSource &source, Common::Arr
 
 	Common::ScopedPtr<Common::SeekableReadStream> stream;
 
-	if (!source._searchPath.empty())
+	if (source._loose)
+		stream.reset(g_ngi->_game->openLooseFile(Common::Path(source._member)));
+	else if (!source._searchPath.empty())
 		stream.reset(SearchMan.createReadStreamForMember(source._searchPath));
 	else
 		stream.reset(source._node.createReadStream());
@@ -284,6 +288,39 @@ static void collectClassic(Common::Array<SceneSound> &rows) {
 	}
 }
 
+// the 1997 scenes have a sound list each: the lists of the scenes in memory (list = scene id)
+static void collect1997(Common::Array<SceneSound> &rows) {
+	if (!g_ngi->_gameProject || !g_ngi->_gameProject->_sceneTagList)
+		return;
+
+	for (SceneTag &tag : *g_ngi->_gameProject->_sceneTagList) {
+		if (!tag._scene || !tag._initialized || !tag._scene->_soundList)
+			continue;
+
+		SoundList *list = tag._scene->_soundList.get();
+
+		for (int i = 0; i < list->getCount(); i++) {
+			const Sound &sound = list->getSoundByIndex(i);
+			SceneSound row;
+
+			row._list = tag._sceneId;
+			row._id = sound.getId();
+			row._name = nameOfId(row._id);
+			row._file = sound.getFileName().toString('/');
+			row._inLibrary = true;
+			row._flags = sound.getFlags();
+			row._type = typeOfSound(row._flags);
+			row._looped = sound.isLooped();
+			row._playing = sound.isPlaying();
+			row._paused = sound.isPaused(0);
+			row._copies = row._playing ? 1 : 0;
+			row._volume = row._playing ? g_system->getMixer()->getChannelVolume(*sound.getHandle()) : -1;
+
+			rows.push_back(row);
+		}
+	}
+}
+
 static void collectXml(Common::Array<SceneSound> &rows) {
 	const Common::Array<Sound *> &sounds = g_ngi->_soundManager.getSounds();
 
@@ -370,7 +407,12 @@ Common::Array<SceneSound> collectSceneSounds() {
 	if (!g_ngi)
 		return rows;
 
-	if (g_ngi->usesXMLProject())
+	if (g_ngi->_game->collectSceneSounds(rows))
+		return rows;
+
+	if (g_ngi->usesEngine1997())
+		collect1997(rows);
+	else if (g_ngi->usesXMLProject())
 		collectXml(rows);
 	else if (g_ngi->usesEngine2005())
 		collectPopovich(rows);
@@ -394,13 +436,26 @@ SoundSource sourceOfSceneSound(ArchiveIndex &index, const SceneSound &sound) {
 		return source;
 	}
 
-	const int archive = index.findMember(sound._file, currentSceneId());
+	// the 2000 lists are those of every scene in memory: the library of the scene of the list
+	const int archive = index.findMember(sound._file, g_ngi->usesEngine2000() && sound._list >= 0 ? sound._list : currentSceneId());
 
 	if (archive >= 0) {
 		source._archive = archive;
 		source._member = sound._file;
 		source._group = index.at(archive)._name;
 		source._size = index.at(archive)._files[index.findFile(archive, sound._file)]._size;
+
+		return source;
+	}
+
+	// the loose build has the waves as files of the folder
+	Common::ScopedPtr<Common::SeekableReadStream> loose(g_ngi->_game->openLooseFile(Common::Path(sound._file)));
+
+	if (loose) {
+		source._loose = true;
+		source._member = sound._file;
+		source._group = "(game folder)";
+		source._size = loose->size();
 	}
 
 	return source;

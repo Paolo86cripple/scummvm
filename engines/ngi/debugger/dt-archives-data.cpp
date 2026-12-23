@@ -38,7 +38,7 @@ namespace DT {
 
 const char *fileKindName(FileKind kind) {
 	static const char *const names[kFileKindCount] = {
-		"other", "picture", "bitmap", "movement", "statics", "animation", "queue", "scene", "font", "palette", "sound", "text"
+		"other", "picture", "bitmap", "movement", "statics", "animation", "queue", "scene", "font", "palette", "sound", "text", "hit grid"
 	};
 
 	return names[kind];
@@ -88,6 +88,36 @@ FileKind classifyFile(const Common::String &name) {
 	if (ext == "txt" || ext == "xml" || ext == "ini")
 		return kFileText;
 
+	// the frames and shade tables of the games of the Ngi32 line
+	if (g_ngi && (g_ngi->_game->hasScriptMembers() || g_ngi->_game->hasNgbMembers())) {
+		if (ext == "ngb")
+			return kFilePicture;
+		if (ext == "fad")
+			return kFilePalette;
+	}
+
+	// the libraries of the 2002 build: fonts in fnt.pak, palettes in gfx.pak
+	if (g_ngi && g_ngi->usesEngine2002()) {
+		if (ext == "eft")
+			return kFileFont;
+		if (ext == "pal")
+			return kFilePalette;
+	}
+
+	// the hit tables of the pictures (the second file of a texture): .GGG and a letter b to j
+	if (g_ngi && g_ngi->_game->hasNgbMembers() && (ext == "ggg" || (ext.size() == 1 && ext[0] >= 'b' && ext[0] <= 'j')))
+		return kFileHitGrid;
+
+	// the members of a script driven game (New Robinson)
+	if (g_ngi && g_ngi->_game->hasScriptMembers()) {
+		if (ext == "scn")
+			return kFileScene;
+		if (ext == "fs")
+			return kFileAnimation;
+		if (ext == "ob" || ext == "chr" || ext == "lst" || ext == "bar" || ext == "inf")
+			return kFileText;
+	}
+
 	return kFileOther;
 }
 
@@ -100,7 +130,10 @@ void describeArchiveName(const Common::String &name, Common::String &group, int 
 	soundLib = false;
 	sceneId = isDigits(stem) ? atoi(stem.c_str()) : -1;
 
-	if (ext == "nls") {
+	if (ext == "mv") {
+		group = "Movies (NAME.mv)";
+		sceneId = -1;
+	} else if (ext == "nls") {
 		group = "Sound libraries (NNNNNNNN.nls)";
 		soundLib = true;
 	} else if (isDigits(stem) && stem.size() == 8 && stem.hasPrefix("0017")) {
@@ -136,7 +169,7 @@ int currentSceneId() {
 		return -1;
 
 	// lostpilots and vladimir: the pack %08i.nl belongs to the repository of the scene, not to
-	// g_ngi->_currentScene
+	// the running scene
 	if (g_ngi->_game->hasRepositoryScenes()) {
 		Lostpilots::CProject *project = Lostpilots::getProject();
 		const int id = project && project->_currentRepo ? project->_currentRepo->getId() : 0;
@@ -144,7 +177,9 @@ int currentSceneId() {
 		return id ? id : -1;
 	}
 
-	return g_ngi->_currentScene ? g_ngi->_currentScene->_sceneId : -1;
+	const Scene *scene = g_ngi->_game->runningScene();
+
+	return scene ? scene->_sceneId : -1;
 }
 
 bool looksLikeText(const byte *data, uint size) {
@@ -236,7 +271,7 @@ Common::String describeWav(const WavInfo &info) {
 // own
 namespace {
 struct KeepCurrentArchive {
-	NGIArchive *_saved;
+	Common::Archive *_saved;
 
 	KeepCurrentArchive() : _saved(g_ngi ? g_ngi->_currArchive : nullptr) {}
 	~KeepCurrentArchive() {
@@ -262,35 +297,63 @@ void ArchiveIndex::closeAll() {
 	_open.clear();
 }
 
+// the files of the folder and of those below it (up to the depth) that the game takes as NL files
+static void scanFolder(const Common::FSNode &dir, const Common::Path &prefix, int depth, Common::Array<ArchiveInfo> &archives) {
+	Common::FSList list;
+
+	if (!dir.isDirectory() || !dir.getChildren(list, Common::FSNode::kListAll))
+		return;
+
+	for (uint i = 0; i < list.size(); i++) {
+		Common::String name = list[i].getName();
+
+		if (list[i].isDirectory()) {
+			if (depth > 0)
+				scanFolder(list[i], prefix.appendComponent(name), depth - 1, archives);
+
+			continue;
+		}
+
+		Common::String lower = name;
+		lower.toLowercase();
+
+		if (!g_ngi->_game->isArchiveName(lower))
+			continue;
+
+		ArchiveInfo info;
+		info._path = prefix.appendComponent(name);
+		info._name = info._path.toString('/');
+
+		Common::ScopedPtr<Common::SeekableReadStream> file(list[i].createReadStream());
+		info._diskSize = file ? file->size() : 0;
+
+		// a file with another name than .nl is taken when it has the signature of the NL files
+		if (!lower.hasSuffix(".nl") && !lower.hasSuffix(".nls")) {
+			byte signature[4] = {};
+
+			if (!file || file->read(signature, 4) != 4 || memcmp(signature, "NL\0\1", 4))
+				continue;
+		}
+
+		Common::String lowerPath = info._name;
+
+		lowerPath.toLowercase();
+
+		if (prefix.empty())
+			describeArchiveName(name, info._group, info._sceneId, info._soundLib);
+		else if (!g_ngi->_game->describeArchive(lowerPath, info._group, info._sceneId))
+			info._group = Common::String("Archives in ") + prefix.toString('/');
+
+		archives.push_back(info);
+	}
+}
+
 void ArchiveIndex::scan() {
 	closeAll();
 	_archives.clear();
 	_generation++;
 
-	Common::FSNode dir(ConfMan.getPath("path"));
-	Common::FSList list;
-
-	if (!dir.isDirectory() || !dir.getChildren(list, Common::FSNode::kListFilesOnly))
-		return;
-
-	for (uint i = 0; i < list.size(); i++) {
-		Common::String name = list[i].getName();
-		Common::String lower = name;
-		lower.toLowercase();
-
-		if (!lower.hasSuffix(".nl") && !lower.hasSuffix(".nls"))
-			continue;
-
-		ArchiveInfo info;
-		info._name = name;
-		info._path = Common::Path(name);
-
-		Common::ScopedPtr<Common::SeekableReadStream> file(list[i].createReadStream());
-		info._diskSize = file ? file->size() : 0;
-		describeArchiveName(name, info._group, info._sceneId, info._soundLib);
-
-		_archives.push_back(info);
-	}
+	scanFolder(Common::FSNode(ConfMan.getPath("path")), Common::Path(), g_ngi->_game->archiveFolderDepth(), _archives);
 
 	struct ByName {
 		bool operator()(const ArchiveInfo &a, const ArchiveInfo &b) const {
