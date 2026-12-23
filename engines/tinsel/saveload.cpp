@@ -685,9 +685,10 @@ static Common::String unusedSaveName(const Common::String &base) {
 static bool doSaveNoir(const SaveGameHeader &header) {
 	auto *manager = _vm->getSaveFileMan();
 	const Common::String destination = g_SaveSceneName;
+	Common::String backup;
 	// Keep the exact previous file bytes recoverable before even writing staging.
 	if (manager->exists(destination)) {
-		const Common::String backup = unusedSaveName(destination + ".previous");
+		backup = unusedSaveName(destination + ".previous");
 		Common::ScopedPtr<Common::InSaveFile> old(manager->openRawFile(destination));
 		Common::ScopedPtr<Common::OutSaveFile> copy(manager->openForSaving(backup, false));
 		if (!old || !copy)
@@ -748,13 +749,23 @@ static bool doSaveNoir(const SaveGameHeader &header) {
 	ok = Win32::moveFile(DefaultSaveFileManager::concatWithSavesPath(staging).toString(Common::Path::kNativeSeparator),
 		DefaultSaveFileManager::concatWithSavesPath(destination).toString(Common::Path::kNativeSeparator));
 #else
-	// Do not replace an existing slot using the generic copy/delete rename.
-	ok = !manager->exists(destination) && manager->renameSavefile(staging, destination, false);
+	// The generic rename does not replace an existing file. The previous bytes
+	// were copied to the backup above, so the old slot can be removed first and
+	// put back from the backup if the rename fails.
+	if (manager->exists(destination) && !backup.empty() && !manager->removeSavefile(destination)) {
+		ok = false;
+	} else {
+		ok = manager->renameSavefile(staging, destination, false);
+		if (!ok && !backup.empty() && !manager->exists(destination))
+			manager->renameSavefile(backup, destination, false);
+	}
 #endif
 	Common::StringArray locked;
 	manager->updateSavefilesList(locked);
 	if (manager != g_system->getSavefileManager())
 		g_system->getSavefileManager()->updateSavefilesList(locked);
+	if (ok && !backup.empty())
+		manager->removeSavefile(backup); // The new slot is in place: drop the copy of the old one
 	if (ok)
 		debug(1, "Noir save: committed %s scene %08X view %d mover (%d,%d) payload %u",
 			destination.c_str(), g_srsd->SavedSceneHandle, g_srsd->SavedSystemVars[SV_SPRITER_SCENE_ID],
