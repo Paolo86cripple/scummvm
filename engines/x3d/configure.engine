@@ -1,0 +1,3 @@
+# This file is included from the main "configure" script
+# add_engine [name] [desc] [build-by-default] [subengines] [base games] [deps] [components]
+add_engine x3d "X3D (4X Technologies)" yes "" "" "16bit 3d highres" "tinygl indeo45"
