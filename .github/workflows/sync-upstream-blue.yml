@@ -3,6 +3,8 @@ name: Sync upstream and Blue
 # Tiene master allineato con scummvm/scummvm (master) e con
 # Alexbeav/scummvm-blue (master, motori aggiuntivi). In caso di conflitto
 # il job fallisce senza pushare nulla: il merge va risolto a mano.
+# Inoltre copia i motori esterni con storia non collegata a quella di upstream:
+# nugamus/scummvm (gilbert, grumpa, peintre, ring, x3d) e Desert Frost (dune).
 on:
   schedule:
     - cron: '30 2 * * *'
@@ -51,6 +53,28 @@ jobs:
           }
           merge_keep_workflows upstream
           merge_keep_workflows blue
+
+      - name: Aggiorna i motori esterni (nugamus, Desert Frost)
+        run: |
+          set -e
+          # Queste fonti non condividono la storia con upstream: non si fa il
+          # merge, si copiano solo le cartelle dei motori dall'ultima versione.
+          git remote add nugamus https://github.com/nugamus/scummvm.git
+          git fetch --no-tags --depth=1 nugamus master
+          for e in gilbert grumpa peintre ring x3d; do
+            git rm -rq --ignore-unmatch -- "engines/$e"
+            git checkout FETCH_HEAD -- "engines/$e"
+          done
+          git clone --depth=1 https://github.com/AppTesterMC/desert-frost-engine.git "$RUNNER_TEMP/desert-frost"
+          git rm -rq --ignore-unmatch -- engines/dune
+          mkdir -p engines/dune
+          cp -r "$RUNNER_TEMP/desert-frost/third_party/scummvm/engines/dune/." engines/dune/
+          git add engines/dune
+          if git diff --cached --quiet; then
+            echo "Motori esterni già aggiornati."
+          else
+            git commit -q -m "Sync external engines: nugamus (gilbert, grumpa, peintre, ring, x3d) and Desert Frost (dune)"
+          fi
 
       - name: Push
         run: |
