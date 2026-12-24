@@ -25,6 +25,7 @@
 #include "common/random.h"
 
 #include "engines/nancy/nancy.h"
+#include "engines/nancy/cheatsheet.h"
 #include "engines/nancy/resource/iff.h"
 #include "engines/nancy/input.h"
 #include "engines/nancy/sound.h"
@@ -2601,6 +2602,26 @@ void Scene::run() {
 		return;
 	}
 
+	// The cheat sheet opens between two frames, and the game stands still while
+	// it is open. What it changes, like the scene, is in place before anything
+	// runs again.
+	if (_isCheatSheetRequested) {
+		_isCheatSheetRequested = false;
+		g_nancy->openCheatSheet(_cheatSheetPage);
+		return;
+	}
+
+	if (g_nancy->isCheatSheetOpen()) {
+		g_nancy->updateCheatSheet();
+		return;
+	}
+
+	if (_isQuickLoadRequested) {
+		_isQuickLoadRequested = false;
+		g_nancy->loadGameState(g_nancy->findSaveSlot(getQuickSaveName()));
+		return;
+	}
+
 	// Up to Nancy20, a pause stops the clock of the whole game. Later games
 	// stop what runs in the game window, and the in-game time.
 	const bool isClockStopped = _isGamePaused && g_nancy->getGameType() <= kGameTypeNancy20;
@@ -2667,7 +2688,10 @@ void Scene::run() {
 		_hotspotDebug.setNeedsRedraw(true);
 	}
 
-	_streams.process();
+	// Only the UI goes on while the cheat dialog is open
+	if (!_ndui || !_ndui->isCheatDialogOpen()) {
+		_streams.process();
+	}
 
 	// The scenes of a loaded game have all started by now
 	_loadName.clear();
@@ -2993,6 +3017,36 @@ void Scene::closeActivePopups() {
 	if (_cellPhonePopup.isVisible())    _cellPhonePopup.close();
 }
 
+// Ctrl+Shift+Tab, or Ctrl+Shift+Backspace in The Vampire Diaries, turns the
+// cheat mode on or off. With it on, C asks for the cheat sheet, as long as no
+// menu has paused the game. Nancy16 also has a quick save on F8, which F7 loads.
+bool Scene::handleCheatSheetKeys(const NancyInput &input) {
+	const Common::KeyCode toggleKey = g_nancy->getGameType() == kGameTypeVampire ? Common::KEYCODE_BACKSPACE : Common::KEYCODE_TAB;
+	for (const Common::KeyState &key : input.otherKbdInput) {
+		if (key.keycode == toggleKey && (key.flags & Common::KBD_CTRL) && (key.flags & Common::KBD_SHIFT)) {
+			_isCheatMode = !_isCheatMode;
+		} else if (!_isCheatMode || _isGamePaused) {
+			continue;
+		} else if (key.keycode == Common::KEYCODE_c) {
+			requestCheatSheet(CheatSheet::kPageGeneral);
+			return true;
+		} else if (key.keycode == Common::KEYCODE_F8 && g_nancy->getGameType() == kGameTypeNancy16) {
+			if (!g_nancy->saveGameByName(getQuickSaveName())) {
+				warning("Failed to save quick saved game");
+			}
+		} else if (key.keycode == Common::KEYCODE_F7 && g_nancy->getGameType() == kGameTypeNancy16) {
+			if (g_nancy->findSaveSlot(getQuickSaveName()) == -1) {
+				warning("Failed to load quick save game");
+			} else {
+				_isQuickLoadRequested = true;
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
 void Scene::handleInput() {
 	// While a UI prep scene is running the player shouldn't be able to interact
 	// with the (hidden, videoless) prep scenes. Swallow all input until the
@@ -3008,6 +3062,15 @@ void Scene::handleInput() {
 	}
 
 	NancyInput input = g_nancy->_input->getInput();
+
+	// Nancy17 and later open a cheat panel of the UI instead
+	if (g_nancy->getGameType() <= kGameTypeNancy16 && handleCheatSheetKeys(input)) {
+		return;
+	}
+
+	if (_ndui) {
+		_ndui->handleCheatKeys(input);
+	}
 
 #ifdef ENABLE_NANCY_V5
 	if (g_nancy->getGameType() >= kGameTypeNancy26) {
@@ -3106,7 +3169,7 @@ void Scene::handleInput() {
 	}
 
 	// What is behind the menu that paused the game doesn't get the input
-	if (_isGamePaused) {
+	if (_isGamePaused || (_ndui && _ndui->isCheatDialogOpen())) {
 		return;
 	}
 

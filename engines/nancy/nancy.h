@@ -92,6 +92,7 @@ struct INVD;
 struct PCUI;
 struct VIEW;
 struct ScriptBootData;
+class CheatSheet;
 
 class ResourceManager;
 class IFF;
@@ -144,12 +145,39 @@ public:
 	const EngineData *getEngineData(const Common::String &name) const;
 	const Common::String getEventFlagName(uint flagID) const;
 
+	// The name of an inventory item, from wherever the game keeps it: the inventory
+	// data, Nancy17's item table, or Nancy16's list of names next to the event flags
+	Common::String getItemName(uint itemID) const;
+
+	// The Vampire Diaries and Nancy1-18: the cheat sheet, an ImGui window that only
+	// builds with ImGui have. It opens on a page given as a CheatSheet::Page. While
+	// it is open the game stands still, and updateCheatSheet() takes the place of
+	// the scene's frame.
+	void openCheatSheet(uint page);
+	bool isCheatSheetOpen() const;
+	void updateCheatSheet();
+#ifdef USE_IMGUI
+	void drawCheatSheet();
+#endif
+
+	// The slot of the saved game with this name, or -1. The autosave doesn't count.
+	int findSaveSlot(const Common::String &name) const;
+	// The first slot that is neither used nor the autosave, or -1
+	int findFreeSaveSlot() const;
+	// Saves the game under this name, over the save that has it or in a free slot.
+	// Returns false when the game can't be saved now, or no slot is free.
+	bool saveGameByName(const Common::String &name);
+
 	// Nancy15+ lets the player alternate between several protagonists, each of whom
 	// carries their own copy of the popup UI. Swaps the engine data describing it to
 	// the given PCUI character's, and returns whether anything actually changed.
 	// Scene::reloadPlayerCharacterUI() rebuilds the widgets themselves.
 	bool setPlayerCharacter(uint characterIndex);
 	uint getPlayerCharacter() const { return _playerCharacter; }
+
+	// How many characters there are to play, and the name each goes by
+	uint getNumPlayerCharacters() const;
+	Common::String getPlayerCharacterName(uint characterIndex) const;
 
 	// The character a new game starts with. Nancy17 names them, the earlier games
 	// start with the first one.
@@ -267,6 +295,12 @@ private:
 	Common::String _playerCharacterDesigns[kMaxPlayerCharacters];
 
 	Common::String _saveName;
+
+#ifdef USE_IMGUI
+	CheatSheet *_cheatSheet = nullptr;
+	PauseToken _cheatSheetPause;
+	bool _wasCursorShown = false;	// before the sheet hid it
+#endif
 
 	const byte _datFileMajorVersion;
 	const byte _datFileMinorVersion;
