@@ -29,7 +29,8 @@ namespace Runaway3 {
 static bool isSaveRoom(SceneId id, bool demo) {
 	if (id == kCorridor || id == kBedroom || id == kPhotos)
 		return true;
-	return !demo && (isChapter1(id) || id == kCasino || id == kRecreation || id == kTelevision || (isChapter5(id) && id != kSession));
+	return !demo && (isChapter1(id) || id == kCasino || id == kRecreation || id == kTelevision ||
+		(isChapter3(id) && id != kPhoneCall && id != kBennett && id != kSheriff) || (isChapter5(id) && id != kSession));
 }
 
 bool RunawayEngine::canSaveGameStateCurrently(Common::U32String *) {
@@ -80,6 +81,14 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 	for (uint i = 0; i < kFlagCount; ++i) {
 		byte limit = 1;
 		switch (i) {
+		case kRaincoatVisits:
+			limit = 5;
+			break;
+		case kSeenHallway:
+		case kSheriffTopic:
+		case kShedCrate:
+			limit = 4;
+			break;
 		case kReadNotices:
 			limit = 255;
 			break;
@@ -110,6 +119,9 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kTriedGraves:
 		case kTalkedToNice:
 		case kSeenSecurityDoor:
+		case kNextCall:
+		case kTriedDresser:
+		case kSeenPictures:
 			limit = 4;
 			break;
 		case kGloveState:
@@ -139,6 +151,37 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kBrianPortrait:
 		case kTriedPillow:
 		case kAskedHatch:
+		case kSeenDownstairs:
+		case kTriedForest:
+		case kSeenCrates:
+		case kSeenRodHolder:
+		case kSheriffVisits:
+		case kAskedAboutEnvelope:
+		case kAskedAboutFriend:
+		case kSheriffFarewell:
+		case kTriedPaper:
+		case kSearchedDresser:
+		case kSeenBoxingPhoto:
+		case kSearchedShelves:
+		case kSearchedBooks:
+		case kSearchedCupboards:
+		case kSearchedDrawers:
+		case kSeenKitchenCabinet:
+		case kTriedKitchenCabinet:
+		case kSeenCabin:
+		case kSeenPorch:
+		case kSeenBedroomPhoto:
+		case kSeenCabinWardrobe:
+		case kSeenFootball:
+		case kSeenShower:
+		case kSeenBathStove:
+		case kSearchedHoles:
+		case kTriedLaptopName:
+		case kTriedLaptopFamily:
+		case kTriedLaptopDate:
+		case kExaminedShades:
+		case kExaminedLight:
+		case kCallsMade:
 			limit = 3;
 			break;
 		case kSeenGallery:
@@ -186,6 +229,86 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kAskedDoctors:
 		case kOfferedBox:
 		case kOfferedBraces:
+		case kSeenGinaCar:
+		case kTriedGinaCar:
+		case kSeenBennettCar:
+		case kTriedBennettCar:
+		case kSeenRoad:
+		case kTriedRoad:
+		case kTriedBridge:
+		case kBridgeWarnings:
+		case kLookedInHole:
+		case kTriedPadlock:
+		case kSeenSmallBox:
+		case kTriedBedroomPhoto:
+		case kTriedBall:
+		case kTriedCabinWardrobe:
+		case kTriedGinaSuitcase:
+		case kSeenBathHole:
+		case kSeenToilet:
+		case kTriedToilet:
+		case kSeenArmyChest:
+		case kTriedArmyChest:
+		case kTriedCabinetHole:
+		case kSeenEmptyHole:
+		case kCalledFather:
+		case kExaminedMobile:
+		case kExaminedEnvelope:
+		case kExaminedArrow:
+		case kExaminedRope:
+		case kExaminedBow:
+		case kExaminedMask:
+		case kExaminedGloves:
+		case kExaminedPaddle:
+		case kTriedSmallBox:
+		case kTriedShower:
+		case kTriedPadlockItem:
+		case kBennettGreeting:
+		case kChapmanHistory:
+		case kAskedAboutCleaning:
+		case kSeenHallWindow:
+		case kSeenBridgeWindow:
+		case kSeenRiverWindow:
+		case kSeenForestWindow:
+		case kSeenQuiver:
+		case kSeenTapestry:
+		case kTakenArrows:
+		case kWellLid:
+		case kSeenBoot:
+		case kSeenWellBottom:
+		case kSeenWasher:
+		case kSeenDryer:
+		case kDriedItem:
+		case kSeenShedPhoto:
+		case kTriedShedPhoto:
+		case kSeenWetsuit:
+		case kTriedWetsuit:
+		case kSeenRaincoat:
+		case kTriedRaincoat:
+		case kUsedRodHolder:
+		case kSeenShedTable:
+		case kTriedShedTable:
+		case kSeenBasketInShed:
+		case kTriedBasketInShed:
+		case kSeenShedTools:
+		case kTriedShedTools:
+		case kSeenShedBoot:
+		case kTriedShedBoot:
+		case kCabinStairs:
+		case kSeenCabinStairs:
+		case kTriedBat:
+		case kSeenDrawers:
+		case kSeenRocker:
+		case kSeenSofa:
+		case kSeenArmchair:
+		case kTriedCooking:
+		case kTriedUtensils:
+		case kSeenCabinFridge:
+		case kTriedCabinFridge:
+		case kAskedCoffee:
+		case kTriedCoffee:
+		case kTriedMakingCoffee:
+		case kSeenCabinetHole:
 			limit = 2;
 			break;
 		}
@@ -204,6 +327,8 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 				item != kClips && item != kFunnel)
 			return Common::kReadingFailed;
 		if (isChapter1(state.room) && item > kSunglasses)
+			return Common::kReadingFailed;
+		if (isChapter3(state.room) && item > kNote)
 			return Common::kReadingFailed;
 		if (state.room / 1000 == 2 && item > kFlashlight && item != kCandles && item != kTube &&
 				item != kChips && item != kPill && item != kFunnel && item != kKey)

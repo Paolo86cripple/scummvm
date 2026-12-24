@@ -54,7 +54,7 @@ public:
 private:
 	enum { kWidth = 1280, kHeight = 720, kFrameTime = 60, kChapter2FrameTime = 80, kSaveVersion = 1 };
 	static const byte kCemeteryVolume = 95;
-	enum { kTurnAround = 50, kHelpButton, kHotspotsButton, kInventoryButton, kAlmanacButton, kMenuButton };
+	enum { kTurnAround = 50, kHelpButton, kHotspotsButton, kInventoryButton, kAlmanacButton, kMenuButton, kSheriffButton };
 
 	struct State {
 		SceneId room = kCorridor;
@@ -183,7 +183,8 @@ private:
 	float playerScale(Common::Point position) const;
 	void walkTo(int x, int y, byte facing = 0xff);
 	void walkInView(Common::Point target, byte facing, uint32 speech = 0, bool projectToFloor = false);
-	void animate(uint chunk, uint first = 0, int last = -1, int companion = -1, uint32 speech = 0);
+	void walkSegment(const RunawayWalkMap &map, Common::Point target, byte facing, uint32 speech);
+	void animate(uint chunk, uint first = 0, int last = -1, int companion = -1, uint32 speech = 0, bool npc = false);
 	void drawRoom();
 	void drawActor();
 
@@ -273,6 +274,66 @@ private:
 	void drawEnd();
 	void endAction(byte spot);
 
+	void startChapter3(int boot);
+	void enterChapter3(uint entrance);
+	void finishChapter3();
+	bool sheriffAvailable() const;
+	void useCabinItem(byte item);
+	void drawBennett();
+	void talkToBennett();
+	void askBennett(uint topic);
+	void drawCabinHallway();
+	void cabinHallwayAction(byte spot, Verb verb, byte item);
+	void drawBackPorch();
+	void backPorchAction(byte spot, Verb verb, byte item);
+	void useWell(Verb verb, byte item);
+	void drawShed();
+	void shedAction(byte spot, Verb verb, byte item);
+	void drawSheriff();
+	void advanceSheriff();
+	void sheriffReply(uint row, uint variant);
+	void talkToSheriff();
+	bool guessNickname();
+	void drawCabinInterior();
+	void cabinInteriorAction(byte spot, Verb verb, byte item);
+	void enterCabin(uint entrance);
+	void turnInCabin(bool kitchen);
+	void searchCabin();
+	void readNewspaper();
+	byte chapter3Spot(byte spot) const;
+	uint chapter3Command(byte spot, Verb verb) const;
+	Common::U32String cabinItemCommand(byte spot, byte item) const;
+	uint bedroomItemCommand(byte spot, byte item) const;
+	void bedroomItemAction(uint command);
+	uint32 chapter3Hint(int &image);
+	void examineChapter3(byte item);
+	void combineChapter3(byte item);
+	void refuseDiscard();
+	void refuseInsert();
+	void refusePlacement();
+	void drawCabinExterior();
+	void cabinExteriorAction(byte spot, Verb verb, byte item);
+	void lookUnderBridge();
+	void approachGabbo();
+	void advanceBridge();
+	bool placeCabinLaptop();
+	void drawCabinBedroom();
+	void cabinBedroomAction(byte spot, Verb verb, byte item);
+	void useCabinLaptop(bool connect);
+	void drawPhoneCall();
+	void phoneCall();
+	void dialPhone(bool redial);
+	void hangUpPhone();
+	void callBarry();
+	void callBennett();
+	void callPhoneCompany();
+	void callFather();
+	void drawUnderCabinet();
+	void underCabinetAction(byte spot, Verb verb, byte item);
+	void drawCabinBathroom();
+	void cabinBathroomAction(byte spot, Verb verb, byte item);
+	void enterBathroom();
+
 	bool showChapterTitle(uint chapter);
 	void showAlmanac();
 	uint almanacEntries(uint page) const;
@@ -338,7 +399,7 @@ private:
 	void setCursorTile(int tile);
 	void updatePointer();
 	void click(bool right);
-	int choose(const Common::Array<Choice> &options, bool npc = false);
+	int choose(const Common::Array<Choice> &options, bool npc = false, bool speakChoice = true);
 	void drawInventory();
 	void drawSubtitle();
 	void draw();
@@ -358,7 +419,7 @@ private:
 
 	bool waitMovie(uint ms);
 	bool fadeMovie(uint duration, bool fadeIn);
-	bool playMovie(const char *file, uint first = 0, uint32 speech = 0, uint hold = 48, uint last = 97);
+	bool playMovie(const char *file, uint first = 0, uint32 speech = 0, uint hold = 48, uint last = 97, uint extraLines = 0);
 	bool playMovieRange(const char *file, uint first, uint last);
 	void movieCue(const char *file, uint frame);
 
@@ -368,7 +429,7 @@ private:
 	Runaway2::RunawayAudio _audio;
 	SoundChannel _music, _effect, _footstep, _ambientVoice, _musicCue;
 	SoundChannel _ambience[2];
-	Graphics::ManagedSurface _screen, _background, _actor, _bag, _cursors, _itemCursors;
+	Graphics::ManagedSurface _screen, _background, _actor, _laptopScreen, _bag, _cursors, _itemCursors;
 	RunawayFont _font;
 	RunawayDialogueChoices _choices;
 	FateStrings _strings;
@@ -377,7 +438,7 @@ private:
 	ChunkArchive _archive, _sprites;
 	Common::HashMap<uint, RoomGraphic> _frames;
 	Common::HashMap<uint, RoomGraphic> _graphics;
-	RoomGraphic _icons, _toolbar[6];
+	RoomGraphic _icons, _sheriffButton, _toolbar[6];
 	State _state;
 	HotspotView _hotspotView;
 	RunawayWalkPath _walk;
@@ -403,6 +464,7 @@ private:
 	byte _palmerFrame = 0, _palmerWindow = 7, _palmerWait = 0;
 	bool _palmerTalking = false, _palmerReverse = false;
 	byte _gabboView = 2, _gabboDelay = 0;
+	bool _bennettLeaning = false;
 	byte _idleFrame = 0, _idleWait = 0;
 	bool _npcReverse = false, _idleReverse = false;
 	uint32 _time = 0, _speechStart = 0, _cursorStart = 0;
