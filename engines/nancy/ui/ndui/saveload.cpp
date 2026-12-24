@@ -115,7 +115,7 @@ void Manager::onExitQueryAction(const Action &action) {
 
 // The saves get listed by their names; the second chance save isn't one of them
 uint Manager::fillSaveList(const Common::String &listName) {
-	takeAction(kActionSetText, listName, Common::String());
+	takeAction(kActionCollapse, listName, 0.0);
 
 	// Resorting to Danger lists its profiles, the one saved last first
 	if (g_nancy->getGameType() == kGameTypeNancyDossier2) {
@@ -145,10 +145,8 @@ uint Manager::fillSaveList(const Common::String &listName) {
 // A name that is in use gets saved over; a new one gets the first free slot
 void Manager::requestSave(const Common::String &name) {
 	int slot = findSaveSlot(name);
-	for (int i = 1; slot == -1 && i < g_nancy->getMetaEngine()->getMaximumSaveSlot(); ++i) {
-		if (i != g_nancy->getAutosaveSlot() && !g_nancy->getMetaEngine()->querySaveMetaInfos(ConfMan.getActiveDomainName().c_str(), i).isValid()) {
-			slot = i;
-		}
+	if (slot == -1) {
+		slot = g_nancy->findFreeSaveSlot();
 	}
 
 	if (slot != -1) {
@@ -175,15 +173,7 @@ void Manager::requestLoad(const Common::String &name) {
 }
 
 int Manager::findSaveSlot(const Common::String &name) const {
-	SaveStateList saves = g_nancy->getMetaEngine()->listSaves(ConfMan.getActiveDomainName().c_str());
-	for (const SaveStateDescriptor &save : saves) {
-		if (save.getSaveSlot() != g_nancy->getMetaEngine()->getMaximumSaveSlot() && save.getSaveSlot() != g_nancy->getAutosaveSlot() &&
-				save.getDescription().equalsIgnoreCase(name)) {
-			return save.getSaveSlot();
-		}
-	}
-
-	return -1;
+	return g_nancy->findSaveSlot(name);
 }
 
 bool Manager::deleteSave(const Common::String &name) {
@@ -345,7 +335,7 @@ void Manager::onLoaderAction(const Action &action) {
 
 	_selectedSave.clear();
 	takeAction(kActionHide, "LoadDialog", 0.0);
-	takeAction(kActionSetText, "LoadList", Common::String());
+	takeAction(kActionCollapse, "LoadList", 0.0);
 }
 
 void Manager::onSaverAction(const Action &action) {
@@ -391,7 +381,7 @@ void Manager::onSaverAction(const Action &action) {
 	}
 	case kActionHide:
 		takeAction(kActionHide, "SaveDialog", 0.0);
-		takeAction(kActionSetText, "SaveList", Common::String());
+		takeAction(kActionCollapse, "SaveList", 0.0);
 		_typedSaveName.clear();
 		runPendingAction();
 		break;
@@ -416,7 +406,7 @@ void Manager::onSaverAction(const Action &action) {
 		}
 
 		takeAction(kActionHide, "SaveDialog", 0.0);
-		takeAction(kActionSetText, "SaveList", Common::String());
+		takeAction(kActionCollapse, "SaveList", 0.0);
 
 		// Nancy20 asks first before saving over a game of the same name. The
 		// answer comes back with a value of 0.

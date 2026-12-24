@@ -124,6 +124,7 @@ MODULE_OBJS = \
   ui/clock.o \
   ui/inventorybox.o \
   ui/ndui/button.o \
+  ui/ndui/cheatdialog.o \
   ui/ndui/common.o \
   ui/ndui/control.o \
   ui/ndui/editbox.o \
@@ -254,6 +255,12 @@ MODULE_OBJS += \
   script/v5/textrecord.o \
   script/v5/widgets.o
 endif
+endif
+
+# The cheat sheet of Nancy1-18 is an ImGui window
+ifdef USE_IMGUI
+MODULE_OBJS += \
+  cheatsheet.o
 endif
 
 # This module can be built as a plugin

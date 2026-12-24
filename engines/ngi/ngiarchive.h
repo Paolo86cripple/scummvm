@@ -23,6 +23,8 @@
 #define NGI_NGIARCHIVE_H
 
 #include "common/archive.h"
+#include "common/array.h"
+#include "common/ptr.h"
 
 namespace Common {
 class File;
@@ -37,8 +39,24 @@ struct NgiHeader {
 	int32 extVal;
 	int32 flags;
 	int32 size;
+	/** the place in the table of files (the .SCR of a movie names its members by it) */
+	int32 index;
 	char  filename[NGI_FILENAME_MAX];
 };
+
+/** The bits of the flags of a member that say how it is packed (rsGetPackMethod) */
+enum {
+	kPackedLzss = 0x40,
+	kPackedMethod80 = 0x80,
+	kPackedInflate = 0x100,
+	kPackedMask = 0x1E0
+};
+
+/** LZSS (ngiUnpack): the stream of srcSize bytes becomes dstSize bytes */
+void ngiUnpackLzss(const byte *src, uint32 srcSize, byte *dst, uint32 dstSize);
+
+/** The pack method 0x80 (LZHUF): the stream of srcSize bytes becomes dstSize bytes */
+void ngiUnpackLzhuf(const byte *src, uint32 srcSize, byte *dst, uint32 dstSize);
 
 typedef Common::HashMap<Common::Path, Common::ScopedPtr<NgiHeader>, Common::Path::IgnoreCase_Hash, Common::Path::IgnoreCase_EqualTo> NgiHeadersMap;
 
@@ -56,8 +74,36 @@ public:
 	const Common::ArchiveMemberPtr getMember(const Common::Path &path) const override;
 	Common::SeekableReadStream *createReadStreamForMember(const Common::Path &path) const override;
 
+	/** The file was found and the table is read */
+	bool isOpen() const { return _ngiFile != nullptr; }
 	/** The decoded table of files (the debug tools list it) */
 	const NgiHeadersMap &getHeaders() const { return _headers; }
+};
+
+/** rsOpenLib: an NL file; lookups by table position (rsFind, rsGetInfo, rsLoad, rsLoadByName) */
+class NlLibrary {
+public:
+	explicit NlLibrary(const Common::Path &path);
+	~NlLibrary();
+
+	bool isOpen() const { return _archive != nullptr; }
+	/** rsLibNum */
+	int count() const { return _members.size(); }
+	/** rsFind: the position of the member, -1 when none; names without case, 12 characters at most */
+	int find(const Common::String &name) const;
+	/** rsGetInfo: the size after the unpacking and the name of the member; false for a bad position */
+	bool getInfo(int index, uint32 &size, Common::String &name) const;
+	/** rsGetPackMethod: the pack bits of the flags of the member, 0 for a bad position */
+	uint32 packMethod(int index) const;
+	/** rsLoad: the member unpacked; false for a bad position */
+	bool load(int index, Common::Array<byte> &data) const;
+	/** rsLoadByName: false when the name is not there */
+	bool loadByName(const Common::String &name, Common::Array<byte> &data) const;
+	NGIArchive *archive() const { return _archive.get(); }
+
+private:
+	Common::ScopedPtr<NGIArchive> _archive;
+	Common::Array<const NgiHeader *> _members;
 };
 
 /**

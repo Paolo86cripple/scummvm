@@ -25,9 +25,11 @@
 #include "ngi/behavior.h"
 #include "ngi/gameloader.h"
 #include "ngi/input.h"
+#include "ngi/ngiarchive.h"
 #include "ngi/interaction.h"
 #include "ngi/motion.h"
 #include "ngi/scene.h"
+#include "ngi/utils.h"
 #include "ngi/adv/fullpipe/module.h"
 #include "ngi/aw/pilot7/module.h"
 #include "ngi/adv/popovich/module.h"
@@ -35,6 +37,12 @@
 #include "ngi/luntik/luntik1/module.h"
 #include "ngi/aw/lostpilots/module.h"
 #include "ngi/aw/vladimir/module.h"
+#include "ngi/adv/anigames/module.h"
+#include "ngi/adv/barmalei2000/module.h"
+#include "ngi/adv/halge/module.h"
+#include "ngi/adv/mdream/module.h"
+#include "ngi/adv/newbarmalei/module.h"
+#include "ngi/adv/newrobinson/module.h"
 
 namespace NGI {
 
@@ -50,8 +58,29 @@ uint32 GameModule::passDelay(uint32 sinceUpdate, bool fastUpdates, bool timedUpd
 	return fastUpdates ? 1 : timedUpdates ? 10 : 5;
 }
 
+uint32 GameModule::readProjectVersion(MfcArchive &file) {
+	return file.readUint32LE();
+}
+
+Common::Archive *GameModule::createLibrary(const Common::Path &name) {
+	return makeNGIArchive(name);
+}
+
+Common::String GameModule::memberName(const Common::String &name) {
+	Common::String result(name);
+
+	while (result.contains('\\'))
+		result.deleteChar(0);
+
+	return result;
+}
+
 bool GameModule::canLoadGameState() {
 	return !_vm->usesXMLProject() || _vm->_gameVersion >= 201501;
+}
+
+void GameModule::executeQueueCommand(MessageQueue *queue, Command *cmd) {
+	warning("GameModule::executeQueueCommand: the game has no queue executor");
 }
 
 BehaviorController *GameModule::createBehaviorController() {
@@ -106,6 +135,14 @@ bool GameModule::usesSoundLibs() {
 	return !_vm->usesEngine2006();
 }
 
+bool GameModule::isArchiveName(const Common::String &lowerName) {
+	return lowerName.hasSuffix(".nl") || lowerName.hasSuffix(".nls");
+}
+
+Scene *GameModule::runningScene() {
+	return _vm->_currentScene;
+}
+
 Scene *GameModule::createScene(int sceneId) {
 	return new Scene();
 }
@@ -129,6 +166,24 @@ GameModule *createGameModule(NGIEngine *vm) {
 
 	case GID_LUNTIK:
 		return Luntik::Luntik1::createModule(vm);
+
+	case GID_MDREAM:
+		return Mdream::createModule(vm);
+
+	case GID_NEWROBINSON:
+		return Newrobinson::createModule(vm);
+
+	case GID_NEWBARMALEI:
+		return Newbarmalei::createModule(vm);
+
+	case GID_BARMALEI2000:
+		return Barmalei2000::createModule(vm);
+
+	case GID_HALGE:
+		return Halge::createModule(vm);
+
+	case GID_ANIGAMES:
+		return AniGames::createModule(vm);
 
 	default:
 		return Fullpipe::createModule(vm);

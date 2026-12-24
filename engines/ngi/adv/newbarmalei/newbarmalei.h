@@ -1,0 +1,339 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#ifndef NGI_NEWBARMALEI_NEWBARMALEI_H
+#define NGI_NEWBARMALEI_NEWBARMALEI_H
+
+#include "common/array.h"
+#include "common/ptr.h"
+#include "common/rect.h"
+#include "common/str.h"
+#include "common/events.h"
+#include "common/queue.h"
+#include "common/stream.h"
+
+#include "graphics/managed_surface.h"
+
+#include "ngi/gameloader.h"
+#include "ngi/messages.h"
+#include "ngi/ngi32vrt.h"
+#include "ngi/adv/barmalei/borrow.h"
+#include "ngi/adv/barmalei/core.h"
+#include "ngi/adv/barmalei/data.h"
+#include "ngi/adv/barmalei/cursor.h"
+#include "ngi/adv/barmalei/flock.h"
+#include "ngi/adv/barmalei/parrot.h"
+#include "ngi/adv/barmalei/sound.h"
+#include "ngi/adv/barmalei/picker.h"
+#include "ngi/adv/barmalei/statusbar.h"
+
+namespace NGI {
+
+namespace Newbarmalei {
+
+using namespace Barmalei;
+// names that the engine has too
+using Barmalei::Scene;
+using Barmalei::Sound;
+using Barmalei::SoundList;
+
+class Game;
+class InterfaceMenu;
+class Quiz;
+
+/** A handler of the messages of a scene (off_4E1D98): the message stays the caller's */
+typedef void (*MessageHandler)(Game &game, Message *message);
+/** The code of a stage: enters it (Scene0009_init and the others) */
+typedef void (*StageCode)(Game &game);
+
+/** What a stage does that is not the load of its scenes; empty slots warn when they are used */
+struct StageHandler {
+	StageCode _init = nullptr;
+};
+
+/** The variables of the run through the stages and the levels (Stage_advance, Game_initLevels) */
+struct Progress {
+	enum {
+		/** g_levelCount: the levels of the run */
+		kLevels = 6,
+		/** the arrays of the original are a little longer than the levels */
+		kSlots = 18,
+		/** the places of the marker of the status bar (g_markerX) */
+		kMarkers = 6
+	};
+
+	int _exitSide = 1;
+	int _riddleResult = 1;
+	int _extraRun = 0;
+	int _extraCount = 0;
+	int _creatureCaught = 0;
+	int _bottleCaught = 0;
+	int _levelDone = 0;
+	int _ship = 1;
+	int _shipSkipIntro = 0;
+	int _shipReturn = 0;
+	int _scrollLevel = 0;
+	bool _lateGame = false;
+	/** g_levelVariant, g_levelHero, dword_4E88A8 (the riddle), g_levelScroll, g_levelState */
+	int _levelVariant[kSlots] = {};
+	int _levelHero[kSlots] = {};
+	int _levelRiddle[kSlots] = {};
+	int _levelScroll[kSlots] = {};
+	int _levelState[kSlots] = {};
+	/** g_levelQueue: the words of the queues of the levels; g_extraQueue the one of the extra run */
+	uint16 _levelQueue[kSlots] = {};
+	uint16 _extraQueue = 0;
+	/** g_markerX and g_markerY of every level (initStatic_markerPositions) */
+	Common::Point _markers[kMarkers];
+
+	Progress() {
+		for (int i = 0; i < kMarkers; i++)
+			_markers[i] = Common::Point(480, 570);
+	}
+};
+
+/** The state of the game that the files of the folder keep */
+class Game : public Core {
+public:
+	enum {
+		kStages = 24,
+		kSteps = 22,
+		kTable = 24
+	};
+
+	Game();
+	~Game() override;
+
+	/** App_createWindowAndInit (462E70), Game_start (45B3A0): display, texts, heroes, game.lvl */
+	bool init();
+	/** App_createWindowAndInit after Game_start: the disc, idle timer, start movies, the palette */
+	bool begin();
+
+	/** Game_loadFadeTables (461A30): the first member of a library of tables */
+	bool loadFadeTables(const Common::String &library, bool apply = false);
+
+	/** The parrot of the library scene, the birds and the statics and movements taken over from it */
+	Parrot _parrot;
+	Flock _flock;
+	Borrow _borrow;
+
+	/** difficulty (4E1404): 1 to 3, the first line of game.lvl */
+	int _difficulty = 1;
+	/** dword_4E1400: -1 or more, the second line of game.lvl */
+	int _progress = -1;
+
+	/** dword_4E89B4: the step of the story, dword_4E8988: the stage that is loaded, g_prevStep */
+	int _step = 0;
+	int _stage = 0;
+	int _prevStep = 0;
+	/** g_sceneIdOfStage */
+	int _sceneOfStage = 0;
+	/** g_altStart, g_firstStage, g_loadScreenEnabled, g_advancePending, g_paused */
+	bool _altStart = false;
+	bool _firstStage = true;
+	bool _loadScreen = true;
+	bool _advancePending = false;
+	bool _paused = false;
+	/** dword_4E1D84 is SoundSystem::_ticksPerSecond: the animation speed of the frame, 12 or 24 */
+	/** The loading screen was shown by the change of the stage that runs (dword_4E8808) */
+	bool _loadingScreenShown = false;
+	/** dword_4E93A8: the menu may be called; dword_4E92E8: its state (1 to 4), 0 without */
+	bool _menuAllowed = true;
+	/** dword_4E92E8: the open menu, none without; g_menuKind (4E7DE0): the panel of the scene 106 */
+	Common::ScopedPtr<InterfaceMenu> _menu;
+	int _menuKind = 0;
+	/** g_hintLines: the two lines that show, g_hintShown: a rest of the text waits */
+	Common::String _hintLines[2];
+	bool _hintShown = false;
+	/** g_frameCount, g_redrawCount */
+	uint32 _frameCount = 0;
+	int _redrawCount = 0;
+	Progress _progressState;
+	/** off_4E1D98: the handler of the messages, the global one until a stage sets its own */
+	MessageHandler _handler = nullptr;
+	/** the font of the texts (small.nft), read from the library of the scene */
+	Common::Array<byte> _font;
+	StageHandler _stages[kStages];
+
+	/** Game_start (45B3A0) after the files: the status bar, pickers, levels, the first stage */
+	bool start(int stage);
+	/** The step of the story that runs the stage; 0 for the first one */
+	int stepOfStage(int stage) const;
+	/** Game_initLevels (459E80): the variant, the queue and the hero of the levels, the riddles */
+	void initLevels();
+	/** dword_4E1540: the whole game; the switch -a turns it off, then the game ends after a run */
+	bool _fullGame = true;
+	/** statusBar (4E938C), g_pool9, g_pool10 */
+	Common::ScopedPtr<StatusBar> _statusBar;
+	/** The riddle of the scene (Quiz_*) */
+	Common::ScopedPtr<Quiz> _quiz;
+	Common::ScopedPtr<RandomPicker> _pool9;
+	Common::ScopedPtr<RandomPicker> _pool10;
+	/** The scene a stage is played in (Stage_change) */
+	int sceneOfStage(int stage) const;
+	/** Stage_getMusicTrack (45B..): the number of the CD track of the stage */
+	int musicTrack() const;
+	/** Stage_change (45AC20) and Stage_loadSceneThread (45A1A0) */
+	void changeStage(int stage);
+	/** Stage_advance (45E130): a step of the story, start 1 begins a run, -1 goes to the next */
+	void advance(int start);
+	/** The end of the whole game in Stage_advance: the picture, the wait for a key, the menu */
+	void playEnding();
+	/** Scene_end (45E0C0): the scene is over, the next step follows; the menu of the end quits */
+	void sceneEnd();
+	/** Sound2709_stop (402190): the sound of the sea of the scene 842 */
+	void stopSound2709();
+	/** Sound2709_resume (4021E0): the sound of the sea plays again when it does not loop */
+	void resumeSound2709();
+	/** SetCursorPos: the mouse pointer goes to a place of the screen */
+	void setCursorPos(int x, int y);
+	void enterStep();
+	/** Stage_unloadScene (45C130): what the scene holds is freed */
+	void unloadScene();
+
+	/** Scene_removeAniById (45BEF0): the animation of the current scene goes out of it and is reset */
+	void removeAniById(int id);
+	/** Scene0568_resetScene (45BF60): the animations of the scene 568 that the stage added go */
+	void resetScene568();
+	void unloadUnused();
+	/** the part of Stage_unloadScene that depends on the scene, and the scenes 568 and 702 in it */
+	void cleanScene();
+	void clean568();
+	void clean702();
+	/** the animations of the scene 568 go when the step came from 8 */
+	void cleanRobbers();
+	/** Stage sound lists (Stage_loadSceneThread 45A1A0) and music (Stage_change 45AC20) */
+	void buildSoundStack();
+	void startStageMusic(bool silent);
+	/** word_4E89C0: the id of the picture of the stage that stays at the top of the view */
+	int _stagePictureId = 0;
+	/** Game_saveProgress (4609D0) */
+	void saveProgress();
+	/** Game_drawStatusBar (460BE0): without the scene of the bar the area is cleared if set */
+	void drawStatusBar(bool clear = true);
+	/** Stage_drawLoadingScreen (459FF0): the screen goes dark and the picture of the waiting shows */
+	void drawLoadingScreen(bool fade, bool fadeToBlack);
+	/** App_onIdle (464690): a tick when it is due */
+	void onIdle(uint32 now);
+	/** Game_tick (461460) */
+	void tick() override;
+	/** off_4E1D98: the message goes to the handler; it is deleted after it when the game owns it */
+	void post(Message *message, bool owned = true) override;
+	/** dword_4E9280: the hint line may be switched on (F3) */
+	bool _hintLineAllowed = false;
+	/** dword_4E832C, dword_4E8328: the messages that play now and then in a scene, and their count */
+	const uint16 *_ambientList = nullptr;
+	int _ambientCount = 0;
+	/** Scene_playRandomAmbientMessage (44B1B0): one tick in thirty sends an ambient message */
+	void playRandomAmbientMessage();
+	/** The handler of the game itself (globalMessageHandler 47D240) */
+	static void globalHandler(Game &game, Message *message);
+	/** The events of the window (WndProc 461B20) become the messages of the handler */
+	void pumpEvents();
+	void handleEvent(const Common::Event &event);
+	/** Messages the scenes post to the window: 0x464, 0x484 (click), 0x4A8, 0x4A9 (mouse moves) */
+	void postWindowMessage(int message, int value);
+	/** PeekMessage of the movie key messages: the virtual key of the first one, and its removal */
+	bool peekKey(int &key);
+	void removeKey();
+	/** InterfaceMenu_run (4064B0): the menu of the key ESC in a movie, not 0 ends it */
+	int runMenu();
+	/** The panel of the scene for the menu and the menu states of Game_tick (461460) */
+	int menuKindOfScene() const;
+	void tickMenu();
+	/** Game_wipeOut (4611E0) */
+	void wipeOut();
+	/** The next key message (down or up), removed, and the next mouse message (0x200 to 0x205) */
+	bool takeKey(bool &down, int &key);
+	bool takeMouse(int &kind, int &x, int &y);
+	/** The level choice (InterfaceMenu_handleMessage 403A80): the slot 0 to 19, -1 for none */
+	int pickLevel();
+	/** LevelPick_isSlotAvailable (404F60), LevelPick_hitTest (404E90),
+	    LevelPick_moveCursor (404DC0) */
+	bool levelAvailable(int slot);
+	int levelHitTest(Scene *scene, int x, int y);
+	void levelMoveCursor(int id, int x, int y);
+	/** Movie_play (4074C0): the result of the menu, 3 ends the game */
+	int playMovie(const Common::String &name, bool fadeIn, bool menuOnEscape, bool skipOnSpace);
+	/** Game_drawHintText (460D60) */
+	void drawHintText();
+	/** Game_updateFps (460A20) */
+	void updateFps();
+	/** Stage_updateCursorVisibility: the mouse pointer for the step */
+	void updateCursorVisibility();
+	/** The keys that were pressed while the scenes were read are dropped */
+	void dropKeys();
+	/** The menu: ESC and F12 open it with -1, F1 with the track; the menu object is dword_4E92E8 */
+	void openMenu(int track);
+	void closeMenu();
+	void dropMenu();
+	/** A message of the mouse or of a key for the handler */
+	void sendWindowInput(int kind, int x, int y, int z = 0);
+	/** g_music2: the second music of a stage */
+	Sound *_music2 = nullptr;
+	/** startQueue (4E8998): the queue that the init of a scene made, the unload deletes it */
+	MessageQueue *_startQueue = nullptr;
+	/** engineSound (4E7530): the sound of the engine in the scenes 9 and 83 */
+	Sound *_engineSound = nullptr;
+	/** g_windowActive (4E91F8): the window is active; the end of the game turns it off */
+	bool _active = true;
+	/** g_playIntro: the movies and the sounds of the start */
+	bool _playIntro = true;
+	/** The sounds are wanted (dword_4E1B40 before DirectSoundCreate) */
+	bool _soundWanted = true;
+	/** g_frameLimiter: the frames are 1/24 s apart; the stage of the switch sc N (1 without it) */
+	bool _frameLimiter = true;
+	int _startStage = 1;
+	/** App_InitInstance (463AE0): the switches of the command line, separated by blanks */
+	void parseSwitches(const Common::String &switches);
+	/** dword_4E9398 (-f): the frames a second are shown; g_useMmx (-x): the text of them */
+	bool _showFps = false;
+	bool _useMmx = true;
+	void drawFps();
+	/** g_mouseX, g_mouseY: the point in the play area; dword_4E931C: mouse moves are sent */
+	Common::Point _mouse;
+	bool _mouseEnabled = true;
+	/** dword_4E92B8: time of the last arrow key; dword_4E92BC: the hint timer, restarted by keys */
+	uint32 _lastKeyTime = 0;
+	/** The waiting events of the window: the movies look at the keys before the main loop does */
+	Common::List<Common::Event> _events;
+	Common::Array<Common::Pair<int, int> > _posted;
+	/** The clock of Game_updateFps: qword_4E9200, dword_4E9FC... in milliseconds */
+	uint32 _fpsStart = 0;
+	int _fpsFrames = 0;
+	int _fps = 0;
+	TimedCommand *_idleTimer = nullptr;
+	/** A stage and its code: the stage handlers are entered through this */
+	void registerStage(int stage, StageCode enter);
+	/** The code of every scene registers itself for its stages */
+	void registerScenes();
+
+private:
+	uint32 _lastTick = 0;
+	void loadStageScenes();
+	void loadLevels();
+};
+
+} // End of namespace Newbarmalei
+
+} // End of namespace NGI
+
+#endif

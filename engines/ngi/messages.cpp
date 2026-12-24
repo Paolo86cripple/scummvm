@@ -131,6 +131,12 @@ Command *Command::createClone() {
 	return new Command(this);
 }
 
+// ExCommand_dropSpecial (46CE40)
+void Command::dropSpecial() {
+	if (g_ngi->usesEngine2000() && _x == 271 && _y == 214 && _z == 180 && _cmd == 5 && _parentId == 1163)
+		_parentId = 0;
+}
+
 Command::Command(int parentId, int messageKind, int messageNum, int x, int y, int a7, int a8, int sceneClickX, int sceneClickY, int a11) :
 	Message(parentId, messageKind, x, y, a7, a8, sceneClickX, sceneClickY, a11) {
 	_freeWithQueue = 1;
@@ -207,6 +213,14 @@ bool Command::load(MfcArchive &file) {
 	_armed = file.readUint32LE();
 
 	_messageNum = file.readUint32LE();
+
+	// Command_load (40A0B0, 199705): the commands that start something do not wait for it
+	if (g_ngi->usesEngine1997()) {
+		if (_cmd >= 3 && _cmd <= 6)
+			_wait = 0;
+		else if (_cmd == 19)
+			_wait = 1;
+	}
 
 	_freeWithQueue = 0;
 
@@ -572,7 +586,17 @@ MessageQueue::MessageQueue(MessageQueue *src, int parId, int field_38) : GameObj
 	_interruptState = src->_interruptState;
 	_field_38 = (field_38 == 0);
 
+	// MessageQueue_ctorCopy (46D300, 200008): without the copy flag it holds the commands of the other
+	const bool share = g_ngi->usesEngine2000() && field_38 == 0;
+
+	_sharesCommands = share;
+
 	for (Common::List<Command *>::iterator it = src->_commands.begin(); it != src->_commands.end(); ++it) {
+		if (share) {
+			_commands.push_back(*it);
+			continue;
+		}
+
 		Command *ex = (*it)->createClone();
 		ex->_excFlags |= 2; // the queue owns its commands
 
@@ -615,8 +639,19 @@ MessageQueue::~MessageQueue() {
 		Command *ex = *it;
 
 		// the 2015 queue owns every command, the Windows one only those with the flag
-		if (ex && (g_ngi->_gameVersion >= 201501 || (ex->_excFlags & 2)))
+		if (g_ngi->usesEngine1997()) {
+			// MessageQueue_dtor (40A800): a queue that shares frees only the owned commands
+			if (ex && (!_sharesCommands || (ex->_excFlags & 2)))
+				delete ex;
+		} else if (g_ngi->usesEngine2000()) {
+			// MessageQueue_dtor_ (46D680): a command that is not owned is the one of another queue
+			if (ex && (!_sharesCommands || ex->_freeWithQueue)) {
+				ex->dropSpecial();
+				delete ex;
+			}
+		} else if (ex && (g_ngi->_gameVersion >= 201501 || (ex->_excFlags & 2))) {
 			delete ex;
+		}
 	}
 
 	if (_field_14)
@@ -630,7 +665,8 @@ MessageQueue::~MessageQueue() {
 	if (_scene && g_ngi->_gameVersion >= 201501)
 		_scene->forgetQueue(this);
 
-	finish();
+	if (!g_ngi->usesEngine1997())
+		finish();
 }
 
 bool MessageQueue::load(MfcArchive &file) {
@@ -640,13 +676,23 @@ bool MessageQueue::load(MfcArchive &file) {
 
 	int count = file.readUint16LE();
 
-	assert(g_ngi->_gameProjectVersion >= 12);
-
-	_title = file.readPascalString();
+	if (g_ngi->_gameProjectVersion >= 12)
+		_title = file.readPascalString();
 
 	for (int i = 0; i < count; i++) {
-		Command *tmp = file.readClass<Command>();
-		tmp->_excFlags |= 2;
+		Command *tmp;
+
+		// MessageQueue_load (40A4A0, 199705): the commands follow each other without a class tag
+		if (g_ngi->_gameProjectVersion >= 12) {
+			tmp = file.readClass<Command>();
+		} else {
+			tmp = new Command();
+			tmp->load(file);
+		}
+
+		// the commands of the file are not owned alone: a copy of the queue shares them
+		if (!g_ngi->usesEngine1997())
+			tmp->_excFlags |= 2;
 		_commands.push_back(tmp);
 	}
 
@@ -744,6 +790,14 @@ bool MessageQueue::run(AniObject *ani) {
 }
 
 void MessageQueue::update() {
+	if (g_ngi->usesEngine1997()) {
+		update1997();
+		return;
+	}
+	if (g_ngi->usesEngine2000()) {
+		update2000();
+		return;
+	}
 	if (g_ngi->_gameVersion >= 201501) {
 		// the Android queues poll their commands (update(elapsed)); this is the Windows event
 		return;
@@ -837,6 +891,14 @@ void MessageQueue::mergeQueue(MessageQueue *mq) {
 }
 
 void MessageQueue::next() {
+	if (g_ngi->usesEngine1997()) {
+		next1997();
+		return;
+	}
+	if (g_ngi->usesEngine2000()) {
+		next2000();
+		return;
+	}
 	if (g_ngi->_gameVersion >= 201501) {
 		nextCommand();
 		return;
@@ -861,6 +923,129 @@ void MessageQueue::next() {
 		_isFinished = 1;
 		finish();
 	}
+}
+
+// MessageQueue_next (40A990): the first command runs now, the game executes it
+void MessageQueue::next1997() {
+	if (_commands.empty())
+		return;
+
+	Command *cmd = _commands.front();
+	// the queue can be collected while the command runs
+	const bool shares = _sharesCommands;
+
+	_commands.pop_front();
+	_counter++;
+	g_ngi->_game->executeQueueCommand(this, cmd);
+
+	if (!shares || (cmd->_excFlags & 2))
+		delete cmd;
+}
+
+// MessageQueue_update (40A8D0): the next command runs, or the queue ends and its parent goes on
+void MessageQueue::update1997() {
+	MessageQueue *queue = this;
+
+	for (;;) {
+		if (queue->_counter > 0)
+			queue->_counter--;
+
+		if (!queue->_commands.empty())
+			break;
+
+		if (queue->_counter)
+			return;
+
+		queue->_isFinished = 1;
+
+		if (!queue->_parId)
+			return;
+
+		MessageQueue *parent = g_ngi->_globalMessageQueueList->getMessageQueueById(queue->_parId);
+
+		// the original reads the parent without a test
+		if (!parent)
+			return;
+
+		if (queue->_flag1) {
+			parent->_counter--;
+
+			if (parent->_counter || !parent->_commands.empty())
+				return;
+		}
+
+		queue = parent;
+	}
+
+	queue->next1997();
+}
+
+// MessageQueue_next (46DAE0): the first command runs now, or the queue is finished
+void MessageQueue::next2000() {
+	if (!_commands.empty()) {
+		Command *cmd = _commands.front();
+		// the queue can be collected while the command runs
+		const bool shares = _sharesCommands;
+
+		_commands.pop_front();
+		_counter++;
+		g_ngi->_game->executeQueueCommand(this, cmd);
+
+		if (!shares || cmd->_freeWithQueue == 1) {
+			cmd->dropSpecial();
+			delete cmd;
+		}
+		return;
+	}
+
+	if (_counter > 0)
+		return;
+
+	_isFinished = 1;
+	finish();
+}
+
+// MessageQueue_update (46D940): the next command runs, or the queue ends and its parent goes on
+void MessageQueue::update2000() {
+	MessageQueue *queue = this;
+	GlobalMessageQueueList *list = g_ngi->_globalMessageQueueList.get();
+
+	for (;;) {
+		if (queue->_counter > 0)
+			queue->_counter--;
+
+		if (!queue->_commands.empty())
+			break;
+
+		if (queue->_counter)
+			return;
+
+		queue->_isFinished = 1;
+
+		if (!queue->_parId)
+			return;
+
+		MessageQueue *parent = list->getMessageQueueById(queue->_parId);
+
+		queue->_parId = 0;
+
+		if (!parent)
+			return;
+
+		if (queue->_flag1) {
+			parent->_counter--;
+
+			if (parent->_counter || !parent->_commands.empty())
+				return;
+		} else if (list->_deleteParent) {
+			delete parent;
+			return;
+		}
+
+		queue = parent;
+	}
+
+	queue->next2000();
 }
 
 // CMessageQueue::Next (10F690)
@@ -1766,7 +1951,11 @@ void MessageQueue::finish() {
 		return;
 
 	if (!_flag1) {
-		mq->update();
+		// MessageQueue_next (46DAE0): the parent goes at once when the list deletes parents
+		if (g_ngi->usesEngine2000() && g_ngi->_globalMessageQueueList->_deleteParent)
+			delete mq;
+		else
+			mq->update();
 		return;
 	}
 
@@ -1896,6 +2085,10 @@ void GlobalMessageQueueList::deleteAllById(int dataId) {
 }
 
 void GlobalMessageQueueList::disableQueueById(int id) {
+	// GlobalMessageQueueList_compact (40AC50): the 1997 list never clears the parent ids
+	if (g_ngi->usesEngine1997())
+		return;
+
 	for (Common::Array<MessageQueue *>::iterator s = begin(); s != end(); ++s) {
 		if ((*s)->_parId == id)
 			(*s)->_parId = 0;

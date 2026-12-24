@@ -56,6 +56,8 @@ class StaticPhase : protected Texture {
 	int16 _countdown;
 	int16 _messageNum;
 	int16 _field_6A;
+	/** 2000 builds: a second message of the phase (+76), set by the scene code */
+	int16 _secondMessage = 0;
 	Common::ScopedPtr<Command> _command;
 
   public:
@@ -129,6 +131,8 @@ class Phase : public StaticPhase {
 	explicit Phase(const Common::Path &name);
 	/** Phase_init (432620, 200502): the picture, then the rect and the point from its size */
 	void init() override;
+	/** the point of the 199705 files, which do not store one */
+	Common::Point getBottomThirdXY() const;
 	/** Phase_getRect (432640) and Phase_getDefXY (432660): the picture is loaded first (200502) */
 	const Common::Rect &getRect();
 	Common::Point getDefXY();
@@ -234,6 +238,11 @@ class Movement : public GameObject {
 	int _field_78;
 	PointList _framePosOffsets;
 	Movement *_currMovement;
+	/** 2002 (+136): the scale of the animation, the centres of the phases are (int)(value * _scale) */
+	float _scale = 1.0f;
+	/** 2002 (+76, +80): the frame offsets as positions and the scaled places of the frame centres */
+	PointList _cumulative;
+	PointList _scaledCenters;
 	int _field_84;
 	Phase *_curPhase;
 	int _field_8C;
@@ -288,6 +297,13 @@ public:
 	void removeFirstPhase();
 	bool setNext(void (*_callback1)(int, Common::Point *point, int, int), void (*callback2)(int *), bool mirror = false);
 	bool gotoPrevFrame(bool mirror = false);
+	/** The 2002 core: Movement_setNext (100349C0), Movement_gotoPrevFrame (10034FF0) */
+	bool setNextScaled(void (*callback1)(int, Common::Point *point, int, int), void (*callback2)(int *));
+	/** The setNext of the other builds, with the dimension of the phases unscaled */
+	bool setNextUnscaled(void (*callback1)(int, Common::Point *point, int, int), void (*callback2)(int *), bool mirror = false);
+	bool gotoPrevFrameScaled();
+	/** sub_100347F0, sub_100348B0: the offsets of the frames of a movement for its scale */
+	void scaleOffsets();
 	/** CMovement::GetTexture (EED6C): the texture size of frame +88, false outside */
 	bool getTextureSize(float &width, float &height) const;
 	/** CMovement::SetFrame (EF8B8): x, y is the top left of the object */
@@ -322,6 +338,8 @@ public:
 	Texture *getTexture() const;
 
 	void draw(bool flipFlag, int angle);
+	/** Movement_draw (412360, 199705) */
+	void draw1997(bool flipFlag);
 	/** Movement_draw (433C20, 200502): scale is the factor of AniObject +152, mode of +160;
 	 * virtual slot 12 of the movement (vladimir: CMovement draws its textures) */
 	virtual void draw(bool flipFlag, int angle, double scale, int mode);
@@ -339,6 +357,11 @@ class AniObject : public VisibleObject {
 	/** 1: the end of a movement releases the queue that waited for it */
 	int _queueReleaseMode;
 	int _initialCounter;
+	/** AniObject +124 to +136 (199705): the object walks by the step up to the limit */
+	int _stepLimitX = 0;
+	int _stepLimitY = 0;
+	int _stepX = 0;
+	int _stepY = 0;
 	void (*_callback1)(int, Common::Point *point, int, int);
 	void (*_callback2)(int *);
 	/** list items are owned */
@@ -484,6 +507,8 @@ public:
 	void renderScaled(int angle);
 	/** 200502: +152 (double, 1.0) the factor and +160 (2) the mode of bitmap_scale */
 	double _scale = 1.0;
+	/** The 2002 core: AniObject_setScale (10037100), +84 as a float */
+	void setScaleFactor(float scale);
 	int _scaleMode = 2;
 	void adjustSomeXY();
 	/** CAniObject::StopMovementToPrev (F10F4) */

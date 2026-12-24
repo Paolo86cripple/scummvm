@@ -64,6 +64,23 @@ struct RoamingParamItem {
 	RoamingObjectParam _param;
 };
 
+/** The .FA file of a scene: animations of other scenes that it takes over (Fa, 36 bytes) */
+class Fa : public CObject {
+public:
+	/** The animation of a scene (the 4 byte entries of the list) */
+	struct Entry {
+		uint16 _sceneId;
+		uint16 _aniId;
+	};
+
+	/** Fa_ctorFromArchive (47C220) */
+	bool load(MfcArchive &file) override;
+
+	uint16 _id = 0;
+	Common::String _title;
+	Common::Array<Entry> _entries;
+};
+
 class Scene : public Background {
  public:
 	/** CScene +40, +44: the scroll position */
@@ -264,7 +281,8 @@ class Scene : public Background {
 	Common::Array<MessageQueue *> _deleteAfterQueues;
 	/** The scene is being deleted: its queues do not look for animations pointing to them */
 	bool _destroying = false;
-	// PtrList _faObjectList; // not used
+	/** CScene +144: the .FA lists of the scene (2000 builds), owned */
+	Common::Array<Fa *> _faObjects;
 	Common::ScopedPtr<Shadows> _shadows;
 	Common::ScopedPtr<SoundList> _soundList;
 	Common::ScopedPtr<BehaviorController> _behaviorController;
@@ -272,7 +290,7 @@ class Scene : public Background {
 	int16 _sceneId;
 	Common::String _sceneName;
 	int _field_BC;
-	Common::ScopedPtr<NGIArchive> _libHandle;
+	Common::ScopedPtr<Common::Archive> _libHandle;
 
   public:
 	Scene();
@@ -283,6 +301,8 @@ class Scene : public Background {
 	bool load(MfcArchive &file) override;
 
 	void initStaticANIObjects();
+	/** Scene_load (40E590): the shadows of the files of the scene */
+	virtual void loadShadows();
 	using GameObject::init;
 	void init();
 	virtual void render(bool clear = true);

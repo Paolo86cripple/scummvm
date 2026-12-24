@@ -25,12 +25,18 @@
 #include "common/array.h"
 #include "common/str.h"
 
+namespace Graphics {
+class ManagedSurface;
+}
+
 // The data layer of the Graphics tool: no ImGui in here, everything is plain data (see
 // docs/debugtools-graphics.md)
 
 namespace NGI {
 
 class Scene;
+class Texture;
+struct Palette;
 
 namespace DT {
 
@@ -97,6 +103,8 @@ struct GfxPalette {
 	Common::String name;
 	uint count = 0;
 	uint32 words[256];
+	/** The words hold 0x00RRGGBB (the games of the Ngi32 library), not RGB 565 */
+	bool rgb888 = false;
 
 	GfxPalette() {
 		for (int i = 0; i < 256; i++)
@@ -213,7 +221,7 @@ struct GfxSceneInfo {
 
 /** The places that the scene pictures come from: 0 is the current scene, then the loaded
  * repositories of lostpilots and vladimir (their scenes are not the current scene of the
- * engine) */
+ * engine), then the scenes of the project of a game that keeps several of them */
 Common::Array<Common::String> gfxSceneSources();
 /** Reads a source: its pictures, big pictures and the statics and movement phases of every
  * animation. Returns false when there is nothing (no scene, repository gone). Nothing of the
@@ -230,6 +238,18 @@ void gfxAddSceneEntry(GfxSceneInfo &info, const GfxSceneEntry &entry);
 uint gfxArcadeRepositories(Common::Array<Common::String> &labels);
 bool gfxArcadeCollect(GfxSceneInfo &info, uint index);
 bool gfxArcadeSignature(uint index, int &sceneId, uint &count);
+/** dt-graphics-project.cpp: the scenes the game keeps in memory (keepsLoadedScenes) */
+uint gfxProjectScenes(Common::Array<Common::String> &labels);
+bool gfxProjectCollect(GfxSceneInfo &info, uint index);
+bool gfxProjectSignature(uint index, int &sceneId, uint &count);
+
+/** A 1997 picture (199705) is drawn from its file data and has no decoded surface: it is read again
+ * from the archive of the scene and decoded with the palette (null: gray) */
+/** The member is a file of the game folder (the loose build, no archive of the scene) */
+bool gfxHasLooseFile(const Common::String &member);
+bool gfxDecodeTexture(Texture *texture, int sceneId, const Palette *palette, GfxPicture &out);
+/** The picture as RGBA (key color and mask: alpha 0), mirrored from left to right if wanted */
+void gfxPictureToSurface(const GfxPicture &picture, bool mirror, Graphics::ManagedSurface &out);
 
 /** Writes the picture as RGBA PNG; false when it cannot be written */
 bool gfxSavePng(const GfxPicture &picture, const Common::String &fileName);

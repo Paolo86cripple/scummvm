@@ -34,9 +34,12 @@
 #include "image/tga.h"
 
 #include "ngi/ngi.h"
+#include "ngi/ngi32vrt.h"
+#include "ngi/ngiarchive.h"
 #include "ngi/gfx.h"
 #include "ngi/scene.h"
 #include "ngi/statics.h"
+#include "ngi/debugger/dt-archives-data.h"
 #include "ngi/debugger/dt-graphics-data.h"
 
 namespace NGI {
@@ -51,6 +54,7 @@ const uint32 kTypeCB565 = MKTAG('C', 'B', 5, 0x65);
 const uint32 kTypeArgbRle = MKTAG('C', 'B', 0x80, 0x08);
 const uint32 kTypeArgbRaw = MKTAG('C', 'B', 0x88, 0x88);
 const uint32 kTypeRgbRaw = MKTAG('C', 'B', 0x08, 0x88);
+const uint32 kTypeNgb = MKTAG(0x4E, 0x47, 0x42, 0);
 
 const uint32 kBitmapKeyFlag = 0x1000000;
 
@@ -121,6 +125,34 @@ bool readAt(const Common::String &archive, uint32 pos, uint32 size, byte *dest) 
 	return g_file->read(dest, size) == size;
 }
 
+// the bytes of a member, unpacked as NGIArchive::createReadStreamForMember does
+bool readMemberBytes(const Common::String &archive, const GfxMember &member, Common::Array<byte> &data) {
+	Common::Array<byte> packed;
+
+	packed.resize(member.size);
+
+	if (member.size && !readAt(archive, member.pos, member.size, packed.data()))
+		return false;
+
+	if (member.flags & (kPackedLzss | kPackedMethod80)) {
+		if (member.extVal > 64 * 1024 * 1024)
+			return false;
+
+		data.resize(member.extVal);
+
+		if (member.flags & kPackedLzss)
+			ngiUnpackLzss(packed.data(), packed.size(), data.data(), data.size());
+		else
+			ngiUnpackLzhuf(packed.data(), packed.size(), data.data(), data.size());
+
+		return true;
+	}
+
+	data = packed;
+
+	return true;
+}
+
 // the entries of the file allocation table (NGIArchive::NGIArchive), checked against the file size
 void readTable(GfxArchive &archive) {
 	if (!openFile(archive.name))
@@ -180,9 +212,14 @@ void readTable(GfxArchive &archive) {
 	archive.valid = true;
 }
 
+// the end of the pixels and the header of a picture: the 1997 files have no padding
+uint pictureEnd(uint size) {
+	return g_ngi->usesEngine1997() ? size : size & ~0xfu;
+}
+
 // the header at the end of a picture, as Texture::getDibInfo finds it
 bool bitmapHeaderOf(const byte *data, uint size, uint32 &type, int &width, int &height) {
-	const uint end = size & ~0xfu;
+	const uint end = pictureEnd(size);
 
 	if (end < 32)
 		return false;
@@ -295,7 +332,7 @@ void finishFacts(GfxPicture &picture) {
 }
 
 bool decodeBitmap(const byte *data, uint size, const GfxPalette &palette, GfxPicture &out, Common::String &error) {
-	const uint end = size & ~0xfu;
+	const uint end = pictureEnd(size);
 
 	if (end < 32) {
 		error = "too small for a bitmap header";
@@ -399,6 +436,13 @@ bool decodeBitmap(const byte *data, uint size, const GfxPalette &palette, GfxPic
 		rgbCount = 256;
 
 		surface.grabPalette(rgb, 0, rgbCount);
+
+		// the engine reads the words as RGB 565: a 0x00RRGGBB palette gives its colors itself
+		for (uint i = 0; palette.rgb888 && i < rgbCount; i++) {
+			rgb[i * 3] = (palette.words[i] >> 16) & 0xff;
+			rgb[i * 3 + 1] = (palette.words[i] >> 8) & 0xff;
+			rgb[i * 3 + 2] = palette.words[i] & 0xff;
+		}
 	}
 
 	int64 transparent = -1;
@@ -427,6 +471,81 @@ bool decodeBitmap(const byte *data, uint size, const GfxPalette &palette, GfxPic
 	} else {
 		facts.palette = "none (the picture has its own colors)";
 	}
+
+	return true;
+}
+
+// a frame of New Robinson (NGB): palette index pixels, the key colour and gaps are transparent
+bool decodeNgb(const byte *data, uint size, const GfxPalette &palette, GfxPicture &out, Common::String &error) {
+	Ngb ngb;
+
+	if (!ngb.load(data, size)) {
+		error = "not an NGB frame";
+
+		return false;
+	}
+
+	const int width = ngb.width();
+	const int height = ngb.height();
+
+	if (width <= 0 || height <= 0 || width > 4096 || height > 4096) {
+		error = "the corners of the frame are not a picture";
+
+		return false;
+	}
+
+	out.width = width;
+	out.height = height;
+
+	if (ngb._is565) {
+		// the frames of the 2002 DLL may hold the words of an RGB 565 picture
+		out.pixels.resize(width * height);
+
+		for (int y = 0; y < height; y++) {
+			for (int x = 0; x < width; x++) {
+				const uint32 value = ngiGetNgbPixel(ngb, ngb._x0 + x, ngb._y0 + y);
+
+				out.pixels[y * width + x] = (value & 0x80000000u) ? 0 : rgb565ToArgb(value);
+			}
+		}
+	} else {
+		out.indexed = true;
+		out.pixels.resize(width * height);
+		out.indices.resize(width * height);
+
+		for (int y = 0; y < height; y++) {
+			for (int x = 0; x < width; x++) {
+				const uint32 value = ngiGetNgbPixel(ngb, ngb._x0 + x, ngb._y0 + y);
+				const uint at = y * width + x;
+
+				if (value & 0x80000000u) {
+					out.pixels[at] = 0;
+					out.indices[at] = ngb._key;
+				} else {
+					out.pixels[at] = palette.argb(value & 0xff);
+					out.indices[at] = value & 0xff;
+				}
+			}
+		}
+
+		out.palette = palette;
+	}
+
+	GfxFacts &facts = out.facts;
+
+	facts.format = "NGB frame";
+	facts.hasHeader = true;
+	facts.bitmapX = ngb._x0;
+	facts.bitmapY = ngb._y0;
+	facts.headerWidth = width;
+	facts.headerHeight = height;
+	facts.type = kTypeNgb;
+	facts.typeName = ngb._is565 ? "NGB 565" : (ngb._raw ? "NGB raw" : "NGB run length");
+	facts.dataSize = size;
+	facts.indexed = !ngb._is565;
+	facts.keyed = ngb._keyed != 0;
+	facts.keyIndex = ngb._key;
+	facts.palette = ngb._is565 ? "none (the picture has its own colors)" : palette.name;
 
 	return true;
 }
@@ -540,8 +659,24 @@ Common::Array<Common::String> gfxListArchives() {
 	Common::Array<Common::String> names;
 	Common::ArchiveMemberList list;
 
+	// the games that keep their libraries in folders: the index of the Archives tool knows them
+	if (g_ngi->_game->archiveFolderDepth() > 0) {
+		ArchiveIndex &index = sharedArchiveIndex();
+
+		for (uint i = 0; i < index.size(); i++)
+			names.push_back(index.at(i)._name);
+
+		g_archiveNames = new Common::Array<Common::String>(names);
+
+		return names;
+	}
+
 	SearchMan.listMatchingMembers(list, "*.nl");
 	SearchMan.listMatchingMembers(list, "*.nls");
+
+	// the movies of New Barmalei are NL files too
+	if (g_ngi->_game->isArchiveName("x.mv"))
+		SearchMan.listMatchingMembers(list, "*.mv");
 
 	for (Common::ArchiveMemberList::const_iterator it = list.begin(); it != list.end(); ++it) {
 		const Common::String name = (*it)->getName();
@@ -601,7 +736,7 @@ void gfxClassify(GfxArchive &archive) {
 		if (member.pos > archive.fileSize || member.size > archive.fileSize - member.pos)
 			continue;
 
-		if (ext == "COL" && member.size == 1024) {
+		if ((ext == "COL" || (ext == "PAL" && g_ngi->usesEngine2002())) && member.size == 1024) {
 			member.kind = kGfxPalette;
 			archive.palettes.push_back(i);
 
@@ -610,6 +745,27 @@ void gfxClassify(GfxArchive &archive) {
 
 		if (ext == "TGA" || ext == "TG") {
 			member.kind = kGfxTga;
+			archive.pictures.push_back(i);
+
+			continue;
+		}
+
+		// the frames of New Robinson: the head has the corners of the frame
+		if (ext == "NGB" && member.size >= 16) {
+			Common::Array<byte> whole;
+
+			if (!readMemberBytes(archive.name, member, whole) || whole.size() < 16)
+				continue;
+
+			Ngb ngb;
+
+			if (!ngb.load(whole.data(), whole.size()))
+				continue;
+
+			member.kind = kGfxBitmap;
+			member.type = kTypeNgb;
+			member.width = ngb.width();
+			member.height = ngb.height();
 			archive.pictures.push_back(i);
 
 			continue;
@@ -625,11 +781,21 @@ void gfxClassify(GfxArchive &archive) {
 		if (isNonPictureExtension(ext) || member.size < 48)
 			continue;
 
-		const uint end = member.size & ~0xfu;
 		byte head[32];
 
-		if (!readAt(archive.name, member.pos + end - 32, 32, head))
-			continue;
+		if (member.flags & (kPackedLzss | kPackedMethod80)) {
+			Common::Array<byte> whole;
+
+			if (!readMemberBytes(archive.name, member, whole) || whole.size() < 48)
+				continue;
+
+			memcpy(head, whole.data() + pictureEnd(whole.size()) - 32, 32);
+		} else {
+			const uint end = pictureEnd(member.size);
+
+			if (!readAt(archive.name, member.pos + end - 32, 32, head))
+				continue;
+		}
 
 		uint32 type;
 		int width;
@@ -655,12 +821,7 @@ bool gfxReadMember(const GfxArchive &archive, uint index, Common::Array<byte> &d
 	if (member.pos > archive.fileSize || member.size > archive.fileSize - member.pos)
 		return false;
 
-	data.resize(member.size);
-
-	if (!member.size)
-		return true;
-
-	return readAt(archive.name, member.pos, member.size, data.data());
+	return readMemberBytes(archive.name, member, data);
 }
 
 Common::String gfxSceneArchiveName(int sceneId) {
@@ -672,12 +833,19 @@ Common::String gfxSceneArchiveName(int sceneId) {
 
 	for (int c = 0; c < 2; c++) {
 		for (uint i = 0; i < names.size(); i++) {
-			if (names[i].equalsIgnoreCase(candidates[c]))
+			// the archives of a subfolder are listed with it
+			if (names[i].equalsIgnoreCase(candidates[c]) || names[i].hasSuffixIgnoreCase("/" + candidates[c]))
 				return names[i];
 		}
 	}
 
 	return Common::String();
+}
+
+bool gfxHasLooseFile(const Common::String &member) {
+	Common::ScopedPtr<Common::SeekableReadStream> stream(g_ngi->_game->openLooseFile(Common::Path(member)));
+
+	return stream != nullptr;
 }
 
 GfxArchive *gfxFindMemberArchive(const Common::String &member, int sceneId, int &memberIndex) {
@@ -752,7 +920,7 @@ uint32 GfxPalette::argb(uint index) const {
 		return 0;
 
 	// a palette from a TGA or PNG keeps 0xRRGGBB in the word (no 565 there)
-	if (name.hasPrefix("TGA") || name.hasPrefix("PNG"))
+	if (rgb888 || name.hasPrefix("TGA") || name.hasPrefix("PNG"))
 		return 0xff000000u | words[index];
 
 	return rgb565ToArgb(words[index]);
@@ -782,6 +950,9 @@ uint32 GfxPicture::checksum() const {
 }
 
 Common::String gfxTypeName(uint32 type) {
+	if (type == kTypeNgb)
+		return "NGB";
+
 	const byte a = (type >> 24) & 0xff;
 	const byte b = (type >> 16) & 0xff;
 
@@ -814,6 +985,9 @@ bool gfxLoadPalette(const Common::String &archiveName, const Common::String &mem
 	for (uint i = 0; i < 256; i++)
 		out.words[i] = READ_LE_UINT32(data.data() + i * 4);
 
+	// the .COL and .PAL files of the 2002 build hold 0x00RRGGBB words
+	out.rgb888 = g_ngi->usesEngine2002();
+
 	return true;
 }
 
@@ -831,6 +1005,8 @@ bool gfxDecode(const Common::String &archive, const Common::String &member, cons
 
 	if (ext == "PNG")
 		return decodePng(data, size, out, error);
+
+	const bool frame = ext == "NGB";
 
 	// the palette: the choice of the user, else what the engine would use
 	GfxPalette palette;
@@ -856,7 +1032,17 @@ bool gfxDecode(const Common::String &archive, const Common::String &member, cons
 		if (arch) {
 			gfxClassify(*arch);
 
-			if (!arch->palettes.empty()) {
+			// the palette that the game gives the picture, else the first one of the archive
+			const int wanted = arch->findMember(g_ngi->_game->picturePalette(member));
+
+			if (wanted >= 0) {
+				found = gfxLoadPalette(archive, arch->members[wanted].name, palette);
+
+				if (found)
+					palette.name = archive + "/" + arch->members[wanted].name;
+			}
+
+			if (!found && !arch->palettes.empty()) {
 				found = gfxLoadPalette(archive, arch->members[arch->palettes[0]].name, palette);
 
 				if (found)
@@ -866,6 +1052,13 @@ bool gfxDecode(const Common::String &archive, const Common::String &member, cons
 
 		if (!found)
 			palette.setGray();
+	}
+
+	if (frame) {
+		// the .COL files of this game hold 0x00RRGGBB words
+		palette.rgb888 = true;
+
+		return decodeNgb(data, size, palette, out, error);
 	}
 
 	return decodeBitmap(data, size, palette, out, error);
@@ -879,7 +1072,8 @@ bool gfxLoadPicture(const Common::String &archive, const Common::String &member,
 	uint32 extVal = 0;
 
 	if (archive.empty()) {
-		Common::ScopedPtr<Common::SeekableReadStream> stream(SearchMan.createReadStreamForMember(Common::Path(member)));
+		Common::SeekableReadStream *loose = g_ngi->_game->openLooseFile(Common::Path(member));
+		Common::ScopedPtr<Common::SeekableReadStream> stream(loose ? loose : SearchMan.createReadStreamForMember(Common::Path(member)));
 
 		if (!stream) {
 			error = "file not found";
@@ -978,19 +1172,29 @@ Common::Array<Common::String> gfxSceneSources() {
 	sources.push_back("Current scene");
 
 	gfxArcadeRepositories(sources);
+	gfxProjectScenes(sources);
 
 	return sources;
 }
 
-bool gfxSceneSignature(int &sceneId, uint &count, int source) {
-	if (source > 0)
-		return gfxArcadeSignature(source - 1, sceneId, count);
+static uint gfxArcadeCount() {
+	Common::Array<Common::String> labels;
 
-	if (!g_ngi || !g_ngi->_currentScene)
+	return gfxArcadeRepositories(labels);
+}
+
+bool gfxSceneSignature(int &sceneId, uint &count, int source) {
+	if (source > 0) {
+		const uint arcade = gfxArcadeCount();
+
+		return (uint)source - 1 < arcade ? gfxArcadeSignature(source - 1, sceneId, count) : gfxProjectSignature(source - 1 - arcade, sceneId, count);
+	}
+
+	if (!g_ngi || !g_ngi->_game->runningScene())
 		return false;
 
-	sceneId = g_ngi->_currentScene->_sceneId;
-	count = gfxSceneCount(g_ngi->_currentScene);
+	sceneId = g_ngi->_game->runningScene()->_sceneId;
+	count = gfxSceneCount(g_ngi->_game->runningScene());
 
 	return true;
 }
@@ -1057,13 +1261,16 @@ void gfxCollectSceneObjects(Scene *scene, int archiveId, GfxSceneInfo &info) {
 bool gfxCollectScene(GfxSceneInfo &info, int source) {
 	info = GfxSceneInfo();
 
-	if (source > 0)
-		return gfxArcadeCollect(info, source - 1);
+	if (source > 0) {
+		const uint arcade = gfxArcadeCount();
 
-	if (!g_ngi || !g_ngi->_currentScene)
+		return (uint)source - 1 < arcade ? gfxArcadeCollect(info, source - 1) : gfxProjectCollect(info, source - 1 - arcade);
+	}
+
+	if (!g_ngi || !g_ngi->_game->runningScene())
 		return false;
 
-	Scene *scene = g_ngi->_currentScene;
+	Scene *scene = g_ngi->_game->runningScene();
 
 	gfxCollectSceneObjects(scene, scene->_sceneId, info);
 
@@ -1074,6 +1281,47 @@ Common::String gfxExportDir() {
 	Common::Path path = ConfMan.getPath("savepath");
 
 	return path.empty() ? Common::String(".") : path.toString();
+}
+
+bool gfxDecodeTexture(Texture *texture, int sceneId, const Palette *palette, GfxPicture &out) {
+	if (!texture)
+		return false;
+
+	const Common::String file = texture->getFileName().toString();
+	int index = -1;
+	GfxArchive *archive = file.empty() ? nullptr : gfxFindMemberArchive(file, sceneId, index);
+
+	// the loose build has the pictures as files of the folder
+	if (!archive && (file.empty() || !gfxHasLooseFile(file)))
+		return false;
+
+	GfxPaletteChoice choice;
+
+	if (palette && palette->size) {
+		choice.kind = GfxPaletteChoice::kScene;
+		choice.scene.count = palette->size;
+
+		for (uint i = 0; i < 256; i++)
+			choice.scene.words[i] = palette->pal[i];
+	}
+
+	Common::String error;
+
+	return gfxLoadPicture(archive ? archive->name : Common::String(), file, nullptr, choice, out, error);
+}
+
+void gfxPictureToSurface(const GfxPicture &picture, bool mirror, Graphics::ManagedSurface &out) {
+	out.create(picture.width, picture.height, Graphics::PixelFormat::createFormatRGBA32());
+
+	for (int y = 0; y < picture.height; y++) {
+		uint32 *dest = static_cast<uint32 *>(out.getBasePtr(0, y));
+
+		for (int x = 0; x < picture.width; x++) {
+			const uint32 argb = picture.pixels[y * picture.width + (mirror ? picture.width - 1 - x : x)];
+
+			*dest++ = out.format.ARGBToColor(argb >> 24, (argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff);
+		}
+	}
 }
 
 bool gfxSavePng(const GfxPicture &picture, const Common::String &fileName) {

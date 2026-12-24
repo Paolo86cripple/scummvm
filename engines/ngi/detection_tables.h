@@ -87,84 +87,83 @@ static const NGIGameDescription gameDescriptions[] = {
 	// Magic Dream Czech version
 	// 1999/07. Nikita
 	NGI_WIN2("mdream", nullptr, "new.gam", "3d79cd451a46d277dba58825c3ba1e79", 53,
-			  "mdream.exe", "52a4e27089f0c142695691a5b8f595b3", 423936, Common::CS_CZE, ADGF_UNSUPPORTED, GID_MDREAM, 199907, kLineClassic),
+			  "mdream.exe", "52a4e27089f0c142695691a5b8f595b3", 423936, Common::CS_CZE, ADGF_NO_FLAGS, GID_MDREAM, 199907, kLineClassic),
 
 	// Magic Dream re-release, with the archives unpacked into directories
 	// 2004/04. Nikita
 	NGI_WIN2("mdream", "Rerelease", "new.gam", "3d79cd451a46d277dba58825c3ba1e79", 53,
-			  "ddrun.exe", "294d4d1ca68234c1c8de721f7b0725fe", 393216, Common::RU_RUS, ADGF_UNSUPPORTED, GID_MDREAM, 200404, kLineClassic),
+			  "ddrun.exe", "294d4d1ca68234c1c8de721f7b0725fe", 393216, Common::RU_RUS, ADGF_NO_FLAGS, GID_MDREAM, 200404, kLineClassic),
 
 	// New Robinson Czech version. Script driven, no .gam file
 	// 1999/09. Nikita
-	NGI_GAME2("newrobinson", "MAP.DAT", "6e733283de3e04756432567f1d0620d1", 276685,
-			  "Roby.exe", "5d1149598a1c8f2970738597acd1a45a", 526336,
-			  Common::CS_CZE, 199909, kLineClassic),
+	NGI_WIN2("newrobinson", nullptr, "MAP.DAT", "6e733283de3e04756432567f1d0620d1", 276685,
+			  "Roby.exe", "5d1149598a1c8f2970738597acd1a45a", 526336, Common::CS_CZE, ADGF_UNSTABLE, GID_NEWROBINSON, 199909, kLineClassic),
 
 	// Новый Робинзон
 	// 1999/11. Nikita
-	NGI_GAME2("newrobinson", "MAP.DAT", "6e733283de3e04756432567f1d0620d1", 276685,
-			  "Roby.exe", "cd1cc1c0a5cadb6ed7acb33572bfbd1a", 525312,
-			  Common::RU_RUS, 199911, kLineClassic),
+	NGI_WIN2("newrobinson", nullptr, "MAP.DAT", "6e733283de3e04756432567f1d0620d1", 276685,
+			  "Roby.exe", "cd1cc1c0a5cadb6ed7acb33572bfbd1a", 525312, Common::RU_RUS, ADGF_UNSTABLE, GID_NEWROBINSON, 199911, kLineClassic),
 
 	// New Robinson Italian version, "L'Isola di Robinson"
 	// 2000/07. Nikita
-	NGI_GAME2("newrobinson", "MAP.DAT", "6e733283de3e04756432567f1d0620d1", 276685,
-			  "Roby.exe", "7526167d04a22d28170fcbcbbb0111a6", 526336,
-			  Common::IT_ITA, 200007, kLineClassic),
+	NGI_WIN2("newrobinson", nullptr, "MAP.DAT", "6e733283de3e04756432567f1d0620d1", 276685,
+			  "Roby.exe", "7526167d04a22d28170fcbcbbb0111a6", 526336, Common::IT_ITA, ADGF_UNSTABLE, GID_NEWROBINSON, 200007, kLineClassic),
 
 	// Новый Бармалей
 	// 2000/08. Nikita
-	NGI_GAME2("newbarmalei", "new.gam", "468ea0671b745c333958865efb949c77", 269,
-			  "bar99.exe", "b7ce04a5ba36e5b59fc035adc3271657", 1064448,
-			  Common::RU_RUS, 200008, kLineClassic),
+	NGI_GAME2_GID("newbarmalei", "new.gam", "468ea0671b745c333958865efb949c77", 269,
+				  "bar99.exe", "b7ce04a5ba36e5b59fc035adc3271657", 1064448,
+				  Common::RU_RUS, GID_NEWBARMALEI, 200008, kLineClassic),
 
 	// Бармалей возвращается ("Barmalei-2000"), Polish demo
 	// 2000/10. Nikita
-	NGI_WIN1("barmalei2000", "Demo", "b2000.gam", "c18d646b86035a5f5be1e123b81e7fb4", 160, Common::PL_POL, ADGF_UNSUPPORTED | ADGF_DEMO,
-			  0, 200010, kLineClassic),
+	NGI_WIN1("barmalei2000", "Demo", "b2000.gam", "c18d646b86035a5f5be1e123b81e7fb4", 160, Common::PL_POL, ADGF_UNSTABLE | ADGF_DEMO,
+			  GID_BARMALEI2000, 200010, kLineClassic),
 
 	// Бармалей возвращается
 	// 2000/10. Nikita
-	NGI_GAME2("barmalei2000", "b2000.gam", "4e0d838f34fced1dc7a3412ca77a8729", 430,
-			  "dlg.st", "0a30405e540cce520e2ec9a3b54db3dd", 746,
-			  Common::RU_RUS, 200010, kLineClassic),
+	NGI_GAME2_GID("barmalei2000", "b2000.gam", "4e0d838f34fced1dc7a3412ca77a8729", 430,
+				  "dlg.st", "0a30405e540cce520e2ec9a3b54db3dd", 746,
+				  Common::RU_RUS, GID_BARMALEI2000, 200010, kLineClassic),
 
 	// Бармалей возвращается, Lithuanian version
 	// 2000/10. Nikita
-	NGI_GAME2("barmalei2000", "b2000.gam", "4e0d838f34fced1dc7a3412ca77a8729", 430,
-			  "dlg.st", "975cf08235ff68ffa64da6f96603a7f6", 849,
-			  Common::LT_LTU, 200010, kLineClassic),
+	NGI_GAME2_GID("barmalei2000", "b2000.gam", "4e0d838f34fced1dc7a3412ca77a8729", 430,
+				  "dlg.st", "975cf08235ff68ffa64da6f96603a7f6", 849,
+				  Common::LT_LTU, GID_BARMALEI2000, 200010, kLineClassic),
 
 	// New Barmaley Lithuanian version
 	// 2001/03. Nikita
-	NGI_GAME2("newbarmalei", "new.gam", "468ea0671b745c333958865efb949c77", 269,
-			  "bar99.exe", "8513405df6bb60a0457a2163b02909d5", 1065472,
-			  Common::LT_LTU, 200103, kLineClassic),
+	NGI_GAME2_GID("newbarmalei", "new.gam", "468ea0671b745c333958865efb949c77", 269,
+				  "bar99.exe", "8513405df6bb60a0457a2163b02909d5", 1065472,
+				  Common::LT_LTU, GID_NEWBARMALEI, 200103, kLineClassic),
 
 	// Hälge. The languages share Halge.gam, their texts tell them apart
 	// 2001/10. Nikita
-	NGI_GAME2("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
-			  "text/center.hlp", "b75add06fc33f62612739ceba129c7ae", 855,
-			  Common::SV_SWE, 200110, kLineClassic),
-	NGI_GAME2("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
-			  "text/center.hlp", "79253bf24a7cdbe7c510b0284f7c04f7", 1030,
-			  Common::DE_DEU, 200110, kLineClassic),
-	NGI_GAME2("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
-			  "text/center.hlp", "293159e78b671f76a0d5fdebdf16ca9e", 897,
-			  Common::DA_DNK, 200110, kLineClassic),
-	NGI_GAME2("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
-			  "text/center.hlp", "a273efe41b1827ca9cf8278304a5fff6", 876,
-			  Common::FI_FIN, 200110, kLineClassic),
-	NGI_GAME2("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
-			  "text/center.hlp", "651b32e2c78caccf286ab9e067cbd3fa", 842,
-			  Common::NB_NOR, 200110, kLineClassic),
-	NGI_GAME2("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
-			  "text/center.hlp", "25277af425f54c7b12c5bd9760b3a2d9", 927,
-			  Common::EN_GRB, 200110, kLineClassic),
+	NGI_GAME2_GID("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
+				  "text/center.hlp", "b75add06fc33f62612739ceba129c7ae", 855,
+				  Common::SV_SWE, GID_HALGE, 200110, kLineClassic),
+	NGI_GAME2_GID("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
+				  "text/center.hlp", "79253bf24a7cdbe7c510b0284f7c04f7", 1030,
+				  Common::DE_DEU, GID_HALGE, 200110, kLineClassic),
+	NGI_GAME2_GID("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
+				  "text/center.hlp", "293159e78b671f76a0d5fdebdf16ca9e", 897,
+				  Common::DA_DNK, GID_HALGE, 200110, kLineClassic),
+	NGI_GAME2_GID("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
+				  "text/center.hlp", "a273efe41b1827ca9cf8278304a5fff6", 876,
+				  Common::FI_FIN, GID_HALGE, 200110, kLineClassic),
+	NGI_GAME2_GID("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
+				  "text/center.hlp", "651b32e2c78caccf286ab9e067cbd3fa", 842,
+				  Common::NB_NOR, GID_HALGE, 200110, kLineClassic),
+	NGI_GAME2_GID("halge", "Halge.gam", "5acfb5909f8d5456c5d6c1a472166a9a", 403,
+				  "text/center.hlp", "25277af425f54c7b12c5bd9760b3a2d9", 927,
+				  Common::EN_GRB, GID_HALGE, 200110, kLineClassic),
 
 	// Спасти леопарда (WWF)
 	// 2002/12. Nikita
-	NGI_GAME("anigames", "AniGames/AniGames.gam", "3d700f03dc9139bd0f6043af2e758391", 424, Common::RU_RUS, 200212, kLineClassic),
+	NGI_GAME2_GID("anigames", "AniGames/AniGames.gam", "3d700f03dc9139bd0f6043af2e758391", 424,
+				  "Leo.exe", "e609abb1d8c62c9b01502b8e7340f15d", 548864,
+				  Common::RU_RUS, GID_ANIGAMES, 200212, kLineClassic),
 
 	// Full Pipe Russian version, 1.1.12 (2003) and 1.1.15 Special Edition (2004)
 	// Полная труба

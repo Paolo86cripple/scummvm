@@ -81,10 +81,15 @@ Common::String MfcArchive::readPascalString(bool twoByte) {
 	int len;
 	Common::String result;
 
-	if (twoByte)
+	if (twoByte) {
 		len = readUint16LE();
-	else
+	} else {
 		len = readByte();
+
+		// CArchive >> CString: 255 announces the length as a word
+		if (len == 0xff)
+			len = readUint16LE();
+	}
 
 	tmp = (char *)calloc(len + 1, 1);
 	read(tmp, len);
@@ -126,11 +131,7 @@ bool MemoryObject::load(MfcArchive &file) {
 	debugC(5, kDebugLoading, "MemoryObject::load()");
 	Common::String filename = file.readPascalString();
 
-	while (filename.contains('\\')) {
-		filename.deleteChar(0);
-	}
-
-	_memfilename = Common::Path(filename);
+	_memfilename = Common::Path(g_ngi->_game->memberName(filename));
 
 	if (g_ngi->_currArchive) {
 		_fromFile = 0;
@@ -147,7 +148,7 @@ void MemoryObject::loadFile(const Common::Path &filename) {
 		return;
 
 	if (!_data) {
-		NGIArchive *arr = g_ngi->_currArchive;
+		Common::Archive *arr = g_ngi->_currArchive;
 
 		if (g_ngi->_currArchive != _libHandle && _libHandle)
 			g_ngi->_currArchive = _libHandle;
