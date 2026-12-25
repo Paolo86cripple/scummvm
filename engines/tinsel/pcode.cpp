@@ -564,6 +564,15 @@ void RegisterGlobals(int num) {
 		if (f.eos() || f.err())
 			error(FILE_IS_CORRUPT, globalsFile);
 
+		if (TinselVersion == 3) {
+			int nonZero = 0;
+			for (int i = 0; i < length; ++i)
+				nonZero += g_pGlobals[i] != 0;
+			debug(1, "Noir initial globals from '%s': %d values (file %d bytes), %d non-zero; g0=%d g170=%d g425=%d g426=%d g432=%d",
+				globalsFile, (int)length, (int)f.size(), nonZero,
+				g_pGlobals[0], g_pGlobals[170], g_pGlobals[425], g_pGlobals[426], g_pGlobals[432]);
+		}
+
 		f.close();
 	}
 }
