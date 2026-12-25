@@ -859,7 +859,7 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
 			assert(0 <= tmp && tmp < g_numGlobals);
-			if (TinselVersion == 3 && (tmp == 1 || tmp == 2 || NoirTracedScript(ic->hCode))) {
+			if (TinselVersion == 3 && (tmp == 1 || tmp == 2 || tmp == 170 || tmp == 426 || tmp == 432 || NoirTracedScript(ic->hCode))) {
 				debug(1, "Interpret: GSTORE global[%d] = %d (was %d) (%s) hCode=%08X ip=%d",
 					tmp, ic->stack[ic->sp], g_pGlobals[tmp], NoirGlobalName(tmp), ic->hCode, ic->ip);
 			}

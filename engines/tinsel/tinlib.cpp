@@ -7074,6 +7074,9 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 		// Common to both DW1 & DW2
 		if (TinselVersion == 3 && operand == 169) {
 			StopSample();
+			// Noir streams its music from the same sound bank: in the Cafe Ankh the
+			// script stops the piano with this call right after Lewton speaks.
+			_vm->_pcmMusic->stopPlay();
 			return 0;
 		}
 		if (TinselVersion >= 2) {
