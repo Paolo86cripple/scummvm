@@ -5684,7 +5684,10 @@ int CallLibraryRoutine(CORO_PARAM, int operand, int32 *pp, const INT_CONTEXT *pi
 	else if (TinselVersion == 3) {
 		NoirMapping mapping = translateNoirLibCode(operand, pp);
 		libCode = mapping.libCode;
-		debug(1, "Noir libcall: op %d -> %s (libCode %d) hCode=%08X", operand, mapping.name, libCode, pic->hCode);
+		Common::String args;
+		for (int a = MIN(mapping.numArgs, 8) - 1; a >= 0; a--)
+			args += Common::String::format(" %d", pp[-a]);
+		debug(1, "Noir libcall: op %d -> %s (libCode %d) hCode=%08X args:%s", operand, mapping.name, libCode, pic->hCode, args.empty() ? " -" : args.c_str());
 		if (libCode == ZZZZZZ) {
 			debug(7, "%08X CallLibraryRoutine op %d (escOn %d, myEscape %d)", pic->hCode, operand, pic->escOn, pic->myEscape);
 			return -mapping.numArgs;

@@ -717,7 +717,8 @@ static int32 Fetch(byte opcode, const byte *code, const WorkaroundEntry* &wkEntr
  * 14EBD455 = wharf init (calls CALLGLOBALPROCESS), 14EBE813 = wharf left-exit cinematic.
  */
 static bool NoirTracedScript(uint32 hCode) {
-	return hCode == 0x001B3003 || hCode == 0x14EBD3DC || hCode == 0x14EBD455 || hCode == 0x14EBE813;
+	// 0x2458xxxx: Cafe Ankh (act 1) scene scripts
+	return (hCode >> 16) == 0x2458;
 }
 
 /**
@@ -725,10 +726,10 @@ static bool NoirTracedScript(uint32 hCode) {
  * offline static disassembly (we only ever see the executed path at runtime).
  */
 static void NoirDumpScriptOnce(const INT_CONTEXT *ic) {
-	static uint32 dumped[8];
+	static uint32 dumped[64];
 	if (!ic->code)
 		return;
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < 64; i++) {
 		if (dumped[i] == ic->hCode)
 			return;
 		if (dumped[i] == 0) {
