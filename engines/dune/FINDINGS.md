@@ -208,8 +208,9 @@ records with 0xFF as location are elsewhere. `sub_13D83` then fills a buffer
 of as many slots as the room has markers (its first byte): each person, in
 ascending group order, goes to slot `(group + (ds:0xC5 & 15)) mod markers`, or
 to the first free slot; `_sub_13B59_draw_SAL` hands the slots to the markers
-from the last one down, and `sub_13D2F` draws PERS frame 2 x group (groups
-from 15 on as 15). ds:0xC5 (CD `byte_1F575`) is 0 at the start, so Duke Leto
+from the last one down, and `sub_13D2F` draws PERS frames 2 x group and the
+next one (groups from 15 on as 15; see "Both frames of a standing person"
+below). ds:0xC5 (CD `byte_1F575`) is 0 at the start, so Duke Leto
 (group 0) lands on the throne room's last marker, which the recording
 confirms. The end of every landing draws a new one: CD `loc_14FB0` in
 `sub_14F0C` stores `rand`'s al (`sub_1E3CC`, floppy seg000:e3cc) there, so
@@ -220,6 +221,26 @@ Carthag-Timin and 217 back at the palace; walking into the desert keeps it.
 Before 2026-09-28 the engine read ds:0xC7, which is always 0.
 `World::rollRoomRotation` draws it after both landing paths, and
 `scripts/check_room_rotation.sh` checks each room's layout against the rule.
+
+**Both frames of a standing person** (2026-12-23). Figure n is PERS frames 2n
+and 2n + 1: the second is drawn right after the first at the same position,
+with the same flip, scale and palette offset (floppy `CS:3fd8-3fe0`, CD
+`3d74-3d7c`, Amiga `0x56a0-0x56ae`). Most second frames are empty 4x3 stubs.
+On the DOS sheets frame 33 holds the head and hands of figure 16, the third
+Fremen (a troop whose id modulo 3 is 2, hired or not), and on the floppy
+sheet frame 21 the face and hands of figure 10. The Amiga sheet has pixels in
+frames 1, 5, 7, 9, 25 and 33; frame 33 completes figure 16. The engine drew
+only frame 2n, so that Fremen stood without head and hands. It now draws both
+on those three releases; a tap on a person still measures frame 2n. Three
+original captures equal the engine's view afterwards and lack these pixels in
+the engine before: the floppy's day-2 room (129 pixels;
+`day-route-v2/ch02/c2-t5-room`, the case `standing-figure` of
+`scripts/check_floppy_people_drawing.py`), the CD's `sp-10-harg-inside` (129;
+reached with `dune_rng_seed=18`, which draws the capture's room rotation) and
+the Amiga's throne room, where Duke Leto's frame 1 adds his red collar (11;
+`amiga-explore/explore-01-throne-room`, compared to within the captures'
+colour rounding). The Sega CD engine draws its rooms by other code, which
+this does not touch.
 A compass arrow during a talk ends it and walks on, even while a line is up
 (Spice86, captures/harg-probe: Carthag-Harg's chief says "My troop is settled
 in Carthag-Harg, awaiting your orders.", then the down arrow shows the
@@ -288,6 +309,17 @@ of one byte per glyph, MSB left.
 
 `COMMAND1.HSQ` — decoded: an offset table and 333 FF-terminated strings (place
 names, troop occupations, status texts with embedded numeric placeholders).
+
+**The boxes of the two companions** (floppy `CS:d157-d183`, CD
+`seg000:d763-d78f`, Amiga `103fe-10438`, the same steps): both boxes are drawn
+empty (ICONES `0x40`), then drawn again with `0x41` + the person in
+ds:1152/1153, where `0xff` gives the empty box once more. A face is transparent
+around the head, so the box shows behind it. The engine drew only one of the
+two pictures, and the space behind a companion's face was black on every
+screen. Now both boxes equal the original's in all 15 captures of the staged
+captain replay (`scripts/check_floppy_people_drawing.py companion-boxes`
+compares two of them). The CD and the Amiga were read, not compared with a
+capture.
 
 **Decisions:** tapping the view walks (side thirds turn, centre goes forward)
 and the compass zones are grown by 3 pixels, because the original's 11-pixel
@@ -403,8 +435,9 @@ the way:
   9 rows + the same 128 glyphs as a 7-row small set at 1408 (widths capped
   at 6). The panel uses the small set.
 - Room markers index PERS.HSQ frames: Leto 0, Jessica 2, Thufir 4, Duncan 6,
-  Gurney 8, Stilgar 10, Liet 12, Chani 14, Harah 16 (odd frames are their
-  tiny map markers). The throne room's Leto stands at marker 8.
+  Gurney 8, Stilgar 10, Liet 12, Chani 14, Harah 16 (each odd frame is the
+  second part of the figure before it, see "Both frames of a standing person").
+  The throne room's Leto stands at marker 8.
 - `DUNES.HSQ` and `DUNES2.HSQ` carry no palette: the desert scenes colour
   them from the sky palette (128-222) and paint the ground with colour 190.
 - SIET.SAL rooms: SIET0 (0), SIET1 (1-12), BOTA (13); the water basin is
@@ -531,6 +564,137 @@ layout routine (`sub_18B11`) is only partly read; harness and dump runs
 draw the rest pose so frames stay deterministic; the intro line is said
 once per character because it is not repeatable in the data.
 
+### The words in a floppy balloon
+
+- **The line layout** (floppy `CS:99d3`, CD `8e16`, the same code). Each
+  word takes its width and a 6-pixel gap; a line's leftover is shared among
+  its gaps (advance and remainder). A carriage return ends a line: floppy
+  `99f6` commits it, then `99f9-99fe` sets its gap to 6 with remainder 0.
+  The end of the page (`9a31`) does the same for the last line (`9a38`,
+  `9a3d`). The CD does this at `8e39-8e41` and `8e74-8e80`. Only then does
+  the test run (`99ad` on the floppy, `8df0` on the CD): a line with words
+  and an advance of 0x1e or more clears the justify bit, and no line is
+  justified. The last line and the carriage-return lines therefore never
+  switch justification off for the page.
+- **Evidence.** The captain's greeting (the floppy capture cp-10-greeting,
+  `scripts/check_floppy_balloon_text.py short-last-line`): the original's
+  first two lines end at x 262 and the last at 136; before the fix the engine
+  ended the first two at 247. Leto's greeting in a new game (the floppy
+  capture explore-16-leto-1.png, `check_floppy_balloon_text.py greeting`):
+  the original's first line ends at x 278; before the fix the engine ended it
+  at 266.
+- **A line break with no word before it makes an empty line** (floppy
+  `99f6 -> 9a5b -> 9a84-9a86`; CD `8e39 -> 8e9e -> 8eca-8ecc`). The record has
+  no words, takes a row and is counted in dh, so it also counts for the box's
+  height. The engine had dropped it. The troop's report on the map (PHRASE12,
+  22 and 32, phrases 259 to 265) is laid out with such lines. Duke Leto's
+  "Gurney Halleck has disappeared!" page has one (the floppy capture
+  c13-06-jcome, `check_floppy_balloon_text.py empty-line`): replayed from the
+  day route's save, the engine's view differs from the capture only at Leto's
+  mouth.
+- **Run.** `scripts/check_floppy_balloon_layout.py` runs the original's
+  `99d3` and `99ad` in the emulator and `layoutSubtitleLines`, compiled from
+  `scene.cpp`, on the pages of PHRASE11 to PHRASE32 at the widths 136, 144,
+  152 (balloons) and 148 (troop popup): words per line and gaps are the same
+  in all 10888 page and width states, 101 of them with an empty line. Before
+  the empty lines were kept, those 101 differed. This includes the two pages
+  once listed here as unexplained (PHRASE11 phrase 14, PHRASE22 phrase 221).
+  Codes that expand to names and numbers were given made-up words. The 51
+  pages with a 0x06 are left out: the original draws what follows in its
+  small font (the thoughts in brackets, c2-17-f6), and the engine does not.
+- **Built.** `layoutSubtitleLines` takes `dosRules`: the DOS floppy balloons
+  and the DOS CD strip apply the rule above before the test. The Sega CD
+  keeps the old order (not checked). `drawTalk` gives the CD strip the page
+  itself, so its carriage returns end lines as they do in the original; the
+  Sega CD still gets the joined lines. The four pictures that change in
+  `dune_regress.py verify` (floppy-leto-1, floppy-leto-3, the CD's
+  scene-jessica and stillsuit-chief-2) have their first lines justified
+  again; no other picture changes.
+- **Not established.** The Amiga is not touched (it lays out without this
+  function). The CD's justification is read from its code and has no CD
+  capture of a short last line here.
+
+- **The troop popup's line** (floppy `8745-878b` for the popup, `98bb-98db`
+  and `9b7c-9b8a` for the line; CD `7a1e-7a64`). The popup over the map is
+  ds:1912 (5 to 232, 67 rows) with a frame in colour 0xf5. Its line goes
+  through the balloons' layout and drawing with the descriptor at ds:289c:
+  x + 0x49, y + 3, 153 by 63, margins 0 left, 5 right, 0 top and 1 bottom,
+  justified, centred, in colour 0xf0. So the lines a carriage return ends are
+  not justified and empty lines take rows. The engine had wrapped it on its
+  own: every line but the last justified, 4 columns further right, a lighter
+  ink, no frame, and the popup 1 column right and 3 wider. The DOS releases
+  now use the original's layout; the Amiga and the Sega CD keep theirs.
+  `check_floppy_balloon_text.py troop-report` and `troop-line` compare the
+  text with the captures c8-10-ask2 and c8-10-ask1. In the whole popup the
+  differences left are the chief's eyes and mouth, and the word "none" (or
+  the icons) the original draws beside "Equipment:" in a report, which the
+  engine does not draw. The CD popup was read, not compared with a capture.
+
+- **Where the box stands** (floppy `9cc3-9ccf`, `9ada-9b30`). The speaker's x
+  in the table at ds:28fe is stored into all three descriptors at ds:2884. The
+  box and its ICONES 0x1c tiles start at that x, the right edge is clipped at
+  320, and the margins are 40 left, 16 right, 16 top and 16 bottom
+  (`a77a-a78c`). The portrait is drawn over the left margin, so no room shows
+  between the speaker and the box. The engine had started the box 28 columns
+  further right; the words and the tile phase were already right and have not
+  moved. Compared over the whole view (rows 0-151, six bits a channel) with
+  explore-16-leto-1, cp-10-greeting, cp-13-row1, cp-16-chani and c2-17-f1 to
+  f7: the differences left are mouths, eyes, the mouse pointer, the random
+  choice of the box's size (another random seed matches it) and one line of
+  c2-17-f6, "(... Could he be the One?...)", which the original draws in its
+  small font (control code 0x06 in the phrase; the engine ignores it).
+  `scripts/check_floppy_balloon_text.py` compares a strip at each box's left
+  edge with the original's. The CD's voice-off balloon was not touched.
+
+- **Letters below the space** (floppy `9a99-9a9d` for the width, `97e0-97e2`
+  for the drawing; CD `8ee3-8eeb`). The DOS renderer counts and draws every
+  byte from 0x15 as a glyph (the CD from 9). The German text keeps its letters
+  with umlauts and its sharp s there (0x15, 0x16, 0x19 to 0x1b, 0x1e and 0x1f
+  in PHRASE31 and PHRASE32 of both releases; the English and French phrases
+  have none). The engine had dropped them ("Wste" for "Wueste" with its
+  umlaut). Run: `check_floppy_balloon_text.py german-letters` and a German
+  replay of the troop's report on the floppy; no German capture of the
+  original was made, and the CD was read, not run.
+- **How many lines a balloon takes** (floppy `CS:9947-99ab`). The three
+  descriptors at ds:2884 are tried in order; a page fits a balloon when its
+  lines times 10 plus the top and bottom margins (ds:42df, ds:42e1) is less
+  than the balloon's height. The talk setup stores the margins before the
+  text is drawn (`a77a-a78c`, reached through `a750`, which a talk click
+  calls at `9f3f`): 40 left, 16 right, 16 top and 16 bottom, so the test is
+  the engine's lines times 10 plus 32. A random bit (`998d`) may promote a
+  fitting page to the next balloon. When no balloon holds the page, the
+  tallest (97 rows) is used with its vertical margins cleared (`997b-9980`),
+  until the next setup stores 16 again. The paths for ds:4247, ds:431b = -1,
+  ds:c6 and ds:28d5 (`98bb-992d`) take a descriptor of their own and skip
+  this test. The first draw (`96ea-970e`) then lays out and draws every line
+  of the page; its vertical centring (`9758-9776`) takes the spare height and
+  clamps it at zero. So on
+  the DOS floppy a page is not split for its height, and the engine's
+  `bubbleLines` returns the page's own line count there (eight lines stay for
+  the other releases, which share the function).
+- **Evidence.** The Fremen's stillsuit page (Tuono-Tabr, phase 3, Log 3 of the
+  original save) is nine lines. The original's capture c2-17-f3.png shows
+  all nine in one balloon; the engine before this change showed eight and
+  sent "at your neck." to a second balloon. With the change the nine text
+  rows of the engine's first balloon have the same rows and right edges as
+  the capture (`scripts/check_floppy_balloon_text.py nine-lines`). The
+  synthetic nine-line page of `scripts/check_floppy_dialogue_paging.py`
+  shows its first and last lines on the first click. The original's memory
+  beside that capture (c2-17-f3.ds.bin) holds top and bottom margins of 0;
+  beside the other balloons of the same talk (c2-17-f1, f2, f4 to f6) it
+  holds 16 and 16, and the six-line page of c2-17-f5 is in the tallest
+  balloon. The original's own `a750` and `96e3`, run in the emulator on the
+  pages of the plain English phrases of PHRASE11 (eight random seeds each),
+  put every six-line page in the tallest balloon with margins of 16.
+- **A balloon still open** (ds:42f5 set on entry) does not split a page
+  either. Each drawn line takes 10 from ds:42e4 (`984d`), which is therefore
+  0 after a whole page, so `9701-9705` never keeps the old balloon: `9875`
+  closes it and `96e3` starts again with the whole text.
+- **Not established.** The DOS floppy dream (its own 85-row box,
+  `layoutTalkPage` with `_visionDream`) still shows at most eight lines: it
+  is not a balloon in the same code path and was not checked. The German
+  ten-line page is laid out whole, but no capture of it was made.
+
 ## The story systems
 
 `story.cpp` (World) and `story_scene.cpp` (GameScreen) carry the Emperor's
@@ -584,7 +748,9 @@ entry, per period and with each troop (`World::stageLocationForConditions`).
 A room move marks the place visited (status bit 4, ds:25, ds:26) and, with
 pending_room_action 5, the first person with a topic-4 line says it
 (`roomEntryScan`, seg000:35b4); travel arrivals scan too. The scan before
-leaving a room (ds:23 = 1, seg000:36d3) is not built yet.
+leaving a room (ds:23 = 1, seg000:36d3) is described under "The room-leave
+scan"; which troop's figures a scan stages is under "Whose figures a scan
+stages".
 
 ## The ecology route and the end
 
@@ -747,6 +913,37 @@ Built from the floppy disassembly (`sub_A5E5`, `sub_ACC0`, `sub_AD0A`, `sub_AE22
   - On arrival the head is dropped (`8357`).
   - When a place is prospected, or already was (status bit 6), the prospectors march to the next head (`9d5f`). With none left they stop and report.
 - **Harness.** A `periods N` step passes N game periods. The clock is otherwise stopped in harness runs.
+
+### The recruitment bonus (2026-12-23)
+
+When the prospectors (troop 3, record `ds:08e0`) are hired by WORK FOR ME,
+the original adds `0x18` to the troop's motivation (record byte `0x15`, so
+`ds:08f5`) and to `ds:36`, the value staged for the conditions. The code is
+`CS:a0e7-a0f5` (`cmp si,08e0h; jne a0f6; add byte [si+15h],18h; add byte
+[36h],18h`), after the successful rally at `CS:a0dd`, the only call of the
+rally routine (`CS:7468`). The same bytes are in the CD program (seg000:962a-9634,
+DNCDPRG.EXE offset 0x982a) and the Amiga program (0d034-0d042, the record
+compared with 0x1b1e2). Only the floppy was replayed.
+
+Established: the original chapter-2 save (DUNE21S1.SAV) played through the
+chapter-3 clicks gives, in the original's dumps, motivation `0x10` and `ds:36`
+`0x10` at Timin's room entry (`c3-12-timin-in`), and `0x28` for both after the
+recruitment (`c3-13-timin-work`). The troop and place tables of `c3-13` equal
+those of `c3-14-timin-room`. The engine had `0x10`; the bonus was the only
+difference in the troop table. Why it matters: prospecting lasts
+`(spice << 4) / (motivation + skill)` (floppy `CS:7e53`, CD seg000:70ea), so
+with skill 14 a prospecting run takes 30 against 54 units.
+
+The engine adds the bonus in `GameScreen::workForMe`, after a successful
+`rallyTroop` for troop 3, and not in `rallyTroop`, which the story setups and
+the speedrun bot also call. Both additions are 8-bit and have no limit. The engine leaves out the Sega CD
+program, which was not checked.
+`scripts/check_dos_recruit_and_range_rules.py prospectors-motivation` replays
+the chapter-3 clicks from the chapter-2 save and compares the saved tables
+with `c3-13`.
+
+Not established: the Amiga and the CD were not replayed (the code is the
+same); whether the bonus can come a second time (the troop is hired once).
 
 ## GO & SEARCH FOR EQUIPMENT (2026-09-29)
 
@@ -1143,6 +1340,14 @@ The Dune wiki says tribes from both hemispheres in one sietch "quarrel and refus
   - A short shipment right after another short one sets the fulfilment to 0, and the Emperor strikes (floppy `sub_4748`; the engine matches it).
   - The demand grows by about 1500 kg each time; by demand 7 it is 13730 kg. The 8 miners' output falls as their fields thin, from about 90 kg a period to about 25.
   - Only 2 harvesters (×4 output, `seg000:708a`) were found lying free all game. Buying from the smugglers is built (see "The smugglers' trade"); the bot does not buy.
+
+**How robust it is.** The check's default is seed 1. The bot's path changes
+with any change to the rules, and it does not win every seed. With the bot's
+change for freed troops (see "The nearest fort across the longitude seam"), the
+full game on seeds 1-6 (floppy and CD) wins 9 of 12 runs: CD seeds 3, 5 and 6
+stop on a lost battle. The same runs won 6 of 12 before that change, and 4 of
+12 on the engine from before the longitude change, where CD seed 1 also failed.
+A failure on another seed is therefore not by itself an engine fault.
 
 ## Harkonnen saboteurs and harvester worms (2026-09-29)
 
@@ -1880,7 +2085,8 @@ Queue items F1b and F1d.
   top-left of an 80x38 window that vga_zoom scales 4x (bp = 6) over the
   view. With no anchor there is no zoom (3b21). The engine had a 2x zoom
   round a guessed centre. The floppy's Leto window (186, 53) now equals the
-  capture's (explore-16).
+  capture's (explore-16). On the floppy the window is chosen once a talk; see
+  "The floppy zooms once a talk" below, also for what the CD's captures show.
 - **The CD's text mode** (voice_subtitle_mode 0, subtitle_setup_layout 8d62)
   has no balloon. The line sits in the strip ds:223c at the foot of the view
   (it ends at y 0x92, loc_09025), with 16-pixel side pads, in colour 15 with
@@ -1889,8 +2095,11 @@ Queue items F1b and F1d.
   from the 288-pixel budget. When the next word wraps, 8e5d restores the
   last word's unused trailing gap before commit_line distributes the space
   among the gaps between words.
-  The last line keeps 6-pixel gaps, and nothing is justified when any line
-  would need gaps of 0x1e or more (8df0). The dream uses the same strip.
+  The last line and each line ended by a carriage return take 6-pixel gaps
+  first (8e39-8e41, 8e74-8e80), and then nothing is justified when any line
+  would still need gaps of 0x1e or more (8df0). The dream uses the same strip.
+  The Sega CD keeps the old order and is not checked (see "The words in a
+  floppy balloon").
 - **" WHAT ? "** (F1d): the CD's menu_NPC_actions (setup_npc_dialogue_menu
   90bd-9118) is " TALK TO ME ", the speaker's verb, " WHAT ? " (the last line
   again, 9ed5) and STOP TALKING. The floppy's COMMAND1 has no " WHAT ? ".
@@ -2000,6 +2209,55 @@ releases unless stated.
   fortress (74b6), its characters held in room 3. Every landing clears ds:2b
   and ds:fd first (503c).
 
+### A ninth friendly troop at a place
+
+- **The rule** (floppy `92c8-92ff`, CD `85cc-8603`), called by an arrival only
+  (floppy `90bf`, CD `83c3`). A troop without the Harkonnen bit (+0x10 bit 7)
+  that the link gave a slot above 8 is unlinked. The first troop of the
+  place's list without that bit and with occupation bit 0x20 (held or freed
+  people who do not work for Paul yet) leaves the game (floppy `744b`, CD
+  `66b1`: unlinked, place word 0xfbc, occupation 0xa0, population 0, the
+  equipment byte kept). The arriving troop is linked again and takes the free
+  slot. The other links (after a battle, `75f9`) do not do this.
+- **The engine** had removed the first troop with the Harkonnen bit instead,
+  in every link, and left the arriving troop in slot 9. The DOS releases now
+  follow the original (`World::makeRoomForArrival`); a removed troop gets
+  0xfbc and keeps its equipment byte. The Amiga and the Sega CD are
+  unchanged.
+- **The place word.** 0xfbc is past the places (inside the last troop's
+  record) and only `66b1` writes it. The engine had written 0, which would
+  make the original read the start of its data segment as a place. The loops
+  over the troop table that were read (floppy `2059`, `73d9`, `79fd`, `7cbf`,
+  `7d37`, `bf50`) pass over a removed troop before they use its place word,
+  so no effect of 0 is known; this was not tried in the original, and the
+  code that reaches a troop by its number was not all read. Saves the engine
+  wrote earlier keep their 0.
+- **Run.** `scripts/check_floppy_ninth_troop.py` runs `921b` and `92c8` in the
+  emulator on a constructed state and compares the chain, slots, place words
+  and the removed troop with the save the engine writes after the arrival.
+  The CD code was read, not run.
+- **The campaign bot.** With the rule, `check_speedrun.sh campaign` blocked on
+  the CD with seed 1: arrivals at its gathering places removed troops freed
+  after their capture, and the army ran short. Where a place holds more than
+  eight Fremen troops, counting those bound for it and a gathering about to
+  march, the bot now gives its freed troops SPECIALIZE IN ARMY.
+  **Known failures** of the campaign bot (seeds 1-12 on both DOS releases; the
+  other 22 runs finish): CD seed 12 and floppy seed 5. Both come from the
+  bot's planning. Without the call-back both finish, but CD seed 1 and floppy
+  seed 2 do not: any change in the bot's orders changes its whole run. On CD
+  seed 12 the bot rides with Paul to defend sietch 54 while that battle is
+  being lost (57 of 180 Fremen are left against 255 Harkonnens when he
+  arrives), and he dies there on day 37. On floppy seed 5 it sends its army
+  against the last fortress (669 Harkonnens); the troops arrive one by one and
+  are taken, each ninth arrival removes a captured one, raids take sietches
+  back, and four fortresses are left. Sending no more than eight troops was
+  tried: floppy seed 5 finished, CD seeds 2, 9 and 12 did not, so it was not
+  kept. The full game was not run.
+  The call-back is for the DOS releases only, as the rule is: it first ran on
+  the Amiga too and changed its runs (seeds 1, 3, 4 and 6 ended differently).
+  `check_amiga_campaign_bot.py` pins the ending of seed 4 as the engine before
+  played it.
+
 ### The troop walk
 
 - **The merge.** A troop under 20 (× 10 men) is merged before its handler
@@ -2027,13 +2285,28 @@ releases unless stated.
   troop's occupation bit 4. ds:ee is cleared. ds:ed is 0xff when he is
   overpowered, else his troop's motivation.
 - **His talk menu** (90c0) offers " OVERPOWER THE PRISONER " while he is not
-  overpowered.
+  overpowered. This reading was wrong for both DOS releases and is corrected:
+  see "The captain's threat is a companion's verb" below. The Amiga and the
+  Sega CD still follow it; their code was not read.
 - **The verb** (9584) acts once per speaker (the ds:ee bit): 0x29 comes off
   his motivation and off ds:ed. Below 0 he is overpowered: occupation bit 4
   and ds:10a7 bit 4, which his lines read as ds:18 bit 4.
 - **Then block 0x85** is presented (character 16's list 5): "We were enough
   to handcuff him..." or "I can't overpower him alone...". His lines then
   tell of the fort he knows (cond 395, 435-438).
+- **He is then shown with cuffed hands** (2026-12-23). When the speaker is
+  character 12 and `ds:10a7` bit 4 is set, `ds:f0` is `0x0a`, else 0 (floppy
+  `CS:9c92-9cad`, CD `91a0-91b2`). It is added to the offset of the talking
+  animation and of the rest animation (floppy `a3f2`, `a509`; CD `995e`,
+  `9aa2`), which moves both five animations on in `HARK.HSQ`: 0-4 use the
+  sword sprites, 5-9 the cuffed arms (sprite 5), on the floppy and CD sheets.
+  The engine played the sword set. It now takes the second set on the DOS
+  floppy and CD. The floppy's hands equal the staged replay's (`cp-20` to
+  `cp-24`; `check_floppy_people_drawing.py cuffed-captain`). The CD rests on
+  its code and sheet: the CD engine was run on the staged captain
+  (`dune_story_setup=captain`) and shows the cuffed hands, but no original CD
+  picture of him was compared. The Amiga sheet also has the two sets; its
+  code was not read and the Amiga is unchanged.
 
 ### The battle gauge
 
@@ -2102,6 +2375,32 @@ Queue leftovers.
     room!") let the move go on. The engine then closes their talk.
 - **Capture runs** skip the scan, as they skip the entry scan, unless
   `dune_room_scans` is set. Check `scripts/check_room_leave.sh`.
+
+### Whose figures a scan stages
+
+- **The rule** (floppy `a1a5-a1b0` and `a215-a220`, CD `96f1-96fc` and
+  `9761-976c`). The entry and leave scans and the scripted lines stage a
+  troop's figures (floppy `349a`, CD `31f6`: ds:2c-4b and the name words)
+  only for character 0x0e, the Fremen (ds:42b2, CD 4756). A chief's lines
+  are tested and spoken there with the figures staged last. TALK TO stages
+  the troop first: the captain's (floppy `9e18`, CD `932e`), the Fremen's
+  (`9e5d`, CD `9373`) or the chosen chief's (`9e81-9e8c`, CD `9397-93a5`).
+  The other callers of `349a` are the troop popup's draw (`891b`, every
+  time), its reaction line (`88d5`), the move order with the destination as
+  the troop's place (`8feb`) and a box over a troop on the map (`861a`).
+- **The engine** had staged every chief's own figures in both scans, and the
+  popup opened from a room staged nothing. The DOS releases now follow the
+  rule above, the popup stages on every draw and TALK TO the captain stages
+  his troop. The box over a troop on the map is not built, so hovering there
+  stages nothing. The Amiga and the Sega CD are unchanged.
+- **No line changes with the game's own dialogue.** At room entry (ds:23 = 5
+  or 6) the only topic-4 line of a chief tests b[0xe7], in the floppy's and
+  the CD's DIALOGUE.HSQ, and no character but the Fremen and the chiefs
+  tests ds:2c-4b at all (read with `scripts/dune_dialogue_dump.py`). The
+  difference is in the figures that stay staged, and are saved.
+- **Run.** `check_floppy_room_people.py held-fort-figures` walks past the
+  chiefs of the held fortress and saves: ds:2c-4b are as loaded; in room 3
+  they are the Fremen's. The original's code was read, not run.
 
 ### The characters on a landing and a new day
 
@@ -3183,6 +3482,10 @@ the same recruitment callback. The English command bank names those entries
 `WORK FOR ME` and `RALLY ME`, respectively. This is an event flag, rather
 than a direct comparison with the story phase.
 
+The DOS CD has the same test (`seg000:90ed-90f4`, ids `0x96` and `0x97`), and
+the engine offers `" RALLY ME "` on it too (`check_floppy_room_people.py
+cd-held-fort-rally`; the CD was not replayed).
+
 The original was observed in the chapter-17 sietch with phase `0x2e` and the
 flag set. A second run from a copied save with only that flag cleared remained
 at phase `0x2e` and displayed `WORK FOR ME`. The engine's focused check accepts
@@ -3566,3 +3869,814 @@ sampled pictures and timing still differed. Cursor visibility in the native
 dream, precise input sampling, other scenes and editions, and a complete
 natural campaign remain unverified. These observations do not establish
 endgame or condition-table parity.
+
+## Floppy room people: chiefs, forts and the captain
+
+The rules below were read and replayed on the DOS floppy. The DOS CD has the
+same code for most of them and the engine now gives it the same rules; see
+"The DOS CD has the same room rules" at the end of this section, which also
+says what differs and what was only read. The Amiga and the Sega CD keep
+their earlier behaviour.
+
+The DOS floppy builds the people rows of a room at `CS:3334`. Its troop
+classifier at `CS:3412` gives each hired troop of the place a chief slot
+(`ds:42b4`, eight slots, counter `ds:42c6`). `CS:3386-33a1` names the first
+`Fremen Chief` (COMMAND1 `0x7d`) and the following ones `2nd Fremen Chief` to
+`8th Fremen Chief` (`0x7e-0x84`). `CS:33a2-33c2` then replaces the label of the
+chief whose troop record is `ds:08e0` (troop 3, the prospectors; its slot is
+remembered in `ds:42c7`) with `0x85`, `Prospector Chief`, once the story phase
+is at least 5.
+
+The original was replayed on Spice86 from the retained chapter-16 Log 1
+(phase `0x2e`, Stilgar and Harah following): after a flight to Carthag-Timin
+and one step inside, the panel read `SEE DUNE MAP / Prospector Chief /
+STILGAR, Fremen leader / HARAH`, and the chief answered "We are the spice
+prospecters." The engine listed him as `Fremen Chief`, and dropped the rows of
+a fifth and later chief. `scripts/check_floppy_room_people.py prospector`
+replays the same save with ordinary clicks in the fast harness. The DOS CD
+has the same code at `seg000:30e2-311e` (labels `0x87-0x8f`). The CD was not
+replayed; the engine follows its code. The Amiga and Sega CD rows are
+unchanged.
+
+A place with five or more hired troops was not replayed in the game. The
+original's builder was instead run by itself, in a CPU emulator, on the data
+segment of the held-fortress save with more hired troops linked into the
+fortress (`scripts/check_floppy_room_people_original.py`). With eight chiefs
+in room 2, the prospectors fifth, it writes `Fremen Chief`, `2nd`, `3rd`,
+`4th Fremen Chief`, `Prospector Chief`, `6th`, `7th`, `8th Fremen Chief`.
+The counter is taken modulo 8 before each store (`CS:344e`), so a ninth
+hired troop takes the first slot again and the count starts over: with nine
+the builder writes one `Fremen Chief`, and he stands for the ninth troop.
+The prospectors' label stays on the slot number noted when their troop was
+placed (`ds:42c7`). The engine listed the first eight and dropped the rest;
+it now keeps the same slots and count. `check_floppy_room_people.py
+chiefs-eight` and `chiefs-nine` walk those constructed saves and ask each
+chief for his troop's orders. This is the routine on a data segment, not the
+game: whether a player can bring nine hired troops into one room was not
+played.
+
+### Where the troops of a place stand
+
+`CS:3412` is called for every troop in the place's chain (`CS:33f5`), at any
+kind of place. A troop with occupation bit `0x20` (beaten, held or freed)
+stands in room 2, or in room 3 where the place type is `0x28` or more (a
+fortress). Any other Harkonnen troop is skipped. The remaining troops stand in
+room 2, or in room 1 while Paul is in a battle (`ds:2b`). In the current room a
+Harkonnen troop is the captain (character 12, `ds:42c4`), a troop not hired yet
+is the Fremen (character 14, `ds:42b2`, the last one found) and a hired troop
+takes a chief slot. `CS:398c` then lists the sixteen character records in
+order, so the captain's row precedes the Fremen's and the chiefs'.
+
+The engine had listed troops only in a sietch's room 2 or in a battle's room
+1, so nobody stood in a fortress Paul had just taken. The original was
+replayed from a retained original save made at the front of the held
+Arrakeen-Timin fortress (type `0x2b`, day 38). Room 2 listed `Fremen Chief`
+and `2nd Fremen Chief` (troops 1 and 15; "We've won the battle, Muad'Dib.").
+Room 3 listed `Fremen` (troop 30, occupation `0xa0`: "We've been compelled to
+work for the Harkonnens for so many years...", with `" RALLY ME "`) and
+`Fremen Chief` (troop 2, occupation `0x22`: "These Harkonnens... they caught
+us."). `scripts/check_floppy_room_people.py held-fort` walks the same save
+with ordinary clicks.
+
+That save's setup was engine-assisted: Jessica's and Chani's records do not
+stand with Paul, so the original does not list them while the engine, which
+reads the travelling bits (`ds:10`), does. The check therefore compares the
+troop rows only. Palaces, villages, sietches holding a beaten Harkonnen troop
+and a place with more than one unhired troop were not replayed. The DOS CD
+classifier (`seg000:316e-31f5`) is the same code; the Amiga and Sega CD keep
+their earlier placement.
+
+The classifier also writes Paul's place into the record of each person it
+finds: the captain's, the Fremen's and the chiefs' (`CS:3491-3496`), and the
+smuggler's at a village of type `0x21` (`CS:3401-3405`). It clears those
+places before every build (`CS:33d5-33e1`), so each is listed once, but a
+save made in such a room carries the place. The engine, which already lists
+the records standing where Paul is, listed the smuggler and the captain a
+second time from the classifier after such a save was loaded, with two
+figures in the room. On the DOS floppy the captain's and the smuggler's
+records are no longer read for this. `check_floppy_room_people.py village`
+loads an unmodified original save made in a smugglers' village;
+`captain-record` puts the captain's record where the original's memory had
+it in his room (`03 2b 80 04`) and repeats the whole captain walk. The
+original's builder, run on both, writes one row each.
+
+A chief's GIVE ORDERS TO TROOP (`CS:67b1`) opens the orders of the troop in
+the slot of the chief spoken to (`CS:7685` reads `ds:42b4[ds:42c8]`). In
+the held fortress the two chiefs of room 2 therefore command troops 1 and
+15, and the chief of room 3 troop 2. The engine counted the hired troops of
+the whole place, which no longer agreed with the chiefs of one room: the
+first chief of room 2 opened troop 2's orders. It now takes the troop of
+the chief's own slot on the DOS floppy. `scripts/check_floppy_room_people.py
+held-fort-orders` covers room 2 and `held-fort-rally-orders` the troop just
+rallied in room 3 (the original's memory after that rally holds its slot,
+`CS:a0f6-a106`); the click on the verb was not replayed in the original.
+
+### The slots last until the room's people are built again
+
+The original fills the chief slots, the Fremen (`ds:42b2`) and the captain
+(`ds:42c4`) only when it classifies the room, and reads them afterwards:
+`GIVE ORDERS` takes `ds:42b4[ds:42c8]` (`CS:768f-7698`), the chief's head is
+read the same way (`CS:9c45-9c4c`). The builder runs when the room is drawn
+(`CS:315a`, `3181`), when a talk closes and builds it again (`CS:a319-a323`)
+and after a rally (`CS:a0e0-a0e3`). The other writers are a contact on the
+map, which puts the contacted troop in slot 0 (`CS:87c3-87c7`), and the
+writes of the spoken slot `ds:42c8` (`CS:3fc4`, `9e7e`, `a106`).
+
+- **The clock goes on while a talk is open.** The timer interrupt
+  (`CS:e919-e930`) steps `ds:2` unless `ds:2c74` is set. That byte is raised
+  by `CS:b19e` (called from `1273`, `1b13`, `2f22`, `ae82` and `b18f`) and
+  set by the pause loop (`CS:d862`); none of these opens or runs a talk (read
+  from the code). In the retained captain replay `ds:2` goes from 616 to 617
+  between two snapshots with the talk menu up and `ds:2c74` 0, and the slots
+  stay as they were.
+- **A period moves the troops, not the tables.** The rows, the slots and the
+  standing figures stay those of the last build until the room is drawn again.
+  The period handler draws it only where `ds:4297` is set (`CS:1eee-1f12`, to
+  `3065` and `315a`): a hired troop arriving in Paul's place while the room's
+  menu (`ds:2598`) is up and he stands in room 2, or room 1 in a battle
+  (`CS:90c5-90f3`); the end of a battle (`CS:1f55`); a raid that moves Paul
+  (`CS:2321`); and a change of the place under him (`CS:7b49`). The verbs that
+  pass several periods draw it at their end (`CS:136d`, below). A troop that
+  leaves, is merged away or is captured sets nothing, so his chief stays listed
+  over single periods and MASSIVE ATTACK (`CS:807b -> 1ed0`, which draws only
+  where the battle ends), and over those only.
+- **A raid builds the list around Paul.** `CS:2318-2328` (CD `seg000:2000-2013`)
+  moves him to room 1 of the sietch, flags the redraw and sets `ds:2b`, so the
+  build that follows puts the sietch's troops in room 1.
+- **A taken fortress turns sietch under Paul.** Two days after it fell
+  (`CS:7b90-7baf`, CD `seg000:6e28-6e47`) `7b23` (CD `6dbb`) moves him to
+  room 1 or 2 where he is there, and sets bit 7 of `ds:4297` (`7b49`, CD
+  `6de1`). With that bit the period's end asks for no room menu and no room
+  number (`CS:1eec-1ef1 -> 1f15`, CD `1ba9-1bae -> 1bd2`): the room is drawn
+  and its people are built. Two cases go elsewhere: with `ds:fb` negative
+  another screen is redrawn instead (`CS:1f2c`, CD `1be9`), and while the
+  loop that passes several periods holds `ds:4236` (CD `ds:46da`) it draws
+  the room itself at its end (CD `0fc5-0fd7`, `0fd9-100a`). By the code the redraw first
+  pops the open menus (`CS:cd06`, CD `d2bd`), a talk's with them; that was
+  not run.
+- **A battle's periods keep the tables too.** `CS:1f2f` recounts the battle
+  (`5dfb`) and flags a redraw only when that leaves `ds:2b` clear
+  (`1f49-1f4e`).
+- **The verbs that pass several periods draw the room at their end.** FIGHT
+  FOR A WHOLE DAY (`CS:138b`) passes single periods until `ds:2b` clears or 16
+  have passed; WAIT FOR EVENING and MORNING (`131f-136a`) pass theirs in one
+  call. `139f` sets `ds:4236`, so no period's end of theirs draws the room
+  (`1f02`, `1f1f`). Both go on to `136d`, which draws it (`1be8 -> 3065 ->
+  315a`) from the first page of its rows (`31a2`) and builds its people
+  (`3334`), in a battle that goes on too. The wait verbs are rows of the open
+  desert only (`31a2 -> 324e`, `ds:6` not `0x80`), where the classifier returns
+  at once (`33e4-33eb`): their draw lists no troop, and a place's people are
+  built when Paul is back in it. `check_floppy_room_people_original.py` runs
+  `138b` and `136d` with the periods and the drawing left out. The engine had
+  built nothing after a whole day, so a troop captured in it kept a chief's
+  row, and GIVE ORDERS from that row opened its orders. It now builds them
+  after the verb (`check_floppy_room_people.py fight-day`). The original shows
+  that draw through transition `0x2a`; the engine's whole day draws at once
+  (read, not changed). The DOS CD has the same code (FIGHT `0fc5-0fd7`, the
+  waits `0f48-0fa4`, `0fd9` setting `ds:46da`, the draw `0fa7 -> 2db1`) and is
+  given the same build (`cd-fight-day`, which fails without it).
+- **The redraw closes an open talk; the engine keeps it.** Where a period's
+  end draws the room under a talk because a battle ended (`CS:1f55`) or a raid
+  moved Paul (`2321`), it goes `1eee -> 1f09-1f12` to `3065` and `315a`, which
+  sets the room's menu (`ds:2598`, priority `0xff`) through `cd7a`. That runs
+  the close of every menu above it, and the talk menu (priority `0xfc`, pushed
+  at `9c0a-9c1b`) closes with `CS:a278`. A fortress turning sietch pops the
+  menus with `cd06` (`1f26`). So the original ends the talk there (read, not
+  run). Leaving it open is the engine's choice, the same in all three cases: the
+  speaker keeps his slot, GIVE ORDERS goes to the troop Paul is talking to,
+  and the people are built as the talk closes, after a companion's too. It had
+  built them under the talk as a battle began or ended, so the speaker's slot
+  could stand for another troop, whose orders then opened
+  (`check_floppy_room_people.py battle-end-talk`, `battle-raid-talk`).
+- **The end of a battle and the captain.** The build flagged there is the
+  whole builder, the captain's state included (`CS:346d-348e`: `ds:ee`
+  cleared, `ds:ed` and his record's flag set from his troop). It finds a
+  captain only in his own room. In a battle Paul stands in room 1 (a raid
+  moves him there; the compass box is blank, `CS:329f`, and the handlers of
+  its elements at `ds:23b0` only return), while a captive stands in room 2 or
+  3 (`CS:3417-3423`). So the game's battles end with `ds:ee` as it was.
+- **An arrival during a talk builds nothing.** The talk menu (`ds:2608`) is
+  up, so `CS:90db-90de` flags no redraw. The talk's close builds the people
+  again where it did so before (`CS:a278`, above), and a ninth chief then
+  takes the first slot. In a battle the close builds nothing (`CS:a2d1`), so
+  the last build stays.
+
+`CS:2c89-2cbd`, which also leads to `315a`, closes a message screen with its
+talk; the period handler does not come through it.
+
+`scripts/check_floppy_room_people_original.py` runs these routines by
+themselves on the eight-chief data segment with troop 26 due at the fortress:
+the builder, the lookup `768f-7698` (troop 1), the arrival routine `CS:9053`,
+which links troop 26 at the end of the chain (the lookup still gives troop 1;
+`ds:4297` is set under the room's menu and not under the talk's), and the
+builder again (one chief, troop 26). It also runs `CS:1f2f` on the captain's
+data with the battle flag set: a battle that goes on leaves `ds:4297` clear,
+one that ends sets it, and the builder after it clears `ds:ee` with Paul put
+in room 3 and leaves it with Paul in room 1. The arrival is also run in a
+battle with Paul in room 1, with the same results, and the end of a raid
+(`CS:2312-232b`) on the eight-chief data, after which the builder lists the
+eight in room 1. With `--release cd` it runs the CD's routines the same way.
+
+The engine worked the slots out anew at every use. The arrival during the
+first chief's talk then gave troop 26 slot 0, and `GIVE ORDERS` opened its
+orders instead of troop 1's. On the DOS floppy the engine now keeps the last
+classification and reads it for the rows, the figures, the portrait and the
+verbs. It builds it where the room is drawn (entry, load, leaving the map, a
+talk that closes and builds the room again), after a rally, after a period in
+which a hired troop arrives while the rows show (room 2, or room 1 in a
+battle), as a raid begins around Paul, when the fortress he is in turns
+sietch, at the end of a battle, the captain's state with it, and at the end of
+FIGHT FOR A WHOLE DAY (the draw at `CS:136d`). It classifies at each use only
+in a room nothing was built for. The DOS CD does the same; the Amiga and the
+Sega CD are unchanged.
+`check_floppy_room_people.py chiefs-period`, `chiefs-arrival`,
+`chiefs-arrival-closed` and `chiefs-arrival-room` walk the constructed states;
+`chiefs-arrival` fails on the engine as it was.
+
+The engine had gone on classifying at every use while Paul was in a battle,
+so a ninth troop arriving during a chief's talk there took his orders too.
+`battle-arrival` and `battle-arrival-kept` fail on that engine.
+`battle-arrival-room`, `battle-raid` and `battle-landing` guard the places
+where the list is now built in a battle; the earlier engine passes them.
+
+The engine had built the room's people at a battle's end without the
+captain's state. `check_floppy_room_people.py captain-battle-end` covers it
+on a state the original cannot make (Paul in room 3 with a battle to end).
+The engine can still reach that room in a battle, because its blank compass
+takes clicks (seen on the same save with Paul at the front).
+
+When the fortress turns sietch the engine also reads the sietch's rooms: it
+had kept the fortress's room table, so that room 2 showed another picture and
+a Paul standing in room 3 stayed in a room 3 of the sietch. With the kept
+classification the old chiefs alone stayed listed until Paul left the room.
+During a talk the engine leaves the talk open, keeps the speaker's slot, and
+builds the people as it closes, after a companion's too.
+`check_floppy_room_people.py fort-turns`, `fort-turns-talk` and
+`fort-turns-follower` (and the same with `cd-`) walk the held fortress with
+its byte `0x0b` set to 39; the original's conversion and builder were run by
+themselves on it (`check_floppy_room_people_original.py`).
+
+Open: after a talk in a battle, a click in the view outside the rows draws the
+room again (`CS:9efb-9f22 -> 3065`), which builds its people; the engine does
+not (read, not run).
+
+Not established: the game itself was not run for any of this; that a lost or
+captured troop's chief stays listed over single periods and MASSIVE ATTACK
+rests on the code and has no check; the story events that pass periods through
+`139f` (`CS:17da`, `2fdb`, `3a12`) were not compared; the redraw
+after a conversion or at a battle's end was not run, and what it does to an
+open talk rests on the code. By a reading of its code, the engine's talk with a
+contacted troop on the map still takes its troop from the room's chiefs
+where there are any, not from the slot the original writes (`CS:87c3`).
+
+### After the freed slaves rally
+
+In the same held fortress the original was asked `" RALLY ME "` in room 3.
+The Fremen answered "These Harkonnens have despised us and treated us badly
+for too long...", troop 30's occupation went from `0xa0` to `0x22` and the
+menu became the chief's. The next click on the view went on with the Fremen's
+interrupted topic: "Me and my men are so grateful to you for having freed us."
+After STOP TALKING the room listed `Fremen Chief` and `2nd Fremen Chief`.
+The recruitment callback (`CS:a07e-a10f`) never touches the dialogue cursor,
+as with COME WITH ME. The engine had closed the conversation on that click
+unless it had begun as a room greeting; it now keeps the interrupted topic
+for an accepted recruitment. `scripts/check_floppy_room_people.py
+held-fort-rally` replays the sequence. A refusal only returns (`CS:a0b7`)
+and leaves the cursor alike, so the engine keeps the topic after it too.
+Two replays of the original show it: a refused RALLY ME in the same room
+(`ds:4311` stays `0xdd0b`, then the next line follows), and at Tuono-Tabr in
+phase 3 a refused WORK FOR ME (`0xdcef`), after which the interrupted line
+starts again from its first balloon.
+
+### The floppy zooms once a talk
+
+`CS:3d68` draws the talk's background. Outside a battle it returns at once
+while bit 7 of `ds:42fb` is set (`3d72`); otherwise it takes the speaker's
+recorded anchor, sets the bit (`3d97`) and zooms. The talk menu's close
+callback clears the bit (`CS:a278`: `a2b8 -> a2e9 -> a308`), also for a
+speaker who has just agreed to follow. While `ds:11d6` is nonzero (travel)
+the callback leaves by another way (`a292-a2a9`) and keeps the bit; no zoomed
+talk was looked for there. So the zoomed room is drawn once and stays, also
+when an accepted recruitment turns the menu to the chief of the new troop
+(`a0f6-a10c`). In the fortress replay the pixels in x 230-319, y 112-149 were the same before
+RALLY ME, after it and on the next line (`fr-11` to `fr-13`), and at
+Habbanya-Timin before and after (`palace-route/ch17`, `c17-07` and `c17-08`).
+The engine chose the window anew for every picture and moved it to the new
+chief's anchor. On the DOS floppy it now keeps the first one it zoomed on
+(`check_floppy_people_drawing.py recruit-zoom`). It forgets it as the next
+talk opens rather than at the close, which is the same to the player, as
+nothing else reads it.
+The CD's routine (`seg000:3af9`) reads the same instruction by instruction,
+and so do the recruitment (`95c1-9652`) and the talk menu's close callback
+(`97cf`, bit `ds:47a4`). Its captures do not show the same picture. In
+`sp-07-tuek-troop-works` and `sp-11-harg-troop-works` of the CD's day one,
+after `" WORK FOR ME "` is accepted the view is enlarged on the new chief's
+anchor, not the old one: with the floppy's rule the engine differed from them
+in 27 % and 57 % of the view, without it only in the moving mouth. So the CD
+keeps choosing the window anew. What draws the room again there was not
+found: nothing that `95c1` calls directly reaches `2db1`. The Amiga and the
+Sega CD were left as they were.
+
+The same routine decides who is seen behind the portrait. It draws the empty
+room only on its way to that zoom. In a battle (`ds:2b`) it jumps at once to
+`CS:c335` (`3d68-3d6f`). That is also the last step of the zoom (`3dc4`): it
+copies the view's rectangle (`ds:147d`) from the buffer at `ds:fe11` to the
+one at `ds:fe09`. So in a battle nothing is redrawn without people and
+nothing is zoomed. No battle talk was replayed in the original; the engine
+shows its night view unzoomed behind the portrait.
+`check_floppy_talk_backdrop_original.py` runs `3d68` and the close callback
+by themselves and shows these paths.
+
+For a speaker without a marker (`3d8e-3d90`), as a follower is, `3d68`
+returns, and the room stays on screen as it was, its people and ornithopters
+drawn. The captured originals show it: the chief and the captain stand
+beside Jessica's and Chani's portraits (`cp-13`, `cp-14`, `cp-17` of the
+staged captain replay), and at the palace front the room is not zoomed while
+Gurney or Harah talks, also after `" STAY HERE "`, when the speaker still
+has no marker (`chapters/ch05`, `c5-20` to `c5-24`). The engine drew the
+empty room behind every ordinary speaker. On the DOS floppy it now empties
+it only when it zooms, and a follower who says he will stay is not drawn
+until the talk closes (`check_floppy_people_drawing.py follower-talk`).
+
+The DOS CD does the same, because `3af9` returns at `3b21` for a speaker
+without a marker before it draws anything (read, floppy and CD compared
+instruction by instruction). No CD capture shows a follower talking; the
+pictures of the CD's day one and flight that have a talk are unchanged by
+this. `check_cd_follower_talk.py follower-talk` walks to Gurney at Carthag-Tuek and checks
+that the Fremen chief stays beside him. The CD's scripted speeches keep the
+empty room, and the Amiga and the Sega CD are unchanged.
+
+The empty room that is zoomed has no parked ornithopters either: `3d97` sets
+bit 7 of `ds:42fb` before the room is drawn again, and `3cb9` skips them while
+bit 7 or bit 0 is set (CD `3b28`, `3a4a`, `ds:47a4`; read, both). It can be
+seen. A companion told to stay at the front of a sietch takes a place in the
+room, and in the engine's walk from a new CD game Gurney's window there
+(anchor 77,95) holds the craft's nose, which showed at the right edge of the
+zoomed view. The DOS releases now leave the parked ornithopters out of that
+picture (`check_cd_follower_talk.py front-zoom`, run on the CD only). No
+capture of the original shows such a talk, so the pixels were not compared.
+
+### A follower's portrait stays after the talk
+
+The talk's close (`CS:a278`, CD `seg000:97cf`) takes the balloon away
+(`9875`, CD `8c8a`), which copies its rectangle back from the buffer with the
+room and draws the head's current frame again. Outside travel (`ds:11d6`, CD
+`11c9`), with the view not zoomed (`ds:42fb` bit 7, CD `47a4`) and no battle,
+a speaker who still follows Paul then ends at `a130` (CD `9673`), which only
+handles the companion boxes. So the portrait stays on the picture of the room
+(`cp-15-view`, `cp-18-view`, `cp-19-page1`). In a battle it is taken away
+(`a2e0`, CD `9840`).
+
+- **The head goes on moving.** `a537` is not called, so the timer task `a454`
+  stays; the memory of `cp-15-view` has `ds:4328` `0xd0` and the task's frame
+  pointer set.
+- **It stays a hit area.** The balloon's entry (`ds:2282`) is off, the
+  portrait's (`ds:2290`, the rectangle of the sheet's animation header, copied
+  at `9ce4`) and the view's (`ds:229e`) stay on (read from the memory of
+  `cp-15-view` and `cp-18-view`). A click on the portrait opens its owner's
+  talk again (`9f28`, CD `945b`). A click on the rest of the view draws the
+  room again before the click is taken (`9efb -> 3065 -> 9cff`, CD `9447 ->
+  2db1 -> 9215`), with its people and the first page of rows.
+- **What takes it away** is whatever draws the view: the room drawing
+  (`3065`, CD `2db1`: a view click, a period where `ds:4297` is set, WAIT),
+  another room, the map and the other screens, a new talk that zooms. A page
+  turned with " Others..." and a period that draws no room leave it.
+
+The engine redrew the room without the portrait. On the DOS releases it now
+keeps the head's sheet and draws its rest frame over the room until the
+original would draw the view again, and takes the two clicks. Its own redraws
+(pressed rows, " Others...", the period's day counter) keep it. Against the
+original, `cp-19-page1` differs in no pixel of the view and `cp-15-view` only
+under the pointer. `check_floppy_people_drawing.py follower-talk` compares
+those pictures and `follower-portrait` walks the clicks and a period; both
+fail on the engine as it was.
+
+Not built: the head's idle movement (the engine has none during a talk
+either; in `cp-18-view` eyes and mouth have moved on), the pointer's shape
+over the portrait, and the strip of a wider portrait that the original leaves
+beside a narrower follower who talks next (by its code; not replayed). The
+two clicks and the period were read in the original, not replayed. The DOS CD
+has the same code; no CD picture of this was compared.
+
+### The captain's threat is a companion's verb
+
+The floppy talk menu is set up at `CS:9bb6`. For any speaker other than the
+captain (record byte `0x0e` not 12), while the captain stands in the room
+(`ds:12` bit 12) and is not overpowered (`ds:10a7` bit 4), the middle verb is
+COMMAND1 `0x92`, `" OVERPOWER THE PRISONER "`, with callback `CS:a048`. This
+test comes before the chief's GIVE ORDERS TO TROOP and the Fremen's
+recruitment verb. The captain's own menu falls through to `" COME WITH ME "`.
+The callback sets the speaker's bit in `ds:ee` (every chief speaks through
+record 15) and, the first time, takes `0x29` from the troop's motivation and
+from `ds:ed`; a negative result sets occupation bit `0x10` and `ds:10a7` bit
+4. The DOS CD has the same code at `seg000:90bd-90d7` and `9584-95be`.
+
+The engine had put the verb in the captain's own menu, where only one
+threat was ever possible, so a captain with motivation `0x29` or more could
+not be overpowered at all.
+
+No retained original save holds a captain, so one was staged: in a copy of
+the held-fortress save, Harkonnen troop 31 (occupation `0xa0`, motivation
+`0x46`) was linked into the place's chain and Jessica's and Chani's records
+were put with Paul. This is a constructed state. The original executable,
+replayed from it, greeted Paul in room 3 ("Come closer, you miserable rat,
+and I'm going to chop you.") with the captain's menu reading `" TALK TO ME
+" / " COME WITH ME " / STOP TALKING`. The room listed `Harkonnen Captain /
+Fremen / Fremen Chief / Others...`, then `JESSICA / CHANI / Others...`.
+Jessica's menu offered `" OVERPOWER THE PRISONER "`; she answered "I can't
+overpower him alone. I need help." (`ds:ed` `0x1d`, `ds:ee` `0x0002`).
+`scripts/check_floppy_room_people.py captain` applies the same patch to the
+hash-checked save and repeats the clicks. The staged `captain` story setup
+used by `scripts/check_raids.sh` now brings Gurney along on both DOS releases.
+A chief or a Fremen as the speaker, and a natural arrival at a beaten
+captain, were not replayed.
+
+Each speaker's threat counts once: `CS:a054` tests the speaker's bit in
+`ds:ee` before anything is taken. The list is cleared only where the room's
+people are built (`CS:347f`, a rally's build included), which the close of a talk with a companion
+who still follows does not do (see the next section); in the replay `ds:ee`
+was still `0x0002` after Jessica's talk had closed. The engine cleared it
+after every talk, so one companion asked twice overpowered the captain
+alone. It now keeps the list wherever the original keeps the room's
+people. The threat's answer is presented like the other verbs' answers
+(`CS:a078 -> a1bf -> a79b`) and leaves the speaker's topic where it was;
+the engine closed the talk after it and now goes on with the topic.
+`check_floppy_room_people.py captain-twice` asks Jessica twice and
+`captain-fremen` lets the freed slaves make the threat; neither sequence
+was replayed in the original.
+
+### Which page of room rows returns after a talk
+
+The page of the room menu is its skip byte `ds:2599`. It is cleared only
+when the room records are built again (`CS:31a2`). Every talk closes
+through the talk menu's close callback, `CS:a278`:
+
+- The view was zoomed on a speaker who stands in the room (`ds:42fb` bit 7,
+  set at `CS:3d97`, never during a battle): `a2e9 -> a319` builds the
+  records again and the room is on its first page.
+- Not zoomed, and the speaker still follows Paul (record flag `0x40`,
+  `a2c5`): `jmp a130`. Nothing is rebuilt and the page stays.
+- Not zoomed, and the speaker does not follow: `a2ce`, then `a319`, unless
+  Paul is in a battle (`ds:2b`), where the page also stays.
+
+An accepted recruitment builds the records at once (`CS:a0dd-a0e3`), and so
+does leaving the troop map after GIVE ORDERS TO TROOP (`CS:5e64 -> 315a`).
+
+Replays of the original show both outcomes. In the staged fortress replay
+the companions stood on the second page (`JESSICA / CHANI / Others...`).
+After Jessica's talk closed, by a click on the view, the second page was
+still shown (`ds:42fb` 0, `ds:2599` still `0x10`) and a click on its second
+row opened Chani. In the retained captures `palace-route/ch18` (Harah,
+opened from the second page of the COMM room) and `smugglers/duncan-argue`
+(Duncan, in a patched save) the speaker stands in the room (`ds:42fb`
+`0x80`) and `ds:2599` is 0 after the talk: the first page.
+
+The engine went back to the first page after every talk. On the DOS floppy
+it now notes the page when a talk is opened from a room row and returns to
+it by the rule above; a talk opened in any other way never does. The DOS CD's
+close callback (`seg000:97cf`) has the same branches and follows the same rule.
+`scripts/check_floppy_room_people.py page` replays the Duncan save: the
+second page returns after Chani's talk and the first after Duncan's. Three
+branches rest on the code only: the page kept during a battle, an accepted
+STAY HERE, and a talk closed while no line is showing (`CS:9f1b`).
+
+### The page of rows over a period and over a menu
+
+The period handler draws the room again (`CS:3065`, CD `seg000:2db1`), and
+with it the rows from their first page (`31a2`, CD `2efb`), only where
+`ds:4297` (CD `473b`) is set (`CS:1ed3-1f12`, CD `1b90-1bcf`): the arrival,
+the two battle cases and the change of place listed under "The slots last
+until the room's people are built again". The builder of the records has
+three other callers: the room drawing (`3177`), a rally (`a0e0`, CD `9623`),
+the close of a talk that builds the room again (`a319`, CD `9879`), and a
+landing (`43c5`, CD `4171`). The palace plan (CD `18ee`, menu `ds:2012`) and
+the message list (CD `2898`, `ds:1fc2`) are menus pushed over the room's
+rows; closing one (CD `19fc`, `29d4`) draws the picture again and leaves the
+records. MASSIVE ATTACK (CD `7317-7391`) draws no room. WAIT and FIGHT ONE
+DAY do (CD `0fa7 -> 189a -> 2db1`).
+
+The engine drew the room after every period and every closed menu, which set
+the page back to the first. On the DOS releases it now keeps the page unless
+the original starts again, counts an arrival in room 1 of a battle as one,
+and draws the room after FIGHT ONE DAY. `check_floppy_room_people.py
+page-period` holds the second page over a period and over the palace plan and
+fails on the engine as it was; `page-arrival` checks that an arrival still
+brings the first page back. Only the code was read in the original; the
+message list, MASSIVE ATTACK, FIGHT ONE DAY and the battle cases have no
+check. The CD's music menu was not traced and still returns to the first page.
+
+The change of place is a held fortress turning sietch in a period (above, "A
+taken fortress turns sietch under Paul"). `check_floppy_room_people.py
+page-conversion` and `conversion-room` walk staged states of the fortress save:
+the rows start from their first page again, and Paul stands in room 2 where he
+was in room 3. The code was read; the game was not run.
+
+In the fortress replay Chani's answer was "This Harkonnen is really mad.";
+her threat brought `ds:ed` to `0xf4`, `ds:ee` to `0x0082`, `ds:10a7` to
+`0x30` and the troop's occupation to `0xb0`, and she said "We were enough
+to handcuff him... he's yours now: you can question him." `Others...` then
+led back to the first page. The original's picture after her success still
+shows `" OVERPOWER THE PRISONER "` in her open menu: the verbs are chosen
+when the menu is built, as the talk opens (`CS:9bb6`, called from `9ee7`,
+and from `a10c` after an accepted recruitment). The engine chose the verb
+again at every redraw, so the row turned into `" STAY HERE "` and a second
+click there asked her to stay. It now keeps the verb chosen when the talk
+opened; a second click repeats the handcuff line (`captain-twice`; that
+second click was not replayed in the original). No other release was
+replayed.
+
+### The beaten captain names his fort and its direction
+
+The captain's sentence 146 is "There is a fortress not very far `\x89`,
+called `\x81`-`\x82`." When the talk with him opens, floppy `CS:9e18-9e51`
+finds the nearest hidden fortress (`ds:e2`, `ds:e4`), or the one his troop
+remembers (troop word `0x0c`), computes its compass eighth from Paul's
+place (`CS:60d4`), stages that place for the conditions (`CS:35ca`), writes
+its two names to name words 1 and 2 (`CS:3144`) and writes COMMAND1 `0xce`
+("northwards") plus the eighth to name word 9, `ds:120a`.
+
+The engine staged only the conditions, so the sentence kept the names of
+the place Paul stood in. It also built name word 9 from `0xda`, the CD's
+"northwards"; on the floppy `0xda` is a book topic and `0xdd` is "an orni".
+The same wrong base was used for the nearest findable sietch (`CS:60bf`),
+which the chiefs' sentence 345 reads. Both now use `0xce` on the DOS
+floppy and on the Amiga (see the last paragraph of this section). Before, the staged replay printed "not very far an orni, called
+Arrakeen-Ti..."; now it prints "not very far westwards, called
+Arrakeen-Tabr."
+
+In the original replay the word was `0xd4` (westwards) when his talk
+opened and `0xd1` (south-eastwards) one game-time step later, and the
+pictures read "south-eastwards, called Arrakeen-Tabr.", "There are 3 troops
+there." and "It's a heavily defended fortress." The step explains it. The
+period's events stage other places, so the time step keeps the place that
+was staged before them and stages it again afterwards (`CS:1eaf` and
+`1ec8-1ec9`; the DOS CD likewise, `seg000:1b6c` and `1b85-1b86`). Here that
+place is the captain's fortress, and staging it writes name word 9 from the
+eighth of its own nearest findable sietch (`CS:60bf-60c2`). Which of the two
+directions a player sees depends on when the clock steps.
+
+The engine staged the place Paul stands in after every period. A period
+ending during the captain's talk therefore made him describe the fortress
+Paul was in ("southwards", "There are 0 troops there.", "The fortress is not
+well armed."), and his fort was not revealed. On both DOS releases the time
+step now stages again the place staged before its events; the Amiga and the
+Sega CD keep the earlier behaviour until their code is read. In nearly
+every state that place is where Paul stands; it differs during a troop's
+talk on the map and during the captain's. `check_floppy_room_people.py
+captain-period` lets one period pass after his talk opens and reads the
+three lines of the original's pictures. The CD was not run for this, and
+sentence 345 itself was not replayed in either program.
+
+The Amiga program has the same staging: `addi.w #$ce,d0` at 0cce0 in its
+captain routine (0ccba-0ccf2) and `addi.w #$ce,d0` at 079ce in its
+nearest-place pass, with COMMAND2 "northwards" at 0xce. The engine now takes
+the captain's name block of `World::prepareCaptain` and the `0xce` base on
+the Amiga too, so a staged Amiga captain says "There is a fortress not very
+far westwards, called ..." where it said "an orni" before. The code was read
+and the word the code computes was checked; the Amiga's pictures were not
+compared with the original. The DOS CD stages the same words with the base
+`0xda` (`seg000:9356-9367`). The engine had not written them on the CD, so the
+direction left in name word 9 was that of the nearest findable sietch, seen
+from the captain's fort; on the captain of the `captain` story setup (troop 41
+at place 2) it said "south-eastwards" and now says "northwards" (the fort he
+knows there is the one he stands in). On the captain staged in the held
+fortress the CD says "westwards" (`cd-captain`), as the floppy does. The CD's
+captain was not replayed in the original. The place-name rule that
+re-names the place on the talk's close (`scene.cpp`) holds for both DOS
+releases; its Amiga code was not read. `scripts/check_dos_recruit_and_range_rules.py
+captain-amiga-direction` runs the staged Amiga save (SHA-256 checked) through
+the captain's clicks.
+
+### The nearest fort across the longitude seam
+
+The beaten captain's fort is the nearest hidden fortress to the place where
+he was beaten, or the one his troop remembers. The original's search (floppy
+`CS:604a-6064`; CD `5299-52a0` and Amiga `07926-0792e` have the same 16-bit
+code) takes the longitude difference as a 16-bit value (`mov cx,[si+2]; sub
+cx,dx; jns; neg cx`), then keeps the high byte of that absolute value
+(`mov cl,ch; xor ch,ch`), and the larger of it and the latitude difference
+counts. The longitude goes round the planet, so a fort across the seam is a
+short way off.
+
+The engine took `ABS()` of the plain int difference, so such a fort was
+counted at its unwrapped distance. On a staged save (the held-fortress save,
+place 35 current, the captain knowing Tsympo-Clam, troop 31's remembered place
+word `0x0c` = place 35), the original's arithmetic gives distance 14 for the
+fort at place 31, and sentence 146 with the reveal follows. The engine gave
+distance 32 and said "In this area, there are no fortresses that you don't
+know yet" (sentence 145). The original's result comes from an 8086 interpreter
+run of CS:6025 on captured memory, which reproduces the captures at
+checkpoints cp-19 and cp-21; the original program was not run on this save.
+Over saves the reviewers had, 45, 36 and 31 of 350 slot results differed
+(new game, day-38 save, chapter-18 save), and the nearest findable sietch,
+used by sentences 345 and 346, differed at places 26, 27 and 69. None of the
+retained raid saves changed a decision.
+
+The engine now takes the difference as an `int16` before `ABS()`, as
+`battle.cpp` already did. Other searches over longitude differences were read
+and not changed: `story_scene.cpp` (the stock search) and `world.cpp` (the
+nearest place, and `cellDistance`) already cast the difference to `int16`;
+`troops.cpp` (the march step) and `map.cpp` (facing) use a signed 16-bit
+difference. The comparison with the original was made by reading their code,
+not by running each search.
+
+`scripts/check_dos_recruit_and_range_rules.py captain-seam` stages the save
+from the held-fortress save (SHA-256 checked) with the same bytes as the
+state above and walks to the captain. Not established: the CD and the Amiga
+searches were not replayed; the staged state is constructed, not one that the
+original reached in play.
+
+The same staging feeds the raids: `World::raidSource` and `pickRaidTarget`
+read the nearest forts (`ds:dc/de`, `ds:e2/e4`), so a fort across the seam can
+now be the one that raids a sietch, and the campaign bot, which asks
+`raidSource` where its soldiers and miners are safe, takes other paths.
+
+**The campaign bot after this change.** `scripts/check_speedrun.sh campaign`
+then failed on the CD with seed 1 (5 forts left on day 118). A build with only
+this line put back gave the bot log of the engine from before the change, line
+for line. The raids are the original's rule; the bot was at fault. It never
+gave a new job to a troop freed after its capture (occupation `0x22`, `75af`),
+so its army ran short and, after a lost defence, stayed empty. When no free
+army is strong enough for the weakest fort, it now gives those troops SPECIALIZE
+IN ARMY in their popup. Measured with seeds 1-12 on the floppy and the CD (24
+runs): a `BLOCKED` line in 5 runs on the engine from before this line's change,
+7 with it and the old bot, 1 with the new bot (CD seed 2, which still ends the
+campaign after a reload). The full game, seeds 1-6 (12 runs), stays fragile:
+see the note under "The speedrun check".
+
+### The DOS CD has the same room rules
+
+The CD's code was compared with the floppy's instruction by instruction. These
+rules are the same apart from data addresses and the numbers below:
+
+| Rule | Floppy `CS` | CD `seg000` |
+|---|---|---|
+| Builder of a room's people | `3334` | `3090` |
+| Captain's and smuggler's records cleared first | `33d5` | `3131` |
+| Classifier of a troop, slot counter, prospectors' slot | `3412-3499` | `316e-31f5` |
+| Names of the chiefs' rows | `3386-33c2` | `30e2-311e` |
+| Troop behind a chief | `768f-7698` | `68f5-68fe` |
+| Arrival of a troop flags a redraw | `90c5-90f3` | `83c9-83f7` |
+| End of a battle flags a redraw | `1f49-1f55` | `1c06-1c12` |
+| A raid begins the battle around Paul | `2318-232b` | `2000-2013` |
+| A whole day of fighting and a wait draw the room at their end | `131f-136d`, `138b-139d`, `139f` | `0f48-0fa7`, `0fc5-0fd7`, `0fd9` |
+| A fortress turns sietch under Paul | `7b90-7baf`, `7b49` | `6e28-6e47`, `6de1` |
+| WORK FOR ME: refusal, rally, new room records | `a0b7`, `a0dd-a10c` | `95fa`, `9620-964f` |
+| Threat | `a048` | `9584-95be` |
+| Verb of the other speakers, chosen when the talk opens | `9bb6-9bf5`, from `9ee7` | `90bd-90fc`, from `9409` |
+| `" RALLY ME "` once Paul has met Stilgar | `9be6-9bed` | `90ed-90f4` |
+| Close of a talk, page of rows | `a278`, `31a2` (`ds:2599`) | `97cf`, `2efb` (`ds:1f0f`) |
+| Captain's sentence | `9e40-9e51` | `9356-9367` |
+
+The numbers:
+
+- A person row's `COMMAND` id is the character plus `0x78`; the floppy adds
+  `0x6e` (`3375`, CD `30d1`). So Harah, the captain, the smuggler and the
+  Fremen are `0x80`, `0x84`, `0x85` and `0x86` (floppy `0x76`, `0x7a-0x7c`),
+  the chiefs `0x87` (first) to `0x8e` (eighth) and the prospectors' chief
+  `0x8f` (floppy `0x7d-0x85`).
+- The verbs' ids are `0x9c` (threat), `0x93` (GIVE ORDERS) and `0x96` (WORK
+  FOR ME; `0x97` RALLY ME); the floppy has `0x92`, `0x89` and `0x8c`
+  (`0x8d`).
+- The captain's direction words start at `0xda`; the floppy's at `0xce`.
+
+The engine looks the rows and verbs up by their text, so only the last number
+is in the code.
+
+The verb answers leave the talk's topic cursor alone as on the floppy: `TALK
+TO ME` reads and writes `ds:47ba` (`9486-94a5`), and `95c1-9652` and
+`9584-95be` do not write it, nor does the line walk they call (`9f9e`, which
+keeps its place in `ds:477c`). The engine now goes on with the topic after an
+accepted or refused recruitment and after a threat, and after COME WITH ME and
+STAY HERE, whose callbacks (`9533-956c`, `95e2-961a`) do not write it either.
+The CD also counts
+`ds:47dc` for the threat's line (`95b7`); its readers number the line's voice
+(`a6f1`), and the engine plays no voices.
+
+What the engine did on the CD before: it listed at most four chiefs in a
+sietch, listed troops in a battle that the original does not show, left a taken
+fortress empty (with the troops held in its room 3), could open another
+troop's orders, put the threat in the captain's own menu, where one threat was
+all there was, cleared the list of threats after every talk, named the wrong
+direction for the captain's fort, returned to the first page of rows after
+every talk, ended the talk after a threat, a recruitment, COME WITH ME or
+STAY HERE, and offered `" WORK FOR ME "` where Paul had met Stilgar.
+
+**What was run (none of it in the original program).**
+
+- The original's CD builder (`seg000:3090`), run by itself in a CPU emulator on
+  states the engine saved in campaign seeds 1-12, scenes and the palace plan
+  left out, travelling companions' records first moved to Paul. With a
+  temporary build that classified anew at every draw, all 11,481 CD states list
+  the same rows in the same order, and the floppy's builder all 6,113 states of
+  seeds 1-6. With the build kept between redraws, as the engine and the
+  original keep it, 32 CD and 8 floppy states differ from a fresh
+  classification, all in a sietch's room 2; they were not traced one by one.
+  Before this change the CD builder listed other people in 165 of 5,782 states
+  of the engine (another set of states, which also held the check scripts').
+- The CD engine on a constructed fortress (a temporary story setup, not in the
+  repository): two chiefs in room 2, each with his own troop's orders; in room 3
+  the captain, the Fremen and, on the next page, the held chief; a companion's
+  threat counted once, the Fremen's then overpowered him and the Fremen's topic
+  went on; the captain named a direction; WORK FOR ME turned the menu to GIVE
+  ORDERS and the topic went on; the companions' page stayed after a companion's
+  talk.
+- `scripts/check_raids.sh` (the captain case on both releases) and the other
+  `check_*.sh` scripts, the floppy's focused checks, `dune_regress.py verify`
+  (no picture changed against the engine before), the campaign bot with seeds
+  1-12 on the CD and 1-6 on the floppy, and the full game with seeds 1-6 on the
+  CD. The bot reached the same day, charisma and troop count in every run as
+  the engine before; seeds 3, 5 and 6 of the full game stop on both. Not run:
+  the floppy checks for the COMM reply scan, the desert viewport and the panel
+  fold campaign (they need retained original saves and frames), the IPA
+  preflight and `check_map_troops.sh` (no fixture save; it skips itself).
+
+The checks for this section on the CD are the `cd-*` cases of
+`scripts/check_floppy_room_people.py` (twenty-two walks of the CD engine on
+constructed CD saves, with the CD's own scripts in
+`tests/regression/cd-room-people-*.script`) and
+`scripts/check_floppy_room_people_original.py --release cd` (the original CD
+routines on the same states). The arrival with room 2 shown and the end of a
+battle are walked by `cd-chiefs-arrival-room` and `cd-captain-battle-end`; the
+latter's state, a battle with Paul in room 3, is one the game does not make.
+The floppy's battle cases and `chiefs-tap` have `cd-` twins (`cd-battle-*`,
+`cd-fight-day`, `cd-chiefs-tap`). The arrival in a battle, the raid, a whole
+day of fighting and the redraw of a wait were also run in the original's CD
+routines, by themselves.
+
+**Only read:** the close of a talk while travelling, and in the original the
+close of a talk during a battle (`cd-battle-arrival-kept` walks the engine's).
+No CD picture of any of these rooms was compared with the original.
+
+**The floppy's other talk rules** are on the CD too (2026-12-24), where the CD
+code reads the same. Besides `" RALLY ME "` and the topic after COME WITH ME
+and STAY HERE (above), with which both count `ds:1b`:
+
+| Rule | Floppy `CS` | CD `seg000` |
+|---|---|---|
+| A new follower is seated when the talk closes | `a0c5`, `a278` | `9608`, `97cf`, `9825` |
+| No zoom and the people kept for a speaker without a marker (ordinary speakers only) | `3d68-3d97` | `3af9-3b28` |
+| No spice shipment on a redraw | `384f` | `35ad` |
+| Bargaining count and listener cleared on the return to the room | `3065-30bd` | `2db1-2e07` |
+| Lines of the start-up phase triggers stay said | | original CD new-game save |
+
+**Not switched on the CD**: the zoom drawn once a talk (`3af9`, `3b03`,
+ds:47a4; see "The floppy zooms once a talk" above, where the captures of the
+CD's day one show another picture). The rule is still floppy only.
+
+One difference stays: the shipment's test of the agreed amount also takes
+ds:1158 on the CD (`35cf-35d6`; floppy `3871-3876` tests ds:c0 alone).
+`scripts/check_cd_talk_rules.py` runs the engine on the original CD program's
+new-game save: `startup` compares the said bits of the two book lines (the
+engine had loaded the dialogue again after the triggers and cleared them);
+`verbs` patches the save into a sietch and reads `" RALLY ME "`, the topic
+after COME WITH ME and the room behind the follower. The verbs' expectations
+rest on the code, which was read; no CD talk was replayed in the original.
+The floppy balloons' line count and the engine's recovery of its own old
+notebooks stay floppy only. The `dosFloppy()` tests in `story.cpp` (the
+shipments' random draws and replies) were not reviewed.
+
+## The compass in a battle (2026-12-23)
+
+- **The rule.** While Paul is in a battle (ds:2b != 0) the original's compass
+  box is blank, in a talk too, and none of its elements moves him. All four
+  releases have the same routine: it tests the battle flag first and then
+  copies the blank list of five elements, whose handlers are a bare return.
+
+  | Release | Test of the flag | Blank list | Handler |
+  |---|---|---|---|
+  | DOS floppy | CS:329F, to 32BE | ds:23B0 | 133D |
+  | DOS CD | seg000:2FFB, to 301A | ds:1D1E | seg000:0F66 |
+  | Amiga | hunk 0 45F0, to 4618 | 1CECE | 1BEC |
+  | Sega CD (USA) | sub-CPU F0AC, to F0D8 | 7EF2 | AA4E |
+
+  The rects are (262,168)-(263,169), (258,172)-(266,182), (270,170)-(279,182),
+  (283,172)-(291,182) and (266,186)-(291,191): the last four lie over the
+  arrows. This was read from the programs, not replayed in them.
+- **Keys and taps.** The original's way from an arrow key to a compass press
+  was not found (the floppy's keyboard interrupt, CS:E9A0, keeps key states in
+  a table at ds:F2C8). In the engine the arrow keys and taps on the view stand
+  for the compass arrows, so in a battle they do nothing either.
+- **The fault before.** The box was blank, but its arrows still took clicks: a
+  left-arrow click walked Paul out of a battle into the desert, the arrow keys
+  took him there and back, and in a talk the arrows were lit and ended it.
+- **Engine.** `roomNav` lights no exit in a battle, in rooms and in talks.
+  `panelAction` ignores the four arrows, whether they come from a click, a key
+  or a tap on the view. During a talk a click on the box does nothing and the
+  talk goes on; a tap on the view still turns the page. The battle's rows
+  (MASSIVE ATTACK, FIGHT FOR A WHOLE DAY, CALL A WORM), the people, the map,
+  the book and the options are as before, and the compass works again when the
+  battle is over.
+- **Checks.** `scripts/check_floppy_battle_compass.py` loads the held-fort save
+  with ds:2b set to 1, a state no original play makes. The expectations come
+  from the code above, the engine's log and the pictures (the box is one
+  colour, or has its arrows). `front` and `talk` fail on the engine before the
+  change and pass after it; `over` passes on both.
+- **Automated players.** `speedrunEnterRoom` does not use the compass in a
+  battle; without an arrow to press it changes the room directly, which it logs
+  as "assisted room entry". `speedrunFight` shows room 3 directly to speak to a
+  captain. The original has no such way out of room 1, so these are aids of the
+  bot, not moves of a player. The floppy campaign with seed 1 ends the same
+  before and after the change (15 forts, 79 reloads).
+- **Not checked.** No battle was run on the Amiga or the Sega CD, and no talk in
+  a battle on the CD.
