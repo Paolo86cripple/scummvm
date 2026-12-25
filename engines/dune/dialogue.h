@@ -75,6 +75,13 @@ struct GameState {
 	 * shows them under their topic with the speaker's header.
 	 */
 	Common::Array<uint16> notebook;
+	/**
+	 * DOS CD: where the line a phase trigger records belongs, -1 at the end.
+	 * A line whose event raises the phase (actions 11 and 12) is recorded after
+	 * the trigger's (seg000:a05a runs the event, a05e records), and the engine
+	 * runs the triggers afterwards.
+	 */
+	int notebookSlot = -1;
 	/** Where this release keeps the name table (0x11EB on the CD, 13 bytes later on the floppy; World sets it). */
 	uint16 nameTable = kNameTable;
 
@@ -183,6 +190,8 @@ public:
 	/** The next page of text; false when the conversation is over. */
 	bool next(Common::String &page, bool &newSentence);
 	void stop() { _active = false; _paused = false; }
+	/** Whether the line now spoken has another page (a 0xfe break in its text). */
+	bool hasMorePages() const { return _pageIndex < _pages.size(); }
 	/**
 	 * Events 4 and 5 (seg000:a244, a248) open the bargaining menu (ds:1ffe:
 	 * ARGUE, ACCEPT, REFUSE, WHAT ?) after their line: the conversation
@@ -255,6 +264,8 @@ public:
 	 */
 	void armGate() { _gate = 0xff; }
 	bool gateHeld() const { return _gate == 0xff; }
+	/** The line's event 7 shows the troop's equipment (floppy a9bd). */
+	bool gateShowsKit() const { return _gate == 0x80; }
 	/** Apply the line on screen's action now (a verb's answer, seg000:95e2-95f7). */
 	void finishPending();
 

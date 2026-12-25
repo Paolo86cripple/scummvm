@@ -406,7 +406,10 @@ bool MapScreen::open(Mode mode, bool selectDestination, bool fromFlatView) {
 		return false;
 	if (mode == kFlat && !loadFlat())
 		return false;
-	centreOn(_world.currentLocation());
+	if (_world.dos())
+		centreOnPaul();
+	else
+		centreOn(_world.currentLocation());
 	if (seedFromView) {
 		_longitude = viewLongitude;
 		_latitude = (int16)(viewLatitude - 18);
@@ -436,6 +439,31 @@ void MapScreen::centreOn(uint locationIndex) {
 	_latitude = CLIP<int16>((int16)(l.latitude - 18), -75, 75);
 	_longitude = l.longitude;
 	seedGlobe(l.longitude, (int16)l.latitude);
+}
+
+void MapScreen::paulPosition(uint16 &longitude, int16 &latitude) const {
+	// The Amiga and the Sega CD keep the place Paul left, in flight and in the
+	// desert too.
+	if (_flying && _world.dos()) {
+		longitude = _flightLongitude;
+		latitude = _flightLatitude;
+	} else if (_paulInDesert && _world.dos()) {
+		longitude = _paulLongitude;
+		latitude = _paulLatitude;
+	} else {
+		const Location l = _world.location(_world.currentLocation());
+		longitude = l.longitude;
+		latitude = (int16)l.latitude;
+	}
+}
+
+void MapScreen::centreOnPaul() {
+	uint16 longitude;
+	int16 latitude;
+	paulPosition(longitude, latitude);
+	_latitude = CLIP<int16>((int16)(latitude - 18), -75, 75);
+	_longitude = longitude;
+	seedGlobe(longitude, latitude);
 }
 
 void MapScreen::seedGlobe(uint16 longitude, int16 latitude) {
@@ -526,7 +554,18 @@ int MapScreen::hitArrow(int x, int y) const {
 	return -1;
 }
 
+bool MapScreen::pointOnScreen(uint16 longitude, int16 latitude, int &x, int &y) const {
+	return _renderer && _renderer->project(_latitude, _longitude, latitude, longitude, x, y, true) &&
+			x >= 4 && x < 316 && y >= 4 && y < 148;
+}
+
 bool MapScreen::placeOnScreen(const Location &l, int &x, int &y) const {
+	if (_mode == kFlat && _world.dos()) {
+		// The DOS programs put a place where they put a troop (floppy CS:7069
+		// -> b544), not on its map cell, and list those inside the window
+		// (ds:423f-4245).
+		return pointOnScreen(l.longitude, (int16)l.latitude, x, y);
+	}
 	if (_mode == kFlat)
 		return _renderer && _renderer->project(_latitude, _longitude, l.latitude, l.longitude, x, y);
 	// sub_1B647 in globe mode: four screen pixels per unit, the row
@@ -539,6 +578,24 @@ bool MapScreen::placeOnScreen(const Location &l, int &x, int &y) const {
 	x = 160 + ((deltaLongitude * 2 * length) / 65536) * 4;
 	y = 76 + (l.latitude - _tilt) * 4;
 	return (x - 160) * (x - 160) + (y - 76) * (y - 76) <= 76 * 76;
+}
+
+bool MapScreen::farSietch(const Location &l) const {
+	// How far Paul's mind reaches. Floppy CS:6bbe-6bcb (CD 5e1e-5e2b), in the
+	// routine that draws the places of the map and of its small windows: the
+	// distance from Paul (89a0, CD 7c8f: the longitude by the cell of his
+	// latitude, ds:43C7, against the rows) is greater than the contact range
+	// (floppy ds:1174, CD ds:1176); at the range itself the sietch is near.
+	if (!_world.dos()) {
+		const Location here = _world.location(_world.currentLocation());
+		return _world.cellDistance(here.longitude, here.latitude, l.longitude, l.latitude) >= _world.contactRange();
+	}
+	uint16 longitude;
+	int16 latitude;
+	paulPosition(longitude, latitude);
+	const uint along = (uint)ABS((int)(int16)(l.longitude - longitude)) / _world.unitsPerCell(latitude);
+	const uint across = (uint)ABS((int16)l.latitude - latitude);
+	return MAX(along, across) > _world.contactRange();
 }
 
 void MapScreen::drawIcons(Graphics::ManagedSurface &surface) {
@@ -558,8 +615,8 @@ void MapScreen::drawIcons(Graphics::ManagedSurface &surface) {
 			continue;
 		// ONMAP 122-126: the sietch mound, the red Atreides palace, a village,
 		// a fortress, the blue Harkonnen palace (58-70 are the troops' green
-		// ornithopters). The far-sietch variant (127, +5) needs the distance
-		// threshold the executable keeps at 0x1176, not decoded.
+		// ornithopters). On the DOS releases a sietch out of Paul's reach is
+		// 127, five on (floppy CS:6bb5-6bcb, CD 5e15-5e2b).
 		const uint16 frame = (uint16)(122 + kind);
 		uint32 offset;
 		uint16 width, height;
@@ -568,13 +625,34 @@ void MapScreen::drawIcons(Graphics::ManagedSurface &surface) {
 		if (!_icons->getFrameInfo(frame, offset, width, height, compressed, paletteOffset))
 			continue;
 		const int left = x - width / 2, top = y - height / 2;
-		_icons->drawFrame(frame, target, left, top);
-		// Hit map: the icon's box, first come first served.
+		uint16 farWidth, farHeight;
+		if (_world.dos() && kind == 0 && farSietch(l) && _icons->frameSize(frame + 5, farWidth, farHeight))
+			_icons->drawFrame(frame + 5, target, x - farWidth / 2, y - farHeight / 2);
+		else
+			_icons->drawFrame(frame, target, left, top);
+		// Hit map: the near icon's box, first come first served.
 		for (int py = MAX(0, top); py < MIN(152, top + (int)height); ++py)
 			for (int px = MAX(0, left); px < MIN(320, left + (int)width); ++px)
 				if (_index[py * 320 + px] == 0xff)
 					_index[py * 320 + px] = (byte)i;
 	}
+}
+
+void MapScreen::drawPaulSign(Graphics::ManagedSurface &surface, const Panel &panel) {
+	// Floppy CS:70b4-70d8 (CD 6314-6338): after the places and before the
+	// troops, "you are here": ICONES 0x4c at (x - 13, y - its height), (x, y)
+	// being Paul's position (42d8), if that lies in the map's window (7076),
+	// and clipped to it. The height is taken from the low byte of y alone
+	// (70d0: sub bl), so a sign that would start above the screen wraps to
+	// below it and is not seen. A flight marks its own position instead.
+	int x, y;
+	uint16 longitude, width, height;
+	int16 latitude;
+	paulPosition(longitude, latitude);
+	if (_flying || !pointOnScreen(longitude, latitude, x, y) || !panel.iconSize(0x4c, width, height) || y < height)
+		return;
+	Graphics::ManagedSurface window(surface, Common::Rect(4, 4, 316, 148));
+	panel.drawIcon(window, 0x4c, x - 13 - 4, y - height - 4);
 }
 
 // ---- DOS floppy troop icons (CS:74af-7715, 78ce-7923, c4b3-c52f) --------------
@@ -1007,11 +1085,10 @@ void MapScreen::drawWindowMarkers(Graphics::ManagedSurface &surface, const Commo
 		int16 latitude, const Panel &panel) const {
 	// loc_05dce: ICONES 0x3A + the place's kind (sietch, palace, village,
 	// fortress, Harkonnen palace); a sietch beyond the contact range
-	// (ds:1176) shows the distant variant, +5.
+	// shows the distant variant, +5.
 	Graphics::ManagedSurface clip; // drawn through a copy of the window so that they are clipped to it
 	clip.create(window.width(), window.height(), Graphics::PixelFormat::createFormatCLUT8());
 	clip.blitFrom(surface, window, Common::Point(0, 0));
-	const Location here = _world.location(_world.currentLocation());
 	for (uint i = 0; i < _world.locationCount(); ++i) {
 		const Location l = _world.location(i);
 		if (l.hidden())
@@ -1021,7 +1098,7 @@ void MapScreen::drawWindowMarkers(Graphics::ManagedSurface &surface, const Commo
 			continue;
 		const uint kind = l.type < 0x20 ? 0 : l.type < 0x21 ? 1 : l.type < 0x28 ? 2 : l.type < 0x30 ? 3 : 4;
 		uint frame = 0x3a + kind;
-		if (kind == 0 && _world.cellDistance(here.longitude, here.latitude, l.longitude, l.latitude) >= _world.contactRange())
+		if (kind == 0 && farSietch(l))
 			frame += 5;
 		uint16 width, height;
 		if (!panel.iconSize((uint16)frame, width, height))
@@ -1120,10 +1197,12 @@ void MapScreen::drawDensityOverlay(Graphics::ManagedSurface &surface, const Pane
 	drawZoomedWindow(surface, window, _longitude, centreLatitude, true);
 	drawWindowMarkers(surface, window, _longitude, centreLatitude, panel);
 	// map_draw_player_position_sprite: ICONES 0x4C (the red ornithopter) at (x - 13, y - h).
-	const Location here = _world.location(_world.currentLocation());
+	uint16 hereLongitude;
+	int16 hereLatitude;
+	paulPosition(hereLongitude, hereLatitude);
 	int hx, hy;
 	uint16 iw, ih;
-	if (!_densityTroop && windowProject(window, _longitude, centreLatitude, here.longitude, here.latitude, hx, hy) &&
+	if (!_densityTroop && windowProject(window, _longitude, centreLatitude, hereLongitude, hereLatitude, hx, hy) &&
 			panel.iconSize(0x4c, iw, ih)) {
 		Graphics::ManagedSurface clip;
 		clip.create(window.width(), window.height(), Graphics::PixelFormat::createFormatCLUT8());
@@ -1193,7 +1272,7 @@ void MapScreen::drawDensityOverlay(Graphics::ManagedSurface &surface, const Pane
 				tally(t.occupation);
 			}
 			if (spice == 0 && military == 0 && ecology == 0) {
-				panel.drawText(surface, "no troops", px + 0x71, py + 98, 0xfb, true);
+				panel.drawText(surface, word(panel, "no troops").c_str(), px + 0x71, py + 98, 0xfb, true);
 			} else {
 				int x = px + 0x71;
 				const uint counts[3] = { spice, military, ecology };
@@ -1211,9 +1290,11 @@ void MapScreen::drawDensityOverlay(Graphics::ManagedSurface &surface, const Pane
 			}
 		}
 	} else if (_densityMode) {
-		panel.drawText(surface, "TROOP OCCUPATION", px + 14, py + 98, 0xfe, true);
+		// The DOS strings bring two blanks of their own, so they start 8 earlier
+		// (floppy CS:643e and 6405, x = the box's + 6).
+		panel.drawText(surface, word(panel, "TROOP OCCUPATION").c_str(), px + (_world.dos() ? 6 : 14), py + 98, 0xfe, true);
 	} else {
-		panel.drawText(surface, "SPICE DENSITY", px + 14, py + 98, 0xfe, true);
+		panel.drawText(surface, word(panel, "SPICE DENSITY").c_str(), px + (_world.dos() ? 6 : 14), py + 98, 0xfe, true);
 		panel.drawText(surface, "-", px + 89, py + 98, 0xfe, true);
 		for (int k = 0; k < 16; ++k)
 			surface.fillRect(Common::Rect(px + 95 + 4 * k, py + 99, px + 98 + 4 * k, py + 104), (uint32)(kDensityRamp + k));
@@ -1309,6 +1390,10 @@ void MapScreen::drawLocationPopup(Graphics::ManagedSurface &surface, const Panel
 		return;
 	const char *kinds[4] = { "Sietch: ", "Palace: ", "Village: ", "Fort: " };
 	const uint kind = l.type < 0x20 ? 0 : l.type == 0x20 || l.type == 0x30 ? 1 : l.type < 0x28 ? 2 : 3;
+	if (_world.dos()) {
+		drawPlacePanel(surface, panel, sentences, index, kind, mx, my);
+		return;
+	}
 	const uint16 kindId = panel.findCommand(kinds[kind]);
 	const Common::String kindText = kindId != 0xffff ? panel.commandString(kindId) : Common::String(kinds[kind]);
 	// The popup's colours, found in the palette on screen.
@@ -1339,6 +1424,118 @@ void MapScreen::drawLocationPopup(Graphics::ManagedSurface &surface, const Panel
 	surface.frameRect(box, green);
 	panel.drawText(surface, kindText.c_str(), x + 10, y + 5, yellow, false);
 	panel.drawText(surface, _world.locationName(index, *sentences).c_str(), x + 4, y + 16, white, false);
+}
+
+void MapScreen::drawPlacePanel(Graphics::ManagedSurface &surface, const Panel &panel, const SentenceBank *sentences,
+		uint index, uint kind, int mx, int my) {
+	// The DOS panel (floppy CS:6d50-6ffx, CD 5fb0-627e): 106 wide, filled with
+	// 0x10 in a frame of 0x0a (CD 0xf8). What it holds goes by the class of the place
+	// (floppy 6ff2): 0, a sietch or a fort that Paul's side holds, is 88 high;
+	// 1, a village or a place being fought over, 60; 2, the palaces, a sietch
+	// not visited and a fort still Harkonnen, 30.
+	const Location l = _world.location(index);
+	const bool enemy = l.type >= Location::kFortressMin && !(l.status & 0x08);
+	uint harkonnen = 0, attacking = 0;
+	_world.countHostiles(index, harkonnen, attacking);
+	const bool battle = (l.status & 0x02) || (enemy && attacking);
+	uint level = 2;
+	if (battle)
+		level = 1;
+	else if (!enemy && (l.status & 0x10))
+		level = l.type < Location::kPalace || (kind == 3) ? 0 : kind == 2 ? 1 : 2;
+	static const int kHeight[3] = { 88, 60, 30 };
+	const int height = kHeight[level];
+	int x = mx + 15;
+	if (x >= 210)
+		x -= 130;
+	const int y = CLIP(my - height / 2, 4, 148 - height);
+	const Common::Rect box(x, y, x + 106, y + height);
+	_placePopup = box;
+	// The original fills with 0x10, black in its palette; 0 is black here.
+	surface.fillRect(box, 0);
+	surface.frameRect(box, _world.floppy() ? 0x0a : 0xf8); // the box record's byte 8
+
+	const bool floppy = _world.floppy();
+	const byte kindInk = floppy ? 0x0e : 0x9a, nameInk = floppy ? 0x0f : 0x96, waterInk = floppy ? 0x06 : 0x90;
+	auto text = [&](const char *key, int tx, int ty, byte ink, bool small) {
+		const uint16 id = panel.findCommand(key, true);
+		const Common::String line = id != 0xffff ? panel.commandString(id) : Common::String(key);
+		panel.drawText(surface, line.c_str(), tx, ty, ink, small);
+	};
+	static const char *const kKinds[4] = { "Sietch:", "Palace:", "Village:", "Fort:" };
+	text(kKinds[kind], x + 12, y + 4, kindInk, false);
+	panel.drawText(surface, _world.locationName(index, *sentences).c_str(), x + 4, y + 13, nameInk, false);
+	if (level == 2)
+		return;
+
+	int row = y + 13;
+	// Water, for a place of class 0 once Paul's events have bit 0x20 (floppy
+	// 6de6-6df2): the wind-trap's stock as drops, or "No wind-trap".
+	if (level == 0 && (_world.state().b(World::kPaulEvents) & 0x20)) {
+		text("water:", x + 4, row + 10, waterInk, true);
+		row += 17;
+		if (l.status & 0x20) {
+			uint count = l.water;
+			uint16 w = 0, h = 0;
+			if (count && _icons && _icons->frameSize(0x75, w, h)) {
+				// Side by side, closed up to fit the box (floppy 6f1a).
+				const uint room = box.right - (x + 4);
+				uint step = w + 2;
+				if (room / count < step) {
+					step = (room - step) / count;
+					if (step < 2) {
+						step = 2;
+						count = (room - w - 2) / 2;
+					}
+				}
+				for (uint i = 0; i < count; ++i)
+					drawOnmap(surface, 0x75, x + 4 + (int)(i * step), row);
+			}
+		} else {
+			text("No wind-trap", x + 10, row, waterInk, true);
+		}
+	}
+	row += 12;
+	if (battle) {
+		text("Battle:", x + 4, row, kindInk, false);
+		drawOnmap(surface, 0x8e + ((_world.battleGauge(index) + 15) >> 5), x + 51, row + 6);
+		return;
+	}
+	// The place's equipment, one column a kind, its pieces stacked and closed
+	// up to fit above the box's bottom (floppy 8b4e, 6f73).
+	text("Equipment:", x + 4, row, kindInk, false);
+	row += 10;
+	const byte counts[7] = { l.harvesters, l.ornithopters, l.knives, l.guns, l.modules, l.atomics, l.bulbs };
+	bool any = false;
+	int column = x + 4;
+	for (uint k = 0; k < 7; ++k) {
+		if (!counts[k])
+			continue;
+		any = true;
+		column += drawEquipmentColumn(surface, k, counts[k], column, row, box.bottom);
+	}
+	if (!any)
+		text("none", x + 16, row + 5, kindInk, false);
+}
+
+int MapScreen::drawEquipmentColumn(Graphics::ManagedSurface &surface, uint kind, uint count, int x, int top, int bottom) const {
+	// The ONMAP sprite of each kind (ds:1958 on the floppy).
+	static const byte kSprites[7] = { 0x63, 0x68, 0x71, 0x72, 0x73, 0x74, 0x77 };
+	uint16 w = 0, h = 0;
+	if (kind >= 7 || !count || !_icons || !_icons->frameSize(kSprites[kind], w, h))
+		return 0;
+	const uint room = bottom - top;
+	uint step = h + 2;
+	if (room / count < step) {
+		step = (room - step) / count;
+		if (step < 2) {
+			step = 2;
+			count = (room - h - 2) / 2;
+		}
+	}
+	for (uint i = 0; i < count; ++i)
+		drawOnmap(surface, kSprites[kind], x, top + (int)(i * step));
+	return w + 1;
 }
 
 void MapScreen::drawOnmap(Graphics::ManagedSurface &surface, uint sprite, int x, int y) const {
@@ -1426,7 +1623,7 @@ void MapScreen::drawInfoBox(Graphics::ManagedSurface &surface, const Panel &pane
 		return;
 	// text() keeps the carriage returns that command() strips.
 	Common::String text = sentences->text((uint16)(id + 1), false, _world.state());
-	patchRalliedCount(text, rallied);
+	patchNumber(text, rallied);
 	const Common::Rect box(10, 10, 190, 64);
 	surface.fillRect(box, 0xfb);
 	surface.frameRect(box, 0xf5);
@@ -1445,20 +1642,37 @@ void MapScreen::drawInfoBox(Graphics::ManagedSurface &surface, const Panel &pane
 		panel.drawText(surface, lines[i].c_str(), box.left + 10, box.top + 8 + (int)i * 10, 243, false); // the pen colour is inherited (not set by seg000:5bb0); the recording's text is this dark blue
 }
 
-void MapScreen::patchRalliedCount(Common::String &text, uint rallied) {
+uint MapScreen::patchNumber(Common::String &text, uint value) {
 	uint i = 0;
 	while (i < text.size() && (text[i] < '0' || text[i] > '9'))
 		++i;
 	while (i < text.size() && text[i] >= '0' && text[i] <= '9')
 		++i;
 	if (i < 3 || i > text.size())
-		return;
-	const uint n = MIN<uint>(rallied, 999);
+		return 0;
+	const uint n = MIN<uint>(value, 999);
 	const char digits[3] = { (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10) };
 	const bool hundreds = n >= 100, tens = n >= 10;
 	text.setChar(hundreds ? digits[0] : ' ', i - 3);
 	text.setChar(tens ? digits[1] : ' ', i - 2);
 	text.setChar(digits[2], i - 1);
+	return i;
+}
+
+Common::String MapScreen::word(const Panel &panel, const char *english) const {
+	const uint16 id = _world.dos() ? panel.findCommand(english, true) : (uint16)0xffff;
+	const Common::String result = id != 0xffff ? panel.commandString(id) : Common::String(english);
+	if (_world.dos())
+		logWord(result);
+	return result;
+}
+
+void MapScreen::logWord(const Common::String &text) const {
+	for (uint i = 0; i < _loggedWords.size(); ++i)
+		if (_loggedWords[i] == text)
+			return;
+	_loggedWords.push_back(text);
+	_log.line("Map word: " + text);
 }
 
 void MapScreen::draw(Graphics::ManagedSurface &surface, const Panel &panel, const SentenceBank *sentences, uint rallied) {
@@ -1474,10 +1688,14 @@ void MapScreen::draw(Graphics::ManagedSurface &surface, const Panel &panel, cons
 			Graphics::Surface view = target->getSubArea(Common::Rect(0, 0, 320, 152));
 			_renderer->draw(view, _latitude, _longitude);
 		}
-		// The frame around the map (dune-rust draw_background): four
-		// nested outlines in the panel's light colours.
-		byte colour = 0xfc;
-		for (int i = 0; i < 4; ++i, colour -= 2) {
+		// The frame around the map: four nested outlines in the panel's
+		// colours, i counting from the outermost. The DOS programs draw from
+		// the inside out, 0xfc first and 2 less each time (floppy CS:6907-692a,
+		// CD 5b69-5b8c, rectangle ds:423f = 4,4,316,148), so 0xf6 is outside.
+		// The Amiga and the Sega CD keep 0xfc outside.
+		byte colour = _world.dos() ? 0xf6 : 0xfc;
+		const int step = _world.dos() ? 2 : -2;
+		for (int i = 0; i < 4; ++i, colour += step) {
 			surface.hLine(i, i, 319 - i, colour);
 			surface.hLine(i, 151 - i, 319 - i, colour);
 			surface.vLine(i, i, 151 - i, colour);
@@ -1491,6 +1709,8 @@ void MapScreen::draw(Graphics::ManagedSurface &surface, const Panel &panel, cons
 	if (_mode == kFlat) {
 		drawVegetation(surface, panel);
 		drawIcons(surface);
+		if (_world.dos())
+			drawPaulSign(surface, panel);
 		drawTroopIcons(surface);
 	}
 	_placePopup = Common::Rect();
@@ -1531,6 +1751,16 @@ void MapScreen::drawPanelExtras(Graphics::ManagedSurface &surface, const Panel &
 		panel.drawIcon(surface, 40, 254, 171);
 		panel.drawIcon(surface, 53, 266, 171);
 	} else {
+		if (_world.dos()) {
+			// The globe's records (floppy ds:2458, CD ds:1dc6): the box's
+			// yellow square at (266,171) and the arrows round the planet; no
+			// companion boxes.
+			surface.fillRect(Common::Rect(35, 182, 55, 197), 0);
+			surface.fillRect(Common::Rect(58, 182, 78, 197), 0);
+			surface.fillRect(Common::Rect(254, 162, 296, 193), 240); // ds:2974
+			panel.drawIcon(surface, 6, 0, Panel::kTop);
+			panel.drawIcon(surface, 41, 266, 171);
+		}
 		panel.drawIcon(surface, 13, 22, 161);
 		panel.drawIcon(surface, 49, 38, 159);
 		panel.drawIcon(surface, 50, 54, 168);
@@ -1584,7 +1814,18 @@ void MapScreen::drawTroopInfoPopup(Graphics::ManagedSurface &surface, const Pane
 	int px = x + 4;
 	int py = y + 4;
 	const uint loc = (uint)_world.troopPlace(troopId);
-	Common::String header = (t.occupation & 0x40) ? panel.commandString(0x3b) : panel.commandString(0x3a);
+	// The original's COMMAND ids are 1-based and this table is 0-based: the
+	// popup asks for ids 0x30/0x31 (floppy 863f-8642), 0x3a/0x3b (CD 7919-791c),
+	// and for the status 0x35/0x36 (floppy 869e-86ac) or 0x3f/0x40 (CD
+	// 7978-7983). The DOS CD's table has Settled in 0x39, Going to 0x3a,
+	// Repairing 0x3e, Inactive 0x3f; the DOS floppy's 0x2f, 0x30, 0x34, 0x35.
+	// The Amiga and the Sega CD keep the values they had.
+	const bool dosCd = _world.dos() && !_world.floppy();
+	const uint16 settledCmd = dosCd ? 0x39 : _world.dosFloppy() ? 0x2f : 0x3a;
+	const uint16 movingCmd = dosCd ? 0x3a : _world.dosFloppy() ? 0x30 : 0x3b;
+	const uint16 repairingCmd = dosCd ? 0x3e : _world.dosFloppy() ? 0x34 : 0x3f;
+	const uint16 inactiveCmd = dosCd ? 0x3f : _world.dosFloppy() ? 0x35 : 0x40;
+	Common::String header = (t.occupation & 0x40) ? panel.commandString(movingCmd) : panel.commandString(settledCmd);
 	if (header.empty())
 		header = (t.occupation & 0x40) ? Common::String("Going to") : Common::String("Settled in");
 	panel.drawText(surface, header.c_str(), px + 8, py, ink, false);
@@ -1598,8 +1839,25 @@ void MapScreen::drawTroopInfoPopup(Graphics::ManagedSurface &surface, const Pane
 	Common::String job = jobBase != 0xffff ? panel.commandString(jobBase + (t.occupation & 0x0f)) : Common::String();
 	if (job.empty())
 		job = Common::String("Spice Mining");
-	Common::String line = Common::String::format("%s  %u men  Motiv. %u%%", job.c_str(), t.population, t.motivation);
-	panel.drawText(surface, line.c_str(), px, py, ink, false);
+	if (_world.dos()) {
+		// The job and the line under it are one string (floppy CS:8672-8675,
+		// string 0x32 counted from 1; CD 794c-794f, 0x3c): the job, a new
+		// line 7 rows down, "<men> men  Motiv. <motivation>%". The words
+		// between the two numbers are the chosen language's.
+		const Common::String form = panel.commandString((uint16)((_world.floppy() ? 0x32 : 0x3c) - 1));
+		Common::String words(" men  Motiv. ");
+		const char *after = strstr(form.c_str(), "<0");
+		const char *next = after ? strchr(after + 2, '\x91') : nullptr;
+		if (next)
+			words = Common::String(after + 2, next);
+		panel.drawText(surface, job.c_str(), px, py, ink, false);
+		const Common::String line = Common::String::format("%u%s%u%%", t.population, words.c_str(), t.motivation);
+		panel.drawText(surface, line.c_str(), px, py + 7, ink, false);
+		logWord(line);
+	} else {
+		const Common::String line = Common::String::format("%s  %u men  Motiv. %u%%", job.c_str(), t.population, t.motivation);
+		panel.drawText(surface, line.c_str(), px, py, ink, false);
+	}
 	py += 15;
 	byte r[World::kTroopSize] = {};
 	_world.saveTroopRecord(troopId, r);
@@ -1608,9 +1866,9 @@ void MapScreen::drawTroopInfoPopup(Graphics::ManagedSurface &surface, const Pane
 	if (!(t.occupation & 0x40)) {
 		Common::String status;
 		if (bits & 0x200)
-			status = panel.commandString(0x3f);
+			status = panel.commandString(repairingCmd);
 		else if (!(bits & 0x100) || (dissat & 0x30))
-			status = panel.commandString(0x40);
+			status = panel.commandString(inactiveCmd);
 		if (status.empty() && (bits & 0x200))
 			status = Common::String("Repairing");
 		if (status.empty() && (!(bits & 0x100) || (dissat & 0x30)))
@@ -1621,7 +1879,7 @@ void MapScreen::drawTroopInfoPopup(Graphics::ManagedSurface &surface, const Pane
 	}
 	// Equipment row.
 	py += 4;
-	panel.drawText(surface, "Equipment:", px, py, ink, false);
+	panel.drawText(surface, word(panel, "Equipment:").c_str(), px, py, ink, false);
 	py += 8;
 	int ex = px;
 	const int bottom = box.bottom;
@@ -1635,7 +1893,7 @@ void MapScreen::drawTroopInfoPopup(Graphics::ManagedSurface &surface, const Pane
 		ex += w + 3;
 	}
 	if (ex == px)
-		panel.drawText(surface, "none", px + 12, py + 5, ink, false);
+		panel.drawText(surface, word(panel, "none").c_str(), px + 12, py + 5, ink, false);
 }
 
 } // namespace Dune

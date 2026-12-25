@@ -371,12 +371,16 @@ void GameScreen::drawWalkView() {
 	const bool tall = _walkLng == 0x2001 || _walkLng == 0x3001; // the original's quirk (3.1)
 	if (_world.amiga()) {
 		amigaDesertView(_system, _resources, view, _state.w(GameState::kGameTime));
+	} else if (_world.dos() && !_world.floppy()) {
+		drawCdDesert(view);
 	} else {
 		drawSky(_system, _resources, view, tall ? kSkyLarge : kSkyNarrow, 320, skyPalette(), true);
 		setSkyPalette(false); // the hour's light, or the running blend (floppy 3b13)
 		_surface.fillRect(Common::Rect(0, kHorizon, 320, 152), kGroundColour);
 		drawLandscape(view, _walkLng, _walkLat, _walkFine, _walkLng, false);
 	}
+	if (_world.dos())
+		drawDesertHarvesters(view);
 	const byte black[3] = { 0, 0, 0 };
 	_system->getPaletteManager()->setPalette(black, 0, 1);
 	_viewOk = true;
@@ -467,6 +471,60 @@ void GameScreen::desertStep(uint direction, bool counted) {
 	drawRoom();
 	if (counted)
 		thirstCheck();
+}
+
+void GameScreen::showDesert() {
+	// The room view outdoors (ds:6's low byte is not 0x80): nothing moves
+	// Paul, so the map and the book give the desert back as they close.
+	applyStory();
+	_palacePlan = false;
+	_mode = kRoom;
+	_menu = kMenuNone;
+	_commList = -1;
+	updateRoomVars();
+	_voiceMode = defaultVoiceMode();
+	debugSetScene("desert");
+	drawRoom();
+	headUp("room");
+	dumpScreen(_system, "desert");
+	_idleStart = _system->getMillis();
+	maybeStartScene();
+}
+
+void GameScreen::restoreSavedDesert() {
+	_desert = false;
+	_walking = false;
+	// ds:6's low byte is 0x80 in a place and the latitude outdoors (floppy
+	// CS:31b2, 42e0), with ds:8 0xff (424a). Earlier engine saves made in
+	// the desert kept 0x80 there and load in front of the last place.
+	if (_state.b(World::kCurrentScene) != 0xff || _state.b(6) == 0x80)
+		return;
+	// ds:1150, the record of the place last left.
+	const int offset = (int)_state.w(_world.ds(0x1150)) - Location::kTableOffset;
+	uint place = offset >= 0 ? (uint)offset / Location::kRecordSize : 0;
+	if (place >= _world.locationCount())
+		place = 0;
+	_walkLng = _state.w(GameState::kLocationAndRoom);
+	_walkLat = (int8)_state.b(6);
+	_walkFine = _state.b(7);
+	_walkFrom = (int)place;
+	_walkSteps = 0; // ds:4291 is not saved
+	// The files hold no ornithopter beside Paul (a flight to a desert point
+	// never lands, floppy CS:51c7): he is on foot.
+	_desert = true;
+	_walking = true;
+	// Outdoors the engine keeps the words of the place last left; the
+	// names the save staged for the text codes stay.
+	const uint16 names[2] = { _state.w(_state.nameTable + 2), _state.w(_state.nameTable + 4) };
+	_world.setPosition(place, 1);
+	_state.setW(_state.nameTable + 2, names[0]);
+	_state.setW(_state.nameTable + 4, names[1]);
+	_state.setB(6, 0x80);
+	_state.setB(9, (byte)(place + 1));
+	_room = 1;
+	refreshRooms();
+	_log.line(Common::String::format("Desert: the save stands at %u/%d fine %u, last place %u",
+			_walkLng, _walkLat, _walkFine, place));
 }
 
 void GameScreen::thirstCheck() {

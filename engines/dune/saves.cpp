@@ -199,7 +199,32 @@ int SaveGame::slotTime(uint slot) const {
 	return READ_LE_UINT16(packed.data());
 }
 
-bool SaveGame::save(uint slot) {
+void SaveGame::writeDosPosition(byte *segment, const Desert *desert) const {
+	// The engine keeps the words of the place last left while Paul is
+	// outdoors; the DOS programs do not (walking out, floppy CS:422c-42c1,
+	// and the arrival, 4279-42a1), so the file gets what they would hold.
+	const uint place = _world.currentLocation();
+	const uint record = Location::kTableOffset + place * Location::kRecordSize;
+	WRITE_LE_UINT16(segment + _world.ds(0x1150), record); // the place Paul is at or last left
+	if (!desert)
+		return;
+	const uint16 latitude = (uint16)((desert->fine << 8) | (byte)desert->latitude);
+	WRITE_LE_UINT16(segment + GameState::kLocationAndRoom, desert->longitude);
+	WRITE_LE_UINT16(segment + 6, latitude);
+	segment[8] = segment[9] = 0xff;
+	segment[0x0b] = (byte)desert->longitude;
+	WRITE_LE_UINT16(segment + _world.ds(GameState::kCurrentLocation), 0);
+	// The records that travel with Paul (flag 0x40) move with him (431d).
+	for (uint c = 0; c < World::kCharacters; ++c) {
+		byte *r = segment + World::kCharacterTable + c * World::kCharacterSize;
+		if (r[0x0f] & 0x40) {
+			WRITE_LE_UINT16(r, desert->longitude);
+			WRITE_LE_UINT16(r + 2, latitude);
+		}
+	}
+}
+
+bool SaveGame::save(uint slot, const Desert *desert) {
 	if (slot >= kSlots || !loadMap())
 		return false;
 	const bool floppy = _world.layoutShift() != 0;
@@ -223,10 +248,16 @@ bool SaveGame::save(uint slot) {
 		_log.line("Saves: floppy journal exceeds the saved block; save not written");
 		return false;
 	}
+	// CD seg000:b454 copies the block from cs:aa, cursor ds:11bd. Its book
+	// stops at a zero word, which a087 writes after the last entry.
+	if (_resources.dosCd() && notebookCount >= kExtraSize / 2) {
+		_log.line("Saves: CD journal exceeds the saved block; save not written");
+		return false;
+	}
 	for (uint i = 0; i < extraSize; ++i) {
 		byte value = i < _extra.size() ? _extra[i] : 0;
-		if (_resources.dosFloppy() && i / 2 < notebookCount) {
-			const uint16 entry = state.notebook[i / 2];
+		if ((_resources.dosFloppy() && i / 2 < notebookCount) || (_resources.dosCd() && i / 2 <= notebookCount)) {
+			const uint16 entry = i / 2 < notebookCount ? state.notebook[i / 2] : 0;
 			value = (byte)(entry >> ((i & 1) * 8));
 		}
 		body.push_back(value);
@@ -252,6 +283,10 @@ bool SaveGame::save(uint slot) {
 		body.push_back(state.vars[i]);
 	if (_resources.dosFloppy())
 		WRITE_LE_UINT16(body.data() + stateOffset + 0x11ca, 0xaf + 2 * notebookCount);
+	if (_world.dos())
+		writeDosPosition(body.data() + stateOffset, desert);
+	if (_resources.dosCd())
+		WRITE_LE_UINT16(body.data() + stateOffset + 0x11bd, 0xaa + 2 * notebookCount);
 
 	Common::Array<byte> packed;
 	packed.resize(6);
@@ -301,6 +336,13 @@ bool SaveGame::load(uint slot) {
 		}
 		notebookCount = (cursor - 0xaf) / 2;
 	}
+	if (_resources.dosCd()) {
+		// An older engine save has no journal: its cursor is still 0xaa and
+		// scene.cpp completes it from the said flags, as it does a bad cursor.
+		const uint cursor = READ_LE_UINT16(body.data() + kMapFlagBytes + extraSize + dialogueSize + slack + 0x11bd);
+		if (cursor >= 0xaa && cursor <= 0xaa + kExtraSize && !(cursor & 1))
+			notebookCount = (cursor - 0xaa) / 2;
+	}
 	// All format checks finish before changing the map, dialogue or state.
 	for (uint i = 0; i < kMapFlagBytes; ++i)
 		for (uint k = 0; k < 4; ++k) {
@@ -329,6 +371,12 @@ bool SaveGame::load(uint slot) {
 		for (uint i = 0; i < notebookCount; ++i)
 			state.notebook.push_back(READ_LE_UINT16(_extra.data() + 2 * i));
 	}
+	if (_resources.dosCd()) {
+		// seg000:b4a0: all 162 bytes, the words up to the cursor.
+		for (uint i = 0; i < notebookCount && READ_LE_UINT16(_extra.data() + 2 * i); ++i)
+			state.notebook.push_back(READ_LE_UINT16(_extra.data() + 2 * i));
+	}
+	state.notebookSlot = -1;
 	_world.markPlaceCells();
 	_world.applyCelimynTuekFix(); // in memory; only a save writes it
 	_log.line(Common::String::format("Saves: slot %u loaded, time %u, place %u room %u", slot,

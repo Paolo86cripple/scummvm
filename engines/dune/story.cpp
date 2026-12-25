@@ -342,8 +342,9 @@ void World::smugglerChoice(byte choice) {
 void World::smugglerRestock() {
 	// CD 1ca5 / floppy 1fe9: one random word for the day, two bits per
 	// refill; a visited record's sold-out goods whose price has bit 7 get
-	// 0-3. Floppy calls its unsaved raw runtime RNG, without changing ds:0.
-	uint16 r = _resources.dosFloppy() ? lcgRand() : (uint16)rollRandom(0);
+	// 0-3. Both DOS programs call their unsaved raw generator (CD 1ca6 ->
+	// e3cc on ds:d826, floppy dec1), without changing ds:0.
+	uint16 r = _resources.dos() ? lcgRand() : (uint16)rollRandom(0);
 	uint refills = 0;
 	for (uint p = kSmugglers; p + kSmugglerRecord <= GameState::kSize && _state.vars[p] < 0x14; p += kSmugglerRecord) {
 		if (!(_state.vars[p + 2] & 8))
@@ -1047,11 +1048,15 @@ void World::talkEnded(uint character) {
 	flags = (byte)((flags | 0x20) & ~0x04);
 }
 
-int World::addCompanion(uint character) {
+int World::addCompanion(uint character, int *slot) {
 	const byte id = _state.vars[kCharacterTable + character * kCharacterSize + 14];
 	byte &a = var(0x1152), &b = var(0x1153);
+	if (slot)
+		*slot = -1;
 	if (a == id || b == id)
 		return -1;
+	if (slot)
+		*slot = a == 0xff ? 0 : 1; // floppy CS:a130-a168, CD seg000:9673
 	if (a == 0xff) {
 		a = id;
 		return -1;

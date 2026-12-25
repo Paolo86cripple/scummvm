@@ -39,6 +39,10 @@ bool SentenceBank::dosFloppy() const {
 	return _resources.dosFloppy();
 }
 
+bool SentenceBank::dosCd() const {
+	return _resources.dosCd();
+}
+
 bool SentenceBank::load(uint language) {
 	bool ok = _resources.load(Common::String::format("COMMAND%u.HSQ", language), _commands);
 	ok = _resources.load(Common::String::format("PHRASE%u1.HSQ", language), _phrases[0]) && ok;
@@ -80,13 +84,23 @@ const byte *SentenceBank::raw(uint16 id, bool secondPhraseFile, uint &length) co
 	return entry(_commands, index, length);
 }
 
-Common::String SentenceBank::command(uint index) const {
+byte SentenceBank::firstGlyph() const {
+	// The DOS CD draws every byte but space, 0x0d, the font switches 0x06 and
+	// 0x08 and the colour swap 0x01 (8bee-8c41, its widths 8edb-8f13 from 09
+	// up): the Spanish and Italian letters are 0x09-0x14. The DOS floppy draws
+	// from 0x15 (97e0, 9a99); the German letters are there.
+	if (_resources.dosCd())
+		return 0x09;
+	return !_resources.amiga() && !_resources.segaCd() ? 0x15 : 0x20;
+}
+
+Common::String SentenceBank::command(uint index, bool keepBreaks) const {
 	uint length;
 	const byte *p = entry(_commands, index, length);
 	Common::String out;
-	const byte first = !_resources.amiga() && !_resources.segaCd() ? 0x15 : 0x20; // as expand()
+	const byte first = firstGlyph();
 	for (uint i = 0; p && i < length; ++i)
-		if (p[i] >= first && p[i] < 0x80)
+		if ((p[i] >= first && p[i] < 0x80) || (keepBreaks && p[i] == 0x0d))
 			out += (char)p[i];
 	return out;
 }
@@ -123,6 +137,31 @@ Common::String SentenceBank::text(uint16 id, bool secondPhraseFile, const GameSt
 		return out;
 	}
 	expand(p, length, secondPhraseFile, state, out, 0);
+	return _resources.dos() ? fontPerWord(out) : out;
+}
+
+Common::String SentenceBank::fontPerWord(const Common::String &text) {
+	// The original keeps the font it switched to until the next switch or
+	// the next line said; the engine lays out and draws word by word.
+	Common::String out;
+	bool small = false, wordStart = true;
+	for (uint i = 0; i < text.size(); ++i) {
+		const byte c = (byte)text[i];
+		if (c == kSmallFont || c == kLargeFont) {
+			small = c == kSmallFont;
+			out += (char)c;
+			wordStart = false; // the word has its font
+			continue;
+		}
+		if (c == ' ' || c == '\r' || c == kPageBreak) {
+			wordStart = true;
+		} else if (wordStart) {
+			if (small)
+				out += (char)kSmallFont;
+			wordStart = false;
+		}
+		out += (char)c;
+	}
 	return out;
 }
 
@@ -135,12 +174,11 @@ void SentenceBank::expand(const byte *p, uint length, bool secondPhraseFile, con
 		if (c < 0x80) {
 			if (c == 0x0d)
 				out += '\r';
-			else if (c >= 0x20 || (c >= 0x15 && !_resources.amiga() && !_resources.segaCd()))
-				// The DOS game draws every byte from 0x15 (floppy 97e0, and
-				// 9a99 counts its width): the German letters are among them.
+			else if (c >= firstGlyph())
 				out += (char)c;
-			// 0x06, 0x08 and the other control bytes are layout hints of the
-			// original renderer.
+			else if ((c == kSmallFont || c == kLargeFont) && _resources.dos())
+				out += (char)c;
+			// The other control bytes are no letters of this release.
 			continue;
 		}
 		if (c == 0x80) {

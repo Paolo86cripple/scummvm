@@ -159,6 +159,7 @@ void GameScreen::startScene(uint16 cdOffset, bool holdLine) {
 	_scene = bytes;
 	_sceneCursor = 0;
 	_sceneActive = true;
+	_sceneCompassDrawn = false;
 	_sceneBlinkStart = _system->getMillis();
 	_sceneContinueLit = false;
 	_sceneReturnRoom = _room;
@@ -191,6 +192,39 @@ bool GameScreen::maybeStartScene() {
 	return true;
 }
 
+void GameScreen::startSceneOverTalk() {
+	// DOS: the line that brings a scripted scene (event 3, or event 12 whose
+	// chapter has one) starts it at once, the line still up and " Continue..."
+	// as the row; the speaker's other lines are not offered (floppy CS:1b06,
+	// called from a9fe, 1408, 150a and 1567; CD 1771). The next press runs
+	// the scene's first step.
+	if (!_world.dos() || !_pendingScene || _sceneActive || _mode != kTalk || _talkKind != kTalkNormal ||
+			_talkBargain || _talkEnded || _pendingWakeUp || _pendingEnding)
+		return;
+	if (_talkLine + bubbleLines() < _talkLines.size() || _conversation->hasMorePages())
+		return;
+	if (fastCapture() && !ConfMan.hasKey("dune_scene_scripts"))
+		return; // ordinary capture runs skip scenes (maybeStartScene)
+	const uint16 script = _pendingScene;
+	_pendingScene = 0;
+	_conversation->stop();
+	_companionResume.valid = false;
+	_wakeResume.valid = false;
+	// The talk is over: what its close does (endConversation).
+	_world.talkEnded(MIN<uint>(_talkWho, World::kFremenChief));
+	if (_seatCompanionOnClose) {
+		_seatCompanionOnClose = false;
+		const int home = _world.addCompanion(_talkWho);
+		if (home >= 0 && home < 16) {
+			_world.setTravelling(home, false);
+			_world.settleCharacter(home);
+			_log.line(Common::String::format("Talk: character %d goes home", home));
+		}
+		_panel.setCompanions(_world.companion(0), _world.companion(1));
+	}
+	startScene(script, true);
+}
+
 void GameScreen::sceneStep() {
 	// menu_callback_choice_continue (seg000:171a): the next action byte, a
 	// byte offset into the table at cs:1475; 0xff ends the scene.
@@ -220,9 +254,13 @@ void GameScreen::sceneStep() {
 			refreshRooms();
 			updateRoomVars();
 			_sceneKiss = 0;
+			_sceneCompassDrawn = true;
 			break; // falls into action 02: redraw and step on
 		}
 		case 0x04: // action 02: redraw, step on
+			// The room is drawn with its panel (CD 13db -> 2db1); the talks
+			// (13e4) and the kiss's shots (1422, 1442) draw no compass.
+			_sceneCompassDrawn = true;
 			break;
 		case 0x02: { // action 01 [speaker]: the speaker's next topic-7 line (seg000:9761)
 			const byte who = arg();
@@ -402,6 +440,7 @@ bool GameScreen::roomEntryScan(bool always, byte mask, bool preserveContext) {
 	// Water of Life's wake-up).
 	if ((fastCapture() && !always && !ConfMan.hasKey("dune_room_scans")) || _sceneActive || !loadDialogue())
 		return false;
+	syncScreenByte();
 	Common::Array<byte> people;
 	_world.peopleInRoom(people);
 	for (uint i = 0; i < people.size(); ++i) {
@@ -479,9 +518,20 @@ void GameScreen::drawCdFlightView(byte terrainAhead) {
 	}
 	// The flight clips carry no palette: the CD's SKYDN.HSQ record of the hour
 	// colours them, as it does the approach clips and the exterior backdrops.
-	if (_map)
-		_map->applyPalette(); // the minimap's colours first; the sky's record over them
-	setVideoSkyPalette();
+	// ORNYPAN.HSQ's colours, still loaded from the take-off, colour the
+	// minimap (20..31; no ONMAP.HSQ on the CD, 439f); the sky's record goes
+	// over them, its last 16 colours to 240 for the panel's frame (398c).
+	if (_world.dos()) {
+		Common::Array<byte> ornypanData;
+		if (_resources.load("ORNYPAN.HSQ", ornypanData))
+			Sprite(_system, ornypanData).setPalette();
+		updateSkyBlend(_system->getMillis());
+		setSkyPalette(true);
+	} else {
+		if (_map)
+			_map->applyPalette(); // the minimap's colours first; the sky's record over them
+		setVideoSkyPalette();
+	}
 	_panel.applyPalette();
 	const byte black[3] = { 0, 0, 0 };
 	_system->getPaletteManager()->setPalette(black, 0, 1);
@@ -537,7 +587,10 @@ void GameScreen::playArrivalVideo(byte placeType) {
 	Common::Array<byte> video;
 	if (!_resources.load(name, video))
 		return;
-	setVideoSkyPalette();
+	if (_world.dos() && _sky.steps)
+		setSkyPalette(true); // the old light goes on into the clip (388d)
+	else
+		setVideoSkyPalette();
 	HnmPlayer player(_system);
 	const HnmPlayer::Result r = player.play(video, name);
 	_log.line(Common::String::format("Travel: %s approach clip (result %d)", name, (int)r));
@@ -559,6 +612,7 @@ void GameScreen::landInDesert() {
 		_walkFine = 0;
 	}
 	_landAtSet = false;
+	_harvesterView = 0;
 	_mode = kRoom;
 	_menu = kMenuNone;
 	_commList = -1;
@@ -586,17 +640,200 @@ void GameScreen::drawDesert() {
 		amigaSkyGradient(*_surface.surfacePtr());
 	} else {
 		Graphics::Surface view = _surface.surfacePtr()->getSubArea(Common::Rect(0, 0, 320, 152));
-		drawSky(_system, _resources, view, kSkyNarrow, 320, skyPalette(), true);
-		setSkyPalette(false); // the hour's light, or the running blend (floppy 3b13)
-		_surface.fillRect(Common::Rect(0, 77, 320, 152), 0xbf); // floppy 3AF8: the sand from y 77
-		drawLandscape(view, _walkLng, _walkLat, 0, _walkLng, false);
+		if (_world.dos() && !_world.floppy()) {
+			drawCdDesert(view);
+		} else {
+			drawSky(_system, _resources, view, kSkyNarrow, 320, skyPalette(), true);
+			setSkyPalette(false); // the hour's light, or the running blend (floppy 3b13)
+			_surface.fillRect(Common::Rect(0, 77, 320, 152), 0xbf); // floppy 3AF8: the sand from y 77
+			drawLandscape(view, _walkLng, _walkLat, 0, _walkLng, false);
+		}
+		if (_world.dos())
+			drawDesertHarvesters(view);
 	}
 	const byte black[3] = { 0, 0, 0 };
 	_system->getPaletteManager()->setPalette(black, 0, 1);
 	_viewOk = true;
 }
 
+void GameScreen::drawCdDesert(Graphics::Surface &view) {
+	// draw_room_scene's open desert on the CD (37b2 -> 37eb -> 380c): no
+	// landscape is built, a painted picture is chosen from the position
+	// and drawn under SKYDN's record of the hour. ds:1150 is the place
+	// Paul last arrived at or left.
+	const Location p = _world.location(_world.currentLocation());
+	// ds:1972 and ds:1977: the pictures of that place and their number by
+	// its kind (sietch DS0-4, palace DP1 DP0 DP2 DP3, village VILn and
+	// DV1-4, fortress DF1-4, Harkonnen palace DH0-3).
+	uint base = 0x84, count = 4;
+	if (p.type <= Location::kSietchMax) {
+		base = 0x3c;
+		count = 5;
+	} else if (p.type == Location::kPalace) {
+		base = 0x72;
+	} else if (p.isVillage()) {
+		base = 0x7f;
+		count = 5;
+	} else if (p.isFortress()) {
+		base = 0x76;
+	}
+	// 3820-3845: due north or south of that place (its longitude, any
+	// latitude) its picture number is the fine latitude (ds:7).
+	uint id;
+	if (_walkLng == p.longitude && _walkFine < count) {
+		id = base + _walkFine;
+		if (id == 0x7f)
+			id = 0x7a + MIN<uint>(p.firstName >> 1, 5);
+	} else {
+		// 384a-388a: by a hash of the position, the green pictures
+		// (VG01-VG10) where the place is marked exhausted or one of the
+		// four cells around holds sprouts, else the dunes (DN20-DN38).
+		bool green = (p.status & 1) != 0;
+		const int cell = _world.mapCell(_walkLng, _walkLat);
+		const Common::Array<byte> &m = _world.map();
+		for (int at = cell - 1; cell >= 0 && at <= cell + 2; ++at)
+			if (at >= 0 && (uint)at < m.size() && (m[at] & 0x30) == 0x10)
+				green = true;
+		const uint16 hash = (uint16)(((((uint)(byte)_walkLat << 8) | _walkFine) ^ _walkLng) + 1);
+		id = green ? 0x88 + hash % 10 : 0x42 + hash % 19;
+	}
+	// The CD's resource table (ds:31ff) names these ids.
+	Common::String name;
+	if (id >= 0x88)
+		name = Common::String::format("VG%02u.HSQ", id - 0x87);
+	else if (id >= 0x84)
+		name = Common::String::format("DH%u.HSQ", id - 0x84);
+	else if (id >= 0x80)
+		name = Common::String::format("DV%u.HSQ", id - 0x7f);
+	else if (id >= 0x7a)
+		name = Common::String::format("VIL%u.HSQ", id - 0x79);
+	else if (id >= 0x76)
+		name = Common::String::format("DF%u.HSQ", id - 0x75);
+	else if (id >= 0x72)
+		name = Common::String::format("DP%u.HSQ", id == 0x72 ? 1 : id == 0x73 ? 0 : id - 0x72);
+	else if (id >= 0x42)
+		name = Common::String::format("DN%u.HSQ", id - 0x42 + 20);
+	else
+		name = Common::String::format("DS%u.HSQ", id - 0x3c);
+	setSkyPalette(true);
+	Common::Array<byte> data;
+	if (!_resources.load(name.c_str(), data)) {
+		_log.line(Common::String::format("Desert: %s missing", name.c_str()));
+		return;
+	}
+	Sprite still(_system, data);
+	still.setPalette(); // only the VG pictures carry colours of their own
+	still.drawFrame(0, &view, 0, 0);
+	const Common::String what = Common::String::format("Desert: picture %s", name.c_str());
+	if (what != _lastBackdrop) {
+		_lastBackdrop = what;
+		_log.line(what);
+	}
+}
+
+void GameScreen::drawDesertHarvesters(Graphics::Surface &view) {
+	// CD 4d06 (floppy 56de), the last draw of the open desert. ds:1150's
+	// place, walked south from on its own longitude and row: a parked
+	// harvester for as many fine steps as it has spare harvesters (byte
+	// 0x14; MOIS.HSQ animation 1 at x = 5 + 4 fine, y 41), and on the
+	// first of them, one for each troop mining spice there with a
+	// harvester (4ded: occupation 0, equipment 0x80), it works
+	// (animation 0, a picture every 0x10 ticks, sound 5).
+	_harvesterRect = Common::Rect();
+	_state.setB(0xf6, 0);
+	// The original starts the sound and the animation when it draws the
+	// desert view. The engine draws the same view again for each page of a
+	// talk and the like, so only a new view starts them here.
+	const uint64 startedAt = _harvesterView;
+	_harvesterView = 0;
+	const Location p = _world.location(_world.currentLocation());
+	if (!p.harvesters || _walkLng != p.longitude || (byte)_walkLat != (byte)p.latitude || _walkFine > p.harvesters)
+		return;
+	Common::Array<byte> data;
+	if (!_resources.load("MOIS.HSQ", data))
+		return;
+	Sprite harvester(_system, data);
+	harvester.setPalette(); // the floppy's sheet carries colours 113-127
+	const int x = 5 + 4 * _walkFine, y = 41;
+	_state.setB(0xf6, 1);
+	harvester.drawAnimationFrame(1, 0, &view, x, y);
+	uint mining = 0;
+	Common::Array<uint> ids;
+	_world.troopsAt(_world.currentLocation(), ids);
+	for (uint i = 0; i < ids.size(); ++i) {
+		const Troop t = _world.troop(ids[i]);
+		if (t.occupation == Troop::kSpiceMining && (t.equipment & 0x80))
+			++mining;
+	}
+	_log.line(Common::String::format("Desert: a harvester at step %u (%u spare, %u mining)%s", _walkFine, p.harvesters, mining,
+			_walkFine <= mining ? ", working" : ""));
+	Common::Rect rect;
+	if (_walkFine > mining || !harvester.animationRect(rect))
+		return;
+	_harvesterRect = rect;
+	_harvesterRect.translate(x, y);
+	_harvesterRect.clip(Common::Rect(0, 0, view.w, view.h));
+	_harvesterUnder.resize(320 * 152);
+	for (int row = 0; row < 152; ++row)
+		memcpy(_harvesterUnder.data() + row * 320, view.getBasePtr(0, row), 320);
+	_harvesterView = ((uint64)(_world.currentLocation() + 1) << 40) | ((uint64)_walkLng << 24) |
+			((uint64)(uint16)_walkLat << 8) | _walkFine;
+	if (_harvesterView == startedAt)
+		return;
+	_harvesterFrame = 0;
+	_harvesterNext = _system->getMillis() + 80;
+	_log.line("Desert: the harvester's sound starts");
+	if (!fastCapture() && _resources.load(_world.floppy() ? "SD5.HSQ" : "SN5.VOC", data)) {
+		_harvesterSound.playVOC(data);
+	}
+}
+
+void GameScreen::updateDesertHarvester(uint32 now) {
+	// 4bb9: the saved view back under the harvester, then its next picture.
+	if (_harvesterRect.isEmpty() || !_desert || _mode != kRoom || _menu != kMenuNone || _commList >= 0 ||
+			(int32)(now - _harvesterNext) < 0)
+		return;
+	Common::Array<byte> data;
+	if (!_resources.load("MOIS.HSQ", data))
+		return;
+	Sprite harvester(_system, data);
+	const uint count = harvester.animationFrameCount(0);
+	if (!count)
+		return;
+	_harvesterNext = now + 80;
+	Graphics::Surface view = _surface.surfacePtr()->getSubArea(Common::Rect(0, 0, 320, 152));
+	for (int row = _harvesterRect.top; row < _harvesterRect.bottom; ++row)
+		memcpy(view.getBasePtr(_harvesterRect.left, row), _harvesterUnder.data() + row * 320 + _harvesterRect.left,
+				_harvesterRect.width());
+	harvester.drawAnimationFrame(0, (uint16)(_harvesterFrame++ % count), &view, 5 + 4 * _walkFine, 41);
+	_panel.drawHead(_surface); // its top rows lie in the view
+	_system->copyRectToScreen(_surface.getPixels(), _surface.pitch, 0, 0, 320, 152);
+	_system->updateScreen();
+}
+
 // ---- Vision messages ---------------------------------------------------------------
+
+void GameScreen::waitForFirstDream() {
+	// 2e8c-2eb9 (CD 2ba1-2bce): the first vision adds 0x3b6 ticks to the last
+	// input's time, so the idle count stands at 0x32, and the desert waits,
+	// taking no input, until the dream at 0x1c2 (400 ticks, 2 s), with the
+	// floppy's fine and medium glance on the way (2e62-2e73).
+	_log.line("Vision: the first dream comes in 400 ticks");
+	const uint32 start = _system->getMillis();
+	beginBlockingInput();
+	while (!_quitRequested) {
+		const uint32 ticks = 0x32 + (_system->getMillis() - start) * 1000u / 4993u;
+		if (ticks >= 0x1c2)
+			break;
+		if (_world.floppy() && ticks < 0x96)
+			playFloppyVisionGlance(false);
+		else if (_world.floppy() && ticks >= 0xfa && ticks < 0x15e)
+			playFloppyVisionGlance(true);
+		else
+			waitPanelTransition(5);
+	}
+	endBlockingInput();
+}
 
 void GameScreen::checkIdle(uint32 now, bool pendingFoldCallback) {
 	// idle_room_message_check (seg000:2b2a), run while the room waits. A
@@ -607,8 +844,9 @@ void GameScreen::checkIdle(uint32 now, bool pendingFoldCallback) {
 		return;
 	}
 	// Floppy d532/d26e-d287 refreshes the idle stamp on every input poll
-	// while either mouse button remains down, not just on its initial edge.
-	if (!pendingFoldCallback && _world.floppy() && !_world.amiga() && !_world.segaCd() && duneMouseButtonsHeld()) {
+	// while either mouse button remains down, not just on its initial edge;
+	// the DOS CD does too (CD db4c, d87d).
+	if (!pendingFoldCallback && _world.dos() && duneMouseButtonsHeld()) {
 		_idleStart = now;
 		return;
 	}
@@ -626,7 +864,9 @@ void GameScreen::checkIdle(uint32 now, bool pendingFoldCallback) {
 		if (_desert && !_state.w(GameState::kPersonsWith) && idle >= kIdleFirstVisionMillis) {
 			_world.firstVision();
 			runPhaseTriggers();
-			_idleStart = now;
+			if (_world.dos())
+				waitForFirstDream();
+			_idleStart = _system->getMillis();
 			presentVision(true);
 		}
 		return;
@@ -1633,6 +1873,17 @@ void GameScreen::storySetup(const Common::String &what) {
 		_idleStart = _system->getMillis();
 		return;
 	}
+	if (what == "love-desert") {
+		// The love scene where the game has it too, over the open desert with
+		// Chani travelling (scripts/check_love_scene.py).
+		_state.setW(GameState::kPersonsWith, _state.w(GameState::kPersonsWith) | (1 << 7));
+		_world.addCompanion(7);
+		setGamePhase(0x48);
+		_pendingScene = 0; // started here, not after a line
+		landInDesert();
+		startScene(0x1313);
+		return;
+	}
 	if (what == "harvester-vision-desert") {
 		// Regression fixture for the captured floppy harvester-loss dream.
 		// Put Paul outdoors through the normal entry path before presenting it.
@@ -1803,8 +2054,8 @@ void GameScreen::storySetup(const Common::String &what) {
 			_world.advanceTime(1);
 		_log.line(Common::String::format("Story setup: repaired after %u period(s): troop %u occupation %#x bits %#x, stock %u -> %u",
 				periods, miner, _world.troop(miner).occupation, bits(miner), stock * 10u, _state.w(World::kSpiceStock) * 10u));
-		// Floppy can have more introductory lines than CD before the repair news.
-		contact(miner, "repaired", _resources.dosFloppy() ? 7 : 5);
+		// The DOS releases can have more introductory lines before the repair news.
+		contact(miner, "repaired", _resources.dos() ? 7 : 5);
 		_mode = kMap;
 		// 5. An army troop at the place hunts the saboteurs down.
 		uint hunter = 0;
@@ -1838,7 +2089,7 @@ void GameScreen::storySetup(const Common::String &what) {
 				++struck;
 		}
 		_log.line(Common::String::format("Story setup: after the hunt, %u sabotage(s) in 20 days", struck));
-		// 7. Worms: a harvester without an orni and one with, 40 days at the
+		// 7. Worms: a harvester without an orni and one with, at the
 		// first sietch of the wormiest region (chance 0x80: 5 or 12).
 		uint field = place;
 		for (uint i = 0; i < _world.locationCount(); ++i)
@@ -1848,17 +2099,17 @@ void GameScreen::storySetup(const Common::String &what) {
 		_state.vars[World::kTroopTable + (miner - 1) * World::kTroopSize + 0x19] &= 0x80; // the orni stays behind
 		_world.placeTroopForTest(miner, field, Troop::kSpiceMining, 0x80);
 		_world.placeTroopForTest(hunter, field, Troop::kSpiceMining, 0xc0);
-		// This staged event probe runs for up to 40 days; keep both test
-		// miners working long enough to exercise the worm outcomes.
-		if (_resources.dosFloppy()) {
+		// This staged event probe runs until every outcome has come up, 160 days
+		// at most; keep both test miners working long enough for that.
+		if (_resources.dos()) {
 			_world.setTroopByteForTest(miner, 0x15, 100);
 			_world.setTroopByteForTest(hunter, 0x15, 100);
-			_log.line("Story setup: floppy worm-event miners staged with motivation 100");
+			_log.line("Story setup: worm-event miners staged with motivation 100");
 		}
 		_log.line(Common::String::format("Story setup: worms at place %u (region %u, chance %#x a day)", field,
 				_world.location(field).firstName, _world.wormChance(field)));
 		uint outcomes[5] = { 0, 0, 0, 0, 0 };
-		for (uint p = 0; p < 40 * World::kSlotsPerDay; ++p) {
+		for (uint p = 0; p < 160 * World::kSlotsPerDay; ++p) {
 			const uint16 a = bits(miner), b = bits(hunter);
 			const byte pop = _state.vars[World::kTroopTable + (miner - 1) * World::kTroopSize + 0x1a];
 			const byte kit = _world.troop(miner).equipment;
@@ -1936,6 +2187,30 @@ void GameScreen::storySetup(const Common::String &what) {
 				_world.troop(north).occupation, _world.troop(north).dissatisfaction));
 		return;
 	}
+	if (what == "restock") {
+		// The day's smuggler restock alone (scripts/check_smuggler_restock.py):
+		// every record visited, with all its goods sold out and every price
+		// byte asking for a refill, and a marked word at ds:0.
+		_state.setW(GameState::kRandomBits, 0x5678);
+		Common::Array<uint> records;
+		// The six 17-byte records at ds:10d8.
+		for (uint p = 0x10d8; p + 17 <= GameState::kSize && _state.vars[p] < 0x14; p += 17) {
+			_state.vars[p + 2] |= 8;
+			for (uint i = 0; i < 5; ++i) {
+				_state.vars[p + 4 + i] = 0;
+				_state.vars[p + 9 + i] |= 0x80;
+			}
+			records.push_back(p);
+		}
+		_world.smugglerRestock();
+		uint items = 0;
+		for (uint k = 0; k < records.size(); ++k)
+			for (uint i = 0; i < 5; ++i)
+				items += _state.vars[records[k] + 4 + i];
+		_log.line(Common::String::format("Story setup: restock: %u records, %u item(s), ds:0 %04x",
+				records.size(), items, _state.w(GameState::kRandomBits)));
+		return;
+	}
 	if (what == "smugglers") {
 		// The smugglers' trade (scripts/check_smugglers.sh; the original's
 		// run: a Spice86 capture of the original, notes/smugglers.md):
@@ -2004,12 +2279,14 @@ void GameScreen::storySetup(const Common::String &what) {
 		talk(World::kSmuggler, {});
 		return;
 	}
-	if (what == "raid" || what == "raid-paul") {
+	if (what == "raid" || what == "raid-paul" || what == "raid-walk") {
 		// The Harkonnen raid (World::harkonnenRaid, CD 1f64 / 2017; the
 		// check is scripts/check_raids.sh): phase 0x3c; a hired troop at a
 		// sietch a fortress can reach; the day's slot 4 with the roll's bit
 		// set; then the battle to its end. With raid-paul Paul stands in
-		// the sietch's room 2 and the night battle starts.
+		// the sietch's room 2 and the night battle starts. With raid-walk a
+		// second troop stands at a sietch the raid's walk does not reach
+		// (CD 2080-2083), north of the first: the raid leaves it alone.
 		_world.firstVision(); // the chiefs' messages need the first vision (29f0)
 		setGamePhase(0x3c);
 		while (_world.visionCount())
@@ -2021,7 +2298,7 @@ void GameScreen::storySetup(const Common::String &what) {
 		}
 		// The first exposed sietch north of every other exposed one: move the troop there.
 		int target = -1;
-		for (uint i = 0; i < _world.locationCount(); ++i) {
+		for (uint i = 0; i < _world.raidedPlaceCount(); ++i) {
 			const Location l = _world.location(i);
 			if (!l.isSietch() || l.hidden() || (target >= 0 && _world.location((uint)target).latitude <= l.latitude))
 				continue;
@@ -2035,6 +2312,26 @@ void GameScreen::storySetup(const Common::String &what) {
 		_world.placeTroopForTest(id, (uint)target, Troop::kSpiceMining, 0);
 		_world.troopByteForTest(id, 0x14) = (byte)(_state.w(GameState::kGameTime) >> 4); // no decay in the test
 		_log.line(Common::String::format("Story setup: troop %u at sietch %d, raid source %d", id, target, _world.raidSource((uint)target)));
+		if (what == "raid-walk") {
+			int past = -1;
+			for (uint i = _world.raidedPlaceCount(); i < _world.locationCount(); ++i) {
+				const Location l = _world.location(i);
+				if (l.isSietch() && l.latitude < _world.location(past < 0 ? (uint)target : (uint)past).latitude && _world.raidSource(i) >= 0)
+					past = (int)i;
+			}
+			uint other = 0;
+			for (uint t = 1; t <= World::kTroops && !other; ++t)
+				if (t != id && t != World::kProspectorTroop && _world.troop(t).id && !_world.troop(t).harkonnen())
+					other = t;
+			if (past < 0 || !other) {
+				_log.line("Story setup: no sietch past the walk north of the target");
+				return;
+			}
+			_world.setLocationStatus((uint)past, (byte)(_world.location((uint)past).status & ~0x80)); // found
+			_world.placeTroopForTest(other, (uint)past, Troop::kSpiceMining, 0);
+			_log.line(Common::String::format("Story setup: troop %u at sietch %d past the walk, latitude %d, raid source %d (target's latitude %d)",
+					other, past, _world.location((uint)past).latitude, _world.raidSource((uint)past), _world.location((uint)target).latitude));
+		}
 		if (what == "raid-paul") {
 			_world.setPosition((uint)target, 2);
 			showRoom(2);
@@ -2286,6 +2583,21 @@ void GameScreen::storySetup(const Common::String &what) {
 		clickRow(kRowSetOccupation, Troop::kMilitaryTraining);
 		_log.line(Common::String::format("Story setup: after SPECIALIZE IN ARMY, troop %u occupation %#x equipment %#x, answer \"%s\"", id,
 				_world.troop(id).occupation, _world.troopByteForTest(id, 0x19), _troopLine.c_str()));
+		// The final attack's count (1243, 1269): four troops of 2 500 men
+		// train with atomics at places 2-4, then one of them is stopped.
+		uint army[4] = { 0, 0, 0, 0 };
+		for (uint t = 1, n = 0; t <= World::kTroops && n < 4; ++t)
+			if (t != id && t != World::kProspectorTroop && _world.troop(t).id && !_world.troop(t).harkonnen())
+				army[n++] = t;
+		for (uint k = 0; k < 4; ++k) {
+			_world.placeTroopForTest(army[k], 2 + k % 3, Troop::kMilitaryTraining, 0x04);
+			_world.troopByteForTest(army[k], 0x03) = Troop::kMilitaryTraining;
+			_world.troopByteForTest(army[k], 0x1a) = 250;
+		}
+		const bool ready = _world.finalAttackReady();
+		_world.troopByteForTest(army[0], 0x03) |= Troop::kStopped;
+		_log.line(Common::String::format("Story setup: 10000 men with atomics round the palace %d, one troop of them stopped %d", ready ? 1 : 0,
+				_world.finalAttackReady() ? 1 : 0));
 		_mode = kMap;
 		leaveMap();
 		return;
@@ -2887,6 +3199,11 @@ void GameScreen::epidemicSetup() {
 	setGamePhase(0x5c);
 	while (_world.visionCount())
 		_world.dequeueVision();
+	// The jump passes chapter 0x48 (floppy 1502-1514), which makes Chani a
+	// companion who travels: her record's byte 0x0f gets 0x10 and loses 0x02,
+	// and without that she stays behind as Paul flies off.
+	byte &chaniFlags = _state.vars[World::kCharacterTable + Chani * World::kCharacterSize + 15];
+	chaniFlags = (byte)((chaniFlags | 0x10) & ~2);
 	_state.setB(World::kShipmentFlags, 0);
 	_world.setPosition(0, 10);
 	// Three Fremen troops at two sietches away from the palace, not Tuono-Timin
@@ -3423,6 +3740,86 @@ void GameScreen::drawEquipmentPanel(const Common::Rect &area) {
 		_equipRects[1][k] = Common::Rect(x, area.top + 41, x + w, area.top + 63);
 		x += w + 3;
 	}
+}
+
+void GameScreen::drawTroopKit(const Common::Rect &popup) {
+	// Floppy 8b2f / CD 7e1e: the columns from (popup + 0x80, + 0x2d) down to
+	// the popup's bottom, or "none".
+	const byte kit = _world.troop(_troopId).equipment;
+	const int top = popup.top + 0x2d;
+	int x = popup.left + 0x80;
+	if (!_map)
+		return;
+	if (!(kit & 0xfe)) {
+		const uint16 none = _panel.findCommand("none");
+		if (none != 0xffff)
+			_panel.drawText(_surface, _panel.commandString(none).c_str(), x + 0xc, top + 5, 0xf0, false);
+		return;
+	}
+	for (uint k = 0; k < 7; ++k) {
+		if (!(kit & (0x80 >> k)))
+			continue;
+		const int step = _map->drawEquipmentColumn(_surface, k, 1, x, top, popup.bottom);
+		_equipRects[0][k] = Common::Rect(x, top, x + step, popup.bottom);
+		x += step;
+	}
+}
+
+void GameScreen::drawEquipmentBoxes(const Common::Rect &popup) {
+	// Floppy 8aea (the boxes from the popup's record), 8a1d (their contents);
+	// CD 7dd9, 7d0c. A click in the troop's box leaves a thing, one in the
+	// place's box takes it (8ba8-8bef).
+	for (uint r = 0; r < 2; ++r)
+		for (uint k = 0; k < 7; ++k)
+			_equipRects[r][k] = Common::Rect();
+	const Troop t = _world.troop(_troopId);
+	if (!t.id || !_map || t.location < Location::kTableOffset)
+		return;
+	const Common::Rect own(popup.left + 0x7d, popup.top + 0x2b, popup.right, popup.bottom);
+	_surface.fillRect(own, 0xfb);
+	_surface.frameRect(own, 0xf5);
+	drawTroopKit(popup);
+	// The place's box goes under the popup, or above a popup at the bottom.
+	int top = popup.bottom + 1;
+	if (top >= 0x70)
+		top -= 0x6d;
+	const Common::Rect place(popup.left + 0x30, top, popup.right, top + 0x28);
+	_surface.fillRect(place, 0x1e);
+	_surface.frameRect(place, 0x19);
+	byte free[7];
+	_world.placeFreeEquipment((t.location - Location::kTableOffset) / Location::kRecordSize, free);
+	bool any = false;
+	for (uint k = 0; k < 7; ++k)
+		any |= free[k] != 0;
+	const uint16 title = _panel.findCommand("Sietch:\r", true); // past its two spaces
+	if (title != 0xffff) {
+		const Common::String text = _panel.commandString(title);
+		Common::String line;
+		// With nothing free the line that says so is drawn 5 rows down, and
+		// bx is not put back before the title is (floppy 8b69, CD 7e58).
+		int y = place.top + 4 + (any ? 0 : 5);
+		for (uint i = 0; i <= text.size(); ++i) {
+			if (i == text.size() || text[i] == '\r') {
+				_panel.drawText(_surface, line.c_str(), place.left + 8, y, 0x19, false);
+				line.clear();
+				y += 10;
+			} else {
+				line += text[i];
+			}
+		}
+	}
+	int x = place.left + 0x50;
+	const int row = place.top + 4;
+	for (uint k = 0; k < 7; ++k) {
+		if (!free[k])
+			continue;
+		const int step = _map->drawEquipmentColumn(_surface, k, free[k], x, row, place.bottom);
+		_equipRects[1][k] = Common::Rect(x, place.top, x + step, place.bottom);
+		x += step;
+	}
+	const uint16 none = _panel.findCommand("none");
+	if (!any && none != 0xffff)
+		_panel.drawText(_surface, _panel.commandString(none).c_str(), place.left + 0x5c, row + 5, 0x19, false);
 }
 
 bool GameScreen::equipmentTap(int x, int y) {

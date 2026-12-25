@@ -176,6 +176,20 @@ So the CD palace codes 97-100 (slot 6) and the floppy's 1-4 (slot 0) both
 mean POR rooms 0-3, the CD greenhouse 207 is SERRE room 14, the floppy village
 129 is VILG room 0 and its fortress 145 FORT room 0 (`World::sheetFor`).
 
+**A village's byte is replaced before it is used** (`World::drawnRoom`). In
+room 1 of a place of type 0x21, `draw_room_scene` takes the first byte of the
+place record (ds:114e, the first name: 1, 3, 5, 6, 9 or 11) instead of the
+table's byte: floppy CS:3c6d-3c80 ORs in 0x80, so the sheet is VILG.HSQ and
+the record VILG.SAL first name - 1; the CD, 3a02-3a12, takes it as it is, slot
+0, after drawing the VIL still, so there the record gives only the places of
+the people. VILG.SAL has full records 0, 2, 4, 5, 8 and 10, with 4, 3, 3, 4, 4
+and 3 markers, on both releases; the others are empty. The engine drew record
+0 in every village, so five of the six looked wrong and their people stood on
+record 0's markers. Read in both programs; the floppy picture compared with
+the original's (smugglers-trade t-00-village, view 61.03% before, 0.00% after).
+No CD village was compared with a capture. The Amiga picks its own picture by
+the first name (code 0x5328).
+
 **The world** (`world.cpp`) is the executable's initial data segment, read
 from the player's own DNCDPRG.EXE (raw, at file offset 63152) or DUNEPRG.EXE
 (LZEXE 0.91 packed, "LZ91" at offset 28, unpacked after UNLZEXE's algorithm)
@@ -310,6 +324,23 @@ of one byte per glyph, MSB left.
 `COMMAND1.HSQ` — decoded: an offset table and 333 FF-terminated strings (place
 names, troop occupations, status texts with embedded numeric placeholders).
 
+**The compass box.** Floppy CS:d135-d14d (CD d741-d759) fills ds:2974 (CD
+ds:2458), (254,162)-(296,193) with the right and bottom edges outside, with
+colour 0xf0. The engine filled one column and one row more, which took five
+pixels of the box's round corners in every picture, the globe's too. The
+Amiga keeps its own. Run: `scripts/check_dos_panel.py`.
+
+**The day window.** Floppy CS:1d7c-1de2 (CD 1a34-1a9a): the sun (ICONES 0x4a)
+and the moon (0x4b) stand at the period's pair of the table ds:2508 (CD
+ds:1e7e; a zero x is no sprite) and are clipped to ds:2588 (CD ds:1efe), x 6
+to 29 and y 181 to 189. The day, ((time + 3) >> 4) mod 365, plus 1, is in the
+small font (colours 0xf1fa) at y 190, three figures with blanks (4 wide) for
+the leading zeros (dd9c), from x 11 for 100 and more, 9 for 10 to 99 and 7
+below 10. The engine did not clip (a low sun hung 30 pixels over the rim in
+every room) and centred the number at y 189. Both are built on the DOS
+releases; the Amiga keeps its own. Run: `scripts/check_dos_panel.py` (floppy
+and CD).
+
 **The boxes of the two companions** (floppy `CS:d157-d183`, CD
 `seg000:d763-d78f`, Amiga `103fe-10438`, the same steps): both boxes are drawn
 empty (ICONES `0x40`), then drawn again with `0x41` + the person in
@@ -320,6 +351,19 @@ screen. Now both boxes equal the original's in all 15 captures of the staged
 captain replay (`scripts/check_floppy_people_drawing.py companion-boxes`
 compares two of them). The CD and the Amiga were read, not compared with a
 capture.
+
+**A new companion blinks.** The routine that seats one (floppy `CS:a130-a16f`,
+CD `seg000:9673-96b2`, reached from the talk only) writes 0x10 to the counter
+of the box he takes, ds:2882 + slot (CD ds:2222 + slot). A task (floppy
+`CS:d1ab`, CD `seg000:d7b7`) takes one off both counters every 64 ticks
+(0.32 s) and draws a box empty while its counter is odd: eight blinks in about
+five seconds. The counters are not saved. `Panel` keeps them on DOS;
+`GameScreen::joinCompanion` sets them, and capture runs, whose pictures must
+not depend on time, do not blink. Seen in the originals' memory: sp-06 (09),
+ch-4-room of the Chani rescue (07), where the engine run in real time holds 07
+too and leaves the box empty (panel 3.04% to 1.73%).
+`check_floppy_people_drawing.py new-companion` follows the sixteen steps; the
+CD was read, not compared.
 
 **Decisions:** tapping the view walks (side thirds turn, centre goes forward)
 and the compass zones are grown by 3 pixels, because the original's 11-pixel
@@ -507,7 +551,8 @@ before the port was written. Implemented in `text.cpp`, `dialogue.cpp`,
 - **DIALOGUE.HSQ** is 17 characters x 8 lists of four-byte entries ending in
   0xFFFF: byte 0 = said (bit 7), repeatable (bit 6), mask bits (4-5),
   action (0-3); byte 1 + the top two bits of byte 2 = condition; bits 2-5 of
-  byte 2 = book topic (1 politics, 2 Paul on Dune, 3 spice, 4 the Fremen);
+  byte 2 = book topic (floppy: 1 politics, 2 Paul on Dune, 3 spice, 4 the
+  Fremen; DOS CD, bits 2-3 only: 1 Paul Atreides, 2 spice, 3 the Fremen);
   the low two bits of byte 2 + byte 3 = sentence number. Characters in
   group order: Leto, Jessica, Thufir, Duncan, Gurney, Stilgar, Liet, Chani,
   Harah, the Baron, Feyd, the Emperor, a Harkonnen prisoner, the smuggler,
@@ -547,22 +592,140 @@ before the port was written. Implemented in `text.cpp`, `dialogue.cpp`,
   father.", "My son, we must mine the spice as soon as possible...",
   "We've spotted three troops of Fremen around the palace..." and stops.
 - **Portraits.** The character sheets' animation header places the bust at
-  (0,0) of the view, 148-256 px wide; animations 0-3 are talking/gesturing
-  sets (played at 12 fps for frames x 160 ms each, as swift-dune does), the
-  last one is the 64-frame lip-sync set the CD drives from the speech data.
-- **The book** shows, per topic, the encyclopedia paragraphs of character 16
-  list 7 whose conditions hold (most open with a phase) and the lines said
-  in conversations that carry a topic (`sub_1A03F` records
-  character << 11 | entry index), under "And the Duke said to Paul:"
-  (COMMAND 230 + character). BOOK.HSQ: cover 0-2, parchment tile 3 (33x29),
-  drop capitals A D E L O P S T U (5-13). Page layout is ours (9-row font,
-  14 lines, ink colour 94): how the original paginates is not recovered.
+  (0,0) of the view, 148-256 px wide. The sheet of speaker n is resource
+  n + 2. Which of its sets play depends on the face's variant, below.
+- **The image-group table** after the animation header has size / 2 entries
+  and every one is a group: a set's byte b is group b - 2, taken as
+  `word[(b - 2) * 2]` with no upper bound (floppy `a597-a5be`, read; b = 1
+  is the prefix of a 16-bit index). Every DOS portrait sheet refers to its
+  last group (SMUG's body in set 5, FRM2's and FRM3's set 16, PAUL's sets
+  16-17). The engine counted one less and drew the group before. It counts
+  them all on the DOS floppy and CD (2026-12-24). The Amiga keeps the old
+  count, which looks wrong there too: its code takes the same word with no
+  bound (hunk 0 `d692` and `d7f8`, read), and its sheets' sets name their
+  last group (the sheet walk on the Amiga data counts 2-6 clamped
+  references on nine of them). Not changed, and not compared with an Amiga
+  picture. `scripts/check_portrait_sheets.py`
+  walks every set and frame of the 18 sheets on a release (floppy: 144
+  sets, 6365 frames; CD: 181 sets, 7066 frames, no image outside its
+  sheet), and damaged copies of the floppy sheets.
+- **Faces and their sets** (floppy `9c1e-9c74`, CD `9123-9178`; playing
+  `a3e3-a418` and `a4b0-a534`, CD `994f-9981` and `9a1d-9a7a`; read). The
+  variant is ds:4327 (CD ds:47d0).
+  - A smuggler (speaker 13): the first name of the current village >> 1,
+    plus 1. A Fremen (14) or a chief (always speaker 15, ds:42c8 picking
+    which): his troop's head FRM1-3 by id % 3 and (id / 3 mod 15, or 17 for
+    FRM2 and FRM3) plus 1. In phase 0xc8 a chief has variant 0 and, as
+    speaker 15, FRM2's sheet. Everybody else: 0.
+  - Variant v > 0: set v - 1 only. Speaking plays it from frame 32 on;
+    silent is its frames 0-31.
+  - Variant 0: speaking takes one of sets 0-3 at random (ds:0 & 6); silent is
+    set 4, Chani's set 5 from phase 0xc8. The captain's cuffed hands move
+    both five sets on.
+  - A silent face moves: every 16 ticks, one time in sixteen (rng & 0xf18
+    with a variant, & 0xf38 without), 8 frames of the silent set from the
+    low byte (a multiple of 8), and it keeps the last one.
+  - On the CD, the sets after these serve the voices (`9ab4-9b07`, only with
+    a voice playing; the engine plays none).
+- **The mirror** (floppy `129d-12dc` and `12df-131c` with `7a6`, CD
+  `0edb-0f45`; read). MIRROR sprites 0 and 1, the portrait or portraits,
+  then sprite 2, the gilt frame, over them. Paul's sheet is shifted by
+  nothing while Chani does not travel (ds:10 bit 7). When she does, she is
+  drawn first, 15 rows lower, and he 45 columns to the right. As it opens
+  each plays a set to its end: Paul his own set (the variant's) from frame
+  32, Chani one of sets 0-3; after that both move as silent faces do. The
+  stream is drawn until its 0xff whatever the budget ds:4325 says
+  (`a47e-a4a1`), so Paul's opening is 32 frames, not the 4 that ds:42e3 = 1
+  would suggest. The engine drew Paul 86 to the right and no Chani; it now
+  follows this on both DOS releases, the movement in real time only.
+  `explore-21-mirror` is 0.00 % in the view (before: 44.45 %).
+  `scripts/check_mirror.py` composes both pictures from the game files; with
+  Chani the state is constructed (ds:10 patched into a save the engine
+  wrote) and no original picture of it was compared.
+- **In the engine** (`portraits.cpp`, DOS floppy and CD, 2026-12-24): these
+  rules; before, every smuggler wore the first face, a Fremen or chief spoke
+  with another troop's set, and a named face rested on set 0. The engine
+  takes the named talking set by page, not by the random word, plays one
+  pass of the talking set, and draws its idle movement from its own random
+  numbers, in real time only. The smuggler's face in the first village
+  Paul trades in equals the original's but for the mouth
+  (`smugglers-trade/t-01-hello`). The Amiga keeps what it drew.
+  `scripts/check_portrait_sheets.py` checks the 234 faces the rules can ask
+  for and a real-time idle movement (floppy).
+- **The book** shows the journal: the lines heard that carry a topic, by
+  topic (`sub_1A03F` records character << 11 | entry index), under "And the
+  Duke said to Paul:" (COMMAND 230 + character, floppy; 242 + character, DOS
+  CD). The Amiga and Sega CD books still add the encyclopedia paragraphs of
+  character 16 list 7 whose conditions hold, and set them in our layout
+  (9-row font, 14 lines, ink colour 94). BOOK.HSQ: cover 0-2, parchment tile
+  3 (33x29), ornament 4, drop capitals A D E L O P S T U (5-13), film strip
+  faces 14-25. The DOS CD is described below.
 
 **Decisions:** the dialogue text is wrapped to the command box's five rows
 and continued with a tap when longer, since the original's justified
 layout routine (`sub_18B11`) is only partly read; harness and dump runs
 draw the rest pose so frames stay deterministic; the intro line is said
 once per character because it is not repeatable in the data.
+
+### The DOS CD's book and journal (2026-12-24)
+
+Read in DNCDPRG.EXE (seg000 offsets). "Seen" means compared with the
+original's captures (captures/cd-explore) or saves; the rest was read only.
+
+- **Rows** (aed6, af26; menu ds:2032): ALL TOPICS (COMMAND 226, zero-based),
+  Paul on Dune, spice, the Fremen (228-230), Close book (227, b18b). Rows
+  without a page are grey (af00). Seen.
+- **Recording** (a05e-a08d): after a line's action, an entry with topic bits
+  0x0c that was not said before is written as `character << 11 | entry index`
+  at cs:[ds:11bd], a zero word after it (a087). Actions 11 and 12 (a219, a235)
+  first call b17a, which records the first true line of character 16 list 7.
+  The floppy's mask is 0x1c. The CD's journal holds exactly the said entries
+  with these bits, each once (checked on 12 saves of the original). A new game
+  starts with 0x8456 and 0x8457 (entries 4442 and 4446), cursor 0xae.
+- **Saves** (b454, b4a0): the 0xa2 bytes of the body after the map bits are the
+  journal (cs:aa); the cursor ds:11bd is in the data segment. The book stops at
+  the zero word, what follows in cs is program code. An older engine save of
+  the CD has cursor 0xaa, or only the journal of an original save it came
+  from: the engine adds the said lines that are missing, and with no journal
+  at all the true encyclopedia paragraphs, which it used to show.
+- **Page** (b039-b103): one journal line a page, header and sentence set as a
+  balloon (8e16) between x 60 and 270 (descriptor ds:2265), 10 rows a line. A
+  speaker's header ends in a carriage return, which stays (88f1 and 8944 copy
+  it, b13d-b140 overwrite only the terminator with a space), so the header
+  stands on its own line (read; no capture has such a page),
+  centred in rows 10-142, colour 100; the first letter is a capital from the
+  sheet if it is one of ADELOPSTU (d0ff; the pen moves by cs:d0da: 33, 30,
+  28, 33, 25, 24, 24, 23, 31); the ornament halfway to row 140; the line's
+  number in the journal at (306, 3), small font, colour 83; after the first
+  line its topic (COMMAND 258 + topic) at (250, 139). Only the sentence's first
+  page. Seen: the first page; no capture has a later one or a topic title.
+- **Panel** (18ba, records ds:1b8e): the companions' boxes are off, the compass
+  box holds ICONES 33 alone. Seen.
+- **Clicks** (d6b7: first record wins, x0 < x < x1, y0 < y <= y1): (21,
+  161)-(42, 186) the page before (afc7), (43, 161)-(63, 186) the next (afb5),
+  each over its whole height; the rest of (0, 154)-(92, 200) and the compass
+  frame (255, 162)-(295, 192) close. The panel's book record (24, 155)-(69,
+  176) is off while the book is open: opening copies table ds:1c56 over
+  records 0-3 (af26, d7ad, d795), which gives record 3 (ds:1b10) no flags,
+  and a record without flags is skipped; closing copies ds:1c36 back (d75a).
+  The floppy's memory in the explore captures shows the same: the record has
+  flags 0x80 in the room and 0 with the book open. The page itself takes no
+  click; the engine also turns by its halves, for fingers.
+- **Turning** (afb5-b02c): the cover opens at the page last seen (ds:11bf, a
+  journal address, saved); a topic row shows its first line and does nothing
+  without one; before the first matching line comes the cover (b024); past the
+  last one video 0x14, CREDITS.HNM, plays behind the panel (b006-b01e), and
+  "previous" returns. The engine plays it in front until it ends or is tapped
+  away (read only). The page-turn pictures ICONES 10 and 11 (b1af) are not
+  drawn.
+- **Film strip** (b103-b122, b254, b1ee): the journal words 8456, 8457, 8459,
+  0884, 1939, 845c, 2199, 2a3a, 845d, 3a79, 8461, 08ae (ds:2426) have BOOK
+  frame 14 + k (28x12) three times at (6, 5), (6, 17), (6, 29), and the record
+  (0, 4)-(40, 46) (ds:1c28) plays IRULAN, SEQA, SEQL, SEQM, SEQP, SEQG, SEQJ,
+  SEQK, SEQI, SEQD, SEQN or SEQR.HNM with its sound until it ends or a key or
+  click. The strip was seen; what it plays was read only. b1ee draws no
+  subtitle.
+- A debug key in b270 (cee8 == 0x2f) fills the journal with the ten clip words.
 
 ### The words in a floppy balloon
 
@@ -624,11 +787,17 @@ once per character because it is not repeatable in the data.
   own: every line but the last justified, 4 columns further right, a lighter
   ink, no frame, and the popup 1 column right and 3 wider. The DOS releases
   now use the original's layout; the Amiga and the Sega CD keep theirs.
+  The head box (61 square at x + 4, y + 3) takes its colours from its record
+  (floppy ds:191c, CD 18f3): frame 0xf5 and fill 6 on the floppy, fill 0xe4
+  on the CD (read; the floppy value also in the chapter 9 captures). The
+  engine had filled both with 0xe4 (2026-12-24,
+  `check_map_place_panel.py`).
   `check_floppy_balloon_text.py troop-report` and `troop-line` compare the
   text with the captures c8-10-ask2 and c8-10-ask1. In the whole popup the
-  differences left are the chief's eyes and mouth, and the word "none" (or
-  the icons) the original draws beside "Equipment:" in a report, which the
-  engine does not draw. The CD popup was read, not compared with a capture.
+  differences left are the chief's eyes and mouth. The word "none" or the
+  icons beside "Equipment:" come with the line's event 7 (next section) and
+  are drawn since 2026-12-24. The CD popup was run, not compared with a
+  capture.
 
 - **Where the box stands** (floppy `9cc3-9ccf`, `9ada-9b30`). The speaker's x
   in the table at ds:28fe is stored into all three descriptors at ds:2884. The
@@ -690,10 +859,40 @@ once per character because it is not repeatable in the data.
   either. Each drawn line takes 10 from ds:42e4 (`984d`), which is therefore
   0 after a whole page, so `9701-9705` never keeps the old balloon: `9875`
   closes it and `96e3` starts again with the whole text.
-- **Not established.** The DOS floppy dream (its own 85-row box,
-  `layoutTalkPage` with `_visionDream`) still shows at most eight lines: it
-  is not a balloon in the same code path and was not checked. The German
-  ten-line page is laid out whole, but no capture of it was made.
+- **The vision talk is a balloon too** on the DOS floppy: the speaker's x
+  (`9cc3`, the table at ds:28FE), the three descriptors with their random
+  step up and the margins above. The engine drew a box of its own,
+  (152,17)-(317,102), with the words 159 wide; it now takes the talk's path,
+  and for the saboteurs' chief the balloon is (116,16)-(316,102) with the
+  text from x 156, 144 wide. The original bends each frame with the dream
+  wave; with that wave taken off the engine's frame, the balloon (x 160-311,
+  y 17-100) matched sabm-1-message and sabm-2-later pixel for pixel (449 and
+  456 pixels differed before). `check_floppy_balloon_text.py dream` reads the
+  balloon from the log. The CD keeps its subtitle strip.
+- **Small letters inside a sentence.** Dialogue code 0x06 selects the 7-row
+  font and 0x08 the 9-row one, for measuring (floppy `9abf-9ad5`, CD
+  `8f0d-8f23`) and for drawing (floppy `97e8-9810`, CD `8bf6-8c17`); the glyphs
+  are top-aligned in the 10-row line. The font holds until the next code or
+  until a line is said again (floppy `a792` selects the large one). Only
+  asides use them: "(Could he be the One?)" and the like, 12 sentences of
+  PHRASE11 and 5 of PHRASE12 on the floppy, three of which return with 0x08.
+  `SentenceBank` keeps the codes on DOS and starts every small word with one.
+  Compared: ch09 c09-01 and `check_floppy_balloon_text.py small-thought` (the
+  four rows of the original's balloon). The CD was read, not compared.
+- **The other codes below 0x15.** The floppy takes one as an ink colour
+  (`9801-9806`). The CD draws every byte but space, 0x0d, the font switches
+  0x06 and 0x08 and the colour swap 0x01 (`8bee-8c41`; widths `8edb-8f13`
+  count 0x09 and above). Its languages 5 and 6 write their accented letters,
+  the inverted marks and the degree sign there (0x09-0x14 in COMMAND and
+  PHRASE, glyphs in DNCHAR.BIN), so the DOS CD keeps every byte from 0x09;
+  the engine had dropped them ("lleg a Dune" for "llego a Dune" with its
+  accent). COMMAND3 entry 49 (a German troop line) has an 0x09 too and draws
+  it. Run: `check_cd_book.py letters` (Spanish).
+- **Not established.** The measuring font is not reset between the two
+  layout passes (`995d`, `99a7`), so a page that ends small and is stepped up
+  to the next balloon is measured partly small in the original; read, not
+  run, and not reproduced. The German ten-line page is laid out whole, but no
+  capture of it was made.
 
 ## The story systems
 
@@ -707,8 +906,8 @@ player's executable: the phase-scene handler's immediates (seg000:a1f7) and
 the map lesson's bytes (0e 10 ff) locate them on both releases.
 
 **Decisions:** the shipment's star-field animation, the COMM console
-animation, the desert's MNT/DUNES views and ornithopter, the vision dream's
-shimmer and the scenes' transitions are not drawn; the scenes skip themselves
+animation, the ornithopter parked in the desert and the scenes' transitions
+are not drawn; the scenes skip themselves
 in dump and harness runs unless started directly (`dune_story_setup`, the
 story regression scenarios). The desert offers TAKE AN ORNITHOPTER as a row,
 standing for the parked ornithopter's hotspot. The final attack chooses its
@@ -733,8 +932,9 @@ seg000:4ec6): MNT1 sand, MNT2 sand to rock, MNT3 rock, MNT4 rock to sand, the
 next chosen at each clip's end from the terrain six cells ahead (low nibble
 >= 8 is rock); the arrival plays the place's approach clip (SIET, PALACE,
 FORT; travel_arrival_landing_sequence, seg000:488a). None of these videos has
-a palette: the SKYDN.HSQ record of the hour colours them, over ONMAP's for the
-minimap (`drawCdFlightView`, `playArrivalVideo`). The original also waits
+a palette: the SKYDN.HSQ record of the hour colours them (its last 16 colours
+at 240, the panel's frame), and ORNYPAN.HSQ's 20..31 colour the minimap; the
+CD loads no ONMAP.HSQ here (`drawCdFlightView`, `playArrivalVideo`). The original also waits
 for MNT1 to come round before the approach clip; built 2026-09-30 (see "The
 CD flight's clips").
 
@@ -816,9 +1016,9 @@ release.
   place's own position (floppy `3C5C`). The sand fill starts at y 77, colour
   191.
 - **Not yet done:**
-  - the harvester overlay (`56DE`, partly inferred);
-  - the decay of `ds:F4` when time passes;
-  - the CD's desert stills (`380c`); the CD draws the floppy landscape.
+  - the decay of `ds:F4` when time passes.
+- **Harvesters** are drawn over the landscape: see "Harvesters in the desert".
+- **The CD's desert** is not this landscape: see "The CD's open desert" below.
 
 ## The ornithopter: cockpit, steering and sightings
 
@@ -828,6 +1028,8 @@ Details are in `notes/orni-cockpit-spec.md` and `notes/orni-flight-spec.md`. The
   - ORNYPAN 0 and 1, then the flat map in the window (81,45)–(241,134), then ORNYPAN 2's green grid on top;
   - "SELECT DESTINATION ON MAP" typed out one glyph per 0x18 ticks (the capture's "0" is the O of ON);
   - the blinking ICONES 0x4c ornithopter, the orange scroll pad, and a single Cancel row.
+
+  The DOS releases print it in colour 0x61 and the name under the pointer in 0xfe, at pen (0x55, 0x22), 4 lower in the cockpit (CD 45e8-45fe and 4670-468a, floppy 4e04-4e17 and 4e89-4ea3). What 0x61 shows follows the DAC: the floppy has ONMAP.HSQ loaded (227,0,0), the CD the sky record of the view (215,109,97 by day). The CD opens ORNYPAN.HSQ and not ONMAP.HSQ for this window, so ORNYPAN's 20..31 colour its map, here and in the worm's window (439f; captures/worm-ride-cd cdw-02, cdw-12; 2026-12-24). The panel below the worm's window keeps the hour's 240..255 on both.
 
   A tap in the window takes off at once; the GO THERE step is gone. Cancel returns to the pad or to the desert. CHANGE DESTINATION reopens the same screen during a flight and re-aims the flight.
 - **Route** (IDA `sub_7E87`, seg000 `5FB7`; `World::travelStep`, `compassAngle`, `unitsPerCell`). It was checked step by step against the original's memory.
@@ -839,7 +1041,8 @@ Details are in `notes/orni-cockpit-spec.md` and `notes/orni-flight-spec.md`. The
   - The rows are BACK TO STARTING POINT, TOWARDS NEAREST PLACE (from phase 0x32) and CHANGE DESTINATION.
   - The compass shows the steering arrows ICONES 42/43/44. A press turns the heading by 4 units, and so does every 50 ticks of holding. The fraction resets to 0x80 and the landscape pans 4 px.
 
-  A homing flight shows SKIP TO DESTINATION and CHANGE DESTINATION over a dark compass. The worm and the check runs still land at the point.
+  A homing flight shows SKIP TO DESTINATION and CHANGE DESTINATION over a dark compass. The check runs (dump and fast capture) still land at the point.
+  - A worm ride to a point is a free flight too: 4944 (floppy 51c7) sets ds:11cb with no vehicle test, and 4709-4711 give the worm's travel mode 8 bit 1, so rows (2fd7-301d) and compass treat it as flying. The engine gave it the place rows, a dark compass and a landing until 2026-12-24 (`scripts/check_dos_worm_flight.py`, captures/worm-ride-cd cdw-12-t12).
 - **Flight landscape** (IDA `76CA`, `7AC2`, `7833`). The desert walk's object engine is used with DUNES.HSQ and perspective height 0x48. The original's memory was dumped every 80 ms of a palace → Carthag-Tuek flight on Spice86, and this model reproduces:
   - its object ring (ds:1989) row by row;
   - its seed (ds:20E3) at every step;
@@ -852,7 +1055,7 @@ Details are in `notes/orni-cockpit-spec.md` and `notes/orni-flight-spec.md`. The
   - After a step, the seed is lng ^ lat five register-steps ahead, with the heading re-aimed from the new position. The picker comes from that cell's map byte, so the dunes and rocks are the terrain the route is about to cross.
   - `scripts/check_flight_landscape.sh` compares the engine's seeds with the original's (`tests/regression/flight-seeds-floppy.txt`).
 - **Sightings** (floppy `4353`, `3924`). The check needs someone travelling with Paul (ds:10). A findable place counts when it is in the 9×9 block and within 135° of the heading; the last one found wins. It is marked discovered and the flight homes on it at once. The companion then speaks PHRASE12 0x1A0 in the ORNYCAB cabin, with the place's kind and side substituted. The single row is GO TOWARDS THIS PLACE. The old GO TOWARDS / RESUME FLIGHT choice is gone.
-- **Globe access.** The planet at the bottom left of the flat map opens the globe and its game menu, as in the original. So does the box's top edge under Paul's head (92..229 x 152..159); a click on the head itself, in the view, does nothing, as in the original (the widened zone round the head was dropped on 2026-09-28).
+- **Globe access.** The planet at the bottom left of the flat map opens the globe and its game menu, as in the original. The box's top edge under Paul's head (92..229 x 152..159) also opens the globe, on the map. In a room the DOS CD original does nothing there: a click at (160, 155) one second after EXIT MAPS (captures/cd-regression-original, autoplay.log at 27000 ms; the next picture, cd-globe.png, is the throne room unchanged). The engine still opens the globe from that edge in a room, which is a known difference kept on purpose, a quick way to the game menu on a phone; the floppy's room case has no capture and was not read. A click on the head itself, in the view, does nothing, as in the original (the widened zone round the head was dropped on 2026-09-28).
 - **Save files** read raw. A save begins with the game time, so a time such as 0x0178 writes `78 01`, a valid zlib header, and `openForLoading()` returned an empty stream. The speedrun check found this after the route timing changed.
 - **Not yet done:**
   - the zoomed-globe renderer (`b6c3`) that draws the cockpit window and the minimap at a finer scale;
@@ -951,7 +1154,7 @@ Traced in the CD 3.7 executable (capstone on `DNCDPRG.EXE`; the dune-chani names
 
 - **The row.** It is not only the ecology troop's order: it heads all three class menus of CHANGE TROOP OCCUPATION (`menu_map_troop_dialog_change_troop_occupation`, CD `69b3`, floppy `774d`):
   - spice troop ds:216e (floppy 27d4): GO & SEARCH FOR EQUIPMENT, SPECIALIZE IN ARMY, SPECIALIZE IN ECOLOGY, Cancel;
-  - army troop ds:2182 (floppy 27e8): GO & SEARCH, ESPIONAGE (greyed while ds:e2 >= 0x1e), SPECIALIZE IN SPICE, SPECIALIZE IN ECOLOGY, Cancel; on espionage ds:219a (ATTACK, Cancel) instead;
+  - army troop ds:2182 (floppy 27e8): GO & SEARCH, ESPIONAGE (greyed while ds:e2 >= 0x1e), SPECIALIZE IN SPICE, SPECIALIZE IN ECOLOGY, Cancel; on espionage ds:219a (ATTACK, Cancel) instead (ATTACK is the job 6 order of this one troop, see "MODIFY EQUIPMENT and ESPIONAGE on the map");
   - ecology troop ds:21a6 (floppy 280c): GO & SEARCH, ASSEMBLY WIND-TRAP, SPECIALIZE IN SPICE, SPECIALIZE IN ARMY, Cancel.
   - The first entry is greyed below phase 0x10 (`69f6`-`6a02`, floppy `7790`-`779c`), in every class; every SPECIALIZE IN ECOLOGY (entry 0x77) is greyed until Kynes is met, ds:0a bit 5 (`6a07`-`6a23`).
   - The engine's spice menu had "Spice Mining" / "Spice Prospecting" rows, which the original does not have; it now has the original's rows. The army menu's greying arguments were swapped (ESPIONAGE and ECOLOGY were never greyed); fixed.
@@ -969,7 +1172,7 @@ Traced in the CD 3.7 executable (capstone on `DNCDPRG.EXE`; the dune-chani names
   - ties keep the first place in table order.
   - None: ds:23 = 0x0E, "I don't think I can find some bulbs available in all of the places around here." (condition 684), no march.
 - **The order** (`77a9`-`77c5`, floppy `8504`-`8520`):
-  - `6a33` (floppy `77cd`) sets the occupation to class | 3 (3, 7 or 0x0B) through `troop_apply_occupation_choice` (`6a89`): the reaction line ds:23 = 0x0A ("OK!", condition 666; troop 5 before phase 0x2c refuses: "I don't want to move my troop. I was born here, you know.", 632; also the fortress-turning, sick and repairing refusals). A refusal takes the job back and stops here. Accepted in the army or ecology class, the troop drops its harvester bit (`6abf`).
+  - `6a33` (floppy `77cd`) sets the occupation to class | 3 (3, 7 or 0x0B) through `troop_apply_occupation_choice` (`6a89`): the reaction line ds:23 = 0x0A ("OK!", condition 666; troop 5 before phase 0x2c refuses: "I don't want to move my troop. I was born here, you know.", 632; also the fortress-turning, sick and repairing refusals). A refusal takes the job back (see "A refused order" below) and stops here. Accepted in the army or ecology class, the troop drops its harvester bit (`6abf`).
   - Troop +0e = item | bit << 8, +0c = the place left, then `troop_issue_move_order` (`84a6`) to the target; then NO MORE ORDERS (`8770`): the map's main menu.
   - The prospectors (troop 3) are sent to their queue's head by `84a6` instead (`848f`), or nowhere when it is empty: an original quirk kept.
   - A new MOVE TROOP while searching clears bits 0-1 (`84b8`-`84c4`): the search is dropped.
@@ -990,7 +1193,7 @@ Traced in the CD 3.7 executable (capstone on `DNCDPRG.EXE`; the dune-chani names
   - GO & SEARCH at game time 0x25: occupation 0x43, +04 = place 15 (troop 5's sietch, 12 cells east, one free harvester), +0c = 0x250 (Carthag-Tuek), +0e = 0x8000; the map's main menu returns, with GIVE ORDERS TO TROOP greyed (no troop left where Paul is).
   - Home by game time 0x2b (about 6 periods): occupation 0, equipment 0x80; place 15's harvester count 1 → 0, Carthag-Tuek's 0 → 1; motivation 29 throughout.
   - The engine's run of the same script takes the same place and item and comes back with the harvester (`Troops:` lines). The scenario scores 77.6 %; the losses are the outdoor palette at the palace front and the sietch exterior (58 % and 12 %, unrelated to this order) and the map's icons (88 %: the original draws the marching troop's icon).
-- **Engine decision:** ds:1150 (the place Paul is at or last left) is not kept by the engine; `currentLocation()` (ds:7) stands for it in the orni rules (`77e6`, `804c`).
+- **Engine decision:** ds:1150 (the place Paul is at or last left) is not kept by the engine in memory; `currentLocation()` (ds:7) stands for it in the orni rules (`77e6`, `804c`). A DOS save writes it from there ("A save made in the open desert").
 - **Not done:** the same harvester drop (`6abf`) on a plain SPECIALIZE IN ARMY / ECOLOGY is still not transcribed in the engine's `kRowSetOccupation`.
 
 ## The smugglers' trade (2026-09-29)
@@ -1197,6 +1400,7 @@ the maintainer's Spice86 captures of the original. `dsx.py` prints the trade var
   - `stageSmugglers` also clears the offer and the choice (ds:9d, ds:9f) and sets the first item word from ds:0.
   - The new day refills the goods (`smugglerRestock`).
   - The new day computes today's production as the original does, with the spice spent today (ds:1172). It clears that counter and keeps yesterday's stock through `word()`/`setWord()`. The floppy's yesterday's stock had been written to its spent-today word.
+  - Duncan's report on yesterday (2026-12-24, DOS releases). After ds:a6 the new day keeps three more words (floppy 1fca-1fdc, CD 1c87-1c99): ds:ae = the finished day's production and, against the ds:ae of the day before, ds:b0 = the gain or 0 and ds:b2 = the loss or 0. Two lines of Duncan's second list (26) wait for them: the entries with condition 172 (ds:b0 not 0: "Yesterday, we had produced ... better than the day before.") and 173 (ds:b2 not 0: "Yesterday, we only produced ..."), which the floppy prints with ds:ae, ds:b0 and ds:b2 and the CD says without figures. The engine set ds:a6 only, so he never said them. `scripts/check_dos_spice_report.py` hears both on floppy and CD and reads the three words from a save.
 - **`story.cpp`**: `smugglerOffer` (`23a5`), `smugglerChoice` (`241a`/`2432`/`2453`/`2496`) and `smugglerBuy` (`23e6`); `duncanAccept(smugglerBill)` pays, refuses or puts off the bill (`2517`-`2541`).
 - **`scene.cpp` / `story_scene.cpp`**:
   - speaker 13's event 8 makes the offer;
@@ -1243,7 +1447,7 @@ Queue item 3, traced in the CD 3.7 executable (capstone on `DNCDPRG.EXE`, `scrip
 - **What the vegetation takes.** The daily disc of an irrigated sietch (`6515`/`653a`, floppy `72b5`/`72da`) passes over place cells (map bit 0x40): the place's spice density (+0x12) becomes 0, and a place that is not Atreides (`5d36`: type >= 0x28 without status bit 3) loses its hidden bit and goes through the fortress-won routine itself (CD `7443`, floppy `81a7`), the same as a won battle: the land round it Atreides (radius 5), held (status bit 3) until the day after tomorrow (+0x0b), charisma + 4 (`6f78`), every troop's motivation + 1 (`6f56`), the hired troops back from the battle (`75af`), its Harkonnens freed as Fremen up to slot 8 (`75ea`) or gone, perhaps one captive raider (`762a`).
 - **The release difference.** The CD skips locations 0 and 1 (`6582: cmp di, 138h; jb`), so its vegetation never takes the Harkonnen palace. The floppy has no such test (`7313`-`7326`): the vegetation takes the Harkonnen palace like a fort. Its garrison is freed or leaves, it is held, Paul lands safely (`503c` finds no Harkonnen), and walking into room 2 ends the game, with no final attack. The palace stays type 0x30 (the conversion `6e20` runs only for a troop stationed there), so room 2 stays the Baron's hall. So on the floppy the wiki's "vegetation reaching the palace makes them abandon it" is true, and the ending follows at once; on the CD it is not.
 - **The final attack's start** (`7493`-`74ac`, floppy `81f7`-`8211`, after both battles and vegetation): `accumulate_harkonnen_spice_production` (`1cda`) also counts the places not Atreides (dl); with at most one left, ds:c2 is SET to 1 whatever it was, Jessica's and Thufir's record byte 0x0f bit 1 ("in the palace") goes (ds:ff7, ds:1007), and `765e` adds the planet's atomics beyond ten (the sum of every place's byte 0x19, in a byte) to this place. So the last fort, by battle or by vegetation, starts the chain Thufir -> council -> 10 000 men -> Stilgar (see "Troops at war"): Thufir's "We're almost ready for the final attack." (condition 127, ds:c2 == 1). ds:c2 != 0 stops the Emperor's demands (`20ae`) and the shipment reminders (`1df0`).
-- **The final battle's conditions**, against the wiki: 1000 or more (x 10 men) in hired troops of occupation 4 (military training) with the atomics bit (troop byte 0x19 bit 2) at locations 2-4 (`1243`/`1258`/`1269`), counted on any Thufir line at stage 4 (`9f48`); the council needs Jessica, Thufir, Gurney, Stilgar and Chani in the room (`w[0x12] & 0xb6 == 0xb6`, condition 131). No skill level and no other weapon is tested.
+- **The final battle's conditions**, against the wiki: 1000 or more (x 10 men) in hired troops of occupation 4 (military training) with the atomics bit (troop byte 0x19 bit 2) at locations 2-4 (`1243`/`1258`/`1269`), counted on any Thufir line at stage 4 (`9f48`); the whole occupation byte must be 4 (`cmp byte [si+3], 4`, CD `1269`, floppy `1633`), so a troop stopped in its training (0x14) does not count, as it had in the engine (DOS releases; `scripts/check_small_rules.sh`); the council needs Jessica, Thufir, Gurney, Stilgar and Chani in the room (`w[0x12] & 0xb6 == 0xb6`, condition 131). No skill level and no other weapon is tested.
 - **What else the greening does:** it kills the spice under it (a place's density 0; `1cda`'s Harkonnen production sums density / 8 over the places not Atreides), and sprouting cells turn into tufts (`65b6`). Charisma + 4 and motivation + 1 come with each place taken.
 - **Engine changes.** `World::fortressWon` is the one routine for battles and the vegetation (the separate `fortressTaken` is gone: it skipped `75af`, `762a`, used `addCharisma` and kept Harkonnens past slot 8); `spreadVegetation` takes the Harkonnen palace on the floppy (`World::floppy()`, which includes the Amiga: not checked there); `battleWonTail` sets ds:c2 = 1 unconditionally (the engine had `!ds:c2`) and runs `gatherAtomics` (`765e`); `battleWon` is `7429` (message 7 is now sender 0x0f, 0x0f07, as `71b2` sends it; the palace's message 0x0f0a too, and a chief's message is delivered in person only at its place, `2ad8`).
 - **Checks.** `scripts/check_ecology_win.sh` (dune_story_setup=ecology-win: the last fort falls to a disc, stage 0 -> 1, Thufir's line, no demand; then the palace: floppy taken and the Baron's hall ends the game, CD spared and Paul shot). No original capture: the discs take days of irrigation to reach a place, and a patched disc is only picked up by the irrigation job's own step.
@@ -1411,7 +1615,7 @@ The wiki says saboteurs stop production and the troop takes no orders "for a few
   - A new occupation is refused: list 4 with ds:23 = 0x0a, condition 633 (w[0x32] & 0x200), action 2: "We have to repair our equipment before doing anything else!"
   - MODIFY EQUIPMENT stays greyed (`7888`).
   - MOVE TROOP is taken: its answer has ds:23 = 0x0b.
-  - The map's troop info popup would say "Repairing" (COMMAND 0x3F, `178e9`). The engine does not build that popup.
+  - The map's troop info popup says "Repairing" (COMMAND 0x3F, `178e9`, 1-based; index 0x3E in the CD's table). The engine builds that popup (see "Troop popup ids" below).
 - **The event bits** 0x8000, 0x4000, 0x2000 and 0x1000 stay until the next map contact closes (7b7c keeps only 0x3f0; checked on Spice86 2026-09-30, see "Closing a map contact"), so the troop talks about them until then. The CD's army training clears bit 9 (`71f2`); the floppy's does not (`7f58`).
 - **The hunt** (`725f`).
   - An army troop (job 4) at a place with status bit 2 does not train. It counts word 0x0e down instead: high byte 0xff, low byte from $\mathtt{0x40} - 	ext{army skill}$, one a period.
@@ -1459,7 +1663,7 @@ The wiki says saboteurs stop production and the troop takes no orders "for a few
   - It does not ask a repairing troop for a new job or equipment; it asks again after the repair.
   - Short of 10 000 men with atomics, it sends its biggest troop without atomics to fetch those lying free elsewhere.
 - **Not built.**
-  - The map's troop info popup ("Repairing", "Inactive").
+  - The map's troop info popup's other statuses: the CD's COMMAND 0x3D (spice mining, "Average/Current kgs/h"), 0x43 and 0x3E, the floppy's 0x33, 0x39 and 0x34 (1-based). The engine shows only "Repairing" and "Inactive".
   - The dream's screen: the chief's portrait over the VIS clouds; the engine draws its text box over black, with " Continue...".
   - The prospectors' "prospection is finished" message (0x0f0e, `7144`).
   - The fifth contact row: the original's CUT CONTACT against the engine's NO MORE ORDERS.
@@ -1676,6 +1880,7 @@ Most players say it early (the first time Gurney stays at a sietch with an army 
 ### Her other roles
 
 - **The love scene** (phase 0x48, `11139`, floppy `1502`). Her night line in the desert (condition 372, action 12) brings phase 0x48: charisma + 10 through `6f78` (so every troop's motivation + 2 or + 3), the scene 0x1313, her flags + 0x10 ("follows Paul now and always") and − 0x02, ds:1178 = the Fremen troops + 2 (two more rallies bring Leto's death, phase 0x4c), four places revealed.
+- **The kiss over the desert** (actions 05 and 06 of scene 0x1313; 05 is `seg000:1422`). CHANKISS sprite 0 at (78,33) and sprite 1 at (26,4) lie over whatever view is up; captures `chapters/ch11` c11-40-c5, c6, c8, c9 show them over the night desert. The engine drew them over rooms only and does so over the desert too since 2026-12-24 (DOS floppy and CD). The lines between the shots have the plain night desert behind the speaker (c11-40-c7), so no kiss is drawn under a talk. The silhouettes then equal the captures' (2640 pixels of sprite 0 and 13118 of sprite 1, at most 0.64 % different); the landscape behind them still differs, and the engine reaches the shots some clicks later than the original. `scripts/check_love_scene.py` (setup `love-desert`, a constructed state).
 - **Following Paul.** Her COME WITH ME answers read her flags through ds:18: before the love scene "Follow you? Okay but I don't want to travel far from this place." (368), after it "Yes Paul, I want to follow you, now and always." (395); STAY HERE likewise (368 / 395). The epidemic's refusals come first (394).
 - **Her lines by phase** (CD numbers): 373 (0x48, at the place where they met, names 0x0503), 374 (0x4e "Ask Stilgar!"), 375 (0x4f the worm), 318 (0x50 Thufir and the worm), 376-380 (0x54-0x57 her father), 349 (0x58 meeting Kynes), 293 and 365-367 (the epidemic), 360 (0x64-0x68 the rescue), 241, 134 and 135 (the final attack), 104 (0xc8 the end).
 - **Healing the sick:** "The Fremen epidemic".
@@ -1828,12 +2033,13 @@ and its limits are recorded in
 | Back: ds:EA = 0xff, the room presented (al = 6) | `2c7a`-`2c8c`, ds:E8 = 10 first | `2f3f`-`2f46` |
 
 - **The shimmer** is a palette rotation: colour 128 + i shows VIS's colour 128 + ((i + step) mod 64), one step every 6 ticks. Measured from the DAC dumps on both releases.
+- **The waves.** The same effect 0x0a also moves rows over the rectangle (8,0)-(312,148) (ds:1478 on the CD, ds:1485 on the floppy; DNVGA 3500 with the table at 3487, DUNEVGA 3356 with 32dd; both read). The table is 116 signed bytes, a wave of five pixels each way (runs of shift by rows: 1x9 2x7 3x6 4x6 5x9 4x7 3x6 2x5 1x4 0x3 -1x3 -2x4 -3x5 -4x6 -5x9 -4x6 -3x6 -2x7 -1x8). At each step the wave starts one row lower, in a period of the 148 rows (about 4.4 s): the row it left is put back and each row of the wave is copied from the clean picture, shifted right by its entry. Sky, speaker, balloon or subtitle and map window all move. With the wave taken out, the map window and the speaker's face differ from the captures by under 0.2 per cent (cd-dream cdd-1-dream at phase 117, the floppy's sabm-1-message at 135). The engine did not draw it until 2026-12-24 (`scripts/check_dos_dream_wave.py`); capture runs without real time still show the flat picture. The pixels at the two sides of the rectangle are not kept as the original leaves them.
 - **The floppy's line** is in the talk balloon (ICONES 0x1c tiles, blue under VIS's palette) at 152,17 to 316,101, in colour 240, which VIS's palette makes light.
 - **The CD's line.** In text mode (ds:28E7 = 0) it sits at the foot of the view: the 9-row font, white with a dark one-pixel outline, from x 15, the last line's top at y 136.
 - **The CD's map window.** The line carries dialogue action 13 (`callback_event_dialogue_line_0d`, `a28e`). Unless the voices speak alone (ds:28E7 == 1) or the place is Paul's own, it draws PALPLAN.HSQ sprite 7 at 168,23, the map window 176,32 to 288,88 centred on the place (`5b55`, `map_draw_zoomed_globe`), the markers (`5dce`) and ICONES 0x36 over the place (`62fe`). The floppy's capture has no window.
 - **Evidence.** The floppy dream is built to match its capture (captures/saboteurs/message; message-memdump adds the memory: ds:E8 = 10, speaker 0x0e). The CD dream is built from the code above (and madmoose's annotations and ports), not from a capture, as the user asked. A CD capture had been taken before that change of plan (captures/cd-dream: a patched day-1 CD save, tests/fidelity/saves/cd-dream; series/ holds one frame a second). It shows the same screen: the dream about 3 s after the load, for 16 s, ds:E8 = 0, ds:47C4 = 0x0e, ds:28E7 = 0, then the palace front with ds:E8 = 10.
 - **What was wrong.** The engine drew VIS sprite 0 alone (on the floppy a sparse layer, so the clouds came out mostly black), deleted the portrait, showed " Continue..." and waited for a click. It also spoke the report through the troop at Paul's place, not the one at the message's place.
-- **Built.** `presentVision` keeps the portrait (`_dreamTroop` from the place record), sets the CD's ds:E8 = 0 and times the dream. `drawTalk` draws the release's backdrop, the floppy's balloon or the CD's subtitle, and the CD's map window (`drawPlaceInset`, only for the dream so far). The verbs are blank. `update` rotates the palette and ends the dream; a click or a key ends it early (`endDream`). A later change approximates floppy transition 6; see the scoped observation below. The CD voice is not built (the engine plays no CD voices).
+- **Built.** `presentVision` keeps the portrait (`_dreamTroop` from the place record), sets the CD's ds:E8 = 0 and times the dream. `drawTalk` draws the release's backdrop, the floppy's balloon or the CD's subtitle, and the CD's map window (`drawPlaceInset`, only for the dream so far). The verbs are blank. `update` rotates the palette, waves the rows (`presentDreamWave`) and ends the dream; a click or a key ends it early (`endDream`). A later change approximates floppy transition 6; see the scoped observation below. The CD voice is not built (the engine plays no CD voices).
 - **Checks.** `scripts/check_dream.sh` (both releases, real time: the troop, the portrait, clouds not black, blank verbs, the head, the end by itself). Fidelity `saboteurs-message` (floppy) and the new `cd-dream`. `scripts/dune_fidelity.py` now also copies a scenario's CD saves (DUNE37Sn.SAV).
 
 ## The light of the hour and WAIT FOR EVENING (2026-09-29)
@@ -1893,7 +2099,8 @@ stills carry no palette. Then `draw_SAL` does not open sheet 0 (GENERIC, 3b68),
 so the sky record's tail stays on the panel: blue by day. The engine drew the
 PALACE.HNM picture (its sky a flat violet) and re-applied GENERIC's colours
 (the yellow panel of F1c). DP1.HSQ under record 9 matches cd-speedrun-day1
-sp-03 pixel for pixel.
+sp-03 pixel for pixel. A village's VILG.SAL record, which gives the places of
+its people, follows the first name too (above, "The room byte").
 
 ### The blend
 
@@ -1904,6 +2111,21 @@ becomes the target (ds:46d6), ds:46d7 = 0x40 and the step task every 0x10
 ticks, each step moving the live colours by (target - live) / steps left,
 truncated. A room draw clears ds:46df (2e05, 08f0, ui_teardown_room_view
 18de), so the blend stops when the view is left.
+
+A flight keeps ds:46df: the periods that pass in it, skipped steps too, arm
+the blend, and the arrival's set_sky_palette leaves the colours that are
+already blending, so the place appears in the old light (ds:4233 still 0x12
+to 0x13 in the captures of c5-02, c5-19, c13-02; the engine switched at once
+until 2026-12-24, `scripts/check_dos_flight_sky.py`). The CD flight was read,
+not compared with a capture of a period passing in it. The step task writes
+the DAC under a talk too (captures/chapters ch05 c5-20-g1, 2.5 s after
+c5-19, shows the finished light), and a room without a sky ends the blend
+(c11-03-room2: ds:4233 = 0). The engine's arrival after SKIP TO DESTINATION
+comes about a second sooner than the original's, so its blend is that much
+further along at the same moment (c5-19, c11-02, c13-02). At ch08
+c8-18-sihaya-clam the original is already done: its record had changed
+before the flight's periods (inferred from the game times 33 and 41 for a
+flight of 7 periods), so the engine is still a little behind the day there.
 
 WAIT FOR EVENING (0f48) goes to period 12 of today, WAIT FOR MORNING (0f67)
 to period 0 of the next day (only from period 11). Before dawn (EVENING from
@@ -1937,15 +2159,64 @@ comparison is [floppy-evening.script](../../../../tests/regression/floppy-evenin
   `setSkyPalette` (388d), `skyPeriodChanged` (38e1, at once in capture runs
   except for the WAIT verbs), `updateSkyBlend` (3916), `spiralPresent`
   (transition 0x2a, paced at 11 ms a step, fitted to the capture), the WAIT
-  verbs as 0f48/0f67; `drawBackdropStill` (380c) for the CD's first rooms;
-  the CD's draw_SAL leaves sheet 0's palette alone.
+  verbs as 0f48/0f67; `drawBackdropStill` (380c) for the CD's first rooms and
+  `drawCdDesert` for its open desert; the CD's draw_SAL leaves sheet 0's
+  palette alone.
 - The Amiga keeps its own table (`amigaSkyRecord`, the same rule).
-- Checks: `scripts/check_sky_light.sh` (floppy blend and pixels at e05/e39,
-  CD palace front pixels and the still); fidelity scenario `evening`
-  (captures/evening, real time).
-- Not built: the CD's desert stills (380c's DN20-DN38 / VG01-VG10 terrain
-  tiles); the engine's desert and cockpit on the CD still draw the floppy's
-  landscape under SKY.HSQ.
+- Checks: the comparison scene `evening` (captures/evening, real time) and
+  `scripts/check_dos_flight_sky.py`.
+- Not built: the engine's cockpit on the CD still draws SKY.HSQ.
+
+### The CD's open desert (2026-12-24)
+
+`draw_room_scene` (37b2) with ds:8 = 0xff and no flight goes 37eb -> 380c: no
+landscape is built, a painted picture fills the view under SKYDN's record of
+the hour. P = ds:1150, the place last arrived at or left.
+
+- On P's longitude (any latitude) the picture number is the fine latitude
+  (ds:7): P's kind gives the base (ds:1972: 0x3c DS0, 0x72 DP1, 0x7f
+  village, 0x76 DF1, 0x84 DH0) and the count (ds:1977: 5, 4, 5, 4, 4). The
+  village's number 0 is 0x7a + first name / 2 (VILn), 1-4 are DV1-DV4; the
+  palace's are DP1, DP0, DP2, DP3.
+- Elsewhere (384a-388a): with $h = ((lat \cdot 256 + fine) \oplus lng) + 1$
+  in 16 bits, VG01-VG10 (0x88 + h mod 10) when P's status has bit 0 or one of
+  the four map cells from the one before Paul's (407e, b58b) holds sprouts
+  ((b & 0x30) == 0x10), else DN20-DN38 (0x42 + h mod 19).
+- The VG pictures carry colours 17-31 and 224-239 of their own.
+- No ornithopter is drawn and no people stand there; the rows end with Mixer
+  Panel (2faa-2fd5 -> 2fa3).
+- `scripts/check_cd_desert.py`; captures/worm-ride-cd cdw-01-desert (DP0)
+  matches the engine in the view. The other pictures and the VG branch come
+  from the code and were not compared.
+- The horizon routine after the still (4e12) draws nothing on the CD: it
+  works out a sprite number (ds:196a from ds:196d by the place's kind) that
+  no other code reads, the leftover of the floppy's building in the
+  landscape (586b).
+
+### Harvesters in the desert (2026-12-24)
+
+The last draw of the open desert on both releases: CD 4d06 after the still,
+floppy 56de after the landscape. The counts come from 4e12/4ded (floppy
+586b/5846). Paul on the longitude and row of ds:1150's place, at fine
+latitude f (south of it):
+
+- nothing unless the place has spare harvesters (byte 0x14) and f is at most
+  their number;
+- else a parked harvester, MOIS.HSQ (resource 0x31) animation 1 at
+  (5 + 4f, 41);
+- and when f is also at most the number of troops there with occupation 0 and
+  equipment 0x80, it works: animation 0, a picture every 0x10 ticks, and
+  sound 5 (SD5 / SN5). ds:f6 is 1 while a harvester is drawn.
+- The floppy's MOIS.HSQ carries colours 113-127; the CD's has none (it uses
+  96-110 of the sky record).
+- The sound and the animation start when the view is drawn. The engine draws
+  the same view again for each page of a talk and the like, which restarted
+  both every time; only a new view (another place or step, a landing, the way
+  back from the map) starts them now. Where the original draws the view again
+  by itself was not traced.
+- `scripts/check_dos_desert_harvesters.py` (a constructed save, both
+  releases, with a talk at the first step). No capture of the original shows a
+  harvester: read, not compared.
 
 ## The map contact's rows and view (2026-09-29)
 
@@ -1973,6 +2244,15 @@ MODIFY EQUIPMENT, MOVE TROOP and a fifth row. The fifth is patched when the
 contact opens (782d: `mov ax,52h; cmp [46f3],1; adc ax,0`): CUT CONTACT (0x53
 CD, 0x49 floppy) on a map visit, NO MORE ORDERS when the room's GIVE ORDERS
 TO TROOP opened the map (5a03 bumps ds:46f3; that close returns to the room).
+A march that ESPIONAGE or the search for equipment orders there closes the
+popup through 8770 (`6a65`/`6a6b`, `77c5`; floppy `946a`) and zeroes the count
+(877a), so the next contact from the map is an ordinary one. The engine had
+kept it, and that contact offered NO MORE ORDERS and left the map for the room
+(`scripts/check_troop_orders.py`, "room march"). MOVE TROOP is different: its
+"Done" (`8214-8243`, floppy `8f31-8f3f`) goes straight to the map's menu
+(`878c`, floppy `9486`), past 8770, so the count stays and the next contact
+from the map still offers NO MORE ORDERS. The engine does the same; this is
+not a fault to repair.
 The static record holds NO MORE ORDERS on the CD and CUT CONTACT on the
 floppy, which is why a memory dump alone suggests the releases differ.
 
@@ -2131,10 +2411,19 @@ battle, or at a place not the Atreides' with Fremen attacking it), every
 room draw goes the night-attack way (2dd3). It clears ds:46df (no sky
 light) and draws ATTACK.HSQ (colours 0, 128-183 and 240-254, so the panel
 turns green): sprite 2 tiled from the top, sprite 3 from y 81, the backdrop
-at (0, 76) and sprite 1 at (0, 134). The backdrop is patched by the place's
-kind at 505f-5075: 0x2f for a sietch, 0x30 for the palace, a village or the
-Harkonnen palace, and 0x33 for a fortress. The intro's night attack uses
-0x31. The particle task runs every 3 ticks (0b10), and SN3 plays (0b1e).
+at (0, 76) and sprite 1 at (0, 134). The backdrop is a kept byte, CD
+ds:11dd, floppy ds:11ea, 0x31 in both executables (the intro's night attack
+draws it). It is patched by the place's kind at 505f-5075 (floppy
+`5e1e-5e37`): 0x2f for a sietch, 0x30 for the palace, a village or the
+Harkonnen palace, and for a fortress 0x33 on the CD but 0x31 + (type & 3)
+on the floppy. Only the arrival (floppy `4288`) and each period of a battle
+(floppy `1f2f-1f3a`) write it; the start of a raid does not (`2318-2328`),
+and a loaded game holds what was saved (read; `endgame/endless-play`
+ep-0-room shows 0x31). The engine keeps the byte so since 2026-12-24 (DOS
+floppy and CD; the Amiga goes by the kind, as before):
+`scripts/check_night_battle.py` on staged saves of both releases; ep-0-room's
+view 4.17 % before, 0.87 % after (the particles). The particle task runs
+every 3 ticks (0b10), and SN3 plays (0b1e).
 The compass box is blank (floppy 329f).
 
 The first room's menu is SEE DUNE MAP, MASSIVE ATTACK, FIGHT FOR A WHOLE
@@ -2194,6 +2483,16 @@ releases unless stated.
     palace, and holds Harkonnen troops but no attacking Fremen.
   - Of those sietches, the northernmost wins (the first of equals, starting
     from latitude 100).
+  - The walk does not cover the table. It goes on while the next record's
+    first name is below 8 (`2080`-`2083`, floppy `2398`-`239b`), as Chani's
+    captor is sought (`1f3a`), so it ends at index 44: places 44 to 69 are
+    never raided. The engine had walked all 70, and in the campaign bot's
+    runs its first raid was on sietch 47. The DOS releases now stop where
+    the original does (`World::raidedPlaceCount`); the Amiga's and the Sega
+    CD's walks were not read and are unchanged. Read on both DOS releases;
+    the original was not run. Check `scripts/check_raids.sh` (raid-walk).
+    The campaign bot's constructed raids (`raid-safety-*`) had used place 54
+    and now use place 18.
 - **The raid.**
   - ds:c4 + 1. Twice, the first Harkonnen troop of the fortress gets
     occupation 0x8d, a move order, loses its hidden bit and lands at once
@@ -2241,18 +2540,13 @@ releases unless stated.
   after their capture, and the army ran short. Where a place holds more than
   eight Fremen troops, counting those bound for it and a gathering about to
   march, the bot now gives its freed troops SPECIALIZE IN ARMY.
-  **Known failures** of the campaign bot (seeds 1-12 on both DOS releases; the
-  other 22 runs finish): CD seed 12 and floppy seed 5. Both come from the
-  bot's planning. Without the call-back both finish, but CD seed 1 and floppy
-  seed 2 do not: any change in the bot's orders changes its whole run. On CD
-  seed 12 the bot rides with Paul to defend sietch 54 while that battle is
-  being lost (57 of 180 Fremen are left against 255 Harkonnens when he
-  arrives), and he dies there on day 37. On floppy seed 5 it sends its army
-  against the last fortress (669 Harkonnens); the troops arrive one by one and
-  are taken, each ninth arrival removes a captured one, raids take sietches
-  back, and four fortresses are left. Sending no more than eight troops was
-  tried: floppy seed 5 finished, CD seeds 2, 9 and 12 did not, so it was not
-  kept. The full game was not run.
+  **The campaign bot** with seeds 1-12 on both DOS releases now finishes all
+  24 runs, measured at commit 4bd0fd6, with the raid walk stopped at index 44
+  and main's bot safeguards. Before the raid walk was bounded, CD seed 8 and
+  floppy seeds 5 and 9 did not finish on the round-4 engine before main was
+  merged; that list did not hold for the merged head. Any change in the bot's
+  orders or in the random rolls changes its whole run, so failing seeds move
+  from one change to the next. The last fortress falls between day 40 and day 77.
   The call-back is for the DOS releases only, as the rule is: it first ran on
   the Amiga too and changed its runs (seeds 1, 3, 4 and 6 ended differently).
   `check_amiga_campaign_bot.py` pins the ending of seed 4 as the engine before
@@ -2310,7 +2604,7 @@ releases unless stated.
 
 ### The battle gauge
 
-The gauge is 60f8, over the place's chain:
+The gauge is 60f8 (floppy 6e98, callback 6ef5), over the place's chain:
 
 - the Harkonnens' men H;
 - for the Fremen fighting there (occupation 6), their men F, the Harkonnens
@@ -2318,7 +2612,20 @@ The gauge is 60f8, over the place's chain:
 
 Each side's share still standing is men × 256 / (men + losses). The gauge
 is 0x80 + 128 × (Fremen share − Harkonnen share) / the larger share, as a
-byte. ds:fd = gauge | 1 is set when Paul lands in a battle (505c) or is in
+byte. The division is a signed `idiv` of $256 D$ for the difference $D$ of
+the shares, but a negative $D$ is extended with ones below (`cwd` and two
+`xchg`, floppy `6ed8`-`6edd`, CD `6138`-`613d`), so the dividend is
+$256 D + 255$; the quotient is truncated toward zero and halved with `sar`.
+In a nearly even battle that is 0x7f or 0x81 one way and not the other. The
+engine had two copies, `battleGauge` for ds:fd and `battleBalance` for the
+place panel, both without the 255; `World::battleGauge` now serves both.
+Run: `scripts/check_battle_gauge.py` (the original's two routines and the
+engine's function on the same 4000 made-up chains; 1129 differed before,
+none after). The rounding is for the DOS releases: the Amiga's and the Sega
+CD's routines were not read, so they keep the plain division (the same check
+builds the function for them). For the same reason their density window keeps
+Paul's mark on the place he left while he flies or walks the desert
+(`scripts/check_map_position_releases.py`). ds:fd = gauge | 1 is set when Paul lands in a battle (505c) or is in
 a raided sietch (2010). The chiefs' contact lines read it (conditions
 600-602: "we have nearly routed the Harkonnens", "very close", "severe
 losses").
@@ -2350,9 +2657,8 @@ losses").
     62 before.
 - Check `scripts/check_raids.sh` (raid, raid-paul, troop-rules, captain,
   characters) on both releases.
-- **Not built:**
-  - the map place popup's "Battle:" panel (160ac: ICONES 0x8e + (gauge +
-    15) / 32) and its spice, water and equipment lines;
+- **Not built** (the place panel's "Battle:", water and equipment lines are
+  built since 2026-12-24, see "The place panel on the flat map"):
   - the map's troop icons (6827, 68d2: the icon scripts at ds:1672-1935,
     about 800 lines in dune-re's troop_icons.rs);
   - the density panel's TROOP OCCUPATION overlay (ds:4722, 563e/57b5): built. The panel's footer toggles between spice density and troop occupation; fields are coloured by the class mix of troops at or travelling to each place (0x55 spice, 0xaa military, 0xff ecology, mixed shades), with the title "TROOP OCCUPATION"; hovering a place shows its name and per-class counts, as in the original floppy.
@@ -2652,6 +2958,18 @@ A captured fort becomes a sietch on a new day (floppy `sub_9A58`, 9A6C–9A7E): 
 
 With `battle.cpp`'s conversion completed, `check_speedrun.sh full` passes on floppy with no FORCED step (19 forts, the end on day 58). The CD run still stops at the palace for want of atomics: its atomics troops are captured.
 
+Since then the rules have moved the bot's run again. Measured at commit
+4bd0fd6, the full speedrun with seeds 1-6 finishes 5 of 12 runs: CD seeds 4, 5
+and 6 and floppy seeds 4 and 5. CD seeds 1, 2 and 3 and floppy seeds 1, 2, 3
+and 6 do not, so `check_speedrun.sh full`, which uses seed 1, fails on both
+releases. This came with the raid rule (places 44 to 69 are never raided, see
+"The raids"): a run parts from the one before at the first raid on such a
+place. The failures are in the bot's planning. Floppy seeds 1, 2 and 3 and CD
+seeds 2 and 3 lose the army against a strong fort and the Emperor goes unpaid;
+CD seed 1 and floppy seed 6 cannot win a raid at the gathering site. A follower
+without her travel bits stays behind in the desert too, so before Chani's desert
+talk the bot stands one step east of a place's harvesters.
+
 **Speedrun CD campaign, seed 1 (2026-09-29).** It failed at stage 4 with 953 (x 10) men with atomics at locations 2-4: two troops with atomics stood at place 55 in occupation 0x22 (freed after a capture, apologizing: `75af`), and a troop in that state does not march. The end-game rules are not what changed the run: a build with each of them switched back (ds:d5, the lesson's charisma, the ds:c2 reset, the atomics gift, the message senders, the captive's counter, ds:2b) gives the same bot log line for line. The run parts from the Sep 28 pass on day 6 (troop 16's army skill 36, not 35), from changes to the troops and the landing's room rotation roll made before the end-game work (a 01:53 engine without them ends on day 30 with 12 forts). The bot now gives such troops a new job before gathering the atomics troops. A job writes the whole occupation byte (`6aea`), which frees them, as CHANGE TROOP OCCUPATION does for a player. The run then ends on day 43 with 14 forts.
 
 ## Map and globe
@@ -2691,6 +3009,46 @@ OPTIONS & QUIT GAME. Hot zones
 from the CD executable at 0x111A0: the book (24, 155)-(69, 176), the five
 command rows 92..228 x 159 + 8 i, Paul's head on the box's top edge.
 
+**The flat map's frame.** Floppy CS:6907-692a (CD 5b69-5b8c) draws four
+outlines round the map's rectangle ds:423f = (4,4)-(316,148), from the inside
+out: colour 0xfc next to the map, then 0xfa, 0xf8 and 0xf6, the outermost.
+The engine drew them the other way round on the DOS releases until
+2026-12-24; the flight's minimap already had them right. The Amiga and the
+Sega CD keep the frame they had. Run: `scripts/check_map_place_panel.py`
+(floppy and CD).
+
+**Paul on the flat map.** Paul's position (floppy CS:42d8, CD 407e) is ds:4
+and ds:6, in the open desert and in flight, or the place's (ds:114e) while
+the byte of ds:6 is 0x80. The map opens and its centre button lands round it
+(CS:68fb, into ds:2144/2146), and after the places and before the troops
+CS:70b4-70d8 (CD 6314-6338) draws "you are here": ICONES 0x4c at (x - 13,
+y - its height, 10), if (x, y) lies in the map's window, clipped to the
+window. The height is subtracted from the low byte of y alone (70d0), so a
+point in the top nine rows draws nothing (read, not run). The density window
+uses the same routine (6309). The engine drew no sign on the flat map, and
+opened the map outdoors round the place last left. DOS releases only; while
+the engine's CD flight keeps the flat map up, the flight's own mark stands
+for Paul. Run: `scripts/check_map_place_panel.py` (palace, sietch, desert and
+the window's edges).
+
+**Far sietches.** The routine that draws the places of the map and of its
+small windows (floppy CS:6bb5-6bcb, CD 5e15-5e2b) gives a sietch (type below
+0x20) the frame five further on, ONMAP 127 on the map and ICONES 0x3f in a
+window, when its distance from Paul is greater than the contact range (floppy
+ds:1174, CD ds:1176); at the range itself it is near. The distance (89a0, CD
+7c8f) is max(|longitude difference| / ds:43C7 of Paul's latitude, |rows|),
+from the position of CS:42d8, so from where he stands in the desert. The
+engine drew every sietch near on the map, and in the windows marked a sietch
+at the range itself far, from the last place and with a distance that could
+be one cell larger (the palace and the sietch beside it: 19 for 18). DOS
+releases only; `World::cellDistance`, which other rules use, is unchanged.
+Run: `scripts/check_map_place_panel.py`.
+
+**Open:** the original holds the map view's centre row within 75 rows of the
+equator (floppy CS:b5c0-b5f2); the engine limits the view's top row instead,
+so it can centre no further north than row 57. `World::cellDistance` divides
+by the exact row length where 89a0 divides by ds:43C7.
+
 **SEE RESULTS: the globe's colours (built 2026-09-29).** Research, addresses
 and captures: `notes/globe-results.md`. The VGA driver draws each globe pixel
 from the live map cell through one of two paths, chosen by the results flag
@@ -2713,8 +3071,174 @@ time). The results screen's charisma is half the byte (CS:BD0B `shr ax,1`).
 Checked pixel for pixel against the original at three story stages and with
 greening (`scripts/check_globe_results.sh`, `scripts/globe_ref.py`).
 
+**The SEE RESULTS page and the globe's panel (2026-12-24).**
+
+- On the globe the compass box holds ICONES 41 (the yellow square) at
+  (266,171), the planet at the left has the turning arrows 49-52 and the
+  centre button 53, and there are no companion boxes (element records floppy
+  ds:2458, CD ds:1dc6).
+- The side panels (FRESK 0 and 1) rest 96 pixels out, at x -96 and 310,
+  so a strip of each stays on screen (floppy CS:b77d in steps of 16, CD b87e).
+- Page: floppy CS:bcba-be24, CD bdbb-bed6. The day, ((time + 3) >> 4) + 1
+  (floppy 1e19, CD 1ad1), and CHARISMA are in the large font, with the numbers
+  padded to three places; the rest is small. FRESK 3 and 4 are the house
+  emblems at (11,124) and (11,136). Text records floppy ds:299e/29b0, CD
+  2482/2494. The house is HARKONNEN in the floppy's strings, HARKONNENS in the
+  CD's. Atreides ink is 0x26 on the floppy and 0x25 on the CD, the captions
+  0x07 and 0xfb.
+- **The titles are the chosen language's words.** COMMAND strings, counted
+  from 1: floppy 0xb6 ("  2nd day on DUNE") and 0xb7 ("CHARISMA = 129"),
+  CD 0xc2 and 0xc3 (floppy bcf9-bd13, CD bdfa-be11). dde7 writes the number
+  over the first one in the text: three characters that end where it ends,
+  blanks for leading zeros, at most 999. The two characters after the day
+  come from a table of eight bytes a language (floppy bea6-bee1, ds:2a36; CD
+  bfa7-bfe2, ds:251a; the language is ds:f331, CD ds:ceeb, counted from 0):
+  the units digit picks the entry, entry 0 from 4 on and in the teens, and in
+  French entry 1 ("er") is the first day's alone. The entries: English
+  th st nd rd; French "e-grave blank", "er" (floppy byte 0x8a, CD '}'); German
+  ". "; the CD's fourth bank is English and its last three have glyph 0x14 (a
+  raised ring). The printer writes '@' for a byte from 0x80 on (floppy cc29,
+  CD d1c5), and the floppy's '@' is a blank, so the French floppy shows
+  "2  jour sur DUNE" (read; no French floppy picture to compare with).
+- A carriage return in a string starts the next line under its first, 7 rows
+  down in the small font (cc35-cc4f): the German captions are two lines.
+- Over each gauge is an arrow: small-font glyph 1 up, 2 down, 3 level at
+  (x + 4, top - 10). The figures and arrows are saved game data: floppy
+  ds:115a the time of the page's last drawing, ds:115c-1167 the six previous
+  figures, ds:1168-116d the arrows (each CD address is 2 higher). CS:be25 (CD
+  bf26) compares, in the order a4, a2, a8, a6, ac, aa: a changed figure takes
+  up or down; an unchanged one takes level only when ds:115a is not the
+  current time & 0xfff0. It runs when the page is drawn (floppy bdd6-bde2,
+  which first stores that time, so unchanged figures keep their arrows) and
+  at the new day (floppy 1fe6, CD 1ca3).
+- Before that comparison, CS:bf2d (CD c02e) takes the percentages (bee2, each
+  rounded, the Atreides' plus 1), raises ds:a6 to today's production so far
+  and counts the men of each side from the troop records (captured troops for
+  neither) into ds:aa and ds:ac.
+- Engine: `World::updateResultTrends`, `GameScreen::drawResults`,
+  `MapScreen::drawPanelExtras`; DOS releases only (the Amiga keeps its page).
+  Run: globe-results-ch14, -ch20, -shipped-s2 and explore against the floppy
+  captures (0.00 % of the view differs outside the planet), and
+  `scripts/check_results_page.py` on floppy and CD. The CD page was compared
+  with no capture; its addresses and colours are read from the code. The
+  check also opens the page and the map in every language (three floppy,
+  seven CD) and compares the text in the engine's log with the strings of the
+  data.
+- **The map's own words** are COMMAND strings too, counted from 1, floppy and
+  CD: the density window's captions 0x5b and 0x5e, CD 0x65 and 0x68, drawn at
+  the box's x + 6 with their own two blanks (63f0-6444, CD 563e-568f);
+  "no troops" 0x5c, CD 0x66 (64cd-64d8, CD 571a-5725); "none" 0x5f, CD 0x69
+  (8b72, CD 7e61); the troop popup's string (below).
+
 **Open:** what gfx vtable function 9 does for the frieze flag 0x40 (the
 recording rules out a black fill); FIND PROSPECTORS (seg000:5b1e).
+
+**The place panel on the flat map (2026-12-24).**
+
+- Click: floppy CS:6a55-6a68. A place within 20 pixels opens its panel; a
+  second click on the same place, or a click elsewhere, closes it. SEE SPICE
+  DENSITY closes it and the troop box before it opens its window (floppy
+  61ca, CD 5419-541c; read).
+- Menu (floppy 6d50-6dab, CD 5fb0-600b): none for Paul's own place outdoors
+  of the desert, except the panel. Otherwise, out of the desert, GO THERE
+  FLYING AN ORNI and Cancel from room 1 or 2 or a place of type below 0x20,
+  greyed without a free ornithopter; in the desert (ds:8 = 0xff) GO THERE
+  RIDING A WORM and Cancel once ds:0a has bit 0x40. The menu takes the map
+  menu's place.
+- Box: 106 wide; 88, 60 or 30 high (table floppy ds:11dd, CD 11d0). x =
+  marker + 15, less 130 from 210 on; y = marker - height/2 within [4, 148 -
+  height]. Fill 0x10 (black), frame 0x0a on the floppy and 0xf8 on the CD
+  (bytes 8 and 9 of the box record, floppy ds:1691, CD 1668).
+- Class (floppy 6ff2, CD 6252): 1 (60 high) for a place in battle (status
+  bit 1, or a Harkonnen fort with attacking Fremen); else 2 (30) for a
+  Harkonnen fort, a sietch or village not visited and the palaces; else a
+  sietch or a taken fort 0 (88), a village 1.
+- Lines: the kind at (12,4) and the name at (4,13), with a space before the
+  last names below 3, "(Atreides)" and "(Harkonnen)" (floppy 7050-705a, CD
+  62b0-62ba). Class 0 with ds:0a bit 0x20: "water:" in the small font, then
+  the place's byte 0x1b as drops (ONMAP 0x75) or, without status bit 0x20,
+  "No wind-trap". Then "Equipment:" and "none", or one column a kind (ONMAP
+  0x63, 0x68, 0x71, 0x72, 0x73, 0x74, 0x77) with a piece per unit, closed up
+  to fit. In a battle, "Battle:" and the gauge ONMAP 0x8e + (balance + 15) / 32
+  at (51,31), the balance from floppy 6e98-6ee3
+  (`World::battleGauge`, see "The battle gauge").
+- Place markers sit where troop icons do (CS:7069 -> b544), not on their map
+  cell: the engine had drawn them a pixel left and two low.
+- Engine: `MapScreen::drawPlacePanel`, `GameScreen::drawMapScreen` (DOS only).
+  Run: `scripts/check_map_place_panel.py` (floppy and CD); map-popup against
+  the floppy captures, where the panel matches pixel for pixel. The water,
+  equipment columns and battle gauge are read, not compared with a capture;
+  the CD panel is read, not compared.
+
+## MODIFY EQUIPMENT and ESPIONAGE on the map (2026-12-24)
+
+Floppy addresses, CD in brackets. Run with `scripts/check_troop_orders.py`
+(floppy, CD) and against the floppy chapter 9 captures; the CD was run, not
+compared with a picture.
+
+- **The kit in a report.** A dialogue line's event 7 (`a9bd`, byte 42fc =
+  0x80) makes the popup draw what the troop carries (`8951`, `8b2f` [7e1e]):
+  one column a kind from the popup's x + 0x80, y + 0x2d, ONMAP sprites of
+  ds:1958, or "none".
+- **Opening** (`89cc`-`89ff`). Unless the report shows, up to three contact
+  lines are said to reach it. A troop whose conditions give another report
+  keeps that line, and the boxes go over it.
+- **The boxes** (`8aea`, `8a1d` [7dd9, 7d0c]). The popup is ds:1912
+  (5,5)-(232,72). The troop's box is (130,48)-(232,72), fill 0xfb, frame
+  0xf5. The place's box is (53,73)-(232,113), fill 0x1e, frame 0x19, with
+  "Sietch: (unused eqp.)" and the free stock from x 133; under a popup at
+  the bottom of the screen it stands above it. With nothing free the box says
+  "none" 5 rows lower than the columns start, and the title stands 5 rows
+  lower too: `8b4e` adds 5 to bx for that line (`8b69` [7e58]) and bx is not
+  put back before the title is drawn (`8a5c`-`8a6a` [7d4b-7d59]). A click on a column of the
+  place's box takes the thing if the troop lacks it, one in the troop's box
+  leaves it (`8ba8`-`8bef`; the columns' x ranges are ds:47a7 and ds:47c3).
+- **Done** (`8a92`-`8ad0` [7dbd]): ds:3d = what was added, ds:3e = what was
+  removed, ds:3f = 0x40 for an orni taken where Paul is, then the chief's
+  line with ds:23 = 0x0c. ds:3d-3f are written only here, so a later answer
+  can still thank Paul for the orni (read; seen in the engine's CD run).
+- **ESPIONAGE** (`77df`-`7802` [6a45-6a68]) asks the chief twice. First the
+  job class | 1 through the usual order `7823` [6a89], with the answer
+  ds:23 = 0x0a; a refusal takes the job back but does not stop the rest. Then
+  bit 0x40 of the troop's byte 0x10 is cleared and `8fd6` [82da], MOVE TROOP's
+  end, asks about the march to the fort in ds:e4: the chief answers with
+  ds:23 = 0x0b (0x10 if the troop stands there), staged with the fort as the
+  troop's place. A refusal there gives the troop the plain job of its class
+  (`785f` [6ac5]: job & 0xfc) and the popup stays; an acceptance shuts the
+  popup (`946a` [8770]) and marches (`91a2` [84a6]). He refuses the march with
+  a spying troop already on its way there (condition 661, CD 665: ds:2f = 5,
+  ds:85 > 0, ds:51 bit 0x80) among others (too many troops, the CD's "final
+  attack is imminent"). The CD has no line for the first answer of a spying
+  job ("OK!" there needs ds:2f != 5), so its popup keeps the text it shows.
+  `World::startEspionage` still serves the automated players and the talk of
+  the last chapters. Run: `scripts/check_troop_orders.py`, floppy and CD, one
+  case whose second answer accepts and one whose second answer refuses.
+- **ATTACK** (`77c9` [6a2f]) is the one row of a spying troop's menu (floppy
+  ds:2800, CD ds:219a; job 5) and is never greyed. It takes the class of the
+  troop's job and adds 2 ((occupation & 0x0c) | 2, so 6) and ends in the usual
+  job order `7823` [6a89] for this one troop: the job is set, the chief
+  answers with ds:23 = 0x0a and may refuse, an accepted order takes the
+  harvester (the army class), and only the sub-menu closes (`cd2b` [d2e2]):
+  the popup stays. The other troops of the place keep their jobs. An earlier
+  note here took `7805` [6a6b] ("ATTACK closes it too") for this row; no menu
+  and no caller leads to that routine. The DOS releases now list ATTACK as a
+  job row; the Amiga and the Sega CD keep theirs, which orders every hired
+  troop of the place to attack. Run: `scripts/check_troop_orders.py`, floppy
+  and CD (the chief's answer in the log, the job 6 and the second troop's
+  job in the save).
+- **A refused order** (`7823`-`784f` [6a89-6ab5], the job rows, ESPIONAGE's
+  first answer and the equipment search). When the chief's line refuses, the
+  original puts back the word at byte 0x12 of the troop's record as it was
+  before the order and calls `7865` [6acb] with the old occupation byte. That
+  takes the job again: the quarrel bits 0x30 of byte 0x12 go, the job's class
+  bit is set, bit 0x100 of word 0x10 and the stopped bit follow the job's
+  viability test (`79af`, `7950`), and the clocks restart (word 0x0a = now,
+  0x0c and 0x0e = 0). The harvester is not touched; it goes only with an
+  accepted army or ecology job (`7852`-`7859`). The engine put the whole
+  record back; the DOS releases now do the above (`World::takeOrderBack`),
+  the Amiga and the Sega CD still restore the record. Run:
+  `scripts/check_troop_orders.py`, floppy and CD (a repairing troop that
+  refuses SPECIALIZE IN ARMY, and the same troop without the damage).
 
 ## Save files
 
@@ -2727,9 +3251,10 @@ bytes of the executable's own variables, DIALOGUE.HSQ with its said flags and
 the data segment (4718 / 4705 bytes): 22051 bytes on the floppy. `saves.cpp`
 writes and reads the same layout into ScummVM's save directory (and reads DOS
 saves left in the game folder), so logs stay exchangeable with the DOS game.
-The engine's own block is kept from the last load and otherwise zero. The
-book's journal is rebuilt from the said flags on load (by character, not in
-the order heard). On the floppy COMMAND 259-264 are the log rows ("Log 1: DAY  0 / 12.00
+The engine's own block is kept from the last load and otherwise zero. On the
+DOS releases it holds the book's journal (cs:aa), read and written in the
+original's order; the Amiga and Sega CD rebuild theirs from the said flags on
+load (by character, not in the order heard). On the floppy COMMAND 259-264 are the log rows ("Log 1: DAY  0 / 12.00
 a.m."), SAVE SUCCESSFUL and SAVE ERROR, 172-175 and 254-258 the exit and
 music options; the CD numbers them 271-276, 184-187 and 266-270 (with
 SHUFFLE), has no "OPTIONS & QUIT GAME" (its entry 181 is a placeholder) and
@@ -2738,6 +3263,44 @@ says "NO I WISH TO CONTINUE". Rows are looked up by text, never by number.
 **Decision:** the clock is read as 24 units a day starting at midnight for the
 day counter and the log rows; the original's reading of the time word
 (`sub_138B4`'s callers) is not decoded, so this is a placeholder.
+
+### A save made in the open desert (2026-12-24)
+
+- **The original's data** (read from the floppy's code; seen in the data
+  segment of the chapter-11 log, which the original wrote in the desert).
+  Outdoors ds:4 is the longitude, ds:6's low byte the latitude row and its
+  high byte 1/256 of a row, ds:8 and ds:9 0xff, ds:0b the longitude's low byte
+  and ds:114e 0; walking out is CS:422c-42c1, and every record with flag 0x40
+  moves with Paul (CS:431d-432e). In a place ds:6's low byte is 0x80 (the test
+  at CS:31b2 and 42e0), ds:9 the place's number + 1, and ds:1150 keeps the
+  place Paul is at or last left (CS:4282; not touched on walking out).
+- **No ornithopter outdoors.** A flight to a desert point never lands (CS:51c7)
+  and the files have no field for one, so the desert after a load is the walk:
+  the compass steps, no TAKE AN ORNITHOPTER (the capture ch12-00-room).
+- **The map and the book** leave Paul where he is; EXIT MAPS draws the desert
+  again (ch12-00-room, after the globe's load).
+- **Engine.** In memory the engine keeps the words of the place last left while
+  Paul is outdoors. A DOS save writes the original's words from that
+  (`SaveGame::writeDosPosition`, and ds:1150 in every DOS save), a DOS load
+  turns them back (`GameScreen::restoreSavedDesert`), and EXIT MAPS and the
+  closing book draw the desert instead of the place. Before, the original's log
+  loaded to a black view, the engine's own put Paul in front of the last place,
+  and EXIT MAPS or the book outdoors did the same. Earlier engine logs made
+  outdoors keep ds:6's low byte 0x80 and still load in front of the place. The
+  steps walked (ds:4291, outside the saved data) start again from 0. A desert
+  reached by worm ride, where the engine offers TAKE AN ORNITHOPTER, loads as a
+  walk. The Amiga and the Sega CD are unchanged.
+- **Checked** with `scripts/check_desert_save.py` on the floppy and the CD
+  (engine-made logs, with one constructed palace-front state) and with the
+  chapter-11 log: loaded and saved again, its data segment differs in two
+  words, by the original's own rule. Loading opens the results page, and
+  drawing it raises ds:a6 to today's production so far (stock ds:a0 + spent
+  today ds:1170 - yesterday's stock ds:116e, floppy bf2d-bf45) when that is at
+  least ds:a6, and keeps the figure in ds:1162 (be25): 12 becomes 13 in this
+  log. The original was not run with a log the engine wrote.
+- **Not built:** the original's compass shows a red centre in the desert which
+  the engine does not (chapter 12, c12-41-back; the harvester in that picture
+  is drawn, "Harvesters in the desert").
 
 ## Game behaviour notes (from the community)
 
@@ -3471,7 +4034,7 @@ Travel mode ds:11c9 (CD) / ds:11d6 (floppy) after the confirm: & 3 = 1 the ornit
 
 Built in `worm.cpp`, `cockpit.cpp` (the map without the cockpit), `scene.cpp` (flight hooks) and `story_scene.cpp` (the DFL2 view). Checked by `scripts/check_worm_ride.sh` and the fidelity scenarios `worm-ride` and `cd-worm-ride`.
 
-Not built: a CD worm ride to a desert point is homing (the original flies it free, with BACK TO STARTING POINT, TOWARDS NEAREST PLACE and the steering arrows); a companion's sighting during a ride shows the ornithopter cabin (the original redraws the worm view, 36cb); the SN8 loop end at frame 0x0b (the VOC plays once).
+Not built: a companion's sighting during a ride shows the ornithopter cabin (the original redraws the worm view, 36cb); the SN8 loop end at frame 0x0b (the VOC plays once).
 
 ## Floppy Fremen recruitment verb
 
@@ -3596,8 +4159,9 @@ make that extra call and remains a negative control.
 
 These are paired, controlled observations, not proof of full animation or
 campaign RNG parity. Other speakers, multi-page messages and subsequent
-animation restarts still require original execution comparisons; the engine's
-portrait animation choice is not yet matched to the original.
+animation restarts still require original execution comparisons. The engine
+picks a face's sets by the original's rules ("Faces and their sets"), but not
+a named face's random talking set.
 
 Run `scripts/check_floppy_vision_rng.sh` with installed floppy data to exercise
 the game screen, conditions 686, 681 and 691, and their next RNG results. The
@@ -3701,6 +4265,16 @@ fails the missing-glance check. Existing REC/DEM sessions
 deliberately retain their prior timing and do not yet render these glances;
 night-battle behavior and fully matched long-campaign timing remain unverified.
 
+**The first vision's dream (2026-12-24).** At phase 0x14, alone in the desert,
+1000 ticks without input bring the first vision (floppy 2e8c-2ea9, CD
+2ba1-2bbe). It adds 0x3b6 to the last input's time, so the idle count stands
+at 0x32, and loops on the idle check, taking no input, until the dream at
+0x1c2: 400 ticks, about 2 s, with the two glance windows on the way
+(2eaf-2eb9, CD 2bc4-2bce). The engine showed the dream at once; both DOS
+releases wait now (`waitForFirstDream`, `scripts/check_dos_first_vision.py`).
+The glances are drawn on the floppy only; the CD's were not read in its
+video driver.
+
 ## Floppy room scan after a COMM reply
 
 After the original floppy viewed a two-times shipment reply, it redrew the
@@ -3769,8 +4343,13 @@ above. This checks generator outputs, not the order or number of engine calls.
 Floppy `CS:1fe9` calls the raw runtime generator once before traversing the
 smuggler records. It uses the returned word for the restock rotations; it does
 not update the rolling word at `DS:0`. The engine previously called its
-saved-word LFSR instead. The DOS floppy now uses `lcgRand()` here; other
-editions keep their previous behavior pending their own comparisons.
+saved-word LFSR instead. The DOS floppy now uses `lcgRand()` here.
+
+The DOS CD does the same: `seg000:1ca6` calls `e3cc`, the raw generator on
+`ds:d826`, before the identical loop at `1cab-1cd9`, so it uses `lcgRand()`
+too and leaves `ds:0` alone. Run: `scripts/check_smuggler_restock.py`, floppy
+and CD (fails on the CD before). The CD routine was read, not run in an
+emulator. The Amiga and the Sega CD keep their behaviour.
 
 `scripts/check_floppy_smuggler_restock.py` compares the original instructions
 with the linked `tests/regression/dos-smuggler-restock-driver.cpp`. The driver
@@ -4116,10 +4695,6 @@ builds the people as it closes, after a companion's too.
 its byte `0x0b` set to 39; the original's conversion and builder were run by
 themselves on it (`check_floppy_room_people_original.py`).
 
-Open: after a talk in a battle, a click in the view outside the rows draws the
-room again (`CS:9efb-9f22 -> 3065`), which builds its people; the engine does
-not (read, not run).
-
 Not established: the game itself was not run for any of this; that a lost or
 captured troop's chief stays listed over single periods and MASSIVE ATTACK
 rests on the code and has no check; the story events that pass periods through
@@ -4225,7 +4800,8 @@ room and draws the head's current frame again. Outside travel (`ds:11d6`, CD
 a speaker who still follows Paul then ends at `a130` (CD `9673`), which only
 handles the companion boxes. So the portrait stays on the picture of the room
 (`cp-15-view`, `cp-18-view`, `cp-19-page1`). In a battle it is taken away
-(`a2e0`, CD `9840`).
+(`a2e0`, CD `9840`); what it leaves behind is under "After a talk in a
+battle" below.
 
 - **The head goes on moving.** `a537` is not called, so the timer task `a454`
   stays; the memory of `cp-15-view` has `ds:4328` `0xd0` and the task's frame
@@ -4251,8 +4827,10 @@ under the pointer. `check_floppy_people_drawing.py follower-talk` compares
 those pictures and `follower-portrait` walks the clicks and a period; both
 fail on the engine as it was.
 
-Not built: the head's idle movement (the engine has none during a talk
-either; in `cp-18-view` eyes and mouth have moved on), the pointer's shape
+Not built: the idle movement of the head that stays (in `cp-18-view` eyes
+and mouth have moved on; since 2026-12-24 the engine moves a silent face while
+its talk is open, "Faces and their sets", and after the close leaves it on the
+frame it showed), the pointer's shape
 over the portrait, and the strip of a wider portrait that the original leaves
 beside a narrower follower who talks next (by its code; not replayed). The
 two clicks and the period were read in the original, not replayed. The DOS CD
@@ -4620,6 +5198,13 @@ and STAY HERE (above), with which both count `ds:1b`:
 | Bargaining count and listener cleared on the return to the room | `3065-30bd` | `2db1-2e07` |
 | Lines of the start-up phase triggers stay said | | original CD new-game save |
 
+The recruitment goes through the same routine as COME WITH ME and counts
+`ds:1b` too (`CS:a0ab`, CD `95ee`); the engine does not count it, on either
+release. Nothing can tell the difference: the only lines that read the counter
+are in lists 5 and 6 of characters 0, 2 and 4 (dialogue dumps of both
+releases), a new talk and TALK TO ME clear it (`CS:9f47`, CD `947a`), and no
+other instruction that names its address was found in either program.
+
 **Not switched on the CD**: the zoom drawn once a talk (`3af9`, `3b03`,
 ds:47a4; see "The floppy zooms once a talk" above, where the captures of the
 CD's day one show another picture). The rule is still floppy only.
@@ -4632,9 +5217,22 @@ engine had loaded the dialogue again after the triggers and cleared them);
 `verbs` patches the save into a sietch and reads `" RALLY ME "`, the topic
 after COME WITH ME and the room behind the follower. The verbs' expectations
 rest on the code, which was read; no CD talk was replayed in the original.
-The floppy balloons' line count and the engine's recovery of its own old
-notebooks stay floppy only. The `dosFloppy()` tests in `story.cpp` (the
+The floppy balloons' line count stays floppy only; the CD completes its own
+old journals in its own way ("The DOS CD's book and journal"). The `dosFloppy()` tests in `story.cpp` (the
 shipments' random draws and replies) were not reviewed.
+
+**People travelling with Paul and their records** (read, not built,
+2026-12-24). The original's room rows list only the records that match Paul's
+place (floppy `335d`, then followers with flag 0x40, `33c4`), and its standing
+figures are ds:12 XOR ds:10 (`4014-401c`). That works because it rewrites
+every follower's record as Paul moves: floppy `431d-432e` writes the new room
+and place into the records with flag 0x40, called from the arrival (`42b1`)
+and the change of room (`5529`). The engine does not rewrite them as it goes
+(only a save made in the open desert gets the new position); it lists a
+traveller by his ds:10 bit instead (`World::peopleInRoom`). Listing only
+matching records without that rewrite would drop companions' rows, so both
+rules are left. A difference was seen only on the patched rescue save, where
+Stilgar travels and his record stayed at the palace.
 
 ## The compass in a battle (2026-12-23)
 
@@ -4680,3 +5278,149 @@ shipments' random draws and replies) were not reviewed.
   before and after the change (15 forts, 79 reloads).
 - **Not checked.** No battle was run on the Amiga or the Sega CD, and no talk in
   a battle on the CD.
+
+**A door a line opens** (2026-12-24). The line's event takes effect as the
+line is shown (floppy `A866-A8B3`, CD `A03F`). Three phase callbacks open a
+door and jump to the compass redraw (CD `2FFB`, floppy `329F`): phase 8 (CD
+`102C`, floppy `13F2`, the passage to room 12), phase 0x1c (CD `10AF`, floppy
+`1476`) and phase 0x54 (CD `1193`, floppy `155C`, the greenhouse). So
+Jessica's "There is a hidden door on the left" (entry 522, action 12) lights
+the left arrow under the balloon (capture ch03 c3-27-feel2). Phase 0xc opens
+the communication room's doors without a redraw, and the compass stays as it
+was (c3-31-talkj). The engine drew the talk before it applied the event, so a
+capture run kept the old compass until the next step (a running game redrew it
+with the talking animation). On DOS a talk is now drawn again after those
+three phases. Phase 8 is compared with the capture
+(`check_floppy_people_drawing.py hidden-door`, from a patched save); 0x1c and
+0x54 are read, not run.
+
+## How a DOS talk ends (2026-12-24)
+
+The rules below are for the DOS floppy and CD. They were read in both
+programs, which were not run for them. `scripts/check_talk_rules.py` walks each
+one in the engine (the cases and their `cd-` twins); all of them fail on the
+engine as it was. The Amiga and the Sega CD keep their behaviour.
+
+### TALK TO ME with no line left
+
+TALK TO ME (`CS:9f3f`, CD `seg000:9472`) walks the speaker's lists on from
+where the talk stands. When there is no further line, only speaker 13, the
+smuggler, starts again (`9f83-9f8a`, CD `94b9-94be`); for everybody else the
+talk closes as STOP TALKING closes it (`cd2b`, CD `d2e2`). The engine kept the
+speaker up and started his list again on the next TALK TO ME.
+
+### A click under a message of the communication room
+
+The view is the only hit area under a message, and its handler is the
+" Viewed" row's (`CS:9efb -> 2c89` while `ds:4300` is set, CD `941d -> 2993`,
+`ds:47a9`). No sentence of a message has a page break in either release's
+dialogue file, and nothing that pages a longer message was found. The engine
+shows the rest of a text that does not fit one balloon first, then takes the
+click as " Viewed". It answered the click as a page turn and left the message
+screen with its rows.
+
+### A line that brings a scene
+
+A scene is started by the line that brings it (`CS:1b06`, CD `1771`, called
+from the chapter callbacks at `1408`, `150a` and `1567` and from dialogue
+action 3, `a9fe`): the line stays up, " Continue..." is the row and the
+speaker's other lines are not offered. The engine waited for one more press on
+TALK TO ME. The routine draws no panel, so the compass stays as the talk had it
+(`c3-31-talkj` of the chapter captures).
+
+It stays so through the scene until a step draws a room with its panel: a shot
+(action 00, or 09 through its transition) or action 02 (CD `13db -> 2db1`).
+A talk (`13e4`) and the kiss's two shots (`1422`, `1442`, which draw the view
+through `37b2`) draw no compass. The gathering scene starts with a shot, so it
+goes dark at once; the love scene starts with Chani's line, and the compass is
+lit under it and both kisses and dark from the next line on (`chapters/ch11`,
+c11-40-c4 to c11-40-c7). The engine had blanked it from the first step. The
+routines of actions 07 and 08 were not read; their scene has had its shots by
+then. The Amiga and the Sega CD blank it for the whole scene, as before. Run:
+`scripts/check_love_scene.py`, floppy and CD.
+
+Lit or dark, the compass does nothing while the scene runs (`ds:4774`, floppy
+`ds:42d0`): a click goes to the scene wherever it lands (CD `d89b-d8ab`, floppy
+`d288-d29b`), so no compass, head, book or row record is dispatched. The CD
+alone looks first whether it is on " WHAT ? " under a talk (`1707-1717`). The
+engine had taken the panel's taps and the arrow keys in a scene: under the
+first kiss the down arrow walked Paul a step while the scene went on. On the
+DOS releases every click now continues the scene and the arrow keys do
+nothing; the Amiga and the Sega CD are unchanged.
+
+### After a talk in a battle
+
+In a battle (`ds:2b`) the close takes the portrait off the view (`a2e0`, CD
+`9840`) and draws no room. It switches off the balloon's area only, so the
+portrait's (`9f28`) and the view's (`9efb`) stay, as after a companion's talk:
+a click where the portrait was opens the talk again, any other click on the
+view draws the room, which builds its people (`9efb -> 3065`), and then
+counts. This rests on the code; that the portrait's area is still hit there is
+inferred: of the routines that switch areas off (`a346`, `a389`, `9875`), the
+close in a battle runs only the balloon's.
+
+### Companions who stay behind
+
+Two bits of a character's record byte `0x0f` matter as Paul sets out from a
+place by ornithopter or worm (`CS:4f5b -> 432f`, CD `474b -> 40d5`; not when he
+is already travelling, `4f47` tests `ds:11d6`): `0x40` follows him, `0x02` does
+not travel. With `ds:23` set to 7 the people here are asked for a line
+(condition 85, "I'm staying here"), and every character with both bits then
+leaves him (`4340-4352`, CD `40e6-40f8`). Leto, Jessica, Thufir and Duncan
+hold bit `0x02` from the start, Harah from chapter 0x40; Chani loses it at
+chapter 0x48, and Jessica and Thufir when the final attack begins (`8206`,
+CD `74a2`). Duncan has no such line.
+
+The line waits for no click: it is up while the talk's rows fold in (`cce4`,
+about 0.6 s on the floppy) and the flight then takes the view. The engine
+shows it for 650 ms. The routine runs for a worm called from the open desert
+too: the companion's record keeps that position, and the next arrival walks a
+record that is not travelling to the nearest place (floppy `4279 -> 2488`,
+`2506-2535`; CD `221d`), where Paul can find him again. The engine does the
+same. It had kept him with Paul, which took him to places the original never
+brings him to. On foot they follow Paul. Run: `scripts/check_talk_rules.py
+desert-departure` and `cd-desert-departure` (a constructed state, both
+releases).
+
+## DOS CD: rules the floppy already has (2026-12-24)
+
+- **Gurney's army training (CD 6c71-6c83, 7203-7210; floppy 79dd-79f4, 7f67).** The word at ds:101a (CD ds:101a, floppy the same) counts as Gurney's place only when its low byte is 0x80; the high byte is the place plus one, and the result is kept at ds:473c (CD) or ds:4298 (floppy). A troop in military training at that place trains toward a mean of 160 and gets bit 0x08 of byte 0x11. The CD's code is the floppy's, instruction for instruction. The engine used the low byte alone on the CD, so a trainer never counted there. Now `World::militaryTraining` uses the word test on both DOS releases (`dos()`); the Amiga and the Sega CD keep the old test. Run: `scripts/check_cd_gurney_training.py` on the CD, with the CD's new-game save patched (Gurney and troop 1 at place 12, the clock at the last slot of day 1, and the clock run in real time): the trainer's bit is set in the engine after the change and was missing before it. The floppy's test is the same expression on that release, which was read, not run; the floppy's own check (`scripts/check_floppy_gurney_training.py`) needs a private probe that this tree does not hold.
+- **The clock goes on while a room talk is open (CD).** The CD timer (`seg000:ef84-ef9b`) steps `ds:2` unless the byte `ds:2788` is set. The byte is raised by `seg000:b2b9` from the same five places as the floppy's `b19e` (CD `0ea6`, `177e`, `2c5d`, `aeec`, `b2aa`: the mirror, the scene, the dream, the book and the menu) and cleared by `b2be`. The pause box, two centred lines that wait for a key, also stops the clock and puts the byte back when it closes (CD `de8c-de8e`, `defd-defe`; floppy `d862`, `d8d8`). No talk calls any of these, so on the CD too the clock runs with a talk up, as the floppy's does. The engine restarted its period at every talk on the CD (`floppyRoomTalk` was floppy only); now `GameScreen::update` uses `dos()`, and the mirror, scene, dream, book and menu still pause as before. Run: `scripts/check_cd_talk_clock.py` on the CD's new game: the Duke's talk is kept up for 130 s and the time word must be at least 4 in the save (it was 2 before the change). The floppy's rule is the same expression on that release (read, and the floppy path is unchanged by the edit).
+- **A Fremen chief's talk after a contact from the map (both DOS releases).** The expression also left out a chief's talk once `_troopFromMap` was set, to keep the clock still in a contact from the map. A contact is the troop popup, not a talk, and the flag is set by every `openTroop` (the contact and GIVE ORDERS TO TROOP alike) and never cleared, so after the first contact every later talk with a chief stopped the clock. The clause is gone. Run: `scripts/check_cd_talk_clock.py` on the CD, and on the floppy with `--game-data`: a troop is contacted with CONTACT FREMEN TROOPS, the contact closed, the chief in the sietch talked to for 75 s, and the time word of the saves before and after the talk must differ (it did not move on either release before the change).
+- **Room taps on the DOS CD: the parked ornithopter, the UP exit and the people's box.** The CD's tap code in a room is the floppy's, with the same tests: the first parked orni's 78 x 60 area at its pad (CD `92ab-92c5`, floppy `9d95-9daf`), the UP exit when the tap misses it in room 1 above y 152 and not in the smugglers' den (CD `9263-927e` jumps to `3f15`, floppy `9d4d-9d68` to `4179`), and the gate `ds:11c9` (CD, `921e`) or `ds:11d6` (floppy, `9d08`) that skips the whole room tap while it is set. The people's box is 32 x 80 from the anchor plus (1, 1) on both (CD `9285-92a9`, floppy `9d6f-9d93`), whatever the sprite's size. The engine had the orni and the exit on the floppy only (`_world.dos()` now) and sized the CD's box by the frame; the Amiga and the Sega CD keep theirs. The palace front's pad is (202, 73) on the CD and (181, 73) on the floppy, as before. Run: `scripts/check_cd_room_taps.py` on the CD's new game: the tap at (250, 110) opens the cockpit ("Cockpit: select destination"), the tap at (100, 60) takes Paul into room 2, and the tap at (216, 123), 30 px right of and 70 px below the Duke's anchor (186, 53), answers with the Duke; before the change the three taps logged "-> nothing". The gate `ds:11c9` is checked for the orni and the exit only; the CD also skips the people's taps under it (CD `921e`), which the engine does not (not changed here).
+- **Steering bands beside the cockpit window (DOS CD).** The CD's cursor routine (`seg000:dc74-dcdc`) is the floppy's (`d631-d69c`): inside the window's vertical range a pointer for the left arrow when the point is up to 49 px left of the window, and for the right arrow up to 49 px right; inside its horizontal range a pointer for the up arrow when the point is up to 24 px above and for the down arrow up to 24 px below. A click on a band goes through the CD's dispatch (`seg000:d694`, which picks the nav arrow from the cursor id in `ds:2582`), as the floppy's does (`d093`). The engine's `cockpitArrow` gave the bands to the floppy and the Amiga only; it now gives them to the DOS CD too (`dos()`), and the Sega CD still has none. Run: `scripts/check_cd_cockpit_bands.py` on the CD with the developer key `dune_test_cockpit=1`: a click 30 px left of the window (81-241 x 45-134) and then 10 px above it each scroll the map; the window's pixels changed in both cases after the change and did not before. The cursor routine first reads `ds:4723` (`dc77`, the floppy's `ds:427f` at `d634`) and leaves the bands out while it is set. That is so only while the button holds the frame in the small 140 x 24 map (set at `597d`, moved at `59c1-5a00`, cleared at the release, `599f-59a1`; floppy `672d`, `6751`, `6771`), so it never applies to a click on a band and the engine leaves it out.
+- **The idle timer on the DOS CD: release and held button (CD `db4c-db66`, `d87d-d897`).** The floppy restamps the room's idle time on a button change, release included (`d532-d54f` change flags, `d26a-d284` restamp), and refreshes it on every poll while a button is held (`d26e-d287`). The CD's change flags (`db4c`) and restamp (`d87d`, `d893-d897` stores the clock in `ds:dc5a`) are the same, so the engine now uses `dos()` for both (`scene.cpp` `dosMouseEdge`, `story_scene.cpp` `checkIdle`). The Amiga and the Sega CD keep theirs. Run: `DUNE_DATA_FLOPPY=<CD folder> sh scripts/check_floppy_vision_input_idle.sh left` (and `held-left`, `right`): a queued dream from an absent sender must start after the release (the threshold is 2247 ms). On the CD before the change the dream came at about 2.7 s, before the checkpoint at 2.9 s, and failed; after it the dream comes after the release and the check passes. The floppy's runs are unchanged by the edit (same expression) and were not repeated here.
+- **TAKE AN ORNITHOPTER on the DOS CD's flat map (CD `8795-87c3`, floppy `948f-94bd`).** Both greys the row when `ds:08` is `0xff` (the desert), or when `ds:08` is 0x20 or more (a palace or village) and `ds:0b` (the room) is 3 or more. The CD's tests are the floppy's; the engine had them on the floppy only, so the throne room's map (room 10 of the palace) offered a takeoff the original refuses. Now `dos()` decides, and the Amiga and the Sega CD keep theirs. Run: `scripts/check_cd_map_takeoff.py` on the CD's new game, the map opened from the throne room, compared with the original's picture `cd-regression-original/cd-after-touch.png` on the row only (96-224 x 183-191, at VGA's 6-bit colours, since the engine's palette differs by one unit in 8 bits): 564 of 3072 bytes differed before the change and none after. The rest of that picture (its map colours and the signs' places) is another job and was not compared.
+- **Troop popup ids (map.cpp, both DOS releases).** The original's popup asks for 1-based COMMAND ids and the engine's table is 0-based, so every id it passed was one too high. The CD's popup (seg000:7919-7983) asks for 0x3A "Settled in" or 0x3B "Going to" for a moving troop, then the job line (0x3C, the template), and the status 0x3F "Repairing" (bit 0x200 of word 0x10) or 0x40 "Inactive" (bit 0x100 clear, or speech bits 0x30). The floppy's popup (863f-86da) asks for 0x30, 0x31, 0x35 and 0x36. The CD's table in DUNE.DAT, 0-based: Settled in 0x39, Going to 0x3A, template 0x3B, Repairing 0x3E, Inactive 0x3F, Captured 0x40. The floppy's COMMAND1.HSQ: Settled in 0x2F, Going to 0x30, template 0x31, Repairing 0x34, Inactive 0x35, Captured 0x36. The engine now uses these 0-based indices on the two DOS releases; the Amiga and the Sega CD keep theirs (not checked). Run: `scripts/check_troop_popup_ids.py` reads the strings from the data and the ids from map.cpp (it fails on the old source and passes now). No picture of the popup was found in the captures, so the emulator was not run for it.
+- **The popup's job and men are one string** (floppy 8672-8675, 0x32; CD 794c-794f, 0x3c): "\x84\r\x91<0 men  Motiv. \x916%", the job's name, a new line 7 rows down, ds:3c (the men in tens) followed by "0", and ds:36. The engine takes the words between the two numbers from it and draws the two lines, on the two DOS releases; it had drawn one English line that ran past the box. It prints the troop record's motivation where the original prints ds:36, the figure 6efd derives from it (read, not run; not changed). The CD's troop figures are not on the engine's flat map, so this popup was run on the floppy only.
+
+## Which screen is up: `ds:fb` (2026-12-24)
+
+- **The byte.** `ds:fb` is negative (0x80-0xff) while the map, the globe or a
+  troop's orders are on screen, and positive in a room, the cockpit and the
+  flight. SEE DUNE MAP and the way back negate it (floppy `CS:1bc2`, then `jns` to
+  the room or `67c5`, the map; CD `seg000:186e`). GIVE ORDERS in a room opens the
+  map with the orders over it and inverts the byte (floppy `67bb`, CD `5a10`), so
+  each of them leaves the number one higher. The original's captures of chapters
+  1, 2 and 8 show both: 1, 0xff, 1 for the map and 1, 0xfe, 2, 0xfd, 3 for orders.
+  A load keeps the byte of the screen it was made from (floppy `b2aa`, `b2db`).
+- **Who reads it.** Besides the code, 17 talk conditions on the floppy: 530-536 and
+  624 need the map, 537-543, 621 and 622 a room. 21 on the CD: 532-538 and 626
+  need the map; 539-545, 600-602, 607, 623 and 624 a room. A troop's report ends in
+  "Equipment:" and a row of dashes with the first group and before it with the
+  second. "There is a sietch not far from here", " very near" and, on the CD, four
+  lines of a chief in a battle ("we have nearly routed the Harkonnens already",
+  "the battle has been very close", "our troops are suffering severe losses" and
+  "My men are highly motivated") need a room.
+- **The engine** never wrote the byte, and a new game starts with it negative. So a
+  troop gave the map's report in a room, with an empty equipment list, the chiefs
+  never told Paul of a hidden sietch nearby ("Would you like me to repeat what I
+  said" came instead), and the other lines that need a room could not be spoken
+  either. The DOS releases now keep it as the original does. The number behind the sign was not compared with the original
+  over a whole game. The Amiga and the Sega CD are unchanged and were not looked at.
+- **Run:** `check_floppy_balloon_text.py room-report` (a save made on the globe; the
+  balloon equals the original's capture c2-07-talk4 in every pixel, and the hint
+  "There is a sietch not far from here eastwards" is the original's text at
+  c2-09-talk6), `map-report` and `cd-map-report` (a new game; the same troop on the
+  map, then in the room). All three fail on the engine before. The CD's battle lines
+  were found in the conditions; no walk hears them yet.

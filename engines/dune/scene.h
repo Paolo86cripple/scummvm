@@ -27,6 +27,7 @@
 
 #include "common/array.h"
 #include "common/events.h"
+#include "common/random.h"
 #include "common/scummsys.h"
 #include "common/str.h"
 
@@ -36,6 +37,7 @@
 #include "dune/hnm.h"
 #include "dune/map.h"
 #include "dune/panel.h"
+#include "dune/portraits.h"
 #include "dune/sound.h"
 #include "dune/world.h"
 
@@ -282,7 +284,7 @@ private:
 		kRowMassiveAttack, ///< MASSIVE ATTACK (seg000:7317)
 		kRowFightDay,   ///< FIGHT FOR A WHOLE DAY (seg000:0fc5)
 		kRowEspionage,  ///< ESPIONAGE (seg000:6a45)
-		kRowAttack,     ///< ATTACK, for a troop on espionage (seg000:6a2f)
+		kRowAttack,     ///< Amiga and Sega CD: ATTACK for a troop on espionage (DOS uses kRowSetOccupation)
 		kRowSearchEquipment, ///< GO & SEARCH FOR EQUIPMENT (seg000:7734 / 775c / 776d)
 		kRowMoveTroop,  ///< MOVE TROOP (seg000:8064): the map, choosing where
 		kRowMoveDone,   ///< "  Done" once the troop's destination is chosen (seg000:8214)
@@ -295,6 +297,7 @@ private:
 		kRowEquipDone,  ///< "  Done" under the equipment panel
 		kRowCockpitCancel, ///< "  Cancel" on the orni cockpit (menu_multiple_cancel)
 		kRowPlanDone,   ///< "Done" under the palace plan (menu ds:2012)
+		kRowPlaceCancel, ///< Cancel under GO THERE: the place panel closes (floppy CS:6d31)
 		kRowStatus      ///< anything not implemented: shows its name
 	};
 
@@ -311,7 +314,11 @@ private:
 	void drawSceneText(const char *text, int y, uint32 colour);
 	void panelAction(Panel::Action action, int row, int arrow);
 	void drawMapScreen();
+	/** Tell the map where Paul stands, for its "you are here" sign and its sietch markers. */
+	void syncMapPaul();
 	void leaveMap();
+	/** Bring ds:fb in step with the screen: at each event, and before talk conditions are tested. */
+	void syncScreenByte();
 	/** Fly to a place; returns where the flight ended (a sietch found on the way may be chosen). */
 	uint flyTo(uint locationIndex, bool avoidUnsafe = false);
 	/** Fly toward a map position (a place, or the desert when @p target < 0). */
@@ -320,6 +327,7 @@ private:
 	void travelToward(uint16 longitude, int16 latitude);
 	/** Ornithopters parked on the place's pad (location byte 21; Paul's at the palace). */
 	uint parkedOrnis() const;
+	bool freeOrnis() const;
 
 	// ---- The story's screens (story_scene.cpp) ----
 	enum TalkKind {
@@ -329,6 +337,12 @@ private:
 		kTalkVision  ///< a vision message (the sender speaks, or the dream)
 	};
 	void openTalk(uint character, bool stageFigures = true);
+	/** TALK TO ME: the speaker's next line; DOS closes the talk when there is none. */
+	void talkMore();
+	/** DOS: start the scene the line now up has brought, over that line. */
+	void startSceneOverTalk();
+	/** DOS: the companions who stay behind leave Paul as he sets out (floppy CS:432f, CD 40d5). */
+	void leaveCompanionsBehind();
 	/** Whether a scan or script stages @p character's troop (seg000:96f1). */
 	bool stagesScannedFigures(uint character) const;
 	/** Present @p character's list @p list, one line, with @p speaker's portrait. */
@@ -350,7 +364,22 @@ private:
 	/** room_person_present_auto_dialogue over the people here (seg000:35b4); true when one speaks. */
 	bool roomEntryScan(bool always = false, byte mask = 0x80, bool preserveContext = false);
 	void landInDesert();
+	/** Draw the desert again (the map or the book closes over it). */
+	void showDesert();
+	/** After a DOS load: take up the desert position a save holds. */
+	void restoreSavedDesert();
 	void drawDesert();
+	/** The CD's open desert: a painted picture for the position (CD 380c). */
+	void drawCdDesert(Graphics::Surface &view);
+	/** The last place's harvesters standing in the desert (CD 4d06, floppy 56de). */
+	void drawDesertHarvesters(Graphics::Surface &view);
+	/** The working harvester's next picture (the frame task at CD 4bb9). */
+	void updateDesertHarvester(uint32 now);
+	Common::Array<byte> _harvesterUnder; ///< the desert view under the working harvester
+	Common::Rect _harvesterRect;         ///< its area in the view; empty when none works
+	uint _harvesterFrame = 0;
+	uint32 _harvesterNext = 0;
+	uint64 _harvesterView = 0;           ///< the place and step the working harvester was started at; 0 once left
 	// ---- The walk out into the desert (desert.cpp, notes/desert-walk-spec.md) ----
 	/** Leave the place on foot through exit @p exit (0xFB-0xFF; floppy 422C). */
 	void walkOut(byte exit);
@@ -384,6 +413,7 @@ private:
 	void updateCockpit(uint32 now);
 	bool cockpitPlayer(int &x, int &y) const;
 	bool _cockpit = false;          ///< the map is shown in the cockpit's window
+	bool _flying = false;           ///< flyToward runs: kMap is the flight, not the map
 	bool _cockpitChanging = false;  ///< opened by CHANGE DESTINATION during a flight
 	uint32 _cockpitStart = 0;
 	uint32 _cockpitDrawn = 0;
@@ -471,6 +501,8 @@ private:
 	bool _flightSkipped = false;
 	Common::String _pendingFlightDump; ///< dump runs: a flight frame to write once on screen
 	uint32 _mntNextFrame = 0;
+	Common::String _lastFlightRows; ///< the flight's verbs as last logged
+	bool _skyInFlight = false;      ///< a flight is up: the sky's blend goes on over it
 	bool startCdFlightView();
 	void drawCdFlightView(byte terrainAhead);
 	void stopCdFlightView();
@@ -567,8 +599,13 @@ private:
 	Common::Array<byte> _scene;     ///< the running scripted scene's bytes
 	uint _sceneCursor = 0;
 	bool _sceneActive = false;
+	bool _sceneCompassDrawn = false;    ///< the scene has drawn a room with its panel
 	uint32 _sceneBlinkStart = 0;
 	bool _sceneContinueLit = false;
+	/** World::addCompanion for a companion who joins in play: his box blinks (DOS). */
+	int joinCompanion(uint character);
+	void updateCompanionBlink(uint32 now);
+	uint32 _blinkStepAt = 0;
 	/**
 	 * The palace plan (ui_draw_palace_plan, CD seg000:18ee): a floor plan of
 	 * the Atreides palace over the view, from the red dot in the compass box.
@@ -599,6 +636,8 @@ private:
 	byte _dreamPalette[64 * 3];
 	bool _dreamPaletteValid = false;
 	uint _dreamStep = 0xffff;
+	Common::Array<byte> _dreamClean; ///< the dream's view (rows 0-147) as composed, for its wave
+	void presentDreamWave();
 	void endDream();
 	void applyDreamPalette(uint32 now, bool force);
 	void drawDreamSubtitle(const Common::String &text, bool dosRules);
@@ -619,6 +658,10 @@ private:
 	bool _troopEquipment = false;   ///< the MODIFY EQUIPMENT panel is up (seg000:7cbb)
 	Common::Rect _equipRects[2][7]; ///< hit zones: the troop's items, the place's free ones
 	void drawEquipmentPanel(const Common::Rect &area);
+	/** DOS: what the troop carries, beside "Equipment:" in the popup's report. */
+	void drawTroopKit(const Common::Rect &popup);
+	/** DOS MODIFY EQUIPMENT: the troop's box and the place's box. */
+	void drawEquipmentBoxes(const Common::Rect &popup);
 	bool equipmentTap(int x, int y);
 	/** A rallied Fremen troop stationed at @p location. */
 	bool hiredTroopAt(uint location) const;
@@ -666,9 +709,17 @@ private:
 	byte defaultVoiceMode() const;
 	void openMirror();
 	void drawMirror();
+	/** The mirror's picture, the view's rows only. */
+	void drawMirrorPicture();
+	/** ds:10 bit 7: Chani is travelling and stands beside Paul (DOS). */
+	bool mirrorWithChani() const;
+	/** The DOS programs move both faces in the mirror; real time only. */
+	void updateMirror(uint32 now);
 	void drawCdMusicMenu();
 	void cdMusicCommand(int row);
 	void drawResults();
+	/** The two titles of the results page: the day and the charisma. */
+	void resultsTitles(uint day, uint charisma, Common::String &dayTitle, Common::String &charismaTitle);
 	void openTroop(uint troopId, bool fromMap);
 	void drawTroop();
 	void drawInfoBox(const Common::Array<Common::String> &lines);
@@ -709,6 +760,7 @@ private:
 	bool waitPanelTransition(uint32 millis);
 	void playFloppyPanelFold(const Common::Array<byte> &oldFrame);
 	void playFloppyVisionGlance(bool medium);
+	void waitForFirstDream();
 	void playFloppyDreamEntry(const Common::Array<byte> &oldFrame, const byte *oldPalette, const byte *newPalette);
 	Common::Array<Common::Event> _panelDeferredInput;
 	Common::Event _panelLastMouseEvent;
@@ -745,8 +797,10 @@ private:
 	Sprite *_lingerSheet = nullptr;
 	uint _lingerWho = 0;
 	uint _lingerAnimation = 0;  ///< the sheet's rest animation
+	uint _lingerFrame = 0;      ///< the frame the silent face was left on
 	uint _lingerPlace = 0, _lingerRoom = 0;
 	bool _keepPortrait = false; ///< the next drawRoom keeps that portrait
+	bool _lingerUnseen = false; ///< a talk in a battle: the hit areas stay, the portrait is gone
 	bool _talkZoomed = false;   ///< the view was zoomed on this talk's speaker (ds:42fb bit 7, CD 47a4)
 	void dropPortrait();
 	/** Draw a talking head's sheet over the view, with its colours. */
@@ -757,6 +811,7 @@ private:
 	Sprite *_attackSheet = nullptr;
 	Common::Array<byte> _attackData;
 	uint32 _attackLast = 0;
+	uint16 _battleBackdrop = 0; ///< the sprite last logged
 	void drawNightBattle();
 	void endNightBattle();
 	void updateNightBattle(uint32 now);
@@ -764,7 +819,8 @@ private:
 		kCdFlightStepMillis = 3834, ///< 0x300 ticks: the CD's travel step (travel_pump 4f2e)
 		kSkyStepMillis = 80,   ///< 0x10 ticks of the 200.3 Hz timer (CD 3901, floppy 3b9e)
 		kFloppyWaitPrepareMillis = 54, ///< ceil of the original 53.320 ms WAIT preparation at 12 MIPS
-		kSpiralStepMillis = 11 ///< transition 0x2a's step (segvga 2572: 3 counts after the previous stamp, 2-3 ticks; fitted to captures/evening)
+		kSpiralStepMillis = 11, ///< transition 0x2a's step (segvga 2572: 3 counts after the previous stamp, 2-3 ticks; fitted to captures/evening)
+		kDepartureLineMillis = 650 ///< a companion's "I'm staying here" before the flight takes the view
 	};
 	void passTime(uint slots);
 	bool ensureSaves();
@@ -776,11 +832,19 @@ private:
 	bool loadDialogue();
 	void closeBook();
 	void drawBook();
+	/** DOS CD: a click in the open book, by the original's records. */
+	void clickCdBook(int x, int y);
+	void playBookVideo(const char *name);
 	void endConversation();
-	/** ds:f0: the first animation of the speaker's set on his sheet. */
-	uint talkAnimationSet() const;
+	/** The captain's hands are cuffed (ds:f0): HARK.HSQ's second sets. */
+	bool talkCuffed() const;
+	/** The set of the face while the speaker is silent, and its idle movement. */
+	uint talkRestSet() const;
+	void updatePortraitIdle(uint32 now);
 	void startTalkAnimation();
 	int highlightedTalkRow() const;
+	/** A scripted scene's compass is dark by now. */
+	bool sceneCompassDark() const;
 	void drawTalk();
 	void setTalkRows();
 	bool usesDialogueStrip() const;
@@ -806,6 +870,8 @@ private:
 	void applyStory();
 	/** run_game_phase_triggers (seg000:b17a): the first matching line of DIALOGUE 16 list 7 fires its event. */
 	void runPhaseTriggers();
+	/** DOS CD, after a load: the lines an older engine save's journal lacks. */
+	void completeCdJournal();
 	static void storyEvent(void *context, byte event, bool wasSaid, uint speaker);
 	void stageTroopForConditions(uint troopId);
 	/**
@@ -816,6 +882,8 @@ private:
 	bool troopReaction(byte action);
 	/** GO & SEARCH FOR EQUIPMENT for the open troop (CD seg000:7734-77d4, floppy 8498-852f). */
 	void searchForEquipment();
+	/** Back to the map after an order that sends the troop off. */
+	void closeTroopForMarch();
 	bool nextTroopLine();
 	void troopSceneStep();
 	uint16 _troopScene = 0;      ///< a scripted scene running over the troop popup (the prospector's lesson)
@@ -833,12 +901,22 @@ private:
 	void startTroopPick();
 	void troopPickTap(int x, int y);
 	void endTroopPick(int dest);
+	/** The job order (floppy 7823, CD 6a89) for the popup's troop, with the chief's answer; false when refused. */
+	bool orderTroopJob(byte job);
+	/**
+	 * The chief's answer to a destination (floppy 8fd6, CD 82da; ds:23 = 0x0b,
+	 * 0x10 when the troop is already there); false when he refuses.
+	 */
+	bool troopMoveReaction(uint dest);
+	/** DOS ESPIONAGE (floppy 77df, CD 6a45). */
+	void orderEspionage();
 
 	OSystem *_system;
 	Resource &_resources;
 	StartupLog &_log;
 	mutable Panel _panel;
 	Sound _shipmentSound; // the final receiver beep continues as Duncan opens his report
+	Sound _harvesterSound; ///< SN5 (CD) / SD5 (floppy): a working harvester in view
 	Graphics::ManagedSurface _surface;
 	Mode _mode;
 	uint _room;    ///< Current room, 1-based in the place's table.
@@ -891,7 +969,7 @@ private:
 	Common::Array<WordSpacing> _talkGaps;
 	Common::Point _talkPointer = Common::Point(-1, -1);
 	uint _talkWho;       ///< the DIALOGUE group Paul talks to
-	uint _talkIdle;      ///< the head's idle animation (a Fremen's expression)
+	uint _talkVariant;   ///< ds:4327: 0 a named face, v the set v - 1 (portraits.h)
 	bool _talkEnded;     ///< the lines are out: only the verbs remain (the room unzoomed)
 	uint _talkRecruit;   ///< troop whose WORK FOR ME answer is being shown (0: none)
 	bool _talkRecruitOk;
@@ -900,12 +978,20 @@ private:
 	/** The person whose figure is under a view position, or -1. */
 	int personAt(int x, int y) const;
 	Common::String _troopLine;    ///< the troop contact popup's current line
+	Common::String _troopKitLine; ///< the line whose event shows the kit (action 7)
+	byte _equipBefore = 0;        ///< the kit when MODIFY EQUIPMENT opened (ds:3d)
 	uint _talkLine;      ///< First line of _talkLines on screen.
 	uint _talkPage;      ///< Pages shown so far (dump names, animation choice).
 	uint _talkAnimation;
 	uint _talkFrame;
 	uint32 _talkStart;
 	bool _talkAnimating;
+	uint _talkFirstFrame;                 ///< of the talking set
+	PortraitAnimator _talkFace;           ///< the silent face's idle movement
+	bool _talkIdleSeen;                   ///< one has played in this page (logged once)
+	PortraitAnimator _mirrorPaul, _mirrorChani;
+	uint32 _mirrorStep;                   ///< when the mirror's faces last stepped
+	Common::RandomSource _idleRandom;     ///< its own numbers: the game's generator is not touched
 };
 
 } // namespace Dune

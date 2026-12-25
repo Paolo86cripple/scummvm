@@ -205,6 +205,7 @@ bool World::loadAmigaInitialData() {
 
 bool World::loadInitialData() {
 	_mapTroopIconData.clear();
+	_daySuffixes.clear();
 	_shipmentFlight.clear();
 	if (_resources.amiga())
 		return loadAmigaInitialData();
@@ -239,6 +240,11 @@ bool World::loadInitialData() {
 		_mapTroopIconData.resize(0x195f - 0x169b);
 		memcpy(_mapTroopIconData.data(), image.data() + found + 0x169b, _mapTroopIconData.size());
 	}
+	// The results page's endings of the day number (read by floppy CS:bea6, CD
+	// bfa7), seven languages' worth; the floppy uses the first three.
+	const uint suffixes = found + (_floppy ? 0x2a36 : 0x251a);
+	if (suffixes + 7 * 8 <= image.size())
+		_daySuffixes.assign(image.begin() + suffixes, image.begin() + suffixes + 7 * 8);
 	// The floppy's COMM projector reads consecutive (sprite, x, y)
 	// words at DS:15db; the word after the thirtieth position is -1.
 	if (_floppy && found + 0x1691 <= image.size() && READ_LE_UINT16(image.data() + found + 0x168f) == 0xffff)
@@ -405,8 +411,10 @@ Common::String World::locationName(uint index, const SentenceBank &sentences) co
 	if (!l.firstName)
 		return "";
 	// Sietch names pair a first name (COMMAND 0-11) with a second one (12-22);
-	// the palaces show "(Atreides)" and "(Harkonnen)".
-	return sentences.command(l.firstName - 1) + "-" + sentences.command(11 + l.lastName);
+	// the palaces show "(Atreides)" and "(Harkonnen)". The DOS programs put a
+	// space before those two instead of "-" (floppy CS:7050-705a, CD 62b0).
+	const char *join = dos() && l.lastName < 3 ? " " : "-";
+	return sentences.command(l.firstName - 1) + join + sentences.command(11 + l.lastName);
 }
 
 uint World::currentLocation() const {
@@ -505,6 +513,13 @@ Common::String World::sheetFor(const RoomRecord &room) const {
 	}
 	const char *name = (_floppy ? kFloppySheets : kCdSheets)[room.sheetSlot()];
 	return name ? name : "";
+}
+
+RoomRecord World::drawnRoom(const RoomRecord &record, uint room) const {
+	RoomRecord drawn = record;
+	if (dos() && room == 1 && placeType() == Location::kVillageMin)
+		drawn.code = location(currentLocation()).firstName | (floppy() ? 0x80 : 0);
+	return drawn;
 }
 
 const char *World::arrivalVideo(byte placeType) {
@@ -959,6 +974,8 @@ void World::phaseCallback(byte phase, uint16 &cutscene, uint16 &vision) {
 			character(Jessica)[0] = 0x0a;
 			WRITE_LE_UINT16(character(Jessica) + 2, 0x0180);
 		}
+		if (dosFloppy())
+			addSighting(0x280a); // floppy 14e9: Feyd's message on entering this chapter
 		break;
 	case 0x38: // sub_11127: the Duke leaves on his expedition
 		character(Leto)[3] = 0xff;
@@ -1275,6 +1292,21 @@ bool World::rallyTroop(uint id) {
 	return true;
 }
 
+void World::takeOrderBack(uint id, const byte *record) {
+	if (id < 1 || id > kTroops)
+		return;
+	if (!dos()) {
+		restoreTroopRecord(id, record);
+		return;
+	}
+	// 7865 (CD 6acb) with the old job: it clears the quarrel bits 0x30, sets
+	// the job's class bit and restarts the clocks, all on top of the word
+	// put back.
+	troopByte(id, 0x12) = record[0x12];
+	troopByte(id, 0x13) = record[0x13];
+	setTroopOccupation(id, record[3]);
+}
+
 void World::setTroopOccupation(uint id, byte occupation) {
 	// seg000:6acb: store the job, clear the stopped bit and restart its clocks.
 	if (id < 1 || id > kTroops)
@@ -1300,15 +1332,18 @@ void World::setTroopOccupation(uint id, byte occupation) {
 	// Re-derive "working" (bitfield_10 bit 8) and the stopped bit from the
 	// job's viability test (seg000:6b96 for mining).
 	uint16 bits = READ_LE_UINT16(&troopByte(id, 0x10)) & ~0x100;
-	if (occupation == Troop::kSpiceMining) {
+	if ((occupation & 0x0f) == Troop::kSpiceMining) {
 		const int index = (int)(t.location - Location::kTableOffset) / Location::kRecordSize;
 		const Location l = index >= 0 ? location((uint)index) : Location();
 		const bool viable = index >= 0 && !(bits & 0x200) && !(READ_LE_UINT16(&troopByte(id, 0x12)) & 0x30) &&
 							l.spiceDensity >= 1 && ((l.status ^ 0x40) & 0x41) == 0;
-		if (viable)
+		// 7950-795d: the stopped bit follows the test either way.
+		if (viable) {
 			bits |= 0x100;
-		else
+			troopByte(id, 3) &= ~Troop::kStopped;
+		} else {
 			troopByte(id, 3) |= Troop::kStopped;
+		}
 	} else if (occupation != Troop::kWaitingForOrders) {
 		bits |= 0x100;
 	}
@@ -1680,6 +1715,17 @@ void World::runPeriod() {
 		const uint32 gained = (uint32)spent + stock;
 		_state.setW(0xa6, (uint16)(gained >= word(0x1170) ? gained - word(0x1170) : 0));
 		setWord(0x1170, stock);
+		if (dos()) {
+			// What Duncan says about yesterday (floppy CS:1fca-1fdc, CD
+			// 1c87-1c99): ds:ae keeps the finished day's figure, ds:b0 what it
+			// gained over the day before and ds:b2 what it lost. His lines
+			// with conditions 171 and 172 wait for one of the two.
+			const uint16 today = _state.w(0xa6), before = _state.w(0xae);
+			_state.setW(0xae, today);
+			_state.setW(0xb0, today > before ? today - before : 0);
+			_state.setW(0xb2, before > today ? before - today : 0);
+			updateResultTrends(false); // seg000:1ca0-1ca3
+		}
 		smugglerRestock(); // seg000:1ca5
 		// The spice troops at work, for the logs (the harvest is per period).
 		uint miners = 0, rate = 0, idle = 0;
