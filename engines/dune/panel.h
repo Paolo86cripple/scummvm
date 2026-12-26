@@ -151,14 +151,41 @@ public:
 	/** The game font: 9-row glyphs at 256, or the 7-row small set at 1408. */
 	void drawText(Graphics::ManagedSurface &surface, const char *text, int x, int y, byte colour, bool small) const;
 	int textWidth(const char *text, bool small) const;
-	/** The left part shows the open book (ICONES 9) instead of the closed one with the day. */
-	void setBookOpen(bool open) { _leftPanel = open ? kLeftOpenBook : kLeftBook; }
+	/**
+	 * The left part shows the open book (ICONES 9) instead of the closed one
+	 * with the day; @p bare leaves the companions' boxes off it (DOS CD:
+	 * seg000:18ba clears their records as the book opens).
+	 */
+	void setBookOpen(bool open, bool bare = false) {
+		_leftPanel = open ? kLeftOpenBook : kLeftBook;
+		_bareBook = bare;
+	}
 	void setLeftPanel(LeftPanel left) { _leftPanel = left; }
 	/** The two companions drawn in the book block's boxes (0xff: none). */
 	void setCompanions(byte first, byte second) {
 		_companions[0] = first;
 		_companions[1] = second;
 	}
+	/**
+	 * DOS: a box whose companion has just joined blinks (ds:2882+slot, CD
+	 * ds:2222): the counter starts at 0x10 (floppy CS:a16a, CD seg000:96ad),
+	 * each step takes one off, and an odd counter leaves the box empty
+	 * (floppy CS:d1ab, CD seg000:d7b7, a step every 64 ticks).
+	 */
+	void companionJoined(uint slot) { _blink[slot & 1] = kBlinkSteps; }
+	bool blinking() const { return _blink[0] || _blink[1]; }
+	void stepBlink() {
+		for (uint i = 0; i < ARRAYSIZE(_blink); ++i)
+			if (_blink[i])
+				--_blink[i];
+	}
+	byte blinkCounter(uint slot) const { return _blink[slot & 1]; }
+	/** The companions' two boxes, and the screen rect they cover. */
+	Common::Rect drawCompanions(Graphics::ManagedSurface &surface) const;
+	enum {
+		kBlinkSteps = 0x10,
+		kBlinkStepMillis = 320 ///< 64 ticks of the 200 Hz timer
+	};
 	/** Draw one ICONES frame (map and globe navigation arrows). */
 	void drawIcon(Graphics::ManagedSurface &surface, uint16 frame, int x, int y) const;
 	/** An ICONES frame's size. */
@@ -216,8 +243,11 @@ private:
 
 	OSystem *_system;
 	LeftPanel _leftPanel;
+	bool _bareBook = false;
 	const byte _disabledInk; ///< DOS redraw_active_command_menu draws greyed verbs in palette entry 0xf5.
+	const bool _dos; ///< the DOS floppy or CD, whose panel has places of its own
 	byte _companions[2] = { 0xff, 0xff };
+	byte _blink[2] = { 0, 0 }; ///< ds:2882, not saved
 	Common::Array<byte> _icons;      ///< ICONES.HSQ
 	Common::Array<byte> _characters; ///< PERS.HSQ: characters and the interface palette
 	Common::Array<byte> _font;       ///< DNCHAR.BIN (CD) or DUNECHAR.HSQ (floppy)

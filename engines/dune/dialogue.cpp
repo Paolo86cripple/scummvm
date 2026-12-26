@@ -33,6 +33,7 @@
 
 #include "dune/dialogue.h"
 
+#include "common/algorithm.h"
 #include "common/endian.h"
 
 #include "dune/debug.h"
@@ -46,6 +47,7 @@ namespace Dune {
 void GameState::newGame() {
 	memset(vars, 0, sizeof(vars));
 	notebook.clear();
+	notebookSlot = -1;
 	// The game opens in the throne room with Duke Leto present; everything
 	// else starts at zero like a fresh data segment. Phase 0 selects Leto's
 	// opening lines.
@@ -356,9 +358,16 @@ bool Conversation::findEntry() {
 					_pages.push_back(current);
 				// The line's first words too, so a log (or a script trace) shows who said what.
 				Common::String preview = _pages.empty() ? Common::String() : _pages[0];
-				for (uint i = 0; i < preview.size(); ++i)
-					if ((byte)preview[i] < 0x20)
+				for (uint i = 0; i < preview.size();) {
+					const byte c = (byte)preview[i];
+					if (c == SentenceBank::kSmallFont || c == SentenceBank::kLargeFont) {
+						preview.deleteChar(i); // a font switch is no space between words
+						continue;
+					}
+					if (c < 0x20)
 						preview.setChar(' ', i);
+					++i;
+				}
 				if (preview.size() > 60)
 					preview = Common::String(preview.c_str(), 60) + "...";
 				_log.line(Common::String::format("Dialogue: entry %u, condition %u, sentence %u, action %u, %u page(s): \"%s\"",
@@ -399,13 +408,29 @@ void Conversation::finishEntry() {
 	applyAction(_current, wasSaid);
 	_state.setB(0x19, 0xff); // Floppy CS:A8B3: suppress first-line-only fallbacks.
 	_dialogue.markSaid(_current.offset);
-	// Floppy CS:A885 accepts bits 2-4 and advances its saved journal cursor;
-	// retain the other editions' existing mask until they are compared.
+	// Floppy CS:A885 accepts bits 2-4, CD seg000:a061 only bits 2-3; both
+	// advance their saved journal cursor. The other editions keep their
+	// existing mask until they are compared.
 	const bool floppy = _sentences.dosFloppy();
-	if ((_current.flags2 & (floppy ? 0x1c : 0x3c)) && !wasSaid) {
-		_state.notebook.push_back((uint16)((_character << 11) | (_current.offset / 4)));
+	const bool cd = _sentences.dosCd();
+	if (cd && !wasSaid && (_current.action() == 11 || _current.action() == 12))
+		_state.notebookSlot = (int)_state.notebook.size();
+	const uint16 word = (uint16)((_character << 11) | (_current.offset / 4));
+	// A journal completed from an older save can already hold a paragraph
+	// its trigger has not said yet; the original records an entry once.
+	const bool kept = cd && _character == 16 &&
+			Common::find(_state.notebook.begin(), _state.notebook.end(), word) != _state.notebook.end();
+	if ((_current.flags2 & (floppy ? 0x1c : cd ? 0x0c : 0x3c)) && !wasSaid && !kept) {
+		if (cd && _character == 16 && _state.notebookSlot >= 0 && (uint)_state.notebookSlot < _state.notebook.size()) {
+			_state.notebook.insert_at((uint)_state.notebookSlot, word);
+			_state.notebookSlot = -1;
+		} else {
+			_state.notebook.push_back(word);
+		}
 		if (floppy)
 			_state.setW(0x11ca, (uint16)(_state.w(0x11ca) + 2));
+		if (cd)
+			_state.setW(0x11bd, (uint16)(_state.w(0x11bd) + 2));
 		_log.line(Common::String::format("Dialogue: line recorded in the book (topic %u)", (_current.flags2 >> 2) & 0x0f));
 	}
 }

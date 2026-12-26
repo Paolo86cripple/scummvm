@@ -50,6 +50,7 @@
 #include "dune/music.h"
 #include "dune/palace.h"
 #include "dune/panel_transition.h"
+#include "dune/portraits.h"
 #include "dune/resource.h"
 #include "dune/room.h"
 #include "dune/saves.h"
@@ -403,7 +404,10 @@ bool drawDuneGlobe(OSystem *system, Graphics::Surface &surface, Resource &resour
 	const bool ok = drawRecoveredGlobe(surface, globeData, mapData, tablatData, rotation, -tilt, resultsColours);
 	if (ok && ConfMan.hasKey("dune_globe_dump"))
 		dumpGlobeState(surface, mapData, rotation, tilt, resultsColours);
-	const int slide = (int)MIN<uint>(results, 100) * 112 / 100;
+	// Open, the panels rest at -96 and 310 and leave a strip at each side
+	// (floppy CS:b77d in steps of 16, CD b87e); elsewhere 112.
+	const int full = resources.amiga() || resources.segaCd() ? 112 : 96;
+	const int slide = (int)MIN<uint>(results, 100) * full / 100;
 	fresk.drawFrame(0, &surface, -slide, 0);
 	fresk.drawFrame(1, &surface, 214 + slide, 0);
 	int playerX, playerY;
@@ -433,13 +437,15 @@ bool drawGlobeSphere(OSystem *system, Graphics::Surface &surface, Resource &reso
 }
 
 GameScreen::GameScreen(OSystem *system, Resource &resources, StartupLog &log) :
-		_system(system), _resources(resources), _log(log), _panel(system, resources), _shipmentSound(system), _mode(kRoom),
+		_system(system), _resources(resources), _log(log), _panel(system, resources), _shipmentSound(system),
+		_harvesterSound(system), _mode(kRoom),
 		_room(kPalaceFirstRoom), _viewOk(false), _world(_state, resources, log), _sentences(nullptr),
 		_dialogue(nullptr), _conditions(nullptr), _conversation(nullptr), _book(nullptr), _map(nullptr),
 		_saves(nullptr), _menu(kMenuNone), _menuStatus(0xffff), _music(nullptr), _musicOn(false), _amigaMusic(2), _musicOrder(0),
 		_quitRequested(false), _troopId(0), _troopFromMap(false), _troopChoosing(false), _recruiting(false), _troopFromRoom(false),
 		_hireTroop(0),
-		_clockStart(0), _talkWho(0), _talkIdle(0), _talkEnded(false), _talkRecruit(0), _talkRecruitOk(false), _talkSheet(nullptr), _talkLine(0), _talkPage(0), _talkAnimation(0), _talkFrame(0), _talkStart(0),
+		_clockStart(0), _talkWho(0), _talkVariant(0), _talkEnded(false), _talkRecruit(0), _talkRecruitOk(false), _talkSheet(nullptr), _talkLine(0), _talkPage(0), _talkAnimation(0), _talkFrame(0), _talkStart(0),
+		_talkFirstFrame(0), _talkIdleSeen(false), _mirrorStep(0), _idleRandom("dune-portrait"),
 		_talkAnimating(false) {
 	_surface.create(320, 200, Graphics::PixelFormat::createFormatCLUT8());
 	memset(_backdropPalette, 0, sizeof(_backdropPalette));
@@ -645,8 +651,8 @@ void GameScreen::updateSkyBlend(uint32 now) {
 	// ui_teardown_room_view CD 18de) or at 0.
 	if (!_sky.steps)
 		return;
-	if (_mode != kRoom && _mode != kTalk) {
-		_sky.steps = 0;
+	if ((_mode != kRoom && _mode != kTalk && !(_skyInFlight && _world.dos())) || (_world.dos() && !_sky.active)) {
+		_sky.steps = 0; // a room without a sky left ds:46df clear
 		return;
 	}
 	bool stepped = false;
@@ -659,12 +665,20 @@ void GameScreen::updateSkyBlend(uint32 now) {
 		_sky.next += kSkyStepMillis;
 		stepped = true;
 	}
-	if (!stepped || _mode != kRoom)
+	if (!stepped || _skyInFlight)
 		return;
-	writeSkyLight();
+	if (_mode == kRoom) {
+		writeSkyLight();
+		_system->updateScreen();
+	} else if (_world.dos() && _mode == kTalk && !_visionDream && !_cabinView) {
+		// The step task writes the DAC under a talk too; the view is drawn
+		// again so that the portrait's own colours stay on top.
+		drawTalk();
+	} else {
+		return;
+	}
 	if (!_sky.steps)
 		_log.line(Common::String::format("Sky: record %u reached", (uint)_sky.record + 8));
-	_system->updateScreen();
 }
 
 uint32 GameScreen::roomSpiralMillis(uint steps, uint refreshRemainder) const {
@@ -933,6 +947,10 @@ bool GameScreen::battleCheck() {
 		emperorEnding();
 		return true;
 	}
+	// Each period of a battle sets its picture again (floppy 1f2f-1f3a); the
+	// period a raid begins in does not (2318-2328).
+	if (_battle && _world.dos() && _world.placeInBattle(_world.currentLocation()))
+		_world.setBattleSprite(_world.currentLocation());
 	if (!_battle && _state.b(0x2b) && !_desert && _world.placeInBattle(_world.currentLocation())) {
 		// A Harkonnen raid on the sietch where Paul is (CD 2000-2010, floppy
 		// 2318-2328): he is moved to its room 1, and the night battle begins.
@@ -971,6 +989,7 @@ void GameScreen::rideWormTo(int destination, bool avoidUnsafe) {
 	wormRideSetup();
 	if (destination != (int)_world.currentLocation() || _desert) {
 		headForDeparture();
+		leaveCompanionsBehind();
 		wormDeparture();
 	}
 	if (destination == -2)
@@ -1052,11 +1071,14 @@ void GameScreen::travelToward(uint16 longitude, int16 latitude) {
 	const uint from = _world.currentLocation();
 	_log.line(Common::String::format("Travel: toward the desert at %u/%d", longitude, latitude));
 	const bool fromDesert = _desert;
+	if (fromDesert && !_riding)
+		leaveCompanionsBehind();
 	_desert = false;
 	_walking = false;
 	headForDeparture();
 	_headTravel = true;
 	if (!fromDesert && !_riding) {
+		leaveCompanionsBehind();
 		if (_world.room() != 1 && parkedOrnis())
 			_world.setPosition(from, 1);
 		_room = _world.room();
@@ -1104,12 +1126,15 @@ void GameScreen::travelTo(uint locationIndex, bool avoidUnsafe) {
 	_log.line(Common::String::format("Travel: to place %u (type %#x)", locationIndex, _world.location(locationIndex).type));
 	const uint from = _world.currentLocation();
 	const bool fromDesert = _desert;
+	if (fromDesert && !_riding)
+		leaveCompanionsBehind();
 	_desert = false;
 	_walking = false;
 	if (from != locationIndex || fromDesert)
 		headForDeparture();
 	_headTravel = true;
 	if (from != locationIndex && !fromDesert && !_riding) {
+		leaveCompanionsBehind();
 		// play_travel_departure_transition: Paul's orni takes off from the pad
 		// (seen from the place's first room), then leaves it (map_confirm_travel).
 		if (_world.room() != 1 && parkedOrnis())
@@ -1168,6 +1193,68 @@ void GameScreen::travelTo(uint locationIndex, bool avoidUnsafe) {
 		roomEntryScan();
 }
 
+void GameScreen::leaveCompanionsBehind() {
+	// Floppy CS:4f5b -> 432f, CD 474b -> 40d5: as Paul sets out (not while
+	// already travelling: 4f47 tests ds:11d6), by ornithopter or worm, from a
+	// place or from the open desert, ds:23 = 7 and the people here are asked
+	// for a line (condition 85, "I'm staying here"); then every follower
+	// (record byte 0x0f bit 6) who does not travel (bit 1) leaves him
+	// (4340-4352, CD 40e6-40f8). One left in the desert is taken to the
+	// nearest place's room 1 at the next arrival (CD 221d).
+	if (!_world.dos())
+		return;
+	Common::Array<uint> leaving;
+	for (uint c = 0; c < World::kCharacters; ++c)
+		if ((_state.b(World::kCharacterTable + c * World::kCharacterSize + 15) & 0x42) == 0x42)
+			leaving.push_back(c);
+	if (leaving.empty())
+		return;
+	_state.setB(0x23, 7);
+	Common::Array<byte> people;
+	_world.peopleInRoom(people);
+	for (uint i = 0; i < people.size() && loadDialogue(); ++i) {
+		const uint who = people[i];
+		bool leaves = false;
+		for (uint k = 0; k < leaving.size(); ++k)
+			leaves |= leaving[k] == who;
+		if (!leaves || !_conversation->hasLine(who, 4, 0x20))
+			continue;
+		// The cockpit or the map gives the view back to the room, the line
+		// comes up and the flight takes it away again: nothing waits for a
+		// click. It stays up about as long as the floppy takes to fold the
+		// talk's rows in (cce4, 19 steps).
+		_mode = kRoom;
+		_menu = kMenuNone;
+		_panel.setLeftPanel(Panel::kLeftBook);
+		drawRoom();
+		presentLine(who, who, 4, 0x20, kTalkNormal);
+		dumpScreen(_system, "departure-stays");
+		if (_mode == kTalk) {
+			if (!isRecording() && !isDumpRun() && !isDuneFastHarness())
+				waitPumping(kDepartureLineMillis, true);
+			_world.talkEnded(who);
+			_conversation->stop();
+			delete _talkSheet;
+			_talkSheet = nullptr;
+			_talkLines.clear();
+			_talkAnimating = false;
+			_state.setW(GameState::kPersonsTalkingTo, 0);
+			_mode = kRoom;
+		}
+		break;
+	}
+	_state.setB(0x23, 0);
+	for (uint k = 0; k < leaving.size(); ++k) {
+		_world.setTravelling(leaving[k], false);
+		_world.settleCharacter(leaving[k]);
+		if (_desert) // the record keeps the desert position (ds:4, ds:6)
+			_world.settleCharacterInDesert(leaving[k], _walkLng, _walkLat, _walkFine);
+		_world.removeCompanion(leaving[k]);
+		_log.line(Common::String::format("Travel: character %u stays behind", leaving[k]));
+	}
+	_panel.setCompanions(_world.companion(0), _world.companion(1));
+}
+
 void GameScreen::setRows(const RowAction *actions, const int *arguments, const uint16 *commands, uint count) {
 	uint16 rows[Panel::kCommandRows];
 	for (uint i = 0; i < Panel::kCommandRows; ++i) {
@@ -1198,12 +1285,23 @@ void GameScreen::composeView(bool includeOccupants) {
 			drawWalkView();
 		else
 			drawDesert();
+		// The love scene's two shots lie over whatever view is up, the desert
+		// too (actions 05 and 06, floppy and CD). The lines between them have
+		// the plain desert behind the speaker. The Amiga draws as before.
+		if (_sceneKiss && _mode != kTalk && _world.dos())
+			drawKiss();
 		return;
 	}
+	_harvesterView = 0; // out of the desert
 	const RoomRecord *record = currentRoom();
 	const byte placeType = _world.placeType();
 	const bool palace = placeType == Location::kPalace;
 	const bool floppy = _world.floppy();
+	RoomRecord drawn;
+	if (record) {
+		drawn = _world.drawnRoom(*record, _room); // the village's region (floppy 3c6d)
+		record = &drawn;
+	}
 
 	_surface.fillRect(Common::Rect(0, 0, 320, 200), 0);
 
@@ -1402,11 +1500,17 @@ void GameScreen::drawNightBattle() {
 	// The room draw in a battle (CD 2dd3-2df8, floppy 308c): ds:46df = 0 and
 	// stage_28_night_attack_start (CD 0acd, floppy 0c51): ATTACK.HSQ (its
 	// colours 0, 128-183 and 240-254, the panel's green), sprite 2 tiled
-	// from the top and 3 from y 81, the backdrop by the place's kind at
-	// (0, 76) (505f-5075) and sprite 1 at (0, 134); the particle task every
+	// from the top and 3 from y 81, the kept backdrop sprite at (0, 76)
+	// (505f-5075) and sprite 1 at (0, 134); the particle task every
 	// 3 ticks (0b10). The attack's sound (SN3, 0b1e) is not played.
 	_surface.fillRect(Common::Rect(0, 0, 320, 200), 0);
 	_panel.applyPalette();
+	// The DOS programs draw the sprite they kept (ds:11dd), which a loaded
+	// game still holds; the Amiga goes by the place's kind, as before.
+	const byte type = _world.placeType();
+	const uint16 backdrop = _world.dos() ? _world.battleSprite()
+			: type < Location::kPalace ? 0x2f
+			: (type == Location::kHarkonnenPalace || type < Location::kFortressMin) ? 0x30 : 0x33;
 	if (!_nightAttack) {
 		if (!_resources.load("ATTACK.HSQ", _attackData)) {
 			_log.line("Battle: ATTACK.HSQ missing");
@@ -1416,10 +1520,6 @@ void GameScreen::drawNightBattle() {
 		_attackSheet = new Sprite(_system, _attackData);
 		_attackSheet->setPalette();
 		_nightAttack = new NightAttack(_system, *_attackSheet);
-		const byte type = _world.placeType();
-		const uint16 backdrop = type < Location::kPalace ? 0x2f
-				: (type == Location::kHarkonnenPalace || type < Location::kFortressMin) ? 0x30 : 0x33;
-		_nightAttack->setBackdrop(backdrop);
 		_attackLast = _system->getMillis();
 		// 0b1c-0b1e: sound effect 3 (SN3.HSQ on the CD, SD3.HSQ on the floppy).
 		Common::Array<byte> voc;
@@ -1428,8 +1528,15 @@ void GameScreen::drawNightBattle() {
 			_attackSound = new Sound(_system);
 			_attackSound->playVOC(voc);
 		}
-		_log.line(Common::String::format("Battle: the night battle at place %u (backdrop %#x)", _world.currentLocation(), backdrop));
+		_log.line(Common::String::format("Battle: the night battle at place %u", _world.currentLocation()));
+		_battleBackdrop = 0;
 	}
+	// The Amiga keeps the one it began the battle with.
+	if (backdrop != _battleBackdrop && (_world.dos() || !_battleBackdrop)) {
+		_log.line(Common::String::format("Battle: backdrop %#x", backdrop));
+		_battleBackdrop = backdrop;
+	}
+	_nightAttack->setBackdrop(_battleBackdrop);
 	_attackSheet->setPalette();
 	_nightAttack->applySkyPalette();
 	Graphics::Surface view = _surface.surfacePtr()->getSubArea(Common::Rect(0, 0, 320, 152));
@@ -1613,8 +1720,9 @@ void GameScreen::addRoomRows(RowAction *actions, int *arguments, uint16 *command
 	}
 	// The CD's room verbs end with Mixer Panel (CD 2fa3, ds:21f4: after the
 	// ornithopter, messages, mirror or the battle's rows, before the people;
-	// not in the desert). The floppy's table has no such row.
-	if (!_desert)
+	// in the open desert too, 2faa -> 2fd5). The floppy's table has no such
+	// row there.
+	if (!_desert || (_world.dos() && !_world.floppy()))
 		add(kRowMixer, 0, "Mixer Panel");
 	// build_persons_in_room_records: the people present.
 	Common::Array<byte> people;
@@ -1759,11 +1867,11 @@ void GameScreen::drawRoom(int pressedRow, int pressedArrow, bool includeOccupant
 	if (!_keepPortrait && pressedRow < 0 && pressedArrow < 0)
 		dropPortrait();
 	_keepPortrait = false;
-	if (_lingerSheet && (_desert || _battle || _sceneActive || _lingerPlace != _world.currentLocation() ||
+	if (_lingerSheet && (_desert || (_battle && !_lingerUnseen) || _sceneActive || _lingerPlace != _world.currentLocation() ||
 			_lingerRoom != _room))
 		dropPortrait();
-	if (_lingerSheet)
-		drawPortrait(*_lingerSheet, _lingerAnimation, 0);
+	if (_lingerSheet && !_lingerUnseen)
+		drawPortrait(*_lingerSheet, _lingerAnimation, _lingerFrame);
 
 	bool exits[4] = { false, false, false, false };
 	bool canLeave = false;
@@ -1772,7 +1880,7 @@ void GameScreen::drawRoom(int pressedRow, int pressedArrow, bool includeOccupant
 	if (pressedRow < 0 && pressedArrow < 0)
 		_log.line(Common::String::format("Room %u of place %u (type %#x, %s #%u): %s", _room,
 				_world.currentLocation(), _world.placeType(), World::salFile(_world.placeType()),
-				record ? record->salRoom() : 0, _viewOk ? "drawn" : "FAILED"));
+				record ? _world.drawnRoom(*record, _room).salRoom() : 0, _viewOk ? "drawn" : "FAILED"));
 
 	// The command box (build_room_command_records, seg000:2efb, then the
 	// people present). Commands are resolved by text because CD and floppy
@@ -1839,13 +1947,14 @@ void GameScreen::drawRoom(int pressedRow, int pressedArrow, bool includeOccupant
 		_lastRoomRows = rowsLine;
 		_log.line(rowsLine);
 	}
-	if (_sceneActive || (_desert && !_walking) || (kNightBattleView && _battle))
+	const bool sceneKeeps = _sceneActive && !sceneCompassDark();
+	if (sceneCompassDark() || (_desert && !_walking && !sceneKeeps) || (kNightBattleView && _battle))
 		for (uint d = 0; d < 4; ++d)
 			exits[d] = false;
 	_panel.setLeftPanel(Panel::kLeftBook);
 	_panel.setCompanions(_world.companion(0), _world.companion(1));
 	// In a battle (ds:2b) the compass box is blank (floppy 329f -> 32be).
-	if (_sceneActive || (kNightBattleView && _battle))
+	if (sceneCompassDark() || (kNightBattleView && _battle))
 		_panel.setNavMode(Panel::kNavBlank);
 	if (_sceneActive && _sceneContinueLit && _rowActions[0] == kRowContinue && pressedRow < 0)
 		pressedRow = 0;
@@ -2192,6 +2301,7 @@ bool GameScreen::roomLeaveScan(uint room) {
 	if (((isFastCapture() || isDumpRun() || isDuneHarnessRun()) && !ConfMan.hasKey("dune_room_scans")) || _sceneActive ||
 			!loadDialogue())
 		return true;
+	syncScreenByte();
 	_state.setB(0x0c, (byte)room);
 	_state.setB(0x23, 1);
 	Common::Array<byte> people;
@@ -2277,6 +2387,8 @@ void GameScreen::openMap(MapScreen::Mode mode, bool selectDestination, bool from
 	loadDialogue(); // the sentences: place names and the box text
 	if (!_map)
 		_map = new MapScreen(_system, _resources, _log, _world);
+	syncMapPaul();
+	_harvesterView = 0; // back from the map, the desert is drawn anew
 	if (!_map->open(mode, selectDestination, fromFlatView)) {
 		showStatus("Dune: map data missing");
 		return;
@@ -2293,12 +2405,17 @@ void GameScreen::openMap(MapScreen::Mode mode, bool selectDestination, bool from
 	dumpScreen(_system, mode == MapScreen::kFlat ? (selectDestination ? "map-select" : "map-flat") : "map-globe");
 }
 
+void GameScreen::syncMapPaul() {
+	_map->setPaulInDesert(_desert, _walkLng, _walkLat);
+}
+
 void GameScreen::drawMapScreen() {
 	if (_cockpit) {
 		drawCockpit();
 		return;
 	}
 	_map->setDensityForMap();
+	syncMapPaul();
 	_map->draw(_surface, _panel, _sentences, _state.b(GameState::kFremenTroops));
 	if (_map->mode() == MapScreen::kGlobe && _map->results() >= 100)
 		drawResults();
@@ -2318,7 +2435,27 @@ void GameScreen::drawMapScreen() {
 			++count;
 		}
 	};
-	if (_map->mode() == MapScreen::kFlat) {
+	// The DOS place panel brings its own menu (floppy CS:6d50-6dab, CD
+	// 5fb0-600e): outdoors the worm ride once Paul can call one; indoors the
+	// ornithopter from a sietch or the first two rooms, to another place.
+	RowAction placeRow = kRowStatus;
+	if (_world.dos() && _map->mode() == MapScreen::kFlat && !_map->selecting() && _map->destination() >= 0) {
+		if (_desert || _state.b(World::kCurrentScene) == 0xff) {
+			if (_state.b(World::kPaulEvents) & 0x40)
+				placeRow = kRowWormTravel;
+		} else if (_map->destination() != (int)_world.currentLocation() &&
+				(_world.room() <= 2 || _world.placeType() < Location::kPalace)) {
+			placeRow = kRowFly;
+		}
+	}
+	if (placeRow == kRowWormTravel) {
+		add(kRowWormTravel, _map->destination(), "GO THERE RIDING A WORM");
+		add(kRowPlaceCancel, 0, "Cancel", true);
+	} else if (placeRow == kRowFly) {
+		// Greyed when the place has no ornithopter free (floppy 6d78-6d94).
+		add(kRowFly, _map->destination(), "GO THERE FLYING AN ORNI", false, parkedOrnis() == 0 || !freeOrnis());
+		add(kRowPlaceCancel, 0, "Cancel", true);
+	} else if (_map->mode() == MapScreen::kFlat) {
 		// map_setup_main_menu (seg000:878c), menu_map_main (ds:20f2): EXIT
 		// MAPS, the contact slot, SEE SPICE DENSITY, TAKE AN ORNITHOPTER and
 		// FIND PROSPECTORS. Within a contact range under 2 cells (ds:1176) the
@@ -2336,10 +2473,9 @@ void GameScreen::drawMapScreen() {
 				add(kRowWormTravel, _map->destination(), "GO THERE RIDING A WORM");
 			else
 				add(kRowFly, _map->destination(), "GO THERE FLYING AN ORNI");
-		} else if (!_map->selecting() && _map->destination() >= 0 && (_state.b(World::kPaulEvents) & 0x40) &&
+		} else if (!_world.dos() && !_map->selecting() && _map->destination() >= 0 &&
+				(_state.b(World::kPaulEvents) & 0x40) &&
 				((_resources.amiga() || _resources.segaCd()) || _state.b(World::kCurrentScene) == 0xff)) {
-			// DOS floppy 6d5c and CD 5fbc require ds:08 == 0xff (desert)
-			// before the worm-riding flag exposes this destination command.
 			add(kRowWormTravel, _map->destination(), "GO THERE RIDING A WORM");
 		}
 		if (_world.contactRange() < 2)
@@ -2349,10 +2485,11 @@ void GameScreen::drawMapScreen() {
 		// The row keeps its name while the overlay is up (it toggles it, as
 		// the panel's close box does).
 		add(kRowDensity, 0, "SEE SPICE DENSITY", false, phase < 5);
-		// Floppy CS:948f-94ba also checks the active scene before counting
-		// equipment. Palace and village rooms from 3 up have no map takeoff.
+		// Floppy CS:948f-94ba (DOS CD seg000:8795-87c3) also checks the
+		// active scene before counting equipment. Palace and village rooms
+		// from 3 up have no map takeoff.
 		const byte scene = _state.b(World::kCurrentScene);
-		const bool noTakeoff = _world.floppy() && !_world.amiga() &&
+		const bool noTakeoff = _world.dos() &&
 				(scene == 0xff || (scene >= Location::kPalace && _state.b(World::kCurrentRoom) >= 3));
 		add(kRowOrnithopter, 0, "TAKE AN ORNITHOPTER", false, noTakeoff || parkedOrnis() == 0);
 		if (phase >= 5)
@@ -2448,11 +2585,31 @@ void GameScreen::mapTap(int x, int y) {
 		return;
 	}
 	_map->setTroopInfo(0);
+	if (_world.dos() && !_map->selecting() && hit == _map->destination()) {
+		_map->select(-1); // a second click closes the panel (floppy CS:6a5f-6a68)
+		drawMapScreen();
+		return;
+	}
 	_map->select(hit);
 	_log.line(Common::String::format("Map: place %u (%s) selected", hit,
 			_sentences ? _world.locationName((uint)hit, *_sentences).c_str() : "?"));
 	drawMapScreen();
 	dumpScreen(_system, "map-selected");
+}
+
+void GameScreen::syncScreenByte() {
+	// DOS ds:fb is negative while the map, the globe or a troop's orders are on
+	// screen; 17 talk conditions of the floppy and 21 of the CD read it. The map
+	// and the way back negate it (floppy 1bc2, CD 186e); GIVE ORDERS in a room,
+	// which the original shows over the map, inverts it (floppy 67bb, CD 5a10)
+	// and so leaves the number one higher. In the cockpit and in flight it is
+	// positive; what opens over a screen (the book, the mixer) leaves it alone.
+	if (!_world.dos() || _mode == kBook || _mode == kMixer)
+		return;
+	const bool map = _mode == kTroop || (_mode == kMap && !_cockpit && !_flying);
+	const byte screen = _state.b(0xfb);
+	if (map != (screen >= 0x80))
+		_state.setB(0xfb, _mode == kTroop ? (byte)~screen : (byte)-screen);
 }
 
 void GameScreen::leaveMap() {
@@ -2465,7 +2622,10 @@ void GameScreen::leaveMap() {
 	_panel.setCompanions(_world.companion(0), _world.companion(1));
 	_menu = kMenuNone;
 	_menuStatus = 0xffff;
-	showRoom(_world.room());
+	if (_desert && _world.dos())
+		showDesert(); // EXIT MAPS outdoors leaves Paul where he stands
+	else
+		showRoom(_world.room());
 }
 
 // ---- Flight, results, troops ------------------------------------------------------
@@ -2510,6 +2670,14 @@ uint GameScreen::parkedOrnis() const {
 	const Location l = _world.location(_world.currentLocation());
 	const uint count = l.ornithopters + (l.type == Location::kPalace && !l.ornithopters ? 1 : 0);
 	return MIN<uint>(count, 3);
+}
+
+bool GameScreen::freeOrnis() const {
+	byte counts[7];
+	_world.placeFreeEquipment(_world.currentLocation(), counts);
+	const Location l = _world.location(_world.currentLocation());
+	// The palace's pad keeps one ornithopter (parkedOrnis).
+	return counts[1] || (l.type == Location::kPalace && !l.ornithopters);
 }
 
 void GameScreen::drawOrni(Graphics::Surface &target, int x, int y, uint frame) {
@@ -2975,6 +3143,27 @@ void GameScreen::openMirror() {
 	_menu = kMenuNone;
 	_menuStatus = 0xffff;
 	_log.line("Mirror: Paul looks at himself");
+	// Paul's face changes with the clock (CD 917a, floppy 9c7a): min(time >> 6,
+	// 8) x 2, plus 1 once ds:f4 (the desert walks' count, desert.cpp) reaches
+	// 0x10: the weathered face. It is a set of its own, as a variant (ds:4327).
+	const uint expression = MIN<uint>((uint)(_state.w(GameState::kGameTime) >> 6), 8u) * 2 +
+							(_state.b(0xf4) >= 0x10 ? 1 : 0);
+	_mirrorPaul.rest(expression, portraitIdleStarts(1));
+	const byte phase = _state.b(GameState::kPhase);
+	_mirrorChani.rest(portraitRest(7, 0, phase, false), portraitIdleStarts(0));
+	// On opening each speaks one set through (floppy 12ea-131c, a39c): Paul his
+	// own from frame 32, Chani one of her talking sets. Real time only.
+	if (_world.dos() && !isDumpRun() && !isDuneHarnessRun()) {
+		Common::Array<byte> data;
+		if (_resources.load("PAUL.HSQ", data))
+			_mirrorPaul.speak(expression, 32, Sprite(_system, data).animationFrameCount(expression));
+		if (mirrorWithChani() && _resources.load("CHAN.HSQ", data)) {
+			const uint set = _idleRandom.getRandomNumber(3);
+			_mirrorChani.speak(set, 0, Sprite(_system, data).animationFrameCount(set));
+			_log.line(Common::String::format("Mirror: Chani speaks set %u beside Paul", set));
+		}
+		_mirrorStep = _system->getMillis();
+	}
 	drawMirror();
 	dumpScreen(_system, "mirror");
 }
@@ -3058,11 +3247,15 @@ void GameScreen::cdMusicCommand(int row) {
 	drawRoom();
 }
 
-void GameScreen::drawMirror() {
+bool GameScreen::mirrorWithChani() const {
+	return _world.dos() && (_state.w(GameState::kPersonsWith) & (1 << 7));
+}
+
+void GameScreen::drawMirrorPicture() {
 	// callback_transition_look_at_mirror (seg000:0ed0): MIRROR.HSQ's
-	// reflected bedroom (frames 0 and 1), Paul's face, then the gilt frame (2);
-	// the menu is RESTART / LOAD / SAVE / EXIT GAME and Look away (ds:1d1e).
-	_surface.fillRect(Common::Rect(0, 0, 320, 200), 0);
+	// reflected bedroom (frames 0 and 1), the face or faces, then the gilt
+	// frame (2).
+	_surface.fillRect(Common::Rect(0, 0, 320, 152), 0);
 	Common::Array<byte> data, paul;
 	if (_world.amiga()) {
 		// The Amiga's mirror picture has no palette: it is the bedroom's (POR).
@@ -3070,37 +3263,71 @@ void GameScreen::drawMirror() {
 		if (_resources.load("POR.HSQ", bedroom))
 			Sprite(_system, bedroom).setPalette();
 	}
-	if (_resources.load("MIRROR.HSQ", data)) {
-		Sprite mirror(_system, data);
-		mirror.setPalette();
-		// The reflected bedroom is two frames: 0 (colours 129-141, the walls,
-		// door and shelves) and 1 (144-158); the recording shows both. The
-		// Amiga's picture is frame 1 alone.
-		if (!_world.amiga())
-			mirror.drawFrame(0, _surface.surfacePtr(), 0, 0);
-		mirror.drawFrame(1, _surface.surfacePtr(), 0, 0);
-		if (_resources.load("PAUL.HSQ", paul)) {
-			Sprite face(_system, paul);
-			face.setPalette();
-			// Centred in the frame; Paul ages with the clock (CD 917a, floppy
-			// 9c7a): min(time >> 6, 8) x 2, plus 1 once ds:f4 (the desert
-			// walks' count, desert.cpp) reaches 0x10: the weathered face.
-			const uint expression = MIN<uint>((uint)(_state.w(GameState::kGameTime) >> 6), 8u) * 2 +
-									(_state.b(0xf4) >= 0x10 ? 1 : 0);
-			if (_world.amiga()) {
-				// The Amiga's picture includes the gilt frame: Paul, where he
-				// talks from (measured on the recording), shows inside it.
-				const Common::Rect glass(12, 12, 306, 138);
-				Graphics::Surface inside = _surface.surfacePtr()->getSubArea(glass);
-				if (!face.drawAnimationFrame(expression, 0, &inside, -glass.left, -glass.top))
-					face.drawAnimationFrame(0, 0, &inside, -glass.left, -glass.top);
-			} else if (!face.drawAnimationFrame(expression, 0, _surface.surfacePtr(), 86, 0)) {
-				face.drawAnimationFrame(0, 0, _surface.surfacePtr(), 86, 0);
-			}
-		}
-		mirror.setPalette();
-		mirror.drawFrame(2, _surface.surfacePtr(), 0, 0);
+	if (!_resources.load("MIRROR.HSQ", data))
+		return;
+	Sprite mirror(_system, data);
+	mirror.setPalette();
+	// The reflected bedroom is two frames: 0 (colours 129-141, the walls,
+	// door and shelves) and 1 (144-158); the recording shows both. The
+	// Amiga's picture is frame 1 alone.
+	if (!_world.amiga())
+		mirror.drawFrame(0, _surface.surfacePtr(), 0, 0);
+	mirror.drawFrame(1, _surface.surfacePtr(), 0, 0);
+	// DOS (floppy 12df-131c and 7a6, CD 0f08-0f45): Paul where his sheet puts
+	// him; with Chani she stands there, 15 rows lower, drawn first, and Paul
+	// 45 to the right.
+	const bool chani = mirrorWithChani();
+	Graphics::Surface view = _surface.surfacePtr()->getSubArea(Common::Rect(0, 0, 320, 152));
+	if (chani && _resources.load("CHAN.HSQ", paul)) {
+		Sprite face(_system, paul);
+		face.setPalette();
+		face.drawAnimationFrame(_mirrorChani.set, _mirrorChani.frame, &view, 0, 15);
 	}
+	if (_resources.load("PAUL.HSQ", paul)) {
+		Sprite face(_system, paul);
+		face.setPalette();
+		if (_world.amiga()) {
+			// The Amiga's picture includes the gilt frame: Paul, where he
+			// talks from (measured on the recording), shows inside it.
+			const Common::Rect glass(12, 12, 306, 138);
+			Graphics::Surface inside = _surface.surfacePtr()->getSubArea(glass);
+			if (!face.drawAnimationFrame(_mirrorPaul.set, 0, &inside, -glass.left, -glass.top))
+				face.drawAnimationFrame(0, 0, &inside, -glass.left, -glass.top);
+		} else if (!face.drawAnimationFrame(_mirrorPaul.set, _mirrorPaul.frame, &view, chani ? 45 : 0, 0)) {
+			face.drawAnimationFrame(0, 0, &view, chani ? 45 : 0, 0);
+		}
+	}
+	mirror.setPalette();
+	mirror.drawFrame(2, _surface.surfacePtr(), 0, 0);
+}
+
+void GameScreen::updateMirror(uint32 now) {
+	if (!_world.dos() || isDumpRun() || isDuneHarnessRun() || now - _mirrorStep < PortraitAnimator::kStepMillis)
+		return;
+	_mirrorStep = now;
+	Common::Array<byte> data;
+	if (!_resources.load("PAUL.HSQ", data))
+		return;
+	bool moved = _mirrorPaul.step(_idleRandom, Sprite(_system, data).animationFrameCount(_mirrorPaul.set));
+	if (mirrorWithChani() && _resources.load("CHAN.HSQ", data))
+		moved = _mirrorChani.step(_idleRandom, Sprite(_system, data).animationFrameCount(_mirrorChani.set)) || moved;
+	if (!moved)
+		return;
+	drawMirrorPicture();
+	_panel.applyPalette();
+	// The folded head reaches up into the view's last rows.
+	_panel.drawHeadAbovePanel(*_surface.surfacePtr());
+	const byte black[3] = { 0, 0, 0 };
+	_system->getPaletteManager()->setPalette(black, 0, 1);
+	_system->copyRectToScreen(_surface.getPixels(), _surface.pitch, 0, 0, 320, 152);
+	_system->updateScreen();
+}
+
+void GameScreen::drawMirror() {
+	// The mirror's picture; the menu is RESTART / LOAD / SAVE / EXIT GAME and
+	// Look away (ds:1d1e).
+	_surface.fillRect(Common::Rect(0, 0, 320, 200), 0);
+	drawMirrorPicture();
 	_panel.applyPalette();
 	RowAction actions[Panel::kCommandRows];
 	int arguments[Panel::kCommandRows] = { 0, 0, 0, 0, 0 };
@@ -3145,6 +3372,13 @@ uint GameScreen::flyTo(uint locationIndex, bool avoidUnsafe) {
 }
 
 uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int target, bool avoidUnsafe) {
+	// Set until any return below, for syncScreenByte.
+	struct Flying {
+		explicit Flying(bool &flag) : _flag(flag), _before(flag) { flag = true; }
+		~Flying() { _flag = _before; }
+		bool &_flag;
+		const bool _before;
+	} flying(_flying);
 	// The ornithopter flight as the executable runs it (travel_pump,
 	// seg000:4f0c): a step of one map cell every 0x300 PIT ticks (3.83 s),
 	// one time period every 16 steps (seg000:4b3b), the view following Paul's
@@ -3179,6 +3413,13 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 		loadDialogue();
 	}
 	_mode = kMap;
+	// ds:46df stays set in flight: a running sky blend goes on over it and
+	// into the arrival (DOS only: updateSkyBlend).
+	struct InFlight {
+		bool &flag;
+		InFlight(bool &f) : flag(f) { flag = true; }
+		~InFlight() { flag = false; }
+	} inFlight(_skyInFlight);
 	// The floppy draws the flight as the desert view; the CD plays its MNT
 	// videos (not yet), so it keeps the flat map with the trail.
 	Common::Array<byte> dunesData;
@@ -3193,15 +3434,16 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 	// World::travelStep): a heading of 256 units a turn, re-aimed from the
 	// current position at the destination before every step while homing
 	// (7E4C). A free flight (a desert point picked in the cockpit) keeps its
-	// heading, can be steered, and never lands (seg000:4944): it flies on
-	// until BACK TO STARTING POINT, TOWARDS NEAREST PLACE, CHANGE DESTINATION
-	// or a sighting. The worm, the dump and the speedrun runs keep the old
-	// landing. Checked step by step against the original's memory in a
-	// palace -> Carthag-Tuek flight (Spice86 memory dumps).
+	// heading, can be steered, and never lands (seg000:4944, on the floppy
+	// 51c7: ds:11cb, whatever the vehicle): it flies on until BACK TO
+	// STARTING POINT, TOWARDS NEAREST PLACE, CHANGE DESTINATION or a
+	// sighting. A worm ride is the same. The dump runs keep the old landing.
+	// Checked step by step against the original's memory in a palace ->
+	// Carthag-Tuek flight (Spice86 memory dumps).
 	uint16 destLng = targetLongitude;
 	int16 destLat = targetLatitude;
 	byte fraction = 0x80; // travel_step_accum at take-off
-	bool freeFlight = target < 0 && !_riding && !isFastCapture();
+	bool freeFlight = target < 0 && !isFastCapture() && (!_riding || _world.dos());
 	bool fixedHeading = false; // ds:11D5: set by steering
 	byte heading = 0;
 	World::compassAngle(lng, lat, destLng, destLat, heading);
@@ -3222,6 +3464,7 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 		_world.travelStep(stepLng, stepLat, stepFraction, heading);
 	};
 	uint hostileSteps = 0;
+	_lastFlightRows.clear();
 	// The flight's verbs (build_room_command_records, floppy 327B): homing
 	// SKIP TO DESTINATION (greyed while the hostile-zone count runs) and
 	// CHANGE DESTINATION; free BACK TO STARTING POINT, TOWARDS NEAREST PLACE
@@ -3250,6 +3493,13 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 			commands[i] = _panel.findCommand(kVerbText[verbs[i]]);
 		}
 		setRows(actions, arguments, commands, verbCount);
+		Common::String rowsLine = "Flight rows:";
+		for (uint i = 0; i < verbCount; ++i)
+			rowsLine += Common::String::format(" [%s]", kVerbText[verbs[i]]);
+		if (rowsLine != _lastFlightRows) {
+			_lastFlightRows = rowsLine;
+			_log.line(rowsLine);
+		}
 		if (!freeFlight && hostileSteps)
 			_panel.setRowDisabled(0, true);
 		// rebuild_and_draw_room_nav_panel in travel (floppy 516F): the steering
@@ -3351,6 +3601,10 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 			amigaSkyPalette(_system, _resources, _state.w(GameState::kGameTime), true);
 		} else {
 			drawSky(_system, _resources, view, kSkyNarrow, 320, skyPalette(), true);
+			if (_world.dos()) {
+				updateSkyBlend(_system->getMillis());
+				setSkyPalette(false); // the hour's light, or the running blend (floppy 3b13)
+			}
 		}
 		const uint32 nowMillis = _system->getMillis();
 		// A frame every 16 ticks (546D); the eighth frame since the last step
@@ -3498,7 +3752,7 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 			destination = -1;
 			destLng = _changeLongitude;
 			destLat = _changeLatitude;
-			freeFlight = !_riding;
+			freeFlight = !_riding || _world.dos();
 			World::compassAngle(lng, lat, destLng, destLat, heading);
 			fraction = 0x80;
 		}
@@ -3544,7 +3798,11 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 		}
 		if (!skipping && step > 0) {
 			// The take-off already took the first step (floppy 4F63).
-			while (!stepDue() && !skipping && !_quitRequested && !isRecording()) {
+			// Recording can skip waits for a bounded flight. In free flight a
+			// person must have time to steer, and the game clock must not race.
+			bool recordPoll = isRecording();
+			while ((!stepDue() || recordPoll) && !skipping && !_quitRequested) {
+				recordPoll = false;
 				if (skipFlightAfter && !freeFlight && !hostileSteps &&
 						_system->getMillis() - flightStarted >= skipFlightAfter * 1000u) {
 					skipping = true;
@@ -3603,11 +3861,14 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 					// adjust_travel_heading (floppy 5ECA): +-4 of 256, fixed-heading
 					// mode, the fraction back to 0x80.
 					heading = (byte)(heading + turning);
+					_log.line(Common::String::format("Flight: steering, heading %u", heading));
 					fixedHeading = true;
 					fraction = 0x80;
 					_flightLandscape.pan(turning < 0 ? -1 : 1); // the floppy pans the view 4 px a turn
 					nextTurn = _system->getMillis() + kTurnRepeatMillis;
 				}
+				if (isRecording() && !freeFlight)
+					break;
 				if (dunes || cdView)
 					present();
 				_system->delayMillis(dunes ? 40 : 10); // the CD's clips keep their 80 ms frames
@@ -3633,6 +3894,10 @@ uint GameScreen::flyToward(uint16 targetLongitude, int16 targetLatitude, int tar
 		if (step % 16 == 0) {
 			_world.advanceTime(1);
 			++periods;
+			// The period's events arm the sky's blend in flight too (floppy
+			// 3b7b, CD 38e1), skipped steps included.
+			if (_world.dos())
+				skyPeriodChanged(!isFastCapture());
 			if (avoidUnsafe && destination >= 0 &&
 					(!_world.friendlyPlace((uint)destination) || _world.placeInBattle((uint)destination))) {
 				int safe = -1;
@@ -3964,6 +4229,8 @@ bool GameScreen::arrivalIsFatal(uint place) {
 		_battle = true;
 		_state.setB(0x2b, 1); // 5058
 		_world.seedBattleGauge(place); // 505c -> 6144: ds:fd
+		if (_world.dos())
+			_world.setBattleSprite(place); // 505f-5075
 		_log.line(Common::String::format("Arrival: place %u is in battle, Paul joins it", place));
 		return false;
 	}
@@ -3985,12 +4252,56 @@ void GameScreen::drawInfoBox(const Common::Array<Common::String> &lines) {
 		_panel.drawText(_surface, lines[i].c_str(), 12, 9 + 11 * (int)i, Panel::kDarkColour, false);
 }
 
+void GameScreen::resultsTitles(uint day, uint charisma, Common::String &dayTitle, Common::String &charismaTitle) {
+	if (!_world.dos()) {
+		const char *suffix = (day % 10 == 1 && day % 100 != 11) ? "st" : (day % 10 == 2 && day % 100 != 12) ? "nd" :
+							 (day % 10 == 3 && day % 100 != 13) ? "rd" : "th";
+		dayTitle = Common::String::format("%u%s day on DUNE", day, suffix);
+		charismaTitle = Common::String::format("CHARISMA = %u", charisma);
+		return;
+	}
+	// Both titles are the chosen language's COMMAND strings (floppy CS:bcf9-bd13,
+	// strings 0xb6 and 0xb7; CD bdfa-be11, 0xc2 and 0xc3; counted from 1) with
+	// the number written over the one in the text (dde7).
+	const uint first = _world.floppy() ? 0xb6 : 0xc2;
+	dayTitle = _panel.commandString((uint16)(first - 1));
+	charismaTitle = _panel.commandString((uint16)first);
+	MapScreen::patchNumber(charismaTitle, charisma);
+	const uint end = MapScreen::patchNumber(dayTitle, day);
+	if (end && end + 1 < dayTitle.size()) {
+		// The two characters after the day (floppy CS:bea6-bee1, CD bfa7-bfe2):
+		// the units digit picks the language's entry, the first one from 4 on
+		// and in the teens. French keeps its "er" for the first day alone.
+		const char tens = dayTitle[end - 2];
+		const uint units = dayTitle[end - 1] - '0';
+		uint entry = tens != '1' && units < 4 ? units : 0;
+		const uint language = _resources.language() - 1;
+		if (language == 1 && entry == 1 && tens != ' ')
+			entry = 0;
+		const byte *suffix = _world.daySuffix(language, entry);
+		if (suffix) {
+			dayTitle.setChar((char)suffix[0], end);
+			dayTitle.setChar((char)suffix[1], end + 1);
+		}
+	}
+	// The DOS printer writes '@' for a byte from 0x80 on (floppy CS:cc29, CD d1c5).
+	for (uint i = 0; i < dayTitle.size(); ++i)
+		if ((byte)dayTitle[i] >= 0x80)
+			dayTitle.setChar('@', i);
+	_log.line("Results: " + dayTitle + " | " + charismaTitle);
+}
+
 void GameScreen::drawResults() {
-	// The SEE RESULTS overlay as the executable lays it out (UI records at
-	// ds:2482, gauges at ds:24ee, seg000:bed7): the day and charisma on top,
-	// then for each pair Harkonnen (colour 0x3f) and Atreides (0x25) - the
-	// controlled areas, the spice production (x10 kg) and the number of men -
-	// as figures and ICONES gauge bars (0x37 / 0x38, cap 0x39, height <= 30).
+	// The SEE RESULTS overlay as the executable lays it out (floppy CS:bcba-be24,
+	// CD seg000:bdbb-bed6; text records at ds:2494, floppy 29b0, gauges at
+	// ds:24ee, floppy 2a0a): the day and charisma on top in the large font, the
+	// house emblems, then for each pair Harkonnen (colour 0x3f) and Atreides
+	// (0x25, floppy 0x26) - the controlled areas, the spice production (x10 kg)
+	// and the number of men - as figures, ICONES gauge bars (0x37 / 0x38, cap
+	// 0x39, height <= 30) and over each the arrow of its change.
+	const bool dos = _world.dos();
+	if (dos)
+		_world.updateResultTrends(true);
 	uint harkonnenArea = 0, atreidesArea = 0, cells = 0;
 	if (ensureSaves()) {
 		const Common::Array<byte> &map = _saves->map();
@@ -4003,8 +4314,8 @@ void GameScreen::drawResults() {
 				++atreidesArea;
 		}
 	}
-	const uint areaH = cells ? (harkonnenArea * 100 + cells / 2) / cells : 0;
-	const uint areaA = cells ? (atreidesArea * 100 + cells / 2) / cells + 1 : 0;
+	uint areaH = cells ? (harkonnenArea * 100 + cells / 2) / cells : 0;
+	uint areaA = cells ? (atreidesArea * 100 + cells / 2) / cells + 1 : 0;
 	// Men: ds:ac the Harkonnen troops, ds:aa the rallied ones (bytes = men / 10).
 	uint menH = 0, menA = 0;
 	for (uint id = 1; id <= World::kTroops; ++id) {
@@ -4017,22 +4328,30 @@ void GameScreen::drawResults() {
 			menA += t.population / 10;
 	}
 	const uint spiceH = _state.w(0xa8), spiceA = _state.w(0xa6);
+	if (dos) {
+		areaH = _state.w(0xa4);
+		areaA = _state.w(0xa2);
+		menH = _state.w(0xac);
+		menA = _state.w(0xaa);
+	}
 
-	const uint dayNumber = _world.day();
-	const char *suffix = (dayNumber % 10 == 1 && dayNumber % 100 != 11) ? "st" :
-						 (dayNumber % 10 == 2 && dayNumber % 100 != 12) ? "nd" :
-						 (dayNumber % 10 == 3 && dayNumber % 100 != 13) ? "rd" : "th";
+	// The DOS day changes at midnight (floppy CS:1e19, CD 1ad1).
+	const uint dayNumber = dos ? ((uint16)(_state.w(GameState::kGameTime) + 3) >> 4) + 1u : _world.day();
+	// Half the charisma byte (floppy CS:BD06-BD0B: mov al,[29h]; shr ax,1;
+	// the originals show 42 for ds:29 = 84, captures/globe-results).
+	const uint charisma = _state.b(World::kCharisma) / 2u;
+	Common::String dayTitle, charismaTitle;
+	resultsTitles(dayNumber, charisma, dayTitle, charismaTitle);
 	struct Text {
 		int x, y;
 		byte colour;
 		Common::String text;
 	};
-	const byte kHarkonnen = 0x3f, kAtreides = 0x25, kTitle = 0xfd, kLabel = 0xfb;
+	const bool floppy = dos && _world.floppy();
+	const byte kHarkonnen = 0x3f, kAtreides = floppy ? 0x26 : 0x25, kTitle = 0xfd, kLabel = floppy ? 0x07 : 0xfb;
 	const Text texts[] = {
-		{ 16, 6, kTitle, Common::String::format("%u%s day on DUNE", dayNumber, suffix) },
-		// Half the charisma byte (floppy CS:BD06-BD0B: mov al,[29h]; shr ax,1;
-		// the originals show 42 for ds:29 = 84, captures/globe-results).
-		{ 216, 6, kTitle, Common::String::format("CHARISMA = %u", _state.b(World::kCharisma) / 2u) },
+		{ 16, 6, kTitle, dayTitle },
+		{ 216, 6, kTitle, charismaTitle },
 		{ 20, 69, kHarkonnen, Common::String::format("%3u%%", areaH) },
 		{ 48, 69, kAtreides, Common::String::format("%3u%%", areaA) },
 		{ 8, 80, kLabel, _panel.commandString(_panel.findCommand("CONTROLLED AREAS")) },
@@ -4043,12 +4362,35 @@ void GameScreen::drawResults() {
 		{ 272, 131, kAtreides, Common::String::format("%5u0", menA) },
 		{ 236, 142, kLabel, _panel.commandString(_panel.findCommand("NUMBER OF MEN", true)) },
 		{ 35, 125, kAtreides, _panel.commandString(_panel.findCommand("ATREIDES")) },
+		// The floppy's string is HARKONNEN, the CD's HARKONNENS.
 		{ 35, 139, kHarkonnen, _panel.findCommand("HARKONNENS") != 0xffff ? _panel.commandString(_panel.findCommand("HARKONNENS"))
-																	  : Common::String("HARKONNENS") }
+				: Common::String(floppy ? "HARKONNEN" : "HARKONNENS") }
 	};
-	for (uint i = 0; i < ARRAYSIZE(texts); ++i)
-		if (!texts[i].text.empty())
-			_panel.drawText(_surface, texts[i].text.c_str(), texts[i].x, texts[i].y, texts[i].colour, true);
+	// The two titles are in the large font (floppy CS:bd13).
+	for (uint i = 0; i < ARRAYSIZE(texts); ++i) {
+		const bool small = !dos || i >= 2;
+		// A DOS string's carriage return starts the next line under its first
+		// (floppy CS:cc35-cc4f: 7 rows down in the small font, 10 in the large):
+		// the German captions are two lines.
+		uint start = 0;
+		int y = texts[i].y;
+		for (uint k = 0; k <= texts[i].text.size(); ++k) {
+			if (k < texts[i].text.size() && !(dos && texts[i].text[k] == '\r'))
+				continue;
+			const Common::String line = texts[i].text.substr(start, k - start);
+			if (!line.empty())
+				_panel.drawText(_surface, line.c_str(), texts[i].x, y, texts[i].colour, small);
+			start = k + 1;
+			y += small ? 7 : 10;
+		}
+	}
+	Common::Array<byte> fresk;
+	if (dos && _resources.load("FRESK.HSQ", fresk)) {
+		// The house emblems (floppy ds:2a22, CD 2506).
+		Sprite emblems(_system, fresk);
+		emblems.drawFrame(3, _surface.surfacePtr(), 11, 124);
+		emblems.drawFrame(4, _surface.surfacePtr(), 11, 136);
+	}
 	const int anchors[6][2] = { { 26, 62 }, { 54, 62 }, { 252, 54 }, { 280, 54 }, { 252, 125 }, { 280, 125 } };
 	const uint targets[6] = { areaH / 2 + 1, areaA / 2 + 1, (spiceH >> 4) + 1, (spiceA >> 4) + 1, (menH >> 8) + 1,
 							  (menA >> 8) + 1 };
@@ -4057,6 +4399,11 @@ void GameScreen::drawResults() {
 		for (int v = 1; v <= height; ++v)
 			_panel.drawIcon(_surface, (uint16)((g & 1) ? 0x38 : 0x37), anchors[g][0], anchors[g][1] - v);
 		_panel.drawIcon(_surface, 0x39, anchors[g][0], anchors[g][1] - height - 10);
+		// Small-font glyph 1 up, 2 down or 3 level (floppy CS:bdaa-bdc9).
+		const char arrow[2] = { dos ? (char)_world.var(0x116a + g) : '\0', 0 };
+		if (arrow[0] >= 1 && arrow[0] <= 3)
+			_panel.drawText(_surface, arrow, anchors[g][0] + 4, anchors[g][1] - height - 10,
+					(g & 1) ? kAtreides : kHarkonnen, true);
 	}
 }
 
@@ -4066,6 +4413,7 @@ void GameScreen::openTroop(uint troopId, bool fromMap) {
 	_troopFromMap = fromMap;
 	_troopChoosing = false;
 	_mode = kTroop;
+	syncScreenByte();
 	_log.line(Common::String::format("Troops: orders for troop %u", troopId));
 	if (fromMap) {
 		// map_setup_troop_contact_popup: the chief's contact lines (DIALOGUE
@@ -4257,21 +4605,7 @@ void GameScreen::endTroopPick(int dest) {
 		drawTroop();
 		return;
 	}
-	byte *r = _state.vars + World::kTroopTable + (_troopId - 1) * World::kTroopSize;
-	const uint16 before = READ_LE_UINT16(r + 4);
-	const bool same = _world.troopPlace(_troopId) == dest;
-	if (!same)
-		WRITE_LE_UINT16(r + 4, World::placeOffset((uint)dest));
-	stageTroopForConditions(_troopId);
-	WRITE_LE_UINT16(r + 4, before);
-	_state.setB(0x23, same ? 0x10 : 0x0b);
-	_conversation->start(World::kFremenChief, 4, 0x20, true, true); // 7bbe -> 96f1 -> 9f8b: sentence mask 0x20
-	_conversation->armGate();
-	Common::String page;
-	bool newSentence;
-	if (_conversation->next(page, newSentence))
-		_troopLine = page;
-	if (!_conversation->gateHeld()) {
+	if (!troopMoveReaction((uint)dest)) {
 		// Event 2 drops the gate: no march now. The prospectors keep their
 		// queue (already stored) and leave once this place is prospected.
 		_log.line(Common::String::format("Troops: troop %u stays for now (\"%s\")", _troopId, _troopLine.c_str()));
@@ -4285,6 +4619,78 @@ void GameScreen::endTroopPick(int dest) {
 	if (_map) _map->setFocusedTroop(0);
 	_mode = kMap;
 	drawMapScreen();
+}
+
+bool GameScreen::troopMoveReaction(uint dest) {
+	// floppy 8fd6 (CD 82da): the troop staged as if it stood at the
+	// destination, with its names, then one line of the chief's list 4.
+	byte *r = _state.vars + World::kTroopTable + (_troopId - 1) * World::kTroopSize;
+	const uint16 before = READ_LE_UINT16(r + 4);
+	const bool same = _world.troopPlace(_troopId) == (int)dest;
+	if (!same)
+		WRITE_LE_UINT16(r + 4, World::placeOffset(dest));
+	stageTroopForConditions(_troopId);
+	WRITE_LE_UINT16(r + 4, before);
+	_state.setB(0x23, same ? 0x10 : 0x0b);
+	_conversation->start(World::kFremenChief, 4, 0x20, true, true); // 7bbe -> 96f1 -> 9f8b: sentence mask 0x20
+	_conversation->armGate();
+	Common::String page;
+	bool newSentence;
+	if (_conversation->next(page, newSentence))
+		_troopLine = page;
+	const bool held = _conversation->gateHeld();
+	_log.line(Common::String::format("Troops: troop %u answers (ds:23 = %#x) \"%s\"%s", _troopId, same ? 0x10 : 0x0b,
+			_troopLine.c_str(), held ? "" : " (refuses)"));
+	return held;
+}
+
+bool GameScreen::orderTroopJob(byte job) {
+	// floppy 7823-784f (CD 6a89): the job (nothing when the troop has it),
+	// then the chief's answer (ds:23 = 0x0a); an event there refuses, and the
+	// order is taken back.
+	if ((_world.troop(_troopId).occupation & 0x0f) == job)
+		return true;
+	byte before[World::kTroopSize];
+	_world.saveTroopRecord(_troopId, before);
+	_world.setTroopOccupation(_troopId, job);
+	if (!troopReaction(0x0a)) {
+		_world.takeOrderBack(_troopId, before);
+		_log.line(Common::String::format("Troops: troop %u refuses the order", _troopId));
+		return false;
+	}
+	if ((_world.troop(_troopId).occupation & 0x0f) >> 2) {
+		// 6ab8-6abf (floppy 7852-7859): an accepted job of the army or
+		// ecology classes (occupation >> 2 not 0) leaves the harvester
+		// behind: equipment bit 7 goes, and nothing takes it back.
+		_world.dropHarvester(_troopId);
+	}
+	return true;
+}
+
+void GameScreen::orderEspionage() {
+	// floppy 77df-7802 (CD 6a45-6a68): the job class | 1 through the usual
+	// order, whose refusal does not stop the rest; then the march to the
+	// fort, about which the chief answers again, as at MOVE TROOP's end. A
+	// refusal there leaves the troop the plain job of its class (785f, job &
+	// 0xfc); an acceptance shuts the popup (946a) and marches (91a2).
+	const int target = _world.espionageTarget(_troopId);
+	if (target < 0) {
+		drawTroop();
+		return;
+	}
+	orderTroopJob((byte)((_world.troop(_troopId).occupation & 0x0c) | 1));
+	_world.clearEspionageReport(_troopId);
+	if (!troopMoveReaction((uint)target)) {
+		_world.setTroopOccupation(_troopId, _world.troop(_troopId).occupation & 0xfc);
+		drawTroop();
+		dumpScreen(_system, "troop-espionage");
+		return;
+	}
+	if (_world.issueMoveOrder(_troopId, (uint)target))
+		_log.line(Common::String::format("Troops: troop %u goes spying", _troopId));
+	drawTroop();
+	dumpScreen(_system, "troop-espionage");
+	closeTroopForMarch();
 }
 
 bool GameScreen::troopReaction(byte action) {
@@ -4355,7 +4761,7 @@ void GameScreen::searchForEquipment() {
 	if ((before & 0x0f) != job) {
 		_world.setTroopOccupation(_troopId, job);
 		if (!troopReaction(0x0a)) {
-			_world.restoreTroopRecord(_troopId, record);
+			_world.takeOrderBack(_troopId, record);
 			_log.line(Common::String::format("Troops: troop %u refuses the search", _troopId));
 			drawTroop();
 			dumpScreen(_system, "troop-search");
@@ -4376,16 +4782,27 @@ void GameScreen::searchForEquipment() {
 	}
 	drawTroop();
 	dumpScreen(_system, "troop-search");
-	if (_troopFromMap) {
-		if (_map) _map->setFocusedTroop(0);
-		_mode = kMap;
-		drawMapScreen();
-	}
+	closeTroopForMarch();
+}
+
+void GameScreen::closeTroopForMarch() {
+	// A troop sent off leaves the popup for the map's own menu (floppy
+	// CS:946a, CD 8770). The orders the room opened end there too (CD 877a
+	// zeroes ds:46f3): the next contact from the map is the map's own.
+	if (!_troopFromMap)
+		return;
+	_troopFromRoom = false;
+	if (_map)
+		_map->setFocusedTroop(0);
+	_mode = kMap;
+	drawMapScreen();
 }
 
 bool GameScreen::nextTroopLine() {
 	Common::String page;
 	bool newSentence;
+	if (_world.dos())
+		_conversation->armGate(); // to see the line's event 7
 	if (!_conversation->next(page, newSentence)) {
 		// ASK FOR MORE INFORMATION starts the list over.
 		stageTroopForConditions(_troopId);
@@ -4394,6 +4811,8 @@ bool GameScreen::nextTroopLine() {
 			return false;
 	}
 	_troopLine = page;
+	if (_world.dos() && _conversation->gateShowsKit())
+		_troopKitLine = page;
 	// A contact line's action 12 moves the story at once (the floppy's
 	// "Oh! Chani isn't with you..." brings phase 0x64 while it shows).
 	if (_pendingPhase) {
@@ -4477,10 +4896,11 @@ void GameScreen::drawTroop() {
 		// panel, then sub_80B0 the popup), so the map is drawn without it.
 		const bool overlay = _map->density();
 		_map->setDensity(false);
+		syncMapPaul();
 		_map->draw(_surface, _panel, _sentences, _state.b(GameState::kFremenTroops));
 		_map->setDensity(overlay);
 		// map_draw_troop_contact_popup (seg000:79ee): the panel at the top
-		// (the troop's icon is below it), a 61x61 head box (fill 0xe4, frame
+		// (the troop's icon is below it), a 61x61 head box (frame
 		// 0xf5) at +(4,3) and the line at +(0x49,3) in a 153x63 area, all on
 		// the popup fill 0xfb.
 		// DOS: the popup is ds:1912 (5 to 232, 67 rows) with a frame in 0xf5.
@@ -4490,7 +4910,9 @@ void GameScreen::drawTroop() {
 		if (dos)
 			_surface.frameRect(panel, 0xf5);
 		const Common::Rect head(panel.left + 4, panel.top + 3, panel.left + 4 + 0x3d, panel.top + 3 + 0x3d);
-		_surface.fillRect(head, 0xe4);
+		// The head box record's fill (floppy ds:1924-1925 f5 06, CD 18f3 f5 e4).
+		const byte headFill = _world.dosFloppy() ? 0x06 : 0xe4;
+		_surface.fillRect(head, headFill);
 		_surface.frameRect(head, 0xf5);
 		Common::Array<byte> sheet;
 		static const char *const kHeads[3] = { "FRM1.HSQ", "FRM2.HSQ", "FRM3.HSQ" };
@@ -4504,7 +4926,7 @@ void GameScreen::drawTroop() {
 			portrait.setPalette();
 			Graphics::ManagedSurface off;
 			off.create(320, 152, Graphics::PixelFormat::createFormatCLUT8());
-			off.fillRect(Common::Rect(0, 0, 320, 152), 0xe4);
+			off.fillRect(Common::Rect(0, 0, 320, 152), headFill);
 			if (!portrait.drawAnimationFrame(World::fremenExpression(_troopId), 0, off.surfacePtr(), 0, 0) &&
 					!portrait.drawAnimationFrame(0, 0, off.surfacePtr(), 0, 0))
 				portrait.drawFrame(0, off.surfacePtr(), 0, 0);
@@ -4516,7 +4938,12 @@ void GameScreen::drawTroop() {
 			_system->getPaletteManager()->setPalette(black, 0, 1);
 		}
 		if (_troopEquipment) {
-			drawEquipmentPanel(Common::Rect(panel.left + 0x49, panel.top + 3, panel.left + 0x49 + 153, panel.top + 3 + 63));
+			if (dos) {
+				drawContactLine(panel.left + 0x49, panel.top + 3, 63);
+				drawEquipmentBoxes(panel);
+			} else {
+				drawEquipmentPanel(Common::Rect(panel.left + 0x49, panel.top + 3, panel.left + 0x49 + 153, panel.top + 3 + 63));
+			}
 			RowAction a[1] = { kRowEquipDone };
 			int g[1] = { 0 };
 			uint16 c[1] = { _panel.findCommand("Done", true) }; // "  Done" on the CD, "Done" on the floppy
@@ -4532,6 +4959,9 @@ void GameScreen::drawTroop() {
 		}
 		if (dos) {
 			drawContactLine(panel.left + 0x49, panel.top + 3, overlay ? 0x19 : 63);
+			// Floppy 8951: every popup line with that event draws the kit.
+			if (!overlay && !_troopLine.empty() && _troopLine == _troopKitLine)
+				drawTroopKit(panel);
 		} else {
 			Common::Array<Common::String> lines;
 			_panel.wrapText(_troopLine, 153 - 8, false, lines);
@@ -4653,7 +5083,15 @@ void GameScreen::drawTroop() {
 				// menu ds:2182 (floppy 27e8) for an army troop; on espionage
 				// the troop can attack instead (ds:219a).
 				if (job == Troop::kEspionage) {
-					add(kRowAttack, 0, "ATTACK");
+					// DOS: ATTACK is the ordinary job order with job 6 for
+					// this troop alone (floppy 77c9, CD 6a2f: (occupation &
+					// 0x0c) | 2, then 7823 / 6a89): the chief answers and may
+					// refuse, and the popup stays. Not the Amiga's or the
+					// Sega CD's, whose row orders the place to attack.
+					if (_world.dos())
+						add(kRowSetOccupation, (job & 0x0c) | 2, "ATTACK");
+					else
+						add(kRowAttack, 0, "ATTACK");
 					break;
 				}
 				const int here = _world.troopPlace(_troopId);
@@ -4882,7 +5320,8 @@ Common::String GameScreen::slotLabel(uint slot, int time, Common::String label) 
 bool GameScreen::saveSlot(uint slot) {
 	if (!ensureSaves() || slot >= SaveGame::kSlots)
 		return false;
-	const bool ok = _saves->save(slot);
+	const SaveGame::Desert desert = { _walkLng, _walkLat, _walkFine };
+	const bool ok = _saves->save(slot, _desert ? &desert : nullptr);
 	_menu = kMenuSave;
 	_menuStatus = _panel.findCommand(ok ? "SAVE SUCCESSFUL" : "*** SAVE ERROR", true);
 	if (_mode == kMap)
@@ -4899,12 +5338,43 @@ bool GameScreen::saveSlot(uint slot) {
 	return ok;
 }
 
+void GameScreen::completeCdJournal() {
+	// The CD marks a line said as it records it, so in a save of the original
+	// (or of this engine) every said line that the book records is already in
+	// the journal, and nothing is added. An engine save from before the journal
+	// was saved has none (cursor 0xaa), or only what an original save it came
+	// from had: add the lines its said flags name. The old book also showed
+	// every true encyclopedia paragraph, so with no journal at all those come
+	// first, as they did there.
+	const bool none = _state.notebook.empty();
+	const uint saved = _state.notebook.size();
+	for (uint n = 0; n < Dialogue::kCharacters; ++n) {
+		const uint c = (n + 16) % Dialogue::kCharacters;
+		for (uint list = 0; list < Dialogue::kListsPerCharacter; ++list) {
+			Dialogue::Entry entry;
+			for (uint offset = _dialogue->listOffset(c, list); _dialogue->entryAt(offset, entry); offset += 4) {
+				const uint16 word = (uint16)((c << 11) | (entry.offset / 4));
+				if (!(entry.flags2 & 0x0c) ||
+						Common::find(_state.notebook.begin(), _state.notebook.end(), word) != _state.notebook.end())
+					continue;
+				if (entry.said() || (none && c == 16 && list == 7 && _conditions->evaluate(entry.condition, _state)))
+					_state.notebook.push_back(word);
+			}
+		}
+	}
+	_state.setW(0x11bd, (uint16)(0xaa + 2 * _state.notebook.size()));
+	if (_state.notebook.size() != saved)
+		_log.line(Common::String::format("Saves: %u line(s) of an older save added to the CD journal",
+				_state.notebook.size() - saved));
+}
+
 bool GameScreen::loadSlot(uint slot) {
 	if (!ensureSaves() || slot >= SaveGame::kSlots)
 		return false;
 	// CS:b2aa/b2da preserves DS:00fb: a globe load stays on the globe;
 	// the room/mirror branch (CS:b2f5) rebuilds the room.
 	const bool fromGlobe = _menu == kMenuLoad && _mode == kMap && _map && _map->mode() == MapScreen::kGlobe;
+	const byte screenByte = _state.b(0xfb);
 	if (!_saves->load(slot)) {
 		_menuStatus = _panel.findCommand("*** SAVE ERROR", true);
 		if (_mode == kMap)
@@ -4913,6 +5383,8 @@ bool GameScreen::loadSlot(uint slot) {
 			drawMirror();
 		return false;
 	}
+	if (_world.dos())
+		_state.setB(0xfb, screenByte); // floppy b2aa and b2db
 	// An empty native journal is valid, so only reconstruct an older engine
 	// save when the user explicitly enables the recovery option.
 	const bool recoverLegacy = _resources.dosFloppy() && _state.notebook.empty() &&
@@ -4921,7 +5393,9 @@ bool GameScreen::loadSlot(uint slot) {
 		_log.line("Saves: recovering an empty floppy journal from said flags");
 	// Other editions retain their existing reconstruction until their formats
 	// are compared. Recovery is an approximation, not the original chronology.
-	if (!_resources.dosFloppy() || recoverLegacy) {
+	if (_resources.dosCd()) {
+		completeCdJournal();
+	} else if (!_resources.dosFloppy() || recoverLegacy) {
 		_state.notebook.clear();
 		if (recoverLegacy) {
 			const uint opening = _dialogue->listOffset(16, 7);
@@ -4954,6 +5428,8 @@ bool GameScreen::loadSlot(uint slot) {
 	dropPortrait();
 	_keepPortrait = false;
 	_mode = kRoom;
+	if (_world.dos())
+		restoreSavedDesert();
 	leaveMap();
 	if (fromGlobe) {
 		// CD menu_callback_choice_globe_load_game (seg000:b3b0, loc_1B412;
@@ -4999,17 +5475,11 @@ void GameScreen::toggleMusic() {
 
 // ---- Conversations ----------------------------------------------------------
 
-// Sprite sheets by dialogue character number: the DIALOGUE.HSQ group order,
-// identified from the lines themselves (0 Leto, 1 Jessica, 2 Thufir,
-// 3 Duncan, 4 Gurney, 5 Stilgar, 6 Liet, 7 Chani, 8 Harah, 9 the Baron,
-// 10 Feyd, 11 the Emperor, 12 a Harkonnen prisoner, 13 the smuggler,
-// 14-15 Fremen, 16 messages). Which Fremen face goes with which sietch is
-// not known yet.
-static const char *const kCharacterSheets[Dialogue::kCharacters] = {
-	"LETO.HSQ", "JESS.HSQ", "HAWA.HSQ", "IDAH.HSQ", "GURN.HSQ", "STIL.HSQ", "KYNE.HSQ", "CHAN.HSQ",
-	"HARA.HSQ", "BARO.HSQ", "FEYD.HSQ", "EMPR.HSQ", "HARK.HSQ", "SMUG.HSQ", "FRM1.HSQ", "FRM2.HSQ", nullptr
-};
-
+// The dialogue character numbers are the DIALOGUE.HSQ group order, identified
+// from the lines themselves (0 Leto, 1 Jessica, 2 Thufir, 3 Duncan, 4 Gurney,
+// 5 Stilgar, 6 Liet, 7 Chani, 8 Harah, 9 the Baron, 10 Feyd, 11 the Emperor,
+// 12 a Harkonnen prisoner, 13 the smuggler, 14-15 Fremen, 16 messages). The
+// sheet and the face of each are chosen in portraits.cpp.
 bool GameScreen::loadDialogue() {
 	if (_conversation)
 		return true;
@@ -5142,7 +5612,7 @@ void GameScreen::companionVerb() {
 				return;
 			}
 			// seg000:9673: two at most; a third sends the first home (9556).
-			const int home = _world.addCompanion(_talkWho);
+			const int home = joinCompanion(_talkWho);
 			if (home >= 0 && (uint)home < 16) {
 				_world.setTravelling((uint)home, false);
 				_world.settleCharacter((uint)home);
@@ -5223,14 +5693,15 @@ void GameScreen::openTalk(uint character, bool stageFigures) {
 	_talkSheet = nullptr;
 	dropPortrait(); // the new talk's picture
 	_talkZoomed = false;
-	// Troop chiefs past the first (groups 16, 17, ...) speak as group 15; a
-	// Fremen's head is FRM1-3 by its troop (seg000:913b).
-	const uint group = MIN<uint>(character, World::kFremenChief);
+	// A Fremen's head is FRM1-3 by its troop (seg000:913b).
 	const uint troop = _visionDream && _dreamTroop ? _dreamTroop : _world.troopForPerson(character);
-	static const char *const kFremenHeads[3] = { "FRM1.HSQ", "FRM2.HSQ", "FRM3.HSQ" };
-	const char *sheetName = troop ? kFremenHeads[World::fremenHead(troop)] :
-							group < Dialogue::kCharacters ? kCharacterSheets[group] : nullptr;
-	_talkIdle = troop ? World::fremenExpression(troop) : 0;
+	const byte phase = _state.b(GameState::kPhase);
+	// The DOS programs' face and its variant (ds:4327); the Amiga keeps the
+	// troop's head with its own set and nothing else.
+	const char *sheetName = portraitSheet(character, troop, _world.dos() ? phase : 0);
+	_talkVariant = _world.dos() ? portraitVariant(character,
+			_world.location(_world.currentLocation()).firstName, troop, phase) :
+			troop ? World::fremenExpression(troop) + 1 : 0;
 	if (troop && (stageFigures || _visionDream))
 		stageTroopForConditions(troop); // the Fremen's lines read their troop's figures
 	Common::Array<byte> sheet;
@@ -5239,7 +5710,9 @@ void GameScreen::openTalk(uint character, bool stageFigures) {
 	else
 		_log.line(Common::String::format("Conversation: no portrait sheet for character %u", character));
 	_mode = kTalk;
+	syncScreenByte();
 	_talkWho = character;
+	_talkFace.frame = 0; // until a line is spoken
 	_talkCompanionWasFollowing = character < 16 && (_state.w(GameState::kPersonsWith) & (1 << character));
 	_talkOverpower = overpowerVerb(); // the verbs are chosen once, when the menu is built (floppy CS:9ee7, CD 9409)
 	// Only a talk opened from a room row can return to its page of rows; a
@@ -5274,6 +5747,7 @@ void GameScreen::applyStory() {
 	}
 	if (const byte phase = _world.takeRequestedPhase())
 		setGamePhase(phase);
+	_state.notebookSlot = -1; // the triggers of the last line have run
 }
 
 void GameScreen::advanceConversation() {
@@ -5364,11 +5838,35 @@ void GameScreen::advanceConversation() {
 	// Floppy A866-A8B3 / CD A03F: the line's event takes effect as its
 	// final visible segment is presented. A queued chapter must not wait
 	// for another TALK (Kynes's bulb line already puts the game at 0x5c).
-	if (_talkLine + bubbleLines() >= _talkLines.size())
+	if (_talkLine + bubbleLines() >= _talkLines.size()) {
+		const byte phase = _state.b(GameState::kPhase);
 		applyStory();
+		// The callbacks of phases 8, 0x1c and 0x54 open a door and draw the
+		// compass again under the line (CD 102c, 10af, 1193; floppy 13f2,
+		// 1476, 155c). The other door callbacks leave the compass alone.
+		const byte now = _state.b(GameState::kPhase);
+		if (_world.dos() && _mode == kTalk && now != phase && (now == 0x08 || now == 0x1c || now == 0x54))
+			drawTalk();
+	}
 	++_talkPage;
 	if (!_deferDreamPresentation)
 		dumpScreen(_system, Common::String::format("talk-%u", _talkPage).c_str());
+	startSceneOverTalk();
+}
+
+void GameScreen::talkMore() {
+	// DOS TALK TO ME (floppy CS:9f3f, CD seg000:9472): with no line left in
+	// the speaker's lists the talk closes (9f83-9f8a -> cd2b, CD 94b9-94c0 ->
+	// d2e2). The smuggler starts his list again (Conversation::next).
+	const bool closes = _world.dos() && _talkKind == kTalkNormal && !_visionDream && !_pendingWakeUp;
+	if (_talkEnded && (!closes || _talkWho == World::kSmuggler)) {
+		_talkEnded = false;
+		_conversation->start(MIN<uint>(_talkWho, World::kFremenChief));
+	}
+	if (!_talkEnded)
+		advanceConversation();
+	if (closes && _mode == kTalk && _talkKind == kTalkNormal && _talkEnded && !_talkBargain)
+		endConversation();
 }
 
 void GameScreen::waterOfLifeWakeUp() {
@@ -5424,7 +5922,7 @@ struct SubtitleLine {
 };
 
 static void layoutSubtitleLines(const Panel &panel, const Common::String &text, int budget, bool dosRules,
-		Common::Array<SubtitleLine> &lines) {
+		Common::Array<SubtitleLine> &lines, int indent = 0) {
 	Common::Array<Common::String> words;
 	auto commit = [&](int remaining) {
 		SubtitleLine l;
@@ -5443,7 +5941,7 @@ static void layoutSubtitleLines(const Panel &panel, const Common::String &text, 
 		lines.back().advance = 6;
 		lines.back().pad = 0;
 	};
-	int remaining = budget;
+	int remaining = budget - indent;
 	Common::String word;
 	for (uint i = 0; i <= text.size(); ++i) {
 		const char c = i < text.size() ? text[i] : ' ';
@@ -5500,8 +5998,18 @@ static void layoutSubtitleLines(const Panel &panel, const Common::String &text, 
 
 } // namespace
 
+void layoutBookText(const Panel &panel, const Common::String &text, int width, int indent, Common::Array<BookLine> &lines) {
+	Common::Array<SubtitleLine> set;
+	layoutSubtitleLines(panel, text, width, true, set, indent);
+	lines.clear();
+	for (uint i = 0; i < set.size(); ++i)
+		lines.push_back(BookLine{set[i].words, set[i].advance, set[i].pad});
+}
+
 bool GameScreen::usesFloppyBalloon() const {
-	return _world.floppy() && !_world.amiga() && !_visionDream;
+	// The floppy's vision talk takes a talk's balloon too: the speaker's
+	// origin, the descriptor choice and the margins (floppy CS:9947-99ab).
+	return _world.floppy() && !_world.amiga() && (!_visionDream || _world.dosFloppy());
 }
 
 bool GameScreen::usesDialogueStrip() const {
@@ -5515,20 +6023,7 @@ void GameScreen::layoutTalkPage() {
 		_panel.wrapText(_talkLastPage, 176, false, _talkLines);
 		return;
 	}
-	if (_visionDream) {
-		if (_world.floppy() && !_world.amiga() && !_world.segaCd()) {
-			// DOS selects a dialogue descriptor before drawing a dream, too
-			// (floppy 9947-9993). That selection shares the gameplay RNG.
-			// Preserve its random call while retaining the dream's existing box.
-			for (uint i = 0; i + 1 < ARRAYSIZE(kBalloons); ++i) {
-				Common::Array<SubtitleLine> nativeLines;
-				layoutSubtitleLines(_panel, _talkLastPage, kBalloons[i].width - 40 - 16, true, nativeLines);
-				if ((int)nativeLines.size() * 10 + 32 < kBalloons[i].height) {
-					_world.floppyDisplayRandom(1);
-					break;
-				}
-			}
-		}
+	if (_visionDream && !usesFloppyBalloon()) {
 		// Floppy saboteur dream: the window runs from (152,17) through (316,101).
 		_talkBox = Common::Rect(152, 17, 317, 102);
 		_panel.wrapText(_talkLastPage, _talkBox.width() - 6, false, _talkLines, true);
@@ -5582,6 +6077,9 @@ void GameScreen::layoutTalkPage() {
 			break;
 		}
 	}
+	if (_visionDream)
+		_log.line(Common::String::format("Vision: the balloon from (%d, %d) to (%d, %d), %u lines",
+				_talkBox.left, _talkBox.top, _talkBox.right, _talkBox.bottom, _talkLines.size()));
 }
 
 void GameScreen::drawContactLine(int x, int y, int height) {
@@ -5821,7 +6319,7 @@ void GameScreen::endConversation() {
 		_world.talkEnded(MIN<uint>(_talkWho, World::kFremenChief)); // 2997 -> 97cf
 	if (_seatCompanionOnClose) {
 		_seatCompanionOnClose = false;
-		const int home = _world.addCompanion(_talkWho);
+		const int home = joinCompanion(_talkWho);
 		if (home >= 0 && home < 16) {
 			_world.setTravelling(home, false);
 			_world.settleCharacter(home);
@@ -5851,11 +6349,18 @@ void GameScreen::endConversation() {
 	const bool portraitStays = _mode == kTalk && _talkKind == kTalkNormal && _world.dos() && !_desert &&
 			!_sceneActive && !_talkZoomed && !_state.b(0x2b) && _talkWho < 16 &&
 			(_state.w(GameState::kPersonsWith) & (1 << _talkWho)) && _talkSheet;
-	if (portraitStays) {
+	// In a battle (ds:2b) the close puts the view back without the portrait
+	// (floppy CS:a2e0, CD 9840) and draws no room: the speaker's area and the
+	// view stay the talk's hit areas all the same (CS:9f28 and 9efb).
+	const bool unseenStays = _mode == kTalk && _talkKind == kTalkNormal && _world.dos() && !_desert &&
+			!_sceneActive && _state.b(0x2b) && _talkSheet;
+	if (portraitStays || unseenStays) {
 		dropPortrait();
+		_lingerUnseen = unseenStays;
 		_lingerSheet = _talkSheet;
 		_lingerWho = _talkWho;
-		_lingerAnimation = talkAnimationSet() + _talkIdle;
+		_lingerAnimation = talkRestSet();
+		_lingerFrame = _talkFace.frame;
 		_lingerPlace = _world.currentLocation();
 		_lingerRoom = _room;
 	} else {
@@ -5974,15 +6479,15 @@ int GameScreen::personAt(int x, int y) const {
 	if (sheet.empty())
 		return -1;
 	Sprite characters(_system, sheet);
-	const bool floppy = _world.floppy() && !_world.amiga();
 	for (uint who = 0; who < ARRAYSIZE(_personPos); ++who) {
 		Common::Point origin = _personPos[who];
 		if (origin.x < 0)
 			continue;
 		uint16 w = 32, h = 80;
-		if (floppy) {
-			// CS:9d75-9d93 accepts offsets 1..32 and 1..80 from
-			// the person's anchor, independently of sprite dimensions.
+		if (_world.dos()) {
+			// CS:9d75-9d93 (floppy) and CD 9285-92a9 accept offsets 1..32
+			// and 1..80 from the person's anchor, independently of sprite
+			// dimensions. The Amiga and the Sega CD use the frame's size.
 			++origin.x;
 			++origin.y;
 		} else if (!characters.frameSize(_personFrame[who], w, h)) {
@@ -5994,12 +6499,11 @@ int GameScreen::personAt(int x, int y) const {
 	return -1;
 }
 
-uint GameScreen::talkAnimationSet() const {
+bool GameScreen::talkCuffed() const {
 	// Floppy 9c92-9cad, CD 91a0-91b2: ds:f0 = 0x0a while the speaker is the
 	// overpowered captain. It moves the talking and the rest animation five on
 	// (floppy a3f2, a509; CD 995e, 9aa2), to HARK.HSQ's set with cuffed hands.
-	const bool cuffed = _talkWho == World::kCaptain && _world.captainOverpowered();
-	return cuffed && !_world.amiga() && !_world.segaCd() ? 5 : 0;
+	return _talkWho == World::kCaptain && _world.captainOverpowered() && _world.dos();
 }
 
 void GameScreen::startTalkAnimation() {
@@ -6015,9 +6519,73 @@ void GameScreen::startTalkAnimation() {
 	const uint talking = _talkSheet && _talkSheet->animationCount() > 1 ?
 			MIN<uint>(4, _talkSheet->animationCount() - 1) : 0;
 	_talkAnimating = talking > 0 && !isDumpRun() && !isDuneHarnessRun();
-	_talkAnimation = talkAnimationSet() + (talking ? _talkPage % talking : 0);
+	const uint pick = talking ? _talkPage % talking : 0;
+	PortraitSet talk = { pick, 0 };
+	if (_world.dos())
+		talk = portraitTalk(_talkVariant, pick, talkCuffed());
+	_talkAnimation = talk.set;
+	_talkFirstFrame = talk.first;
 	_talkFrame = 0;
+	_talkFace.rest(talkRestSet(), portraitIdleStarts(_talkVariant));
+	_talkIdleSeen = false;
 	_talkStart = _system->getMillis();
+}
+
+int GameScreen::joinCompanion(uint character) {
+	int slot = -1;
+	const int home = _world.addCompanion(character, &slot);
+	// Not in capture runs, whose pictures must not depend on time.
+	if (slot >= 0 && _world.dos() && !isFastCapture()) {
+		_panel.companionJoined(slot);
+		_blinkStepAt = _system->getMillis();
+		_log.line(Common::String::format("Panel: companion box %d blinks", slot));
+	}
+	return home;
+}
+
+void GameScreen::updateCompanionBlink(uint32 now) {
+	// The task counts whatever is on the screen (floppy CS:d1e8 only skips
+	// the drawing); the boxes are redrawn where the panel shows them.
+	if (!_panel.blinking() || now - _blinkStepAt < Panel::kBlinkStepMillis)
+		return;
+	// The original's task counts on while a picture is being brought up; the
+	// engine, blocked there, makes up the steps it missed.
+	while (_panel.blinking() && now - _blinkStepAt >= Panel::kBlinkStepMillis) {
+		_blinkStepAt += Panel::kBlinkStepMillis;
+		_panel.stepBlink();
+	}
+	_log.line(Common::String::format("Panel: companion boxes' counters %02x %02x", _panel.blinkCounter(0),
+			_panel.blinkCounter(1)));
+	if (_mode != kRoom && _mode != kTalk && !(_mode == kMap && _map && _map->mode() == MapScreen::kFlat))
+		return;
+	_panel.setCompanions(_world.companion(0), _world.companion(1));
+	const Common::Rect boxes = _panel.drawCompanions(_surface);
+	if (boxes.isEmpty())
+		return;
+	_system->copyRectToScreen(_surface.getBasePtr(boxes.left, boxes.top), _surface.pitch, boxes.left, boxes.top,
+			boxes.width(), boxes.height());
+	_system->updateScreen();
+}
+
+uint GameScreen::talkRestSet() const {
+	// The Amiga keeps the set it drew before: the troop's, else the first.
+	if (!_world.dos())
+		return _talkVariant ? _talkVariant - 1 : 0;
+	return portraitRest(_talkWho, _talkVariant, _state.b(GameState::kPhase), talkCuffed());
+}
+
+void GameScreen::updatePortraitIdle(uint32 now) {
+	// Never in harness or dump runs, whose pictures must not depend on time.
+	if (!_world.dos() || _visionDream || isDumpRun() || isDuneHarnessRun() ||
+			now - _talkStart < PortraitAnimator::kStepMillis)
+		return;
+	_talkStart = now;
+	if (!_talkFace.step(_idleRandom, _talkSheet->animationFrameCount(talkRestSet())))
+		return;
+	if (!_talkIdleSeen) // once a page: the check's witness, not a line a second
+		_log.line(Common::String::format("Talk: idle movement of set %u from frame %u", _talkFace.set, _talkFace.frame));
+	_talkIdleSeen = true;
+	drawTalk();
 }
 
 void GameScreen::update() {
@@ -6067,15 +6635,21 @@ void GameScreen::update() {
 	updateSkyBlend(_system->getMillis());
 	if (!isFastCapture())
 		updateNightBattle(_system->getMillis());
+	if (!isFastCapture())
+		updateDesertHarvester(_system->getMillis());
 	if (!isFastCapture()) {
 		uint32 now = _system->getMillis();
+		updateCompanionBlink(now);
 		if (_sceneActive && !_world.floppy() && (_mode == kRoom || _mode == kTalk) && _rowActions[0] == kRowContinue) {
 			// CD 1771 installs the 176b callback every 100 PIT ticks; d515
 			// reads its toggle instead of the mouse to highlight Continue.
 			const bool lit = ((now - _sceneBlinkStart) / 499) % 2 == 0;
 			if (lit != _sceneContinueLit) {
 				_sceneContinueLit = lit;
-				const bool exits[4] = { false, false, false, false };
+				bool exits[4] = { false, false, false, false };
+				bool canLeave = false;
+				if (!sceneCompassDark())
+					roomNav(exits, canLeave);
 				_panel.draw(_surface, exits, lit ? 0 : -1, -1, day());
 				_system->copyRectToScreen(_surface.getBasePtr(0, 152), _surface.pitch, 0, 152, 320, 48);
 				_system->updateScreen();
@@ -6083,11 +6657,13 @@ void GameScreen::update() {
 		}
 		// The original's Duncan stock offer also runs the timer with its
 		// ARGUE/ACCEPT/REFUSE menu open; other bargaining is unverified.
-		const bool floppyRoomTalk = _world.floppy() && !_world.amiga() && !_world.segaCd() &&
+		// The DOS CD's timer pausers are the floppy's five (CD 0ea6, 177e, 2c5d,
+		// aeec, b2aa): a room talk is not one of them, so the clock runs in it,
+		// a Fremen chief's too (a contact from the map is a popup, not a talk).
+		const bool floppyRoomTalk = _world.dos() &&
 				_mode == kTalk && _talkKind == kTalkNormal && (!_talkBargain || _talkWho == 3) && !_pendingWakeUp &&
 				!_cockpit && !_cabinView && !_sceneActive && !_visionDream && !_ending &&
-				_menu == kMenuNone && !duneDemoActive() &&
-				!(_talkWho >= World::kFremenChief && _troopFromMap);
+				_menu == kMenuNone && !duneDemoActive();
 		if (!_clockStart || (_mode != kRoom && _mode != kMap && !floppyRoomTalk))
 			_clockStart = now;
 		else if (now - _clockStart >= World::kPeriodMillis) {
@@ -6132,14 +6708,23 @@ void GameScreen::update() {
 		}
 		applyDreamPalette(now, false);
 	}
-	if (_mode != kTalk || !_talkAnimating || !_talkSheet)
+	if (_mode == kMirror) {
+		updateMirror(_system->getMillis());
 		return;
+	}
+	if (_mode != kTalk || !_talkSheet)
+		return;
+	if (!_talkAnimating) {
+		updatePortraitIdle(_system->getMillis());
+		return;
+	}
 	const uint32 elapsed = _system->getMillis() - _talkStart;
 	const uint count = _talkSheet->animationFrameCount(_talkAnimation);
 	const uint frame = elapsed * 12 / 1000;
-	if (frame >= count) {
+	if (_talkFirstFrame + frame >= count) {
 		_talkAnimating = false;
 		_talkFrame = 0;
+		_talkStart = _system->getMillis();
 	} else if (frame == _talkFrame) {
 		return;
 	} else {
@@ -6162,6 +6747,7 @@ void GameScreen::drawPortrait(Sprite &sheet, uint animation, uint frame) {
 void GameScreen::dropPortrait() {
 	delete _lingerSheet;
 	_lingerSheet = nullptr;
+	_lingerUnseen = false;
 }
 
 void GameScreen::drawTalk() {
@@ -6285,8 +6871,8 @@ void GameScreen::drawTalk() {
 			drawBubble(_talkLines, _talkLine, count, _talkBox, 240, kFloppyBalloonLeftMargin);
 		}
 		if (_talkSheet)
-			drawPortrait(*_talkSheet, _talkAnimating ? _talkAnimation : talkAnimationSet() + _talkIdle,
-					_talkAnimating ? _talkFrame : 0);
+			drawPortrait(*_talkSheet, _talkAnimating ? _talkAnimation : talkRestSet(),
+					_talkAnimating ? _talkFirstFrame + _talkFrame : _talkFace.frame);
 		if (usesDialogueStrip()) {
 			// The DOS CD lays out the page itself: a carriage return ends a line
 			// (8e39). The Sega CD keeps the lines joined, as before.
@@ -6308,11 +6894,11 @@ void GameScreen::drawTalk() {
 	}
 	setTalkRows();
 	// The recordings keep the room's exits lit while someone talks; a
-	// scripted scene's lines show the compass dark.
+	// scripted scene's lines show the compass dark (sceneCompassDark()).
 	bool exits[4] = { false, false, false, false };
 	bool canLeave = false;
 	roomNav(exits, canLeave);
-	if (_sceneActive)
+	if (sceneCompassDark())
 		_panel.setNavMode(Panel::kNavBlank);
 	if (_cabinView) {
 		// menu_go_towards_this_place (floppy ds:2618, CD ds:1f92): GO TOWARDS
@@ -6342,10 +6928,25 @@ void GameScreen::drawTalk() {
 	_panel.setCompanions(_world.companion(0), _world.companion(1));
 	_panel.draw(_surface, exits, highlightedTalkRow(), -1, day());
 	debugOverlay(*_surface.surfacePtr());
+	_dreamClean.clear();
+	if (_visionDream && _world.dos() && !isFastCapture()) {
+		_dreamClean.resize(320 * 148);
+		for (int y = 0; y < 148; ++y)
+			memcpy(_dreamClean.data() + y * 320, _surface.getBasePtr(0, y), 320);
+	}
 	if (_deferDreamPresentation)
 		return;
 	_system->copyRectToScreen(_surface.getPixels(), _surface.pitch, 0, 0, 320, 200);
+	presentDreamWave();
 	_system->updateScreen();
+}
+
+bool GameScreen::sceneCompassDark() const {
+	// The DOS programs draw the compass dark only when the scene draws a room
+	// with its panel, so the line it starts over (floppy CS:1b06), a talk
+	// that is its first step and the kiss's shots leave it as it was. The
+	// Amiga and the Sega CD blank it for the whole scene, as before.
+	return _sceneActive && (_sceneCompassDrawn || !_world.dos());
 }
 
 int GameScreen::highlightedTalkRow() const {
@@ -6368,7 +6969,27 @@ void GameScreen::endDream() {
 		_panel.setHeadIndex(Panel::kHeadFacing);
 	}
 	_dreamPaletteValid = false;
+	_dreamClean.clear();
 	endConversation();
+}
+
+void GameScreen::presentDreamWave() {
+	// Video effect 0x0a on (8,0)-(312,148) every 6 ticks (CD 2cc7 with the
+	// rectangle at ds:1478, floppy 2f8e/ds:1485; DNVGA 3500, DUNEVGA 3356):
+	// 116 rows of one wave, each copied from the picture shifted right by the
+	// driver's table (DNVGA 3487, DUNEVGA 32dd; runs of shift and rows), the
+	// wave starting a row lower at each step, in a period of the 148 rows.
+	static const int8 kWave[][2] = {
+		{ 1, 9 }, { 2, 7 }, { 3, 6 }, { 4, 6 }, { 5, 9 }, { 4, 7 }, { 3, 6 }, { 2, 5 }, { 1, 4 }, { 0, 3 },
+		{ -1, 3 }, { -2, 4 }, { -3, 5 }, { -4, 6 }, { -5, 9 }, { -4, 6 }, { -3, 6 }, { -2, 7 }, { -1, 8 } };
+	if (_dreamClean.size() != 320 * 148)
+		return;
+	Common::Array<byte> view(_dreamClean);
+	uint row = _dreamStep % 148;
+	for (uint run = 0; run < ARRAYSIZE(kWave); ++run)
+		for (int n = 0; n < kWave[run][1]; ++n, row = (row + 1) % 148)
+			memcpy(view.data() + row * 320 + 8 + kWave[run][0], _dreamClean.data() + row * 320 + 8, 304);
+	_system->copyRectToScreen(view.data(), 320, 0, 0, 320, 148);
 }
 
 void GameScreen::applyDreamPalette(uint32 now, bool force) {
@@ -6376,7 +6997,7 @@ void GameScreen::applyDreamPalette(uint32 now, bool force) {
 	// 128 + (i + step) mod 64 (measured on Spice86, captures/cd-dream).
 	if (!_dreamPaletteValid)
 		return;
-	const uint step = isFastCapture() ? 0 : (uint)(((now - _dreamStart) * 1000u / 4993u) / 6u) % 64u;
+	const uint step = isFastCapture() ? 0 : (uint)(((now - _dreamStart) * 1000u / 4993u) / 6u);
 	if (step == _dreamStep && !force)
 		return;
 	_dreamStep = step;
@@ -6384,8 +7005,10 @@ void GameScreen::applyDreamPalette(uint32 now, bool force) {
 	for (uint i = 0; i < 64; ++i)
 		memcpy(rotated + 3 * i, _dreamPalette + 3 * ((i + step) % 64), 3);
 	_system->getPaletteManager()->setPalette(rotated, 128, 64);
-	if (!force)
+	if (!force) {
+		presentDreamWave();
 		_system->updateScreen();
+	}
 }
 
 void GameScreen::drawDreamSubtitle(const Common::String &text, bool dosRules) {
@@ -6447,6 +7070,7 @@ void GameScreen::drawPlaceInset(uint place) {
 	Common::Array<byte> plan;
 	if (_resources.load("PALPLAN.HSQ", plan))
 		Sprite(_system, plan).drawFrame(7, _surface.surfacePtr(), 168, 23);
+	syncMapPaul();
 	const Common::Rect window(176, 32, 288, 88);
 	const Location l = _world.location(place);
 	_map->drawZoomedWindow(_surface, window, l.longitude, l.latitude, false);
@@ -6638,7 +7262,10 @@ void GameScreen::bookAction(BookAction action, int row) {
 		_book->setTopic((uint)row);
 		break;
 	case kBookNext:
-		_book->nextPage();
+		if (_book->nextPage()) {
+			playBookVideo("CREDITS.HNM");
+			return;
+		}
 		break;
 	case kBookPrevious:
 		_book->previousPage();
@@ -6649,11 +7276,70 @@ void GameScreen::bookAction(BookAction action, int row) {
 	dumpScreen(_system, Common::String::format("book-topic-%u-page-%u", _book->topic(), _book->page() + 1).c_str());
 }
 
+void GameScreen::playBookVideo(const char *name) {
+	// seg000:b1ee-b233: the video takes the screen, then the panel and the
+	// page are drawn again. A tap or click ends it.
+	Common::Array<byte> video;
+	if (!_resources.load(name, video)) {
+		_log.line(Common::String::format("Book: %s missing", name));
+		return;
+	}
+	byte palette[256 * 3];
+	_system->getPaletteManager()->grabPalette(palette, 0, 256);
+	const bool music = _music && _music->isPlaying();
+	if (music)
+		_music->stop();
+	HnmPlayer player(_system);
+	const HnmPlayer::Result r = player.play(video, name, isFastCapture() ? 40 : -1);
+	_log.line(Common::String::format("Book: %s played (result %d)", name, (int)r));
+	_system->getPaletteManager()->setPalette(palette, 0, 256);
+	if (music)
+		playCurrentMusic();
+	if (r == HnmPlayer::kQuit) {
+		_quitRequested = true;
+		return;
+	}
+	debugSetScene(Common::String::format("book/topic-%u/page-%u", _book->topic(), _book->page() + 1));
+	drawBook();
+}
+
+void GameScreen::clickCdBook(int x, int y) {
+	int row, arrow;
+	const Panel::Action action = _panel.hitTest(x, y, row, arrow);
+	// seg000:d6fe: a record holds x0 < x < x1, y0 < y <= y1; the first one wins.
+	const auto in = [x, y](int x0, int y0, int x1, int y1) { return x > x0 && x < x1 && y > y0 && y <= y1; };
+	// The panel's book record (24,155)-(69,176) is off while the book is open
+	// (af26 copies table ds:1c56 over records 0-3; d75a puts it back), so
+	// the two halves below turn over their whole height.
+	if (action == Panel::kActionCommand && row >= 0) {
+		if (row < (int)_book->topicCount())
+			bookAction(kBookTopic, row);
+		else
+			closeBook();
+	} else if (in(21, 161, 42, 186)) {
+		bookAction(kBookPrevious); // the open book's left page (afc7)
+	} else if (in(43, 161, 63, 186)) {
+		bookAction(kBookNext); // its right page (afb5)
+	} else if (in(0, 154, 92, 200) || in(255, 162, 295, 192)) {
+		closeBook(); // the rest of the book's block, and the compass frame
+	} else if (y < Panel::kTop) {
+		if (_book->clip() && in(0, 4, 40, 46))
+			playBookVideo(_book->clip()); // the film strip (record ds:1c28)
+		else
+			// Not in the original, where the page itself takes no click: the
+			// engine keeps its finger-sized halves of the page for turning.
+			bookAction(x < 160 ? kBookPrevious : kBookNext);
+	}
+}
+
 void GameScreen::closeBook() {
 	_panel.setBookOpen(false);
 	_mode = kRoom;
 	_log.line("Book: closed");
-	showRoom(_world.room());
+	if (_desert && _world.dos())
+		showDesert();
+	else
+		showRoom(_world.room());
 }
 
 void GameScreen::drawBook() {
@@ -6661,23 +7347,28 @@ void GameScreen::drawBook() {
 	// The command box lists the topics; the chosen one shows pressed.
 	uint16 rows[Panel::kCommandRows];
 	for (uint i = 0; i < Panel::kCommandRows; ++i)
-		rows[i] = (uint16)(Book::kCommandAllTopics + i);
+		rows[i] = _book->rowCommand(i);
 	_panel.setCommandRows(rows, Panel::kCommandRows);
 	const bool floppyBook = _world.floppy() && !_world.amiga();
-	if (floppyBook) {
-		// Floppy CS:ae96-aebb greys the topics that have no page.
-		for (uint i = 1; i < Panel::kCommandRows; ++i)
+	const bool dosBook = floppyBook || _resources.dosCd();
+	if (dosBook) {
+		// Floppy CS:ae96-aebb, CD af00-af25, grey the topics that have no page.
+		for (uint i = 1; i < _book->topicCount(); ++i)
 			_panel.setRowDisabled(i, !_book->topicAvailable(i));
 	}
-	_panel.setBookOpen(true);
+	const bool cd = _resources.dosCd();
+	_panel.setBookOpen(true, cd);
+	if (cd) // the compass box holds its frame alone (record ds:1e60, ICONES 33)
+		_panel.setNavMode(Panel::kNavRoom, false);
 	const bool exits[4] = { false, false, false, false };
-	_panel.draw(_surface, exits, _book->onCover() && !floppyBook ? -1 : (int)_book->topic(), -1, day());
+	_panel.draw(_surface, exits, _book->onCover() && !dosBook ? -1 : (int)_book->topic(), -1, day());
 	debugOverlay(*_surface.surfacePtr());
 	_system->copyRectToScreen(_surface.getPixels(), _surface.pitch, 0, 0, 320, 200);
 	_system->updateScreen();
 }
 
 bool GameScreen::handleEvent(const Common::Event &event) {
+	syncScreenByte();
 	if (duneDemoPlayback() && ConfMan.hasKey("dune_trace_demo_input") && ConfMan.getBool("dune_trace_demo_input") &&
 			(event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP ||
 			 event.type == Common::EVENT_RBUTTONDOWN || event.type == Common::EVENT_RBUTTONUP))
@@ -6686,12 +7377,13 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 	if (event.type == Common::EVENT_QUIT || event.type == Common::EVENT_RETURN_TO_LAUNCHER)
 		return true;
 	// Floppy d532/d26e-d287 also re-arms the room's idle timer on mouse
-	// button changes, including release. Keep other editions unchanged until
+	// button changes, including release; the DOS CD does the same (CD
+	// db4c-db66, d87d-d897). Keep the Amiga and the Sega CD unchanged until
 	// their input loops have been compared.
-	const bool floppyMouseEdge = _world.floppy() && !_world.amiga() && !_world.segaCd() &&
+	const bool dosMouseEdge = _world.dos() &&
 			(event.type == Common::EVENT_LBUTTONUP || event.type == Common::EVENT_RBUTTONDOWN ||
 			 event.type == Common::EVENT_RBUTTONUP);
-	if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_KEYDOWN || floppyMouseEdge)
+	if (event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_KEYDOWN || dosMouseEdge)
 		_idleStart = _system->getMillis();
 	if (event.type == Common::EVENT_MOUSEMOVE || event.type == Common::EVENT_LBUTTONDOWN ||
 			event.type == Common::EVENT_RBUTTONDOWN) {
@@ -6789,7 +7481,13 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 		}
 		return false;
 	}
-	if (_mode == kRoom && _sceneActive && event.type == Common::EVENT_LBUTTONDOWN && event.mouse.y < 152) {
+	// While a scripted scene runs (CD ds:4774, floppy ds:42d0) the DOS
+	// programs give a click anywhere to the scene, on the panel too, and
+	// dispatch no record there: no compass, head or book (CD d89b-d8ab,
+	// floppy d288-d29b). Only the CD's " WHAT ? " row, under a talk, still
+	// says the line again (CD 1707-1717).
+	const bool dosScene = _sceneActive && _world.dos();
+	if (_mode == kRoom && _sceneActive && event.type == Common::EVENT_LBUTTONDOWN && (event.mouse.y < 152 || dosScene)) {
 		sceneStep(); // a tap on the shot is " Continue..."
 		return false;
 	}
@@ -6838,6 +7536,8 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 				static const int dx[5] = { 0, 1, 0, -1, 0 }, dy[5] = { -1, 0, 1, 0, 0 };
 				if (arrow == 4 && _map->mode() == MapScreen::kGlobe)
 					_map->centreOnPlayer(); // sprite 53, CD seg000:ba9e
+				else if (arrow == 4 && _world.dos())
+					_map->centreOnPaul(); // floppy CS:68fb
 				else if (arrow == 4)
 					_map->centreOn(_world.currentLocation());
 				else if (_map->mode() == MapScreen::kFlat)
@@ -6877,6 +7577,10 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 				case kRowWormTravel:
 					rideWormTo(_rowArguments[row]);
 					break;
+				case kRowPlaceCancel:
+					_map->select(-1);
+					drawMapScreen();
+					break;
 				case kRowMoveDone: {
 					// seg000:8214: the troop acknowledges and marches.
 					const uint id = _movingTroop;
@@ -6914,6 +7618,13 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 					break;
 				}
 				case kRowDensity:
+					// SEE SPICE DENSITY first closes the place panel and the
+					// troop box (floppy CS:61ca: 6d19, 8705; CD 5419, 541c).
+					if (_world.dos() && !_map->density()) {
+						if (!_map->selecting())
+							_map->select(-1);
+						_map->setTroopInfo(0);
+					}
 					_map->setDensity(!_map->density());
 					drawMapScreen();
 					if (_map->density())
@@ -7084,13 +7795,25 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 		return false;
 	}
 	if (_mode == kBook) {
-		if (event.type == Common::EVENT_LBUTTONDOWN) {
+		if (event.type == Common::EVENT_LBUTTONDOWN && _resources.dosCd()) {
+			clickCdBook(event.mouse.x, event.mouse.y);
+		} else if (event.type == Common::EVENT_LBUTTONDOWN) {
 			int row, arrow;
 			const Panel::Action action = _panel.hitTest(event.mouse.x, event.mouse.y, row, arrow);
 			// The box where the compass stands closes the book too (the
 			// original's explore capture: a click at (275,176), then the room).
 			const bool exitBox = event.mouse.y >= 152 && event.mouse.x >= 236;
-			if (action == Panel::kActionBook || exitBox)
+			// The open book's two pages on the panel turn back and on (floppy
+			// records ds:24b8, 24c6: (21,161)-(42,186) and (43,161)-(63,186);
+			// CS:af74, af62); the rest of its block, (0,154)-(92,200), closes
+			// it (b116). The closed book's record is off, as on the CD.
+			const bool floppyBook = _world.dos() && _world.floppy();
+			const Common::Point at(event.mouse.x, event.mouse.y);
+			if (floppyBook && Common::Rect(22, 162, 42, 187).contains(at))
+				bookAction(kBookPrevious);
+			else if (floppyBook && Common::Rect(44, 162, 63, 187).contains(at))
+				bookAction(kBookNext);
+			else if (action == Panel::kActionBook || exitBox || (floppyBook && Common::Rect(1, 155, 92, 200).contains(at)))
 				closeBook();
 			else if (action == Panel::kActionCommand && row >= 0)
 				bookAction(kBookTopic, row);
@@ -7151,6 +7874,13 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 				return false;
 			case kRowEquipment:
 				_troopEquipment = true; // seg000:7cbb
+				_equipBefore = _world.troop(_troopId).equipment;
+				// DOS: up to three contact lines on to the report with
+				// "Equipment:" (floppy 89dd-89ff).
+				if (_world.dos()) {
+					for (uint i = 0; i < 3 && _troopLine != _troopKitLine; ++i)
+						nextTroopLine();
+				}
 				drawTroop();
 				dumpScreen(_system, "troop-equipment");
 				return false;
@@ -7160,6 +7890,17 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 				if ((_world.troop(_troopId).occupation & 0x0f) == Troop::kIrrigation)
 					_state.vars[World::kTroopTable + (_troopId - 1) * World::kTroopSize + 3] &= (byte)~Troop::kStopped;
 				stageTroopForConditions(_troopId);
+				if (_world.dos()) {
+					// Floppy 8a92-8ad0: what was added and removed, then the
+					// chief's answer (ds:23 = 0x0c).
+					const byte after = _world.troop(_troopId).equipment;
+					const byte changed = _equipBefore ^ after;
+					const bool orni = (after & changed & 0x40) && _world.troopPlace(_troopId) == (int)_world.currentLocation();
+					_state.setB(0x3d, after & changed);
+					_state.setB(0x3e, _equipBefore & changed);
+					_state.setB(0x3f, orni ? 0x40 : 0);
+					troopReaction(0x0c);
+				}
 				drawTroop();
 				return false;
 			case kRowComeWithMe:
@@ -7199,6 +7940,10 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 				return false;
 			case kRowEspionage:
 				_troopChoosing = false;
+				if (_world.dos()) {
+					orderEspionage();
+					return false;
+				}
 				if (_world.startEspionage(_troopId))
 					_log.line(Common::String::format("Troops: troop %u goes spying", _troopId));
 				drawTroop();
@@ -7232,30 +7977,12 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 					drawTroop();
 					return false;
 				}
-				byte before[World::kTroopSize];
-				_world.saveTroopRecord(_troopId, before);
-				_world.setTroopOccupation(_troopId, job);
 				_log.line(Common::String::format("Troops: troop %u now %s", _troopId, _panel.commandText(row)));
 				_troopChoosing = false;
-				if (_troopFromMap) {
-					stageTroopForConditions(_troopId);
-					_state.setB(0x23, 0x0a);
-					_conversation->start(World::kFremenChief, 4, 0x20, true, true); // 7bbe -> 96f1 -> 9f8b: sentence mask 0x20
-					_conversation->armGate();
-					Common::String page;
-					bool newSentence;
-					if (_conversation->next(page, newSentence))
-						_troopLine = page;
-					if (!_conversation->gateHeld()) {
-						_world.restoreTroopRecord(_troopId, before);
-						_log.line(Common::String::format("Troops: troop %u refuses the order", _troopId));
-					} else if ((_world.troop(_troopId).occupation & 0x0f) >> 2) {
-						// 6ab8-6abf (floppy 7852-7859): an accepted job of the
-						// army or ecology classes (occupation >> 2 not 0)
-						// leaves the harvester behind: equipment bit 7 goes,
-						// and nothing takes it back.
-						_world.dropHarvester(_troopId);
-					}
+				if (!_troopFromMap) {
+					_world.setTroopOccupation(_troopId, job);
+				} else {
+					orderTroopJob(job);
 					if (_pendingScene == 0x12f8) {
 						// The prospectors' answer (event 3) below phase 0x14: the map lesson, in the popup.
 						_troopScene = _pendingScene;
@@ -7372,7 +8099,7 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 			return false;
 		}
 		if (action >= Panel::kActionUp && action <= Panel::kActionLeft && event.mouse.y >= 152 &&
-				!_talkBargain && _talkKind == kTalkNormal && !_visionDream) {
+				!_talkBargain && _talkKind == kTalkNormal && !_visionDream && !dosScene) {
 			// A compass arrow ends the talk and walks on, even while a line
 			// is up (checked on Spice86: Carthag-Harg's chief, "My troop is
 			// settled...", then the down arrow leads to the exterior).
@@ -7386,11 +8113,7 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 			_log.line(Common::String::format("Talk command: %s", _panel.commandText(row) ? _panel.commandText(row) : "(none)"));
 			switch (_rowActions[row]) {
 			case kRowTalkMore:
-				if (_talkEnded) {
-					_talkEnded = false;
-					_conversation->start(MIN<uint>(_talkWho, World::kFremenChief));
-				}
-				advanceConversation();
+				talkMore();
 				break;
 			case kRowStopTalking:
 				endConversation();
@@ -7463,7 +8186,7 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 			}
 			return false;
 		}
-		if ((event.type == Common::EVENT_LBUTTONDOWN && event.mouse.y < 152) ||
+		if ((event.type == Common::EVENT_LBUTTONDOWN && (event.mouse.y < 152 || dosScene)) ||
 				(event.type == Common::EVENT_KEYDOWN && event.kbd.keycode != Common::KEYCODE_ESCAPE)) {
 			_log.line(Common::String::format("Tap: conversation page %u", _talkPage));
 			// In the original a click after the last line closes the talk and
@@ -7471,8 +8194,18 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 			// pages, a WORK FOR ME answer); the verbs are offered only while a
 			// line is up. The bargain menu, COMM messages and scenes keep theirs.
 			const bool closes = !_talkBargain && _talkKind == kTalkNormal && !_visionDream;
+			// DOS, under a COMM message: the view is the only hit area and is
+			// the " Viewed" row (floppy CS:9efb -> 2c89, CD 941d -> 2993). No
+			// message has a page break; a text the engine splits over more
+			// than one balloon is shown to its end first.
+			const bool viewed = _world.dos() && !_talkBargain && _talkKind == kTalkComm &&
+					(_talkEnded || (_talkLine + bubbleLines() >= _talkLines.size() && !_conversation->hasMorePages()));
 			if (_talkBargain)
 				; // the bargaining menu waits for its answer (a view click does nothing)
+			else if (viewed) {
+				_log.line("COMM: the message is closed by a click in the view");
+				endConversation();
+			}
 			else if (!_talkEnded)
 				advanceConversation();
 			else if (closes)
@@ -7486,7 +8219,7 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 		return false;
 	}
 
-	if (event.type == Common::EVENT_KEYDOWN) {
+	if (event.type == Common::EVENT_KEYDOWN && !dosScene) { // the arrow keys are the compass
 		switch (event.kbd.keycode) {
 		case Common::KEYCODE_UP:
 			panelAction(Panel::kActionUp, -1, -1);
@@ -7544,10 +8277,12 @@ bool GameScreen::handleEvent(const Common::Event &event) {
 				name ? name : "a further Fremen Chief"));
 		if (who >= 0) {
 			startConversation((uint)who);
-		} else if (_world.floppy() && !_world.amiga() && _room == 1 && !_state.b(0x11d6)) {
+		} else if (_world.dos() && _room == 1 && !_state.b(_world.ds(0x11c9))) {
 			// The first parked orni registers a 78-by-60 hit area at its
-			// pad (floppy 9d95-9daf). A miss enters via the usual UP
-			// exit except in the smugglers' den (9d4d-9d68).
+			// pad (floppy 9d95-9daf, CD 92ab-92c5). A miss enters via the
+			// usual UP exit except in the smugglers' den (floppy 9d4d-9d68,
+			// CD 9263-927e). The CD also skips both while ds:11c9 is set
+			// (CD 921e), as the floppy does with ds:11d6 (9d08).
 			const Common::Point pad = orniPad();
 			const Common::Rect aircraft(pad.x + 13, pad.y + 8, pad.x + 91, pad.y + 68);
 			if (_orniFrame != 0xff && parkedOrnis() && aircraft.contains(event.mouse))

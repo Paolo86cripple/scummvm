@@ -147,18 +147,22 @@ uint World::battleLoss(uint x, uint id) {
 	return MIN<uint>(t[kPopulation], v >= 65536 ? 255 : v / 256);
 }
 
-byte World::battleGauge(uint index) {
-	// seg000:60f8 (floppy likewise): over the place's chain (6603, every
-	// troop): the Harkonnens' men (H), and for the Fremen fighting there
-	// (occupation 6) their men (F), the Harkonnens they killed (word 0x0c)
-	// and their own losses (word 0x0e). Each side's share still standing is
-	// men x 256 / (men + losses); the gauge is 0x80 + 128 x (Fremen share -
-	// Harkonnen share) / the larger share (0x80 when both are 0).
+byte World::battleGauge(uint index) const {
+	// floppy 6e98-6ee3 with its callback 6ef5 (CD 60f8-6143): over the place's
+	// chain (every troop): the Harkonnens' men (H), and for the Fremen
+	// fighting there (occupation 6) their men (F), the Harkonnens they killed
+	// (word 0x0c) and their own losses (word 0x0e). Each side's share still
+	// standing is men x 256 / (men + losses); the gauge is 0x80 + 128 x
+	// (Fremen share - Harkonnen share) / the larger share (0x80 when both are
+	// 0). The dividend is 256 D sign-extended the original's way, so on the
+	// DOS releases a negative difference gets 255 added before the division
+	// (cwd, two xchg, idiv at 6ed8-6edd). The Amiga's and the Sega CD's
+	// routines were not read: they keep the plain division.
 	Common::Array<uint> ids;
 	troopsAt(index, ids);
 	uint h = 0, f = 0, killed = 0, lost = 0;
 	for (uint i = 0; i < ids.size(); ++i) {
-		const byte *t = troopRecord(ids[i]);
+		const byte *t = _state.vars + kTroopTable + (ids[i] - 1) * kTroopSize;
 		if (harkonnen(t)) {
 			h += t[kPopulation];
 		} else if (t[kOcc] == 6) {
@@ -170,7 +174,8 @@ byte World::battleGauge(uint index) {
 	const int fremen = (f + lost) ? (int)((f << 8) / (f + lost)) : 0;
 	const int harkonnenShare = (h + killed) ? (int)((h << 8) / (h + killed)) : 0;
 	const int big = MAX(fremen, harkonnenShare);
-	int ratio = big ? ((fremen - harkonnenShare) * 256) / big : 0;
+	const int difference = fremen - harkonnenShare;
+	const int ratio = big ? (difference * 256 + (difference < 0 && dos() ? 255 : 0)) / big : 0;
 	return (byte)((ratio >> 1) + 0x80);
 }
 
@@ -179,6 +184,17 @@ void World::seedBattleGauge(uint index) {
 	// 600-602): when Paul lands in a battle (505c) or is in a raided sietch
 	// (2010).
 	_state.setB(0xfd, (byte)(battleGauge(index) | 1));
+}
+
+void World::setBattleSprite(uint index) {
+	// location_arrival_hostility_check, CD 505f-5075 (floppy 5e1e-5e37): a
+	// sietch 0x2f, the palace, a village and the Harkonnen palace 0x30, a
+	// fortress 0x33 on the CD and 0x31 + (type & 3) on the floppy.
+	const byte type = location(index).type;
+	byte sprite = type < Location::kPalace ? 0x2f : 0x30;
+	if (type >= Location::kFortressMin && type <= Location::kFortressMax)
+		sprite = dosFloppy() ? 0x31 + (type & 3) : 0x33;
+	_state.setB(ds(0x11dd), sprite);
 }
 
 bool World::placeInBattle(uint index) const {
@@ -598,10 +614,11 @@ void World::militaryTraining(uint id, uint index) {
 		}
 	}
 	mean = n ? mean / n : t[kArmy];
-	// Floppy 79e0–79f4 derives the trainer's location from this word only
-	// when its low byte is 0x80; the high byte is the location plus one.
+	// Floppy 79e0–79f4 (CD 6c71-6c83) derives the trainer's location from this
+	// word only when its low byte is 0x80; the high byte is the location plus
+	// one. The DOS CD keeps that rule (CD 7203 tests the result in 473c).
 	const uint16 gurney = _state.w(kGurneyPlace);
-	const bool gurneyHere = floppy() && !amiga() && !segaCd() ?
+	const bool gurneyHere = dos() ?
 			(gurney & 0xff) == 0x80 && (gurney >> 8) == index + 1 :
 			_state.vars[kGurneyPlace] == index + 1;
 	if (gurneyHere) {
@@ -675,19 +692,35 @@ int World::nearestHiddenHarkonnen(uint from, uint &dist) const {
 	return best;
 }
 
-bool World::startEspionage(uint id) {
-	// seg000:6a45: the troop marches by itself to the nearest hidden fort
-	// within 30 cells.
+int World::espionageTarget(uint id) const {
+	// The nearest hidden fort within 30 cells of the troop's place (ds:e4).
 	const int here = troopPlace(id);
 	if (here < 0)
-		return false;
+		return -1;
 	uint dist;
 	const int target = nearestHiddenHarkonnen((uint)here, dist);
-	if (target < 0 || dist >= 0x1e)
-		return false;
+	return target >= 0 && dist < 0x1e ? target : -1;
+}
+
+int World::prepareEspionage(uint id) {
+	// seg000:6a45: the job first; the march is to the nearest hidden fort
+	// within 30 cells.
+	const int target = espionageTarget(id);
+	if (target < 0)
+		return -1;
 	applyJob(id, Troop::kEspionage);
 	troopRecord(id)[kBits] &= ~0x40;
-	return issueMoveOrder(id, (uint)target);
+	return target;
+}
+
+void World::clearEspionageReport(uint id) {
+	if (id >= 1 && id <= kTroops)
+		troopRecord(id)[kBits] &= ~0x40;
+}
+
+bool World::startEspionage(uint id) {
+	const int target = prepareEspionage(id);
+	return target >= 0 && issueMoveOrder(id, (uint)target);
 }
 
 void World::espionageTick(uint id, uint index) {
@@ -727,14 +760,18 @@ void World::espionageTick(uint id, uint index) {
 
 bool World::finalAttackReady() const {
 	// seg000:1243: at least 10 000 men with atomics training at locations 2-4.
+	// The callback (CD 1269, floppy 1633) takes a troop whose whole
+	// occupation byte is 4, so not one that is stopped in its training
+	// (0x14). The Amiga's and the Sega CD's counts are not read.
 	uint men = 0;
 	for (uint index = 2; index <= 4; ++index) {
 		Common::Array<uint> ids;
 		troopsAt(index, ids);
 		for (uint i = 0; i < ids.size(); ++i) {
 			const byte *t = _state.vars + kTroopTable + (ids[i] - 1) * kTroopSize;
-			if (!(t[kBits] & 0x80) && !(t[kOcc] & 0x80) && (t[kOcc] & 0x0f) == Troop::kMilitaryTraining &&
-				!(t[kOcc] & 0x60) && (t[kEquipment] & 0x04))
+			const bool training = dos() ? t[kOcc] == Troop::kMilitaryTraining :
+					!(t[kOcc] & 0xe0) && (t[kOcc] & 0x0f) == Troop::kMilitaryTraining;
+			if (!(t[kBits] & 0x80) && training && (t[kEquipment] & 0x04))
 				men += t[kPopulation];
 		}
 	}

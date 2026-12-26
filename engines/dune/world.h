@@ -206,6 +206,14 @@ public:
 	static const char *salFile(byte placeType);
 	/** Sprite sheet for a room, from the release's slot table. */
 	Common::String sheetFor(const RoomRecord &room) const;
+	/**
+	 * The record a room is drawn from. DOS: in room 1 of a village (type
+	 * 0x21) the original replaces the room byte by the place's first name
+	 * before it reads the SAL record (floppy CS:3c6d-3c80, with 0x80 for
+	 * sheet slot 8, VILG.HSQ; CD seg000:3a02-3a12, plain, markers only), so
+	 * the village and its people's places are VILG.SAL record first - 1.
+	 */
+	RoomRecord drawnRoom(const RoomRecord &record, uint room) const;
 	/** The CD's arrival video of a place kind; its last picture stays behind the exterior rooms. */
 	static const char *arrivalVideo(byte placeType);
 	/** The floppy release (DUNEPRG.EXE): loose files, SIET0/VILG/FORT exteriors, 13-byte longer layout. */
@@ -342,6 +350,15 @@ public:
 	void setTroopOccupation(uint id, byte occupation);
 	/** Immutable floppy DS:169b-195e icon scripts, outside the saved state. */
 	const Common::Array<byte> &mapTroopIconData() const { return _mapTroopIconData; }
+	/**
+	 * The two characters after the day number on the DOS results page, from the
+	 * program's table of eight bytes a language (floppy ds:2a36, CD ds:251a):
+	 * @p language 0-based, @p entry 0 to 3. nullptr without the table.
+	 */
+	const byte *daySuffix(uint language, uint entry) const {
+		const uint at = language * 8 + entry * 2;
+		return at + 2 <= _daySuffixes.size() ? _daySuffixes.begin() + at : nullptr;
+	}
 	const Common::Array<byte> &shipmentFlight() const { return _shipmentFlight; }
 	/** A troop's whole record (27 bytes), to take an order back (troop_apply_occupation_choice's refusal). */
 	void saveTroopRecord(uint id, byte *record) const {
@@ -352,6 +369,12 @@ public:
 		if (id >= 1 && id <= kTroops)
 			memcpy(_state.vars + kTroopTable + (id - 1) * kTroopSize, record, kTroopSize);
 	}
+	/**
+	 * A refused order taken back, @p record saved before it. DOS (floppy
+	 * 7839-784c, CD 6a9f-6ab2): only the word at byte 0x12 returns, and the
+	 * old job is taken again. The Amiga and the Sega CD get the whole record.
+	 */
+	void takeOrderBack(uint id, const byte *record);
 	/** Motivation modifier (seg000:6efd), which the harvest and the charisma check use. */
 	uint motivationModifier(uint id) const;
 	/** This period's harvest of a mining troop in kg (seg000:708a), 0 when it cannot mine. */
@@ -444,6 +467,8 @@ public:
 	void countHostiles(uint index, uint &harkonnen, uint &attacking) const;
 	/** compute_area_controlled_percentages (seg000:bfe3): ds:a2 Atreides, ds:a4 Harkonnen. */
 	void computeAreas();
+	/** The SEE RESULTS figures and their arrows; @p page when the page is drawn. */
+	void updateResultTrends(bool page);
 	/** Read the same totals as the results screen without changing game state. */
 	ResultsSummary resultsSummary() const;
 	/** A troop's own equipment (bit 7 harvester .. bit 1 bulbs) and the place's free stock (seg000:7f27). */
@@ -592,13 +617,14 @@ public:
 	 * The two companions shown in the panel (ui_hud_companion_1/2,
 	 * ds:1152/1153; 0xff empty). Joining (seg000:9673) takes the first free
 	 * slot; with both taken the first companion is sent home (returned) and
-	 * the second moves up. Leaving (seg000:9655) closes the gap.
+	 * the second moves up. Leaving (seg000:9655) closes the gap. @p slot,
+	 * when given, is the box the newcomer takes (-1 if already there).
 	 */
 	/** COME WITH ME / STAY HERE's record changes (flag 0x40, the stamps) and the ds:10 bit. */
 	void setTravelling(uint character, bool with);
 	/** 97cf: the talk with @p character closes (flags 0x20 set, 0x04 cleared). */
 	void talkEnded(uint character);
-	int addCompanion(uint character);
+	int addCompanion(uint character, int *slot = nullptr);
 	void removeCompanion(uint character);
 	byte companion(uint slot) const { return _state.vars[ds(0x1152 + slot)]; }
 	/** sub_11071: phase 0x14's first vision, when Paul waits alone in the desert. */
@@ -734,6 +760,12 @@ public:
 	void finalBattleForTest(uint count, Common::Array<uint> &ids);
 	/** ESPIONAGE (seg000:6a45): march to the nearest hidden fort within 30 cells. */
 	bool startEspionage(uint id);
+	/** The espionage job without its march; the fort to march to, or -1. */
+	int prepareEspionage(uint id);
+	/** The fort ESPIONAGE sends troop @p id to (the nearest hidden one within 30 cells), or -1. */
+	int espionageTarget(uint id) const;
+	/** ESPIONAGE's mark: bit 0x40 of the troop's byte 0x10 goes (floppy 77ec, CD 6a52). */
+	void clearEspionageReport(uint id);
 	/** seg000:5274's distance between two places: max(|dlng| >> 8, |dlat|). */
 	uint placeDistance(uint a, uint b) const;
 	/** The nearest hidden fortress or palace (the ds:e2/e4 part of seg000:5274). */
@@ -771,16 +803,27 @@ public:
 	void dailyRoomFixup();
 	/** STAY HERE in the open desert: the record keeps the desert position (ds:4 longitude, ds:6 fine << 8 | row). */
 	void settleCharacterInDesert(uint index, uint16 longitude, int16 latitude, byte fine);
-	/** seg000:60f8: the battle gauge at @p index (0x80 even, higher the Fremen ahead). */
-	byte battleGauge(uint index);
+	/**
+	 * The battle gauge at @p index (floppy 6e98, CD 60f8): 0x80 even, higher
+	 * the Fremen ahead. The place panel and ds:fd (the chiefs' lines) read it.
+	 */
+	byte battleGauge(uint index) const;
 	/** seg000:6144: ds:fd = the gauge | 1. */
 	void seedBattleGauge(uint index);
+	/**
+	 * DOS: the sprite of ATTACK.HSQ a night battle shows between sky and ground,
+	 * kept in ds:11dd (floppy ds:11ea), 0x31 until a battle at a place sets it.
+	 */
+	void setBattleSprite(uint index);
+	byte battleSprite() const { return _state.b(ds(0x11dd)); }
 	/** actions_time_in_day_4 (CD 1f64, floppy 227c): the Harkonnen raid on a sietch. */
 	void harkonnenRaid();
 	/** The byte that skips the next raid (CD ds:11bc, floppy ds:11c9), set by every attack period (739e). */
 	uint raidSuppressOffset() const { return _floppy ? 0x11c9 : 0x11bc; }
 	/** harkonnen_pick_attack_target (CD 2017, floppy 232f): the target and the fort the raiders come from. */
 	bool pickRaidTarget(uint &target, uint &source);
+	/** How many places its walk visits, from the first: on DOS it ends before the first name of 8 or more. */
+	uint raidedPlaceCount() const;
 	/** The fortress a raid on sietch @p index would come from, -1 none (stages the place when @p stage). */
 	int raidSource(uint index, bool stage = true);
 	/** map_close_troop_contact_popup (CD 7b7c-7b89, floppy 889a-88a7): the contact's day in byte 0x14. */
@@ -841,6 +884,7 @@ private:
 	void findSceneScripts(const Common::Array<byte> &image);
 	Common::Array<byte> _code;  ///< the executable's image, for the scripted scenes
 	Common::Array<byte> _mapTroopIconData;
+	Common::Array<byte> _daySuffixes; ///< see daySuffix()
 	Common::Array<byte> _shipmentFlight;
 	int _scriptBase = -1;
 	int _scriptDelta = 0;

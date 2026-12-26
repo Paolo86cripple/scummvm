@@ -66,6 +66,9 @@ class SentenceBank {
 public:
 	enum {
 		kPageBreak = 0xfe,
+		/** DOS: the small font from here, and the large one again (floppy CS:97e8-9810, CD seg000:8bf6-8c17). */
+		kSmallFont = 0x06,
+		kLargeFont = 0x08,
 		kPhraseFlag = 0x800
 	};
 
@@ -74,15 +77,21 @@ public:
 	bool load(uint language = 1);
 	bool loaded() const { return !_commands.empty() && !_phrases[0].empty(); }
 	bool dosFloppy() const;
+	bool dosCd() const;
 
 	/**
 	 * A sentence with its codes resolved: printable text, '\r' for line
-	 * breaks and kPageBreak between pages.
+	 * breaks and kPageBreak between pages. On DOS every word in the small
+	 * font starts with kSmallFont, and kLargeFont stays where the large one
+	 * comes back, so a word can be measured and drawn by itself.
 	 */
 	Common::String text(uint16 id, bool secondPhraseFile, const GameState &state) const;
 
-	/** The 0-based command string, or "" when it does not exist. */
-	Common::String command(uint index) const;
+	/**
+	 * The 0-based command string, or "" when it does not exist. With
+	 * @p keepBreaks its carriage returns stay.
+	 */
+	Common::String command(uint index, bool keepBreaks = false) const;
 
 	/**
 	 * sub_1d03c + sub_1e2e3 (floppy likewise): write @p value (at most 999)
@@ -93,6 +102,9 @@ public:
 
 private:
 	static const byte *entry(const Common::Array<byte> &file, uint index, uint &length);
+	static Common::String fontPerWord(const Common::String &text);
+	/** The lowest byte that is a letter of this release's font. */
+	byte firstGlyph() const;
 	const byte *raw(uint16 id, bool secondPhraseFile, uint &length) const;
 	void expand(const byte *p, uint length, bool secondPhraseFile, const GameState &state,
 				Common::String &out, uint depth) const;

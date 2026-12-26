@@ -44,6 +44,19 @@ class SentenceBank;
 class Sprite;
 class StartupLog;
 
+/** A line of text as the DOS balloons and the CD book set it: the words and the pixels between them. */
+struct BookLine {
+	Common::Array<Common::String> words;
+	int advance, pad; ///< Each gap is advance wide, the first pad of them one pixel more.
+};
+
+/**
+ * The DOS line layout (CD seg000:8e16, floppy CS:99d3) in the 9-row font,
+ * @p width pixels wide, the first line @p indent pixels shorter. Defined in
+ * scene.cpp beside the balloons, which use the same routine.
+ */
+void layoutBookText(const Panel &panel, const Common::String &text, int width, int indent, Common::Array<BookLine> &lines);
+
 /**
  * The book behind the panel's book icon: Paul's journal.
  *
@@ -59,10 +72,14 @@ class StartupLog;
  *    recorded by the conversation code (GameState::notebook) and shown
  *    under the speaker's header (COMMAND 230 + character).
  *
- * The layout (page tile, ink colour 94, drop capitals) follows swift-dune's
- * Book.swift; how the original paginates is not recovered, so paragraphs
- * are set in the 9-row font, 14 lines a page, a tap on the right half of
- * the page turning forward and on the left half back.
+ * The DOS CD (seg000:b039) shows the journal alone, one recorded line to a
+ * page, laid out as a balloon between x 60 and 270 and centred in the height,
+ * with the entry's number top right and its topic bottom right.
+ *
+ * The other releases' layout (page tile, ink colour 94, drop capitals)
+ * follows swift-dune's Book.swift: paragraphs in the 9-row font, 14 lines a
+ * page, a tap on the right half of the page turning forward and on the left
+ * half back.
  */
 class Book {
 public:
@@ -70,7 +87,14 @@ public:
 		kTopicAll = 0,
 		kTopicCount = 5,
 		kCommandAllTopics = 214, ///< COMMANDx sentence of the first command row
-		kJournalHeaderBase = 230 ///< COMMANDx sentence of "And the Duke said to Paul:"
+		kJournalHeaderBase = 230, ///< COMMANDx sentence of "And the Duke said to Paul:"
+		// The DOS CD's own numbers (its menu ds:2034, seg000:b05c): no
+		// Politics; ALL, PAUL ON DUNE, SPICE, THE FREMEN and Close book.
+		kCdTopicCount = 4,
+		kCdCommandAllTopics = 226,
+		kCdCommandCloseBook = 227,
+		kCdCommandFirstTopic = 228,
+		kCdJournalHeaderBase = 242
 	};
 
 	Book(OSystem *system, Resource &resources, StartupLog &log, Panel &panel, SentenceBank &sentences,
@@ -82,13 +106,24 @@ public:
 	bool onCover() const { return _cover; }
 	uint topic() const { return _topic; }
 	uint page() const { return _page; }
-	uint pageCount() const { return _pages.size(); }
+	uint pageCount() const;
 	bool topicAvailable(uint topic) const;
+	/** The topics the release's book has; the row numbered so is the CD's "Close book". */
+	uint topicCount() const;
+	/** COMMANDx sentence of command row @p row. */
+	uint16 rowCommand(uint row) const;
 
 	void setTopic(uint topic);
-	/** From the cover: the first page; otherwise the next page when there is one. */
-	void nextPage();
+	/**
+	 * From the cover: the first page (DOS CD: the page last seen); otherwise
+	 * the next page when there is one. True when the DOS CD's book is turned
+	 * past its last page, where it plays CREDITS.HNM (seg000:b006-b01e).
+	 */
+	bool nextPage();
+	/** DOS CD: from the first page back to the cover (b024). */
 	void previousPage();
+	/** DOS CD: the video behind the film strip on this page, or nullptr (table ds:2426). */
+	const char *clip() const;
 
 	/** Draw the cover or the current page into rows 0-151 of @p surface. */
 	void draw(Graphics::ManagedSurface &surface);
@@ -98,6 +133,8 @@ private:
 		uint topic;
 		Common::String header; ///< The speaker, for journal lines.
 		Common::String text;
+		byte flags2;   ///< DOS CD: the entry's topic bits.
+		uint number;   ///< DOS CD: the page number, the line's place in the journal.
 	};
 	struct Row {
 		Common::String text;
@@ -108,6 +145,8 @@ private:
 	void collect();
 	void wrap(const Common::String &text, int narrowLines, Common::Array<Common::String> &lines) const;
 	void paginate();
+	void drawCdPage(Graphics::ManagedSurface &surface);
+	void rememberPage();
 
 	OSystem *_system;
 	Resource &_resources;
@@ -124,6 +163,7 @@ private:
 	uint _page;
 	Common::Array<Paragraph> _paragraphs;
 	Common::Array<Common::Array<Row> > _pages;
+	Common::Array<uint> _lines; ///< DOS CD: the paragraphs of the topic, one page each.
 };
 
 } // namespace Dune

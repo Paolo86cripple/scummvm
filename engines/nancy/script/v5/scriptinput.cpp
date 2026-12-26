@@ -180,7 +180,7 @@ static void sendDragEvent(Record *record, const char *name, Record *source) {
 }
 
 // While a hotspot is held down, the hotspot the mouse goes over and the one it
-// leaves hear of it, the held one included. Going from one to another makes
+// leaves handle it, the held one included. Going from one to another makes
 // it a drag, which ends on the one the button comes up over.
 static void updateDrag(Record *pressed, Record *under) {
 	InputState &state = getState();
@@ -204,13 +204,19 @@ static void updateDrag(Record *pressed, Record *under) {
 	}
 }
 
+// What a Transformer cuts off can't be under the mouse: Nancy26's inventory
+// items scroll under the phone button
+static bool isUnderMouse(const Record *record, const Common::Point32 &point) {
+	return record->hitTest(point) && record->isInClip(point);
+}
+
 static void updateHover(const Common::Array<Record *> &records) {
 	InputState &state = getState();
 
 	Record *under = nullptr;
 	if (state.hasMouse) {
 		for (Record *record : records) {
-			if (record->isMouseRegion() && record->hitTest(state.mouse)) {
+			if (record->isMouseRegion() && isUnderMouse(record, state.mouse)) {
 				under = record;
 				break;
 			}
@@ -223,7 +229,7 @@ static void updateHover(const Common::Array<Record *> &records) {
 	// A hotspot that is held down is the only one the mouse can be over
 	Record *hovered = under;
 	if (pressed) {
-		hovered = state.hasMouse && pressed->hitTest(state.mouse) ? pressed : nullptr;
+		hovered = state.hasMouse && isUnderMouse(pressed, state.mouse) ? pressed : nullptr;
 	}
 
 	if (hovered == state.hovered) {
@@ -343,7 +349,20 @@ static void releaseButton(const Common::Array<Record *> &records, int button) {
 
 	Record *pressed = state.pressed[button];
 	if (pressed) {
-		// The hotspot a drag ends on hears of it before the held one lets go
+		// The Overrides in front of the held record handle the button first, as
+		// the exe goes by z for that too: the contacts of Nancy26's phone are
+		// picked by one, which is in front of a Sink as large as the screen
+		for (Record *record : records) {
+			if (record == pressed) {
+				break;
+			}
+
+			if (isOverride(record) && callInputFunction(record, button == 0 ? "OnLeftUp" : "OnRightUp")) {
+				break;
+			}
+		}
+
+		// The hotspot a drag ends on handles it before the held one lets go
 		if (state.isDragging && state.dragOver) {
 			sendDragEvent(state.dragOver, "OnDragDrop", pressed);
 		}

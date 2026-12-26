@@ -99,7 +99,7 @@ private:
 
 /**
  * The map screens: the flat map with the location icons of ONMAP.HSQ
- * (frames 58 + place kind, +5 for sietches out of reach, as the executable's
+ * (frames 122 + place kind, +5 for sietches out of reach, as the executable's
  * sub_15DCE draws them) and the globe of FRESK.HSQ with live territory
  * colours in results mode. Only the flat map has place icons and hit boxes.
  */
@@ -124,6 +124,16 @@ public:
 	int destination() const { return _destination; }
 
 	void centreOn(uint locationIndex);
+	/** The flat map's centre button and its opening (floppy CS:68fb): the view round Paul. */
+	void centreOnPaul();
+	/** Paul in the open desert (ds:8 = 0xff): his own position (ds:4, ds:6) instead of a place's. */
+	void setPaulInDesert(bool desert, uint16 longitude, int16 latitude) {
+		_paulInDesert = desert;
+		_paulLongitude = longitude;
+		_paulLatitude = latitude;
+	}
+	/** Paul's map position (floppy CS:42d8, CD 407e): the flight's, the open desert's, else his place's. */
+	void paulPosition(uint16 &longitude, int16 &latitude) const;
 	/**
 	 * The globe's centre-on-player (CD seg000:ba9e: the centre button, and
 	 * after LOAD GAME): the rotation phase and the tilt of Paul's place,
@@ -250,6 +260,13 @@ public:
 	uint32 captionStart() const { return _captionStart; }
 	bool density() const { return _density; }
 	/**
+	 * Write @p value over the first number of a string as the DOS programs do
+	 * (floppy CS:dde7, CD e2db): three characters that end where that number
+	 * ends, blanks for leading zeros, at most 999. Returns where it ends, or
+	 * 0 when the string has no room for it.
+	 */
+	static uint patchNumber(Common::String &text, uint value);
+	/**
 	 * The flight (seg000:4f0c): the view follows Paul's position, drawn as
 	 * ICONES 0x30 over the trail of past steps (0x2f) with the destination
 	 * marked by 0x2e (seg000:49a0, 4a1a). @p active false clears it.
@@ -292,24 +309,41 @@ private:
 	void seedGlobe(uint16 longitude, int16 latitude);
 	bool loadFlat();
 	bool loadGlobe();
+	bool farSietch(const Location &l) const;
 	void drawIcons(Graphics::ManagedSurface &surface);
 	void drawTroopIcons(Graphics::ManagedSurface &surface);
 	byte iconData(uint16 offset) const;
 	uint16 iconScript(uint id, const byte *record) const;
 	bool placeOnScreen(const Location &l, int &x, int &y) const;
+	/** The DOS flat map's point for a map position (floppy CS:7076); false outside its window. */
+	bool pointOnScreen(uint16 longitude, int16 latitude, int &x, int &y) const;
+	/** Paul's own sign on the DOS flat map (floppy CS:70b4). */
+	void drawPaulSign(Graphics::ManagedSurface &surface, const Panel &panel);
 	void drawFlight(Graphics::ManagedSurface &surface, const Panel &panel);
 	void drawVegetation(Graphics::ManagedSurface &surface, const Panel &panel);
 	void drawLocationPopup(Graphics::ManagedSurface &surface, const Panel &panel, const SentenceBank *sentences, uint index);
+	void drawPlacePanel(Graphics::ManagedSurface &surface, const Panel &panel, const SentenceBank *sentences, uint index,
+			uint kind, int mx, int my);
 	void drawTroopInfoPopup(Graphics::ManagedSurface &surface, const Panel &panel, const SentenceBank *sentences, uint troopId);
 public:
 	/** Draw ONMAP sprite @p sprite at (x, y) (the equipment icons, ds:192f). */
 	void drawOnmap(Graphics::ManagedSurface &surface, uint sprite, int x, int y) const;
 	uint onmapWidth(uint sprite) const;
+	/**
+	 * One equipment kind (0 harvesters .. 6 bulbs) as a column of count
+	 * pieces between top and bottom (floppy 6f73). Returns the step to the
+	 * next column, 0 when nothing was drawn.
+	 */
+	int drawEquipmentColumn(Graphics::ManagedSurface &surface, uint kind, uint count, int x, int top, int bottom) const;
 	/** ONMAP's palette (the map colours, for the flight's minimap). */
 	void applyPalette() const;
 private:
 	void drawInfoBox(Graphics::ManagedSurface &surface, const Panel &panel, const SentenceBank *sentences, uint rallied);
-	static void patchRalliedCount(Common::String &text, uint rallied);
+	/** A word the map writes itself: on DOS the chosen language's COMMAND string, else the English. */
+	Common::String word(const Panel &panel, const char *english) const;
+	/** A word in the log, once: the checks read the words the map drew there. */
+	void logWord(const Common::String &text) const;
+	mutable Common::Array<Common::String> _loggedWords;
 
 	OSystem *_system;
 	Resource &_resources;
@@ -343,6 +377,9 @@ private:
 	uint32 _captionStart = 0;
 	uint16 _pointLongitude = 0;
 	int16 _pointLatitude = 0;
+	bool _paulInDesert = false;
+	uint16 _paulLongitude = 0;
+	int16 _paulLatitude = 0;
 	bool _flying;
 	uint16 _flightLongitude;
 	int16 _flightLatitude;

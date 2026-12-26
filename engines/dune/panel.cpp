@@ -33,11 +33,13 @@
 #include "dune/panel.h"
 #include "dune/resource.h"
 #include "dune/sprite.h"
+#include "dune/text.h"
 
 namespace Dune {
 
 Panel::Panel(OSystem *system, Resource &resources)
-	: _system(system), _leftPanel(kLeftBook), _disabledInk(resources.amiga() ? 246 : 245) {
+	: _system(system), _leftPanel(kLeftBook), _disabledInk(resources.amiga() ? 246 : 245),
+	  _dos(!resources.amiga() && !resources.segaCd()) {
 	for (uint i = 0; i < kCommandRows; ++i) {
 		_commandRows[i] = 0xffff;
 		_rowDisabled[i] = false;
@@ -140,11 +142,15 @@ Common::Rect Panel::arrowRect(uint arrow) {
 // small set at 1408. That is 2304 bytes, the
 // size of both DNCHAR.BIN and DUNECHAR.HSQ.
 void Panel::drawText(Graphics::ManagedSurface &surface, const char *text, int x, int y, byte colour, bool small) const {
-	const uint rows = small ? 7 : 9;
-	const uint32 base = small ? 1408 : 256;
-	if (_font.size() < base + 128 * rows)
-		return;
 	for (; *text; ++text) {
+		if (*text == SentenceBank::kSmallFont || *text == SentenceBank::kLargeFont) {
+			small = *text == SentenceBank::kSmallFont;
+			continue;
+		}
+		const uint rows = small ? 7 : 9;
+		const uint32 base = small ? 1408 : 256;
+		if (_font.size() < base + 128 * rows)
+			return;
 		const byte c = (byte)*text & 0x7f;
 		const uint32 glyph = base + (uint32)c * rows;
 		for (uint row = 0; row < rows; ++row) {
@@ -162,6 +168,10 @@ int Panel::textWidth(const char *text, bool small) const {
 	int width = 0;
 	if (_font.size() >= 256)
 		for (; *text; ++text) {
+			if (*text == SentenceBank::kSmallFont || *text == SentenceBank::kLargeFont) {
+				small = *text == SentenceBank::kSmallFont;
+				continue;
+			}
 			const byte c = (byte)*text & 0x7f;
 			width += _font[(small ? 128 : 0) + c];
 		}
@@ -174,6 +184,33 @@ void Panel::drawTransitionHands(Graphics::ManagedSurface &surface, uint step) {
 	Sprite icons(_system, _icons);
 	icons.drawFrame(step, surface.surfacePtr(), 0, kTop);
 	icons.drawFrame(3 + step, surface.surfacePtr(), 228, kTop);
+}
+
+Common::Rect Panel::drawCompanions(Graphics::ManagedSurface &surface) const {
+	// The companions' boxes (seg000:d763, floppy CS:d157, records
+	// ds:1c0c/1c1a): both are drawn empty (ICONES 0x40) and then again with
+	// 0x41 + the character travelling with Paul, whose picture is
+	// transparent around the head.
+	static const int16 kCompanionLeft[] = { 35, 58 };
+	Common::Rect covered;
+	if (_icons.empty())
+		return covered;
+	Graphics::Surface *target = surface.surfacePtr();
+	Sprite icons(_system, _icons);
+	for (uint i = 0; i < ARRAYSIZE(kCompanionLeft); ++i) {
+		icons.drawFrame(64, target, kCompanionLeft[i], 182);
+		if (_companions[i] != 0xff && !(_blink[i] & 1))
+			icons.drawFrame(0x41 + _companions[i], target, kCompanionLeft[i], 182);
+		uint16 width, height;
+		if (icons.frameSize(64, width, height)) {
+			const Common::Rect box(kCompanionLeft[i], 182, kCompanionLeft[i] + width, MIN<int>(182 + height, 200));
+			if (covered.isEmpty())
+				covered = box;
+			else
+				covered.extend(box);
+		}
+	}
+	return covered;
 }
 
 void Panel::draw(Graphics::ManagedSurface &surface, const bool exits[4], int pressedRow, int pressedArrow, uint day) {
@@ -205,27 +242,36 @@ void Panel::draw(Graphics::ManagedSurface &surface, const bool exits[4], int pre
 			{ 20, 185, 0, 0 }, { 20, 186, 8, 188 }, { 20, 187, 9, 186 }, { 0, 0, 12, 183 }, { 0, 0, 17, 182 },
 			{ 0, 0, 23, 183 }
 		};
+		// The DOS programs clip both to the window ds:2588 (CD ds:1efe), x 6
+		// to 29 and y 181 to 189, so that a low sun sets behind its rim
+		// (floppy CS:1de3-1e0c, CD 1a9b).
+		const Common::Rect sky = _dos ? Common::Rect(6, 181, 30, 190) : Common::Rect(320, 200);
+		Graphics::Surface window = target->getSubArea(sky);
 		if (kSunMoon[_period][0])
-			icons.drawFrame(0x4a, target, kSunMoon[_period][0], kSunMoon[_period][1]);
+			icons.drawFrame(0x4a, &window, kSunMoon[_period][0] - sky.left, kSunMoon[_period][1] - sky.top);
 		if (kSunMoon[_period][2])
-			icons.drawFrame(0x4b, target, kSunMoon[_period][2], kSunMoon[_period][3]);
-		const Common::String dayText = Common::String::format("%u", day);
-		drawText(surface, dayText.c_str(), 7 + (22 - textWidth(dayText.c_str(), true)) / 2, 189, kLightColour, true);
+			icons.drawFrame(0x4b, &window, kSunMoon[_period][2] - sky.left, kSunMoon[_period][3] - sky.top);
+		if (_dos) {
+			// Floppy CS:1daa-1dda, CD 1a62-1a92: at y 190, three figures with
+			// blanks for the leading zeros (dd9c), from x 11, 9 or 7 as the
+			// number has three, two or one.
+			const int x = day >= 100 ? 11 : day >= 10 ? 9 : 7;
+			drawText(surface, Common::String::format("%3u", day).c_str(), x, 190, kLightColour, true);
+		} else {
+			const Common::String dayText = Common::String::format("%u", day);
+			drawText(surface, dayText.c_str(), 7 + (22 - textWidth(dayText.c_str(), true)) / 2, 189, kLightColour, true);
+		}
 	}
-	// The companions' boxes (seg000:d763, floppy CS:d157, records
-	// ds:1c0c/1c1a): both are drawn empty (ICONES 0x40) and then again with
-	// 0x41 + the character travelling with Paul, whose picture is
-	// transparent around the head.
-	static const int16 kCompanionLeft[] = { 35, 58 };
-	for (uint i = 0; i < ARRAYSIZE(kCompanionLeft); ++i) {
-		icons.drawFrame(64, target, kCompanionLeft[i], 182);
-		if (_companions[i] != 0xff)
-			icons.drawFrame(0x41 + _companions[i], target, kCompanionLeft[i], 182);
-	}
+	if (!(_leftPanel == kLeftOpenBook && _bareBook))
+		drawCompanions(surface);
 
 	// The navigation panel (floppy seg000:329F, drawn by D135): the compass
 	// screen is cleared to colour 240, then the layout's records are drawn.
-	surface.fillRect(Common::Rect(254, 162, 297, 194), 240);
+	// The DOS box is (254,162)-(296,193), right and bottom outside (floppy
+	// ds:2974, CD ds:2458): the frame's round corners stay beyond it.
+	surface.fillRect(_dos ? Common::Rect(254, 162, 296, 193) : Common::Rect(254, 162, 297, 194), 240);
+	if (_leftPanel == kLeftOpenBook && _bareBook)
+		icons.drawFrame(3, target, 228, kTop); // the CD's book keeps the block's corners over the screen
 	switch (_navMode) {
 	case kNavBlank:
 		break;
