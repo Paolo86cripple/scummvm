@@ -3088,7 +3088,6 @@ void Dialogs::constructInventoryCommon(SysReel reel, bool hasTitle) {
 }
 
 void Dialogs::constructMainInventory() {
-	warning("TODO: Complete implementation of constructMainInventory");
 	SysReel frame = SysReel::INVMAIN;
 	if (TinselVersion == 3 && _activeInv == INV_3) {
 		// Original PC438796 selects a two- or three-cell frame for inventory3.
