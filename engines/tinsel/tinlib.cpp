@@ -3652,7 +3652,11 @@ static void TalkOrSay(CORO_PARAM, SPEECH_TYPE speechType, SCNHANDLE hText, int x
 
 			int color = 0;
 			if (TinselVersion == 3) {
-				color = _vm->_actor->GetActorRGB(_ctx->actor);
+				// ACTORRGB stores 8 bit per channel components, while the
+				// Noir text routine replaces the font base colour by a raw
+				// RGB565 pixel value.
+				const COLORREF rgb = _vm->_actor->GetActorRGB(_ctx->actor);
+				color = _vm->screen().format.RGBToColor(rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF);
 			}
 
 			_ctx->pText = ObjectTextOut(_vm->_bg->GetPlayfieldList(FIELD_STATUS),
