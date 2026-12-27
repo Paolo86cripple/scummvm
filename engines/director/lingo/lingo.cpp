@@ -660,7 +660,7 @@ bool Lingo::execute(int targetFrame) {
 			// Also process update widgets!
 			Movie *movie = g_director->getCurrentMovie();
 			Score *score = movie->getScore();
-			score->updateWidgets(true);
+			score->updateWidgets(true, true);
 
 			if (g_system->getMillis() - lastUpdate > 20) {
 				lastUpdate = g_system->getMillis();
@@ -740,8 +740,12 @@ bool Lingo::execute(int targetFrame) {
 		debugC(5, kDebugLingoExec, "Lingo::execute(): Context is frozen, pausing execution");
 		freezeState();
 	} else if (_abort || _vm->getCurrentMovie()->getScore()->_playState == kPlayStopped) {
-		// Clean up call stack
-		while (_state->callstack.size()) {
+		// Clean up call stack. "abort" and "pass" do not end the script which
+		// called this one, for example with sendSprite.
+		uint keep = 0;
+		if (targetFrame > 0 && !_abortAll && _vm->getCurrentMovie()->getScore()->_playState != kPlayStopped)
+			keep = targetFrame;
+		while (_state->callstack.size() > keep) {
 			popContext(true);
 		}
 	}
@@ -749,6 +753,7 @@ bool Lingo::execute(int targetFrame) {
 	if (_state->callstack.empty())
 		_state->playReturn = MovieReference();
 	_abort = false;
+	_abortAll = false;
 	_freezeState = false;
 	_freezePlay = false;
 	_playDone = false;
@@ -812,6 +817,7 @@ void Lingo::lingoError(const char *s, ...) {
 			error("Uncaught Lingo error");
 		}
 		_abort = true;
+		_abortAll = true;
 	}
 }
 
@@ -1203,7 +1209,7 @@ Common::String Datum::asString(bool printonly) const {
 		s = Common::String::format("media %08x", ((uint32)(size_t)((void *)u.obj)) & 0xffffffff);
 		break;
 	case OBJECT:
-		if (!printonly) {
+		if (!printonly && u.obj->getObjType() != kValueObj) {
 			// Object names in Director are: "<Object:hex>"
 			// the starting '<' is important, it's used when comparing objects and integers
 			s = Common::String::format("<Object:%08x>", ((uint32)(size_t)((void *)u.obj)) & 0xffffffff);
@@ -1454,6 +1460,9 @@ int Datum::equalTo(const Datum &d, bool ignoreCase) const {
 	} else if (d.type == VOID) {
 		return 0;
 	}
+	if (type == OBJECT && d.type == OBJECT && u.obj->getObjType() == kValueObj)
+		return u.obj->equals(d.u.obj);
+
 	int alignType = g_lingo->getAlignedType(*this, d, true);
 
 	switch (alignType) {
@@ -1818,6 +1827,12 @@ void Lingo::varAssign(const Datum &var, const Datum &value) {
 			case kCastText:
 				((TextCastMember *)member)->setRawText(value.asString());
 				break;
+			case kCastXtra:
+				if (member->hasField(kTheText))
+					member->setField(kTheText, value.asString());
+				else
+					warning("varAssign: %s has no text", var.u.cast->asString().c_str());
+				break;
 			default:
 				warning("varAssign: Unhandled cast type %d", member->_type);
 				break;
@@ -1842,6 +1857,13 @@ void Lingo::varAssign(const Datum &var, const Datum &value) {
 					}
 					break;
 				case kChunkWord:
+					if (isTextXtraRef(var)) {
+						numberOfChunks = MAX(numberOfChunks, 1);
+						if (!src.empty() && Common::isSpace(src[src.size() - 1]))
+							numberOfChunks++;
+						for (; numberOfChunks < var.u.cref->startChunk; numberOfChunks++)
+							res += ' ';
+					}
 					break;
 				case kChunkItem:
 					while (numberOfChunks < var.u.cref->startChunk ) {
@@ -1941,6 +1963,15 @@ Datum Lingo::varFetch(const Datum &var, bool silent) {
 	return result;
 }
 
+bool Lingo::isTextXtraRef(const Datum &var) {
+	if (var.type == CHUNKREF)
+		return isTextXtraRef(var.u.cref->source);
+	if (!var.isCastRef() || !g_director->getCurrentMovie())
+		return false;
+	CastMember *member = g_director->getCurrentMovie()->getCastMember(*var.u.cast);
+	return member && member->_type == kCastXtra && member->hasField(kTheText);
+}
+
 Common::U32String Lingo::evalChunkRef(const Datum &var) {
 	Common::U32String result;
 
@@ -1967,6 +1998,12 @@ Common::U32String Lingo::evalChunkRef(const Datum &var) {
 			switch (member->_type) {
 			case kCastText:
 				result = ((TextCastMember *)member)->getText();
+				break;
+			case kCastXtra:
+				if (member->hasField(kTheText))
+					result = member->getField(kTheText).asString().decode(Common::kUtf8);
+				else
+					warning("evalChunkRef: %s has no text", var.u.cast->asString().c_str());
 				break;
 			default:
 				warning("evalChunkRef: Unhandled cast type %d", member->_type);

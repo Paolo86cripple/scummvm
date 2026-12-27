@@ -110,6 +110,9 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 	position.y = stream->readSint16LE();
 	camera.x = stream->readSint16LE();
 	camera.y = stream->readSint16LE();
+	// Older saves centered the viewport in the padded cube room background.
+	if (room->id == kBallRoom && camera == Common::Point(50, 50))
+		camera = Common::Point();
 	const byte facing = stream->readByte(), selected = stream->readByte(), inventory = stream->readByte();
 	const uint count = stream->readByte();
 	if (position.x < 0 || position.x >= (int)room->width || position.y < 0 || position.y >= (int)room->height ||
@@ -146,7 +149,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		byte maximum = 1;
 		switch (i) {
 		case kLeverPulls: case kFedParrot: case kLookedShelterDoor: maximum = 5; break;
-		case kAskedGina: case kQuestionedSoldier: case kMonkChalkboard:
+		case kAskedGina: case kQuestionedSoldier: case kMonkChalkboard: case kWroteOrders:
 		case kIdentifiedMonk: case kBroncoFixed: case kMetFigure: case kDemonOnStand: case kBehindPanel:
 		case kLeverSlips: case kParrotPrompts: case kSill: case kTrap: case kFlask: case kAskedGrog: maximum = 2; break;
 		case kBreakerWarnings: case kAolaniDialogue:
@@ -155,6 +158,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kUsedComputer: case kTookCamera: case kTriedGlove: case kUsedCard: case kVisitedBallRoom:
 		case kVisitedColiseum: case kDroveOffSoldiers: case kReadSymbols: maximum = 2; break;
 		case kPlayedGuitar: maximum = 4; break;
+		case kTriedLamp: case kSawBottles:
 		case kEnteredJungle: case kJumped: case kMetArchibald: case kTriedHeater: case kCheckedBarrel:
 		case kSawPignon: case kTrapInspection: case kChalkMould: case kTookDetector: case kGavePhoto:
 		case kAskedHut: case kOrderedSearch: case kLeavingKoala: case kTriedLeg: case kTriedGraves: case kSawDressingTable:

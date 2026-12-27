@@ -265,6 +265,27 @@ CastMember *Cast::setCastMember(int castId, CastMember *cast) {
 	return cast;
 }
 
+CastMember *Cast::createCastMember(int castId, const Common::String &type) {
+	CastMember *member;
+	if (type.equalsIgnoreCase("field")) {
+		// White, left aligned, 200 x 16
+		byte data[28] = {};
+		memset(&data[6], 0xff, 6);
+		WRITE_BE_UINT16(&data[18], 16);
+		WRITE_BE_UINT16(&data[20], 200);
+		Common::MemoryReadStreamEndian stream(data, sizeof(data), true);
+		member = new TextCastMember(this, castId, stream, _version);
+	} else {
+		member = XtraCastMember::create(this, castId, type);
+	}
+	if (!member)
+		return nullptr;
+
+	setCastMember(castId, member);
+	_castsInfo[castId] = new CastMemberInfo();
+	return member;
+}
+
 bool Cast::duplicateCastMember(CastMember *source, CastMemberInfo *info, int targetId) {
 	if (_loadedCast->contains(targetId)) {
 		eraseCastMember(targetId);
@@ -941,7 +962,8 @@ void Cast::loadCast() {
 	if (_version >= kFileVer400 && !debugChannelSet(-1, kDebugNoBytecode)) {
 		// Try to load script context
 		// Even for multiple casts, ID is 1024
-		if ((r = _castArchive->getFirstResource(MKTAG('L', 'c', 't', 'x'), libResourceId)) != nullptr) {
+		uint32 contextTag = _version >= kFileVer850 ? MKTAG('L', 'c', 't', 'X') : MKTAG('L', 'c', 't', 'x');
+		if ((r = _castArchive->getFirstResource(contextTag, libResourceId)) != nullptr) {
 			loadLingoContext(*r);
 			delete r;
 		}
@@ -2227,10 +2249,10 @@ void Cast::loadCastInfo(Common::SeekableReadStreamEndian &stream, uint16 id) {
 		}
 	}
 
-	// Looping = play-once bit (flags & 16) cleared; verified on D7 only
-	if (_version >= kFileVer400 && _version < kFileVer800 && member->_type == kCastSound) {
+	// Looping = play-once bit (flags & 16) cleared
+	if (_version >= kFileVer400 && _version < kFileVer1100 && member->_type == kCastSound) {
 		((SoundCastMember *)member)->_looping = castInfo.flags & 16 ? 0 : 1;
-	} else if (_version >= kFileVer800 && member->_type == kCastSound) {
+	} else if (_version >= kFileVer1100 && member->_type == kCastSound) {
 		warning("STUB: Cast::loadCastInfo(): Sound cast member info not yet supported for version v%d (%d)", humanVersion(_version), _version);
 	}
 

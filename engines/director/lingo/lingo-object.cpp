@@ -30,6 +30,13 @@
 #include "director/lingo/lingo-ast.h"
 #include "director/lingo/lingo-code.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/lingo-sound.h"
+#include "director/lingo/lingo-values.h"
+#ifdef USE_DIRECTOR_3D
+#include "director/lingo/xtras-cast/shockwave3devents.h"
+#include "director/lingo/xtras-cast/shockwave3dobject.h"
+#endif
+#include "director/lingo/xtras-cast/shockwave3dservices.h"
 
 #include "director/lingo/xlibs/a/aiff.h"
 #include "director/lingo/xlibs/a/applecdxobj.h"
@@ -250,11 +257,25 @@ void Lingo::initMethods() {
 		_methods[mtd->name] = sym;
 	}
 	Window::initMethods(windowMethods);
+	LingoValues::initMethods();
+	LingoSound::initMethods();
+	RendererServicesObject::initMethods();
+#ifdef USE_DIRECTOR_3D
+	Shockwave3DObject::initMethods();
+	W3DEvents::initMethods();
+#endif
 }
 
 void Lingo::cleanupMethods() {
 	_methods.clear();
 	Window::cleanupMethods();
+	LingoValues::cleanupMethods();
+	LingoSound::cleanupMethods();
+	RendererServicesObject::cleanupMethods();
+#ifdef USE_DIRECTOR_3D
+	Shockwave3DObject::cleanupMethods();
+	W3DEvents::cleanupMethods();
+#endif
 }
 
 #define XLIBDEF(class, flags, version) \

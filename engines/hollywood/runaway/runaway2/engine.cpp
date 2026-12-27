@@ -148,7 +148,7 @@ Common::Error RunawayEngine::run() {
 				switch (event.customType) {
 				case kSkip:
 					if (_speechIndex >= 0)
-						advanceSpeech();
+						skipSpeech();
 					else
 						skipWalk();
 					break;
@@ -176,10 +176,12 @@ Common::Error RunawayEngine::run() {
 						break;
 					}
 					if (_speechIndex >= 0)
-						advanceSpeech();
+						skipSpeech();
 					else if (_commandDelay)
 						_commandDelay = 0;
 					else if (skipWalk())
+						break;
+					else if (_inventory && !_commands.empty())
 						break;
 					else if ((_inventory || _selected) && !_shownItem) {
 						_inventory = false;
@@ -323,6 +325,25 @@ void RunawayEngine::give(Item item) {
 		_items.push_back(item);
 }
 
+void RunawayEngine::beginInventoryAction(uint sample, byte volume, uint ticks) {
+	if (_demo) {
+		effect(sample);
+		return;
+	}
+	// Brian looks down at the items for a fixed number of quarter seconds.
+	animate(kPortraitAnimation, 44, 49);
+	if (sample)
+		_commands.push({kInventoryEffect, sample, volume});
+	delay(ticks * 250);
+}
+
+void RunawayEngine::endInventoryAction() {
+	if (_demo)
+		return;
+	animate(kPortraitAnimation, 50, 54);
+	animate(kPortraitAnimation, 0, 0);
+}
+
 void RunawayEngine::showItem(Item item, uint pose, byte closeup) {
 	_commands.push({kShowItem, (uint)item, (int)pose, closeup ? closeup : (int)item});
 }
@@ -350,6 +371,13 @@ bool RunawayEngine::startLine() {
 	return true;
 }
 
+void RunawayEngine::skipSpeech() {
+	// Advance in update() so multiple inputs in one frame skip only the
+	// current fragment, even when the next one is part of the same line.
+	_audio.stopSpeech();
+	_speechEnd = _lastTick;
+}
+
 void RunawayEngine::advanceSpeech() {
 	_audio.stopSpeech();
 	const uint32 group = _audio.lineId(_speechIndex) / 10;
@@ -357,10 +385,14 @@ void RunawayEngine::advanceSpeech() {
 	if (_audio.lineId(_speechIndex) / 10 != group || !startLine()) {
 		_speechIndex = -1;
 		_subtitle.clear();
+		if (_room && _room->id == kHummers && !_inventory && _npcSpeaking)
+			_npcFrame = 11;
 	}
 }
 
 void RunawayEngine::animationCues(uint first, uint last) {
+	if (_animation == kPortraitAnimation)
+		return;
 	if (_animation == kReachAnimation) {
 		if (_reachAction == kIdeaBank && first <= 9 && last >= 9)
 			_audio.playInventorySound(2);
@@ -428,9 +460,12 @@ void RunawayEngine::nextCommand() {
 			return;
 		if (_doorDirection && (_commands.front().type == kWaitForDoor || _commands.front().type == kMoveDoor))
 			return;
-		if (_commands.front().type == kReply && !turnToSpeak())
+		// Inventory dialogue (the envelope) runs with the room actors paused.
+		if (_commands.front().type == kReply && !_inventory && !turnToSpeak())
 			return;
 		if (_commands.front().type == kAnimate && chapterTwo() && !readyForChapterTwoAnimation())
+			return;
+		if (_commands.front().type == kAnimate && chapterFour() && !readyForChapterFourAnimation())
 			return;
 		const Command cmd = _commands.pop();
 		switch (cmd.type) {
@@ -525,13 +560,24 @@ void RunawayEngine::nextCommand() {
 			if (_commands.empty() || _commands.front().type != kPan)
 				updateCamera();
 			break;
+		case kLockCamera:
+			_cameraLocked = cmd.value;
+			break;
 		case kPan:
+			if (_room->id == kQuicksand)
+				_camera.x = 250;
 			_panStart = _camera;
 			_panEnd = Common::Point(cmd.x, cmd.y);
 			_panDuration = _commandDelay = cmd.value;
 			return;
 		case kRemoveItem:
 			take((Item)cmd.value);
+			break;
+		case kPortraitPose:
+			_portraitPose = cmd.value;
+			break;
+		case kInventoryEffect:
+			_audio.playInventoryEffect(cmd.value, cmd.x);
 			break;
 		case kShowItem: {
 			Common::File file;
@@ -558,16 +604,17 @@ void RunawayEngine::nextCommand() {
 			return;
 		case kContinueAnimation:
 		case kAnimateWithSpeech:
-		case kAnimate:
+		case kAnimate: {
 			_heldAnimation = 0;
-			if (!_graphics[cmd.value].frameCount() && !_graphics[cmd.value].load(_archive, cmd.value, RoomGraphic::kAnimation)) {
+			RoomGraphic &graphic = cmd.value == kPortraitAnimation ? _portrait : _graphics[cmd.value];
+			if (!graphic.frameCount() && !graphic.load(_archive, cmd.value, RoomGraphic::kAnimation)) {
 				_error = Common::Error(Common::kReadingFailed, "Cannot load a Runaway 2 room animation");
 				return;
 			}
 			_animation = cmd.value;
 			_reverseAnimation = cmd.x > cmd.y;
-			_animationFrame = MIN<uint>(cmd.x, _graphics[_animation].frameCount() - 1);
-			_animationLast = MIN<uint>(cmd.y, _graphics[_animation].frameCount() - 1);
+			_animationFrame = MIN<uint>(cmd.x, graphic.frameCount() - 1);
+			_animationLast = MIN<uint>(cmd.y, graphic.frameCount() - 1);
 			if (chapterFour())
 				startChapterFourAnimation();
 			animationCues(_animationFrame, _animationFrame);
@@ -575,6 +622,7 @@ void RunawayEngine::nextCommand() {
 			if (cmd.type == kAnimateWithSpeech)
 				break;
 			return;
+		}
 		case kMoveHead:
 			_headMovement.start((RunawayHeadMovement::Direction)cmd.value, cmd.x, _roomTime);
 			if (cmd.y)
@@ -619,7 +667,7 @@ void RunawayEngine::nextCommand() {
 			_inMovie = false;
 			_lastTick = _system->getMillis();
 			// Apply the scene change or pose following a cutscene before drawing again.
-			if ((chapterTwo() || chapterThree()) && _error.getCode() == Common::kNoError)
+			if (chapterNumber() <= 3 && _error.getCode() == Common::kNoError)
 				break;
 			return;
 		case kDialogue:
@@ -637,8 +685,18 @@ bool RunawayEngine::turnToSpeak() {
 		return turnToSpeakInChapterTwo();
 	if (chapterFive())
 		return turnToSpeakOnYacht();
-	if (_room->id == kOConnor)
+	if (_room->id == kHummers) {
+		if (_npcFrame > 10)
+			return false;
+		if (_backgroundLine >= 0)
+			stopBackgroundDialogue();
+		_radioLine = _npcHold = _npcFrame = 0;
+		return true;
+	}
+	if (_room->id == kOConnor) {
+		_npcHold = 0;
 		return _npcFrame == 22;
+	}
 	if (_room->id == kCabin && _entry != 5014 && _commands.front().x == kCamilleColor) {
 		_npcTalking = true;
 		return _npcFrame == (flag(kFree) ? 113U : 129U);
@@ -651,17 +709,18 @@ bool RunawayEngine::turnToSpeak() {
 		_npcTalking = true;
 		return _npcFrame == 421;
 	}
+	if (_room->id == kTower)
+		return _npcFrame < 322;
 	if (_entry == 2062 || (_room->id == kShelter && flag(kAteSushi)) || (_room->id != kShelter && _room->id != kLookout) ||
 			(_room->id == kLookout && (flag(kWazowskiAway) || _animation == 47 || _heldAnimation == 47)))
 		return true;
-	const bool shelter = _room->id == kShelter;
-	const uint pose = shelter ? 63 : 170;
-	if (!_npcTalking) {
-		_npcTalking = true;
-		_npcDirection = 1;
-		_npcFrame = shelter ? 55 : 151;
-	}
-	return _npcFrame == pose;
+	// Joshua and Wazowski finish their current activity before turning to Brian.
+	_npcTalking = true;
+	if (_room->id == kShelter)
+		return _npcFrame == 63;
+	if (_npcFrame < 151)
+		_npcHold = 0;
+	return _npcFrame == 170;
 }
 
 void RunawayEngine::startBackgroundDialogue(uint32 id, byte color, uint count, byte replyColor) {
@@ -694,7 +753,7 @@ void RunawayEngine::updateBackgroundDialogue() {
 			return;
 		const uint32 group = _audio.lineId(_backgroundLine) / 10;
 		_backgroundText.clear();
-		if (_speechIndex >= 0)
+		if (_speechIndex >= 0 && _room->id != kHummers)
 			return;
 		if (_audio.lineId(_backgroundLine + 1) / 10 == group) {
 			++_backgroundLine;
@@ -703,8 +762,6 @@ void RunawayEngine::updateBackgroundDialogue() {
 			SWAP(_backgroundColor, _backgroundReplyColor);
 		} else {
 			_backgroundLine = -1;
-			if (_room && _room->id == kHummers)
-				_npcFrame = 11;
 			return;
 		}
 		playBackgroundLine();
@@ -718,12 +775,15 @@ void RunawayEngine::updateRoomAnimations(uint elapsed) {
 		advanceHighway(elapsed);
 	else if (_room->id == kOffice && _roomTime % 60 < elapsed)
 		advanceOfficeCabinet();
+	else if (_room->id == kLake && _roomTime % 60 < elapsed)
+		advanceLakeIdle();
 	_roomAnimTick += elapsed;
 	const bool reading = _room->id == kOffice && !_npcTalking && _npcFrame < 41;
-	const bool slow = _room->id == kPlane || _room->id == kHighway || _room->id == kBeachBar ||
-			_room->id == kBeachHummer || _room->id == kBeach || _room->id == kRitualHut ||
+	const bool slow = _room->id == kPlane || _room->id == kBridge || _room->id == kHighway ||
+			_room->id == kBeachBar || _room->id == kSurferCove || _room->id == kBeachHummer ||
+			_room->id == kBeach || _room->id == kRitualHut ||
 			_room->id == kMonkShack || _room->id == kKoala || _room->id == kBronco;
-	const uint interval = chapterThree() || reading || slow ? 80 : 60;
+	const uint interval = chapterThree() || chapterFour() || reading || slow ? 80 : 60;
 	while (_roomAnimTick >= interval) {
 		_roomAnimTick -= interval;
 		if (_commands.empty() && _speechIndex < 0 && !_dialogue)
@@ -747,6 +807,7 @@ void RunawayEngine::updateRoomAnimations(uint elapsed) {
 			continue;
 		}
 		switch (_room->id) {
+		case kBridge: advanceBridge(false); break;
 		case kPlane:
 			if (_doorDirection && ++_overlayFrame == 38)
 				_doorDirection = 0;
@@ -765,10 +826,9 @@ void RunawayEngine::updateRoomAnimations(uint elapsed) {
 			break;
 		case kPassage: advancePassage(); break;
 		case kLookout:
-			if (!flag(kWazowskiAway) && _animation != 45 && _animation != 47 && _heldAnimation != 47)
+			if (!flag(kWazowskiAway) && _animation != 45 && _animation != 47 && _heldAnimation != 47 &&
+					!(_heldAnimation == 45 && _heldFrame == 220))
 				advanceWazowski();
-			if (_overlay && ++_overlayFrame >= _graphics[_overlay].frameCount())
-				_overlay = 0;
 			break;
 		default: break;
 		}
@@ -782,7 +842,13 @@ void RunawayEngine::updateListener() {
 
 uint RunawayEngine::animationFrameTime() const {
 	switch (_room->id) {
+	case kJungle:
+		if (_animation == 28)
+			return 40;
+		break;
 	case kCockpit:
+		if (_animation == 20)
+			return 40;
 		// The switches move faster once Brian's hand reaches them.
 		if (_animation == 18 && (_animationLast == 11 || _animationLast == 16))
 			return 40;
@@ -793,6 +859,14 @@ uint RunawayEngine::animationFrameTime() const {
 		break;
 	case kMilitaryCamp:
 		if (_animation == 6)
+			return 80;
+		break;
+	case kKaiTalk:
+		if (_animation == 7)
+			return 80;
+		break;
+	case kSurferCove:
+		if (_animation == 11 || _animation == 13)
 			return 80;
 		break;
 	case kBeachBar:
@@ -815,10 +889,45 @@ uint RunawayEngine::animationFrameTime() const {
 		if (_animation == 15 || _animation == 17)
 			return 80;
 		break;
+	case kArrival: case kMonitor:
+		return 80;
+	case kEscape:
+		if (_animation == 4)
+			return 40;
+		break;
+	case kColiseum:
+		if (_animation == 35 || _animation == 37)
+			return 80;
+		break;
+	case kTemple:
+		if (_animation == 36)
+			return 80;
+		break;
+	case kOConnor:
+		if (_animation == 3)
+			return 80;
+		break;
+	case kSimonsHouse:
+		if (_animation == 24)
+			return 80;
+		break;
+	case kTower:
+		if (_animation == 21 || _animation == 25 || (_animation == 23 && (_animationFrame < 51 || _animationFrame >= 94)))
+			return 80;
+		break;
 	case kTowerCabin:
-		// The guitar tracks run at about 12 fps, including picking up and putting down the guitar.
+		if (_animation == 6 || _animation == 20)
+			return 40;
 		if (_animation == 27)
-			return 84;
+			return 80;
+		break;
+	case kShelter:
+		if (_entry == 2062 && _animation >= 16 && _animation <= 24)
+			return 80;
+		break;
+	case kLookout:
+		if (_animation == 45 || _animation == 47)
+			return 80;
 		break;
 	default:
 		break;
@@ -851,7 +960,7 @@ void RunawayEngine::update(uint32 now) {
 	}
 	_roomTime += elapsed;
 	if (chapterThree())
-		updateTempleDialogue(elapsed);
+		updateChapterThree(elapsed);
 	else if (_room->id == kBalcony)
 		updateBalconyDialogue(elapsed);
 	else if (_entry == 4080)
@@ -904,8 +1013,15 @@ void RunawayEngine::update(uint32 now) {
 				_animationFrame -= frames;
 			else
 				_animationFrame += frames;
+		} else if (_entry == 2010 && _animation == 24 && _animationLast == 166 && _speechIndex >= 0) {
+			_animationFrame = 130 + (frames - remaining - 1) % 37;
+		} else if (_room->id == kBallRoom && _animation == 25 && _animationLast == 170 && _speechIndex >= 0) {
+			// Brian keeps reaching into point A until the end of the spoken line.
+			_animationFrame = 134 + (frames - remaining - 1) % 37;
 		} else {
-			_heldAnimation = _animation != kReachAnimation ? _animation : 0;
+			_heldAnimation = _animation;
+			if (_animation == kReachAnimation || (_animation == kPortraitAnimation && !_animationLast))
+				_heldAnimation = 0;
 			_heldFrame = _animationLast;
 			if (chapterTwo())
 				finishChapterTwoAnimation();
@@ -923,23 +1039,37 @@ void RunawayEngine::update(uint32 now) {
 	// Brian keeps checking on Otto until he finishes speaking.
 	if (_room->id == kCockpit && _animation == 32 && _speechIndex >= 0 && _animationFrame > 50)
 		_animationFrame = 10 + (_animationFrame - 51);
+	if (_room->id == kPlane && _animation == 22 && _animationFrame >= 10) {
+		const uint elapsedPan = (_animationFrame - 10) * frameTime + now - _animationTick;
+		_camera.x = 564 - MIN<uint>(29, elapsedPan / 10);
+	}
 	if (_room->id == kTower && _animation == 9)
-		_camera.y = 310 - _animationFrame * 300 / 119;
+		_camera.y = 310 - MAX<int>(0, (int)_animationFrame - 20) * 3;
 	if (_room->id == kTower && _animation == 11)
-		_camera.y = 10 + _animationFrame * 300 / 105;
-	if (_room->id == kQuicksand && _animation == 10)
-		_camera.y = _animationFrame * 400 / 61;
+		_camera.y = 10 + CLIP<int>((int)_animationFrame - 73, 0, 10) * 30;
 	_commandDelay -= MIN<uint32>(_commandDelay, elapsed);
 	if (_panDuration) {
 		const int left = _commandDelay;
+		const int oldX = _camera.x;
 		_camera.x = _panEnd.x + (_panStart.x - _panEnd.x) * left / (int)_panDuration;
 		_camera.y = _panEnd.y + (_panStart.y - _panEnd.y) * left / (int)_panDuration;
+		if (_room->id == kStatueMouth && left) {
+			// Brian continues walking in the dark while the camera pans.
+			static const int steps[] = {570, 610, 660, 750, 800, 850};
+			for (int x : steps) {
+				if (oldX < x && x <= _camera.x)
+					_audio.playFootstep(1, 1250, 200);
+			}
+		}
 		if (!left)
 			_panDuration = 0;
 	}
 	if (_headMovement.active())
 		_headMovement.update(_roomTime, _random, RunawayIdleHead::kTurtle);
-	if ((!_walk.active() || _walkInBackground) && !_animation && !_headMovement.blocking() &&
+	// Kordsmeier answers Chapman during the walk, once Chapman has finished.
+	const bool arrivalReply = _room->id == kArrival && _animation == 12 && _animationFrame >= 76 &&
+			!_commands.empty() && _commands.front().type == kReply;
+	if ((!_walk.active() || _walkInBackground) && (!_animation || arrivalReply) && !_headMovement.blocking() &&
 			!_zoomDirection && !_dialogue && !_commandDelay)
 		nextCommand();
 	if (_commands.empty() && _speechIndex < 0 && !_animation)

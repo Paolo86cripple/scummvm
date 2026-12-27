@@ -42,6 +42,7 @@
 #include "director/lingo/lingo-builtins.h"
 #include "director/lingo/lingo-code.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/xtras-cast/shockwave3dservices.h"
 #include "director/debugger/debugtools.h"
 
 namespace Director {
@@ -49,6 +50,7 @@ namespace Director {
 class Sprite;
 
 TheEntity entities[] = {					//	hasId  ver.	isFunction
+	{ kTheActive3dRenderer,	"active3dRenderer",	false, 850, false },//							D8.5 p
 	{ kTheActiveWindow,		"activeWindow",		false, 500, false },//				D5 property
 	{ kTheActorList,		"actorList",		false, 400, false },//			D4 p
 	{ kTheAlertHook,		"alertHook",		false, 600, true },	//					D6 p
@@ -115,6 +117,7 @@ TheEntity entities[] = {					//	hasId  ver.	isFunction
 	{ kTheMenu,				"menu",				true,  300, false },//		D3 p
 	{ kTheMenuItem,			"menuitem",			true,  300, false },//		D3 p
 	{ kTheMenuItems,		"menuitems",		false, 300, true },	//		D3 f
+	{ kTheMilliSeconds,		"milliSeconds",		false, 700, false },//					D7 p
 	{ kTheMouseCast,		"mouseCast",		false, 300, true },	//		D3 f
 	{ kTheMouseChar,		"mouseChar",		false, 300, true },	//		D3 f
 	{ kTheMouseDown,		"mouseDown",		false, 200, true },	// D2 f
@@ -122,6 +125,7 @@ TheEntity entities[] = {					//	hasId  ver.	isFunction
 	{ kTheMouseH,			"mouseH",			false, 200, true },	// D2 f
 	{ kTheMouseItem,		"mouseItem",		false, 300, true },	//		D3 f
 	{ kTheMouseLine,		"mouseLine",		false, 300, true },	//		D3 f
+	{ kTheMouseLoc,			"mouseLoc",			false, 700, true },	//						D7 f
 	{ kTheMouseMember,		"mouseMember",		false, 600, true },	//					D6 f
 	{ kTheMouseUp,			"mouseUp",			false, 200, true },	// D2 f
 	{ kTheMouseUpScript,  	"mouseUpScript",	false, 200, false },// D2 p
@@ -144,6 +148,7 @@ TheEntity entities[] = {					//	hasId  ver.	isFunction
 	{ kThePerFrameHook,		"perFrameHook",		false, 200, false },// D2 p
 	{ kThePi,				"pi",				false, 400, true },	//			D4 f
 	{ kThePlatform,			"platform",			false, 500, false },//				D5 p
+	{ kThePreferred3dRenderer, "preferred3dRenderer", false, 850, false }, //						D8.5 p
 	{ kThePreloadEventAbort,"preloadEventAbort",false, 400, false },//			D4 p
 	{ kThePreLoadRAM,		"preLoadRAM",		false, 400, false },//			D4 p
 	{ kTheProductName,		"productName",		false, 500, false },//				D5 p, undocumented
@@ -526,6 +531,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 			}
 		}
 		break;
+	case kTheActive3dRenderer:
+		d = RendererServicesObject::get()->getProp("renderer");
+		break;
 	case kTheActorList:
 		d = g_lingo->_actorList;
 		break;
@@ -839,6 +847,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 	case kTheMenus:
 		d = getMenuNum();
 		break;
+	case kTheMilliSeconds:
+		d = (int)g_system->getMillis();
+		break;
 	case kTheMouseCast:
 		{
 			// TODO: How is this handled with multiple casts in D5?
@@ -892,6 +903,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 			Channel *ch = score->getChannelById(spriteId);
 			d = ch->getMouseLine(pos.x, pos.y);
 		}
+		break;
+	case kTheMouseLoc:
+		d = Datum(g_director->getCurrentWindow()->getMousePos());
 		break;
 	case kTheMouseMember:
 		{
@@ -988,6 +1002,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 				d = Datum("Macintosh,68k");
 			}
 		}
+		break;
+	case kThePreferred3dRenderer:
+		d = RendererServicesObject::get()->getPreferredRenderer();
 		break;
 	case kThePreloadEventAbort:
 		d = g_lingo->_preLoadEventAbort;
@@ -1224,6 +1241,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 	Score *score = movie->getScore();
 
 	switch (entity) {
+	case kTheActive3dRenderer:
+		setTheEntityReadOnly(kTheActive3dRenderer);
+		break;
 	case kTheActorList:
 		g_lingo->_actorList = d;
 		break;
@@ -1395,6 +1415,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 		break;
 	case kThePlatform:
 		setTheEntityReadOnly(kThePlatform);
+		break;
+	case kThePreferred3dRenderer:
+		RendererServicesObject::get()->setPreferredRenderer(d);
 		break;
 	case kThePreloadEventAbort:
 		g_lingo->_preLoadEventAbort = bool(d.asInt());
@@ -2490,11 +2513,65 @@ void Lingo::setTheChunk(Datum &chunk, int field, Datum &d) {
 	((TextCastMember *)member)->setChunkField(field, start, end, d);
 }
 
-void Lingo::getObjectProp(Datum &obj, Common::String &propName) {
+// Parts of a text, as in "member.word[2].fontSize"
+Datum Lingo::getChunkProp(Datum &chunk, const Common::String &propName) {
+	int start = chunk.u.cref->start, end = chunk.u.cref->end;
+	for (Datum src = chunk.u.cref->source; src.type == CHUNKREF; src = src.u.cref->source) {
+		start += src.u.cref->start;
+		end += src.u.cref->start;
+	}
+
+	if (propName.equalsIgnoreCase("text"))
+		return Common::String(evalChunkRef(chunk), Common::kUtf8);
+	if (propName.equalsIgnoreCase("length"))
+		return 0;	// really, only parts of strings have a length
+	if (propName.equalsIgnoreCase("range")) {
+		Datum range;
+		range.type = ARRAY;
+		range.u.farr = new FArray;
+		range.u.farr->arr.push_back(start + 1);
+		range.u.farr->arr.push_back(end);
+		return range;
+	}
+
+	const Common::String key = Common::String::format("%d%s", kTheChunk, propName.c_str());
+	if (!_theEntityFields.contains(key))
+		lingoError("Property not found");
+	else if (isTextXtraRef(chunk))
+		warning("STUB: Lingo::getChunkProp(): '%s' of a text cast member", propName.c_str());
+	else
+		return getTheChunk(chunk, _theEntityFields[key]->field);
+	return Datum();
+}
+
+void Lingo::setChunkProp(Datum &chunk, const Common::String &propName, Datum &val) {
+	const Common::String key = Common::String::format("%d%s", kTheChunk, propName.c_str());
+	if (!_theEntityFields.contains(key))
+		lingoError("Property not found");
+	else if (isTextXtraRef(chunk))
+		warning("STUB: Lingo::setChunkProp(): '%s' of a text cast member", propName.c_str());
+	else
+		setTheChunk(chunk, _theEntityFields[key]->field, val);
+}
+
+static bool isMemberChunk(const Datum &obj) {
+	const Datum *src = &obj;
+	while (src->type == CHUNKREF)
+		src = &src->u.cref->source;
+	return obj.type == CHUNKREF && src->isCastRef();
+}
+
+void Lingo::getObjectProp(Datum &obj, Common::String &propName, bool asRef) {
 	Datum d;
+	if (isMemberChunk(obj)) {
+		push(getChunkProp(obj, propName));
+		return;
+	} else if (obj.type == CHUNKREF) {
+		obj = Common::String(evalChunkRef(obj), Common::kUtf8);
+	}
 	if (obj.type == OBJECT) {
 		if (obj.u.obj->hasProp(propName)) {
-			d = obj.u.obj->getProp(propName);
+			d = asRef ? obj.u.obj->getPropRef(propName) : obj.u.obj->getProp(propName);
 		} else {
 			g_lingo->lingoError("Lingo::getObjectProp: Object <%s> has no property '%s'", obj.asString(true).c_str(), propName.c_str());
 		}
@@ -2505,6 +2582,8 @@ void Lingo::getObjectProp(Datum &obj, Common::String &propName) {
 		int index = LC::compareArrays(LC::eqData, obj, propName, true).u.i;
 		if (index > 0) {
 			d = obj.u.parr->arr[index - 1].v;
+		} else if (propName.equalsIgnoreCase("count")) {
+			d = (int)obj.u.parr->arr.size();
 		}
 		g_lingo->push(d);
 		g_debugger->propReadHook(propName);
@@ -2643,6 +2722,11 @@ void Lingo::getObjectProp(Datum &obj, Common::String &propName) {
 		Common::String key = Common::String::format("%d%s", kTheSprite, propName.c_str());
 		if (_theEntityFields.contains(key)) {
 			d = getTheSprite(obj, _theEntityFields[key]->field);
+		} else {
+			Score *score = _vm->getCurrentMovie() ? _vm->getCurrentMovie()->getScore() : nullptr;
+			Sprite *sprite = score ? score->getSpriteById(obj.u.i) : nullptr;
+			if (sprite && sprite->_cast && sprite->_cast->hasSpriteProp(propName))
+				d = sprite->_cast->getSpriteProp(obj.u.i, propName);
 		}
 		g_lingo->push(d);
 		return;
@@ -2658,6 +2742,10 @@ void Lingo::getObjectProp(Datum &obj, Common::String &propName) {
 }
 
 void Lingo::setObjectProp(Datum &obj, Common::String &propName, Datum &val) {
+	if (isMemberChunk(obj)) {
+		setChunkProp(obj, propName, val);
+		return;
+	}
 	if (obj.type == OBJECT) {
 		if (obj.u.obj->hasProp(propName)) {
 			obj.u.obj->setProp(propName, val);
@@ -2768,6 +2856,11 @@ void Lingo::setObjectProp(Datum &obj, Common::String &propName, Datum &val) {
 		Common::String key = Common::String::format("%d%s", kTheSprite, propName.c_str());
 		if (_theEntityFields.contains(key)) {
 			setTheSprite(obj, _theEntityFields[key]->field, val);
+		} else {
+			Score *score = _vm->getCurrentMovie() ? _vm->getCurrentMovie()->getScore() : nullptr;
+			Sprite *sprite = score ? score->getSpriteById(obj.u.i) : nullptr;
+			if (sprite && sprite->_cast && sprite->_cast->hasSpriteProp(propName))
+				sprite->_cast->setSpriteProp(obj.u.i, propName, val);
 		}
 	} else {
 		g_lingo->lingoError("Lingo::setObjectProp: Invalid object: %s", obj.asString(true).c_str());

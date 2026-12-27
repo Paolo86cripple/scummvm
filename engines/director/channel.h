@@ -63,7 +63,7 @@ public:
 	bool isMatteBoxIntersect(Channel *channel);
 	bool isMatteWithin(Channel *channel);
 	bool isActiveVideo();
-	bool isVideoDirectToStage();
+	bool isDirectToStage();
 
 	inline void setWidth(int w) { _sprite->setWidth(w); replaceWidget(); setNeedsDraw(); };
 	inline void setHeight(int h) { _sprite->setHeight(h); replaceWidget(); setNeedsDraw(); };
@@ -133,6 +133,7 @@ public:
 	int _startFrame;
 	int _endFrame;
 	Common::Array<Datum> _scriptInstanceList;
+	Datum _xtraData; // Used by Asset Xtras, until another sprite starts here
 
 private:
 	Graphics::ManagedSurface *getSurface();

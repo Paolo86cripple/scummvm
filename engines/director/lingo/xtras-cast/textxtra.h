@@ -28,15 +28,52 @@
 #include "common/ustr.h"
 
 #include "director/castmember/castmember.h"
+#include "director/lingo/lingo.h"
+#include "director/types.h"
+#ifdef USE_DIRECTOR_3D
+#include "director/w3d/w3d.h"
+#endif
 
 namespace Director {
 
+class Shockwave3DXtraCastMember;
 class XtraCastMember;
 
 namespace TextXtra {
 
+// The first character of a style, and what it looks like
+struct StyleRun {
+	uint start = 0;
+	Common::String font;
+	int size = 12;
+	byte slant = 0;		// MacFont style bits
+	uint16 color[3] = { 0, 0, 0 };
+};
+
+struct Document {
+	Common::String text;
+	Common::Array<StyleRun> styles;		// Sorted, at least one
+	int alignment = 0;					// Graphics::TextAlign
+	int lineHeight = 0;					// 0 if it depends on the font
+};
+
+// The 3D mode in the data of a member (D8.5+)
+enum {
+	k3DDataStart = 76,
+	k3DDisplayMode = 112,
+	k3DCameraFlags = 428,	// Which properties of the camera were changed
+	k3DDataSize = 432
+};
+
+// The characters of a line, and its size
+struct Line {
+	uint start, end;
+	float width;
+	int ascent, height;
+};
+
 CastMember *createCastMember(Cast *cast, uint16 castId, XtraCastMember *xtra);
-bool decodeXMED(const Common::Array<byte> &data, Common::String &text);
+bool decodeXMED(const Common::Array<byte> &data, Document &document);
 bool parseXtraData(const Common::Array<byte> &data, Common::Rect &rect);
 
 } // End of namespace TextXtra
@@ -52,17 +89,74 @@ public:
 
 	CastMember *duplicate(Cast *cast, uint16 castId) override { return (CastMember *)(new TextXtraCastMember(cast, castId, *this)); }
 
+	~TextXtraCastMember() override;
+
 	void load() override;
 
+#ifdef USE_DIRECTOR_3D
+	// Shows the text in the 3D mode, nullptr without it
+	Shockwave3DXtraCastMember *get3DMember();
+	// Also undoes all changes of the world
+	void start3D();
+
+	bool isModified() override { return _is3D || CastMember::isModified(); }
+	bool isDirectToStage() override;
+#endif
 	Graphics::MacWidget *createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) override;
 
+	Graphics::Surface *getRGBImage() override;
+	bool hasProp(const Common::String &propName) override;
+	Datum getProp(const Common::String &propName) override;
+#ifdef USE_DIRECTOR_3D
+	bool hasSpriteProp(const Common::String &propName) override;
+	Datum getSpriteProp(int spriteId, const Common::String &propName) override;
+	void setSpriteProp(int spriteId, const Common::String &propName, const Datum &value) override;
+	Symbol getSpriteMethod(const Common::String &methodName) override;
+	void runEvents() override;
+	Symbol getMethod(const Common::String &methodName) override;
+#endif
 	bool hasField(int field) override;
 	Datum getField(int field) override;
 	void setField(int field, const Datum &value) override;
+	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
 
 	Common::String formatInfo() override;
 
+#ifdef USE_DIRECTOR_3D
+	// The characters as they are placed in the member, y goes up from the bottom
+	Common::Array<W3DGlyph> getGlyphs();
+
+#endif
 	Common::U32String _text;
+
+private:
+	Common::U32String getFormattedText(bool isBlack = false) const;
+
+	int getTextHeight() const;
+	// The height and the 3D model follow the text
+	void setTextModified();
+#ifdef USE_DIRECTOR_3D
+	void read3DData();
+	Shockwave3DXtraCastMember *make3DMember();
+#endif
+	// Also gets the font of each character
+	Common::Array<TextXtra::Line> getLines(Common::Array<const Graphics::Font *> &fonts, bool hasOutlines) const;
+
+	Common::Array<TextXtra::StyleRun> _styles;
+	int _alignment = 0;
+	int _lineHeight = 0;
+	int _boxType = 0;			// See boxTypeNames, the height only follows the text with the first one
+
+	bool _is3D = false;				// Never without a renderer
+#ifdef USE_DIRECTOR_3D
+	bool _isNew3DText = false;
+	bool _isAutoCamera = true;		// Only tells that the camera has not been changed
+	Common::Array<byte> _data3D;		// Used by read3DData()
+	W3DModelResource _extruder;		// The properties of the text model
+	Datum _model3D;					// Its model resource
+	// Only created once it is needed
+	Shockwave3DXtraCastMember *_member3D = nullptr;
+#endif
 };
 
 } // End of namespace Director

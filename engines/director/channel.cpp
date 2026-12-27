@@ -102,6 +102,7 @@ Channel& Channel::operator=(const Channel &channel) {
 
 	_startFrame = channel._startFrame;
 	_endFrame = channel._endFrame;
+	_xtraData = channel._xtraData;
 
 	return *this;
 }
@@ -140,8 +141,9 @@ DirectorPlotData Channel::getPlotData() {
 		// Add override flag for 1-bit images
 		pd.oneBitImage = true;
 	}
-	// Videos are rendered as an overlay, ink doesn't affect them.
-	if (_sprite->_cast && _sprite->_cast->_type == kCastDigitalVideo) {
+	// Videos and 3D worlds are rendered as an overlay, ink doesn't affect them.
+	bool isOverlay = _sprite->_cast && (_sprite->_cast->_type == kCastDigitalVideo || _sprite->_cast->_type == kCastXtra);
+	if (isOverlay) {
 		pd.ink = kInkTypeCopy;
 	}
 
@@ -149,8 +151,8 @@ DirectorPlotData Channel::getPlotData() {
 		// Shapes come colourized from macDrawPixel
 		pd.ms = _sprite->getShape();
 		pd.applyColor = false;
-	// Disable custom fgColor/bgColor blits for videos
-	} else if (_sprite->_cast && _sprite->_cast->_type == kCastDigitalVideo) {
+	// Disable custom fgColor/bgColor blits for them
+	} else if (isOverlay) {
 		pd.applyColor = false;
 	} else {
 		pd.setApplyColor();
@@ -461,11 +463,8 @@ void Channel::updateVideoTime() {
 		_movieTime = ((DigitalVideoCastMember *)_sprite->_cast)->getMovieCurrentTime();
 }
 
-bool Channel::isVideoDirectToStage() {
-	if (!_sprite->_cast || _sprite->_cast->_type != kCastDigitalVideo)
-		return false;
-
-	return ((DigitalVideoCastMember *)_sprite->_cast)->_directToStage;
+bool Channel::isDirectToStage() {
+	return _sprite->_cast && _sprite->_cast->isDirectToStage();
 }
 
 void Channel::setCast(CastMemberID memberID) {
@@ -666,6 +665,9 @@ void Channel::replaceSprite(Sprite *nextSprite) {
 			_filmLoopFrame = 1;
 		}
 	}
+
+	if (_startFrame != nextSprite->_spriteInfo.startFrame || _sprite->_castId != nextSprite->_castId)
+		_xtraData = Datum();
 
 	_sprite->replaceFrom(nextSprite);
 

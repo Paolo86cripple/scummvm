@@ -98,6 +98,7 @@ enum TheEntityType {
 	kTheMenuItem,
 	kTheMenuItems,
 	kTheMenus,
+	kTheMilliSeconds,
 	kTheMouseCast,
 	kTheMouseChar,
 	kTheMouseDown,
@@ -105,6 +106,7 @@ enum TheEntityType {
 	kTheMouseH,
 	kTheMouseItem,
 	kTheMouseLine,
+	kTheMouseLoc,
 	kTheMouseMember,
 	kTheMouseUp,
 	kTheMouseUpScript,
@@ -126,6 +128,7 @@ enum TheEntityType {
 	kThePerFrameHook,
 	kThePi,
 	kThePlatform,
+	kThePreferred3dRenderer,
 	kThePreloadEventAbort,
 	kThePreLoadRAM,
 	kTheProductName,
@@ -185,6 +188,7 @@ enum TheEntityType {
 	kTheWindowList,
 	kTheWords,
 	kTheXtras,
+	kTheActive3dRenderer,	// Not sorted: castmember/movie.cpp also uses entities as fields, they must not overlap
 	kTheMaxTheEntityType		// This must be always last
 };
 

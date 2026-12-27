@@ -418,7 +418,7 @@ void RunawayEngine::click(Common::Point mouse, bool alternate) {
 		return;
 	}
 	if (_speechIndex >= 0) {
-		advanceSpeech();
+		skipSpeech();
 		return;
 	}
 	if (_commandDelay) {
@@ -518,19 +518,26 @@ void RunawayEngine::useHotspot(byte id, bool skip) {
 	const uint action = _selected ? itemAction(id).action : use ? spot->use : spot->look;
 	const int approach = _selected ? 0 : use ? spot->approachUse : spot->approachLook;
 	// Mode 3 continues through the exit without turning or stopping.
-	const bool walkThrough = (approach == 3 && atBeach()) ||
+	const bool walkThrough = (approach == 3 && (atBeach() || _demo)) ||
 			(_room->id == kBeach && action == 321 && flag(kLeftBeachByHighway));
+	const bool hasTarget = (approach == 1 || walkThrough) && spot->approach.x >= 0 && spot->approach.y > 0;
+	// At the gallery opening Brian can turn on the spot but can't walk freely.
+	const bool approachSpot = _room->id == kOpening || (canWalkInRoom() &&
+			(_room->id < kSimonsHouse || chapterThree() || (chapterFour() && !_demo) || hasTarget));
 	_selected = 0;
 	_alternate = false;
 	if (skip) {
 		_walk.reset(_position);
 	} else if (_room->id == kStatueHead && flag(kRaisedCatwalk)) {
 		faceStatueHotspot(id);
-	} else if (_room->id == kTemple ||
-			(canWalkInRoom() && (approach == 1 || walkThrough) && spot->approach.x >= 0 && spot->approach.y > 0)) {
+	} else if (approachSpot) {
 		_pendingAction = action;
-		if (_room->id == kTemple)
-			walkToTempleHotspot(id, action, approach);
+		if (_room->id < kSimonsHouse)
+			walkToChapterOneHotspot(id, action, approach);
+		else if (chapterThree())
+			walkToChapterThreeHotspot(id, action, approach);
+		else if (chapterFour() && !_demo)
+			walkToChapterFourHotspot(id, action, approach);
 		else
 			walk(spot->approach, walkThrough ? 0xff : runawayFacingTo(spot->approach, spot->lookAt), true, !walkThrough);
 		if (_walk.active())
@@ -663,6 +670,8 @@ void RunawayEngine::updateInventory() {
 		_portraitFrame = _portraitDirection = 0;
 		if (_portraitPose > 3)
 			_portraitPose = 0;
+	} else if (_portraitPose && _portraitPose < 4) {
+		_portraitPose = 0;
 	} else if (_portraitDirection) {
 		const int first = _portraitPose == 4 ? 99 : 107;
 		_portraitFrame += _portraitDirection;
@@ -696,12 +705,14 @@ void RunawayEngine::drawInterface() {
 	_buttons.draw(_screen, _mouse, _system->getMillis(), _mouse.y < kRunawayViewportTop && _commands.empty() && _speechIndex < 0 && !_animation && !_dialogue, _room->id != kIslandMap);
 	if (_inventory) {
 		const Common::Point origin(0, kRunawayViewportTop);
-		if (_portraitIdleStart) {
+		if (_animation == kPortraitAnimation || _heldAnimation == kPortraitAnimation) {
+			_portrait.draw(_screen, origin, _animation ? _animationFrame : _heldFrame);
+		} else if (_portraitIdleStart) {
 			_portraitIdle.draw(_screen, origin, MIN<uint>(_portraitIdle.frameCount() - 1, (_roomTime - _portraitIdleStart) / 60));
 		} else {
 			static const byte eyes[] = {65, 76, 87, 98, 106, 114};
 			const uint frame = _portraitPose >= 4 ? _portraitFrame : 55 + _portraitPose * 11 +
-				(_speechIndex >= 0 ? _audio.mouth(_system->getMillis() - _speechStart) : 0);
+				(_speechIndex >= 0 && !_npcSpeaking ? _audio.mouth(_system->getMillis() - _speechStart) : 0);
 			_portrait.draw(_screen, origin, frame);
 			if (!_portraitDirection)
 				_portrait.draw(_screen, origin, eyes[_portraitPose] - (_portraitBlink != 0));
