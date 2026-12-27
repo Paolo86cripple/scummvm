@@ -43,18 +43,19 @@ const Hotspot kHotspots[] = {
 };
 
 const ItemAction kItems[] = {
-	{kNail, 1, 332, nullptr},
-	{kSoap, 7, 328, nullptr},
+	{kNail, 1, 332, "OPEN DUNGEON DOOR WITH THE NAIL"},
+	{kSoap, 7, 328, "PUT THE BAR OF SOAP IN ITS PLACE"},
 	{kGrog, 9, 324, "ASK @ FOR GROG"},
-	{kSeeds, 9, 331, nullptr},
+	{kSeeds, 9, 331, "GIVE # TO @"},
 	{kCertificate, 9, 322, "GIVE # TO @"},
 	{kIdol, 9, 321, "GIVE # TO @"},
-	{kDemonDog, 9, 323, "SHOW # TO @"},
-	{kDragonTongue, 9, 330, nullptr},
-	{kVoucher, 9, 330, nullptr},
-	{kFunnel, 9, 325, nullptr},
-	{kSoap, 9, 329, nullptr},
-	{0, 9, 327, nullptr}
+	{kDemonDog, 9, 323, "SHOW @ WHAT WE'VE DONE WITH #"},
+	{kDragonTongue, 9, 330, "GIVE # TO @"},
+	{kVoucher, 9, 330, "GIVE # TO @"},
+	{kFunnel, 9, 325, "GIVE # TO @"},
+	{kSoap, 9, 329, "GIVE # TO @"},
+	{kNail, 9, 327, "PRICK @"},
+	{0, 9, 327, "THROW # AT @"}
 };
 
 const Topic kTopics[] = {
@@ -214,7 +215,7 @@ bool performAction(RunawayEngine &vm, uint action) {
 		vm.say(5, vm.flag(kSawNotice) ? 1 + vm.randomVariant(10) : 0);
 		vm.setFlag(kSawNotice);
 		break;
-	case 306: vm.say(6, vm.randomVariant(4)); break;
+	case 306: vm.say(6, vm.pirateActions().notice); break;
 	case 308: case 310: vm.say(action - 300, vm.randomVariant(3)); break;
 	case 311:
 		if (!vm.flag(kAskedGrogRules) && vm.flag(kAskedGrog) < 2) {
