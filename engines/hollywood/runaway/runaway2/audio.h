@@ -51,7 +51,7 @@ public:
 	bool backgroundSpeaking() const { return _backgroundSpeech.channel.isPlaying(); }
 	void stopBackgroundSpeech() { _backgroundSpeech.channel.stop(); }
 	bool playLine(uint index, Common::U32String &subtitle);
-	byte mouth(uint32 elapsed) const;
+	byte mouth(uint32 elapsed, bool background = false) const;
 	byte faceFrame(uint32 elapsed, bool eyes) const;
 	uint32 lineDuration() const { return _lineDuration; }
 	void stopRoomSound();
@@ -60,6 +60,7 @@ public:
 	void stopSpeech() { _speech.channel.stop(); }
 	void playMusic(uint index, bool loop = false);
 	void crossfadeMusic(uint index, uint fadeOut, uint fadeIn);
+	void updateChapterOneMovie(uint movie, uint frame);
 	uint32 playEffect(uint index);
 	uint32 playAt(uint sample, int x, int y, int z, byte volume);
 	void updateTraffic(uint index, uint frame);
@@ -74,6 +75,7 @@ public:
 	void playFootstep(byte surface, int x, int y);
 	void playFootstepSample(uint index, int x, int y);
 	void playInventorySound(uint index) { playMenuSample(index, Audio::Mixer::kSFXSoundType, _interface, 160); }
+	void playInventoryEffect(uint index, byte volume);
 	uint32 playMenuSample(uint index, Audio::Mixer::SoundType type, SoundChannel &channel, byte volume, bool loop = false);
 	void roomSound();
 	void updateRadio(uint frame);
@@ -109,7 +111,7 @@ private:
 	uint32 playSpeech(uint index);
 	void randomEffect();
 	void ambience(uint channel, int sample, byte volume, uint startMs = 0);
-	void loadLipSync(uint index);
+	void loadLipSync(uint index, Common::Array<byte> &mouth, Common::Array<byte> *eyes = nullptr);
 	void selectMusic(int first, uint count, bool loop, uint fade, uint start = 0);
 	void startMusic(int track, byte volume, bool loop, uint start);
 	void updateMusic(uint elapsed);
@@ -135,7 +137,7 @@ private:
 	Common::File _text, _lipSync;
 	uint _lipRecordSize = 7;
 	Common::Array<uint32> _ids;
-	Common::Array<byte> _mouth, _eyes;
+	Common::Array<byte> _mouth, _eyes, _backgroundMouth;
 	Effect _speech, _backgroundSpeech;
 	SoundChannel _interface;
 };

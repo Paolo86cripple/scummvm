@@ -67,6 +67,8 @@ public:
 	bool restoredContentEnabled() const { return _restoredContent; }
 	bool skippingExit() const { return _skippingExit; }
 	void summonArchibald();
+	void beginInventoryAction(uint sample, byte volume, uint ticks);
+	void endInventoryAction();
 	void panColiseum(bool up);
 	void tryYachtDoor(uint chunk, uint last);
 	void checkDive(Item acquired = kNoItem);
@@ -81,6 +83,11 @@ public:
 		byte heads[2] = {4, 4};
 	};
 	const GraveActions &graveActions() const { return _graveActions; }
+	// Keep the displayed verb and Brian's reply on the same variant.
+	struct TempleActions {
+		byte table = 2, boxes = 1, crates = 0, symbols = 0, slot = 0;
+	};
+	TempleActions &templeActions() { return _templeActions; }
 	struct CabinActions {
 		byte chess, camille, shackles;
 	};
@@ -109,8 +116,10 @@ public:
 	void music(uint track, int fadeOut, int fadeIn) { _commands.push({kMusic, track, fadeOut, fadeIn}); }
 	void footstep(byte surface, int x, int y) { _commands.push({kFootstep, surface, x, y}); }
 	void panTo(int x, int y, uint ms) { _commands.push({kPan, ms, x, y}); }
+	void lockCamera(bool lock) { _commands.push({kLockCamera, lock}); }
 	void delay(uint ms) { _commands.push({kDelay, ms}); }
 	Common::Point position() const { return _position; }
+	Common::Point mousePosition() const { return _mouse; }
 	void changeFlag(Flag id, byte value = 1);
 	void askJoshuaHowHeFeels();
 	void sendWazowskiFishing();
@@ -132,8 +141,8 @@ private:
 	enum CommandType { kSay, kReply, kEnter, kMovie, kDialogue, kWalk, kWalkThrough, kStartWalk, kWaitForWalk,
 		kAnimate, kAnimateWithSpeech, kContinueAnimation, kMoveHead, kReach,
 		kEffect, kFootstep, kDelay, kSetFlag, kShowItem, kHideItem, kRemoveItem, kPosition, kPan, kBackground, kRoomSound,
-		kMusic, kMoveDoor, kWaitForDoor, kFinish };
-	enum { kReachAnimation = 0xff, kIdeaBank = 7 };
+		kMusic, kMoveDoor, kWaitForDoor, kPortraitPose, kInventoryEffect, kLockCamera, kFinish };
+	enum { kPortraitAnimation = 0xfe, kReachAnimation = 0xff, kIdeaBank = 7 };
 	enum { kDoubleClickDelay = 500 };
 	enum { kHoundColor = 32, kCamilleColor = 47, kCaptainColor = 51, kGuardColor = 52 };
 	struct Command {
@@ -144,6 +153,7 @@ private:
 	};
 	bool loadRoom(uint entry, bool restore = false);
 	void enterChapterOne(uint entry);
+	void walkToChapterOneHotspot(byte id, uint action, int approach);
 	void chapterOneCues(uint first, uint last);
 	bool chapterTwo() const { return _room && _room->id >= kColonel && _room->id <= kKoala; }
 	void enterChapterTwo(uint entry);
@@ -225,7 +235,7 @@ private:
 	void enterChapterThree(uint entry);
 	void drawChapterThree();
 	void advanceChapterThree();
-	void updateTempleDialogue(uint elapsed);
+	void updateChapterThree(uint elapsed);
 	void startBackgroundDialogue(uint32 id, byte color, uint count = 1, byte replyColor = 0);
 	void playBackgroundLine();
 	void updateBackgroundDialogue();
@@ -254,6 +264,7 @@ private:
 	void inspectChapterThree(Item item);
 	void combineChapterThree(Item first, Item second);
 	byte chapterThreeHotspot(byte id) const;
+	void walkToChapterThreeHotspot(byte id, uint action, int approach);
 	const char *chapterThreeCaption(byte id, bool use) const;
 	const char *chapterThreeItem(byte id) const;
 	uint chapterThreeFrame(byte id) const;
@@ -262,6 +273,8 @@ private:
 	void enterColiseum(uint entry);
 	void drawColiseum();
 	void advanceColiseum();
+	void advanceTarantula();
+	void tarantulaFootsteps(uint first, uint last);
 	uint coliseumFrame() const { return (_camera.y * 48 + 135) / 271; }
 	void enterTemple(uint entry);
 	void walkToTempleHotspot(byte id, uint action, int approach);
@@ -271,7 +284,10 @@ private:
 	void updateTempleCamera();
 	void enterHummers(uint entry);
 	void drawHummers();
+	void advanceHummers();
+	void startRadioReply();
 	void advanceOConnor();
+	void oConnorCues(uint first, uint last);
 	void enterStatueHead(uint entry);
 	void drawStatueHead();
 	void faceStatueHotspot(byte id);
@@ -291,6 +307,7 @@ private:
 	void enterArrival();
 	void drawArrival();
 	void enterMonitor();
+	void advanceMonitor();
 	void drawMonitor();
 	void enterCove();
 	void drawCove();
@@ -300,6 +317,7 @@ private:
 	bool chapterFour() const { return _demo || (_room && _room->id >= kSimonsHouse && _room->id <= kGhostTown); }
 	uint speechRoom() const;
 	void enterChapterFour(uint entry);
+	void walkToChapterFourHotspot(byte id, uint action, int approach);
 	void enterSimonsHouse(uint entry);
 	void drawSimonsHouse();
 	void advanceHouseCamera();
@@ -311,6 +329,7 @@ private:
 	void enterLake(uint entry);
 	void drawLake();
 	void advanceLake();
+	void advanceLakeIdle();
 	void drawGhostTown();
 	void drawTruck(uint animation);
 	void beginChapterFourDialogue(uint variant);
@@ -328,7 +347,10 @@ private:
 	void inspectChapterFour(Item item);
 	void tryChainsawItem(Flag tried, uint line, uint variant = 0);
 	void combineChapterFour(Item first, Item second);
+	bool readyForChapterFourAnimation() const;
 	void startChapterFourAnimation();
+	void startFootprints(uint bank, uint interval, uint first = 0, uint last = 0);
+	void drawFootprints();
 	void chapterFourCues(uint first, uint last);
 	bool playChapterFourMovie(uint number);
 	bool chapterFive() const { return _room && _room->id >= kFlashback && _room->id < kCabin; }
@@ -427,6 +449,7 @@ private:
 	void enterCockpit(uint entry);
 	void enterQuicksand(uint entry);
 	void enterBridge();
+	void advanceBridge(bool entering);
 	void drawCockpit();
 	void updateCockpit(uint elapsed);
 	void cockpitCues(uint first, uint last);
@@ -478,6 +501,10 @@ private:
 	void updateInventory();
 	void advanceJoshua();
 	void advanceWazowski();
+	struct Footprints {
+		uint bank, interval, first, last;
+		uint32 start;
+	};
 	struct FootstepCue {
 		SceneId room;
 		byte bank, surface;
@@ -504,6 +531,7 @@ private:
 	void drawShelterEnding();
 	void nextCommand();
 	bool startLine();
+	void skipSpeech();
 	void advanceSpeech();
 	class Cutscene;
 	bool enterScene(uint entry);
@@ -546,6 +574,7 @@ private:
 	const Room *_room = nullptr;
 	uint16 _entry = 0;
 	Common::Point _position, _camera, _mouse;
+	bool _cameraLocked = false;
 	Common::Point _panStart, _panEnd;
 	uint _panDuration = 0;
 	byte _facing = 1, _selected = 0, _hovered = 0;
@@ -595,10 +624,11 @@ private:
 	RunawayIdleBody _idleBody;
 	bool _bodyIdle = false;
 	uint _coliseumActors[6] = {};
+	uint _bridgeFrames[4] = {};
 	uint _soldierPause = 0;
+	uint32 _tarantulaReply = 0;
 	uint _roomAnimTick = 0, _npcFrame = 0, _npcHold = 0;
-	uint _footprints = 0;
-	uint32 _footprintTime = 0;
+	Common::Array<Footprints> _footprints;
 	uint _overlay = 0, _overlayFrame = 0, _riverFrame = 0, _splashFrame = 0;
 	int _doorDirection = 0;
 	int _npcDirection = 1;
@@ -606,6 +636,7 @@ private:
 	bool _npcBlink = false;
 	uint _seatedFrame = 0, _parrotFrame = 0;
 	GraveActions _graveActions;
+	TempleActions _templeActions;
 	uint _trafficFrame[2] = {};
 	byte _flagFrames[3] = {}, _gunFrames[2] = {};
 	byte _feltonFrame = 0;
