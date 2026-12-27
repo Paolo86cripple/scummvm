@@ -33,7 +33,6 @@
 #include "tinsel/tinsel.h"
 #include "tinsel/noir/retain_symbols.h"	// Noir script global names (diagnostics)
 
-#include "common/file.h"	// Common::DumpFile (Noir script dumper)
 #include "common/textconsole.h"
 #include "common/util.h"
 
@@ -721,46 +720,9 @@ static int32 Fetch(byte opcode, const byte *code, const WorkaroundEntry* &wkEntr
 }
 
 /**
- * Noir wharf-left diagnosis: scripts to full-trace, opcode by opcode.
- * 001B3003 = alkhalifollow global process, 14EBD3DC = wharf entrance,
- * 14EBD455 = wharf init (calls CALLGLOBALPROCESS), 14EBE813 = wharf left-exit cinematic.
- */
-static bool NoirTracedScript(uint32 hCode) {
-	// 0x2458xxxx: Cafe Ankh (act 1) scene scripts
-	return (hCode >> 16) == 0x2458;
-}
-
-/**
- * One-shot dump of a traced script's bytecode to a file in the CWD, for
- * offline static disassembly (we only ever see the executed path at runtime).
- */
-static void NoirDumpScriptOnce(const INT_CONTEXT *ic) {
-	static uint32 dumped[64];
-	if (!ic->code)
-		return;
-	for (int i = 0; i < 64; i++) {
-		if (dumped[i] == ic->hCode)
-			return;
-		if (dumped[i] == 0) {
-			dumped[i] = ic->hCode;
-			Common::DumpFile df;
-			Common::String name = Common::String::format("noir-script-%08X.bin", ic->hCode);
-			if (df.open(Common::Path(name))) {
-				df.write(ic->code, 1024);
-				df.close();
-				debug(1, "NoirDumpScript: wrote %s (1024 bytes)", name.c_str());
-			}
-			return;
-		}
-	}
-}
-
-/**
  * Interprets the PCODE instructions in the code array.
  */
 void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
-	if (TinselVersion == 3 && debugLevelSet(1) && NoirTracedScript(ic->hCode))
-		NoirDumpScriptOnce(ic);
 	int loopCount = 0;
 	do {
 		if (TinselVersion == 3 && ++loopCount > 10000) {
@@ -800,10 +762,6 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 		}
 
 		debug(7, "ip=%d  Opcode %d (-> %d)", ic->ip, opcode, opcode & OPMASK);
-		if (TinselVersion == 3 && NoirTracedScript(ic->hCode)) {
-			debug(1, "Interpret: TRACE hCode=%08X ip=%d op=%d sp=%d top=%d",
-				ic->hCode, ic->ip, opcode & OPMASK, ic->sp, (ic->sp >= 0) ? ic->stack[ic->sp] : 0);
-		}
 		switch (opcode & OPMASK) {
 		case OP_HALT:			// end of program
 			if (TinselVersion == 3) {
@@ -853,7 +811,7 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
 			assert(0 <= tmp && tmp < g_numGlobals);
 			ic->stack[++ic->sp] = g_pGlobals[tmp];
-			if (TinselVersion == 3 && (loopCount > 9990 || NoirTracedScript(ic->hCode))) {
+			if (TinselVersion == 3 && (loopCount > 9990)) {
 				debug(1, "Interpret: GLOAD global[%d]=%d (%s) hCode=%08X ip=%d",
 					tmp, g_pGlobals[tmp], NoirGlobalName(tmp), ic->hCode, ic->ip);
 			}
@@ -868,7 +826,7 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
 			assert(0 <= tmp && tmp < g_numGlobals);
-			if (TinselVersion == 3 && (g_pGlobals[tmp] != ic->stack[ic->sp] || NoirTracedScript(ic->hCode))) {
+			if (TinselVersion == 3 && g_pGlobals[tmp] != ic->stack[ic->sp] && debugLevelSet(1)) {
 				debug(1, "Interpret: GSTORE global[%d] = %d (was %d) (%s) hCode=%08X ip=%d",
 					tmp, ic->stack[ic->sp], g_pGlobals[tmp], NoirGlobalName(tmp), ic->hCode, ic->ip);
 			}
@@ -939,9 +897,6 @@ void Interpret(CORO_PARAM, INT_CONTEXT *ic) {
 		case OP_JMPFALSE:	// conditional jump
 
 			tmp = Fetch(opcode, ic->code, wkEntry, ip);
-			if (TinselVersion == 3 && NoirTracedScript(ic->hCode)) {
-				debug(1, "Interpret: JMPFALSE target=%d val=%d hCode=%08X ip=%d", tmp, ic->stack[ic->sp], ic->hCode, ic->ip);
-			}
 			if (ic->stack[ic->sp--] == 0) {
 				// condition satisfied - do the jump
 				ip = tmp;
