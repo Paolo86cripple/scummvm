@@ -200,7 +200,7 @@ enum PARTS_INDEX {
 #define ITEM_HEIGHT (NOIR_MAIN_INVENTORY ? 150 : ((TinselVersion >= 2) ? 50 : 25))
 #define I_SEPARATION ((TinselVersion >= 2) ? 2 : 1)  // Item separation
 
-#define NM_TOFF ((TinselVersion == 3) ? 21 : 11) // Title text Y offset from top
+#define NM_TOFF ((TinselVersion == 3) ? 18 : 11) // Title text Y offset from top
 #define NM_TBT ((TinselVersion >= 2) ? 4 : 0) // Y, title box top
 #define NM_TBB 33
 #define NM_LSX ((TinselVersion >= 2) ? 4 : 0) // X, left side
@@ -3080,10 +3080,6 @@ void Dialogs::constructInventoryCommon(SysReel reel, bool hasTitle) {
 	addBackground(&_objArray[1], bounds);
 	if (hasTitle) {
 		addTitle(&_objArray[2], bounds);
-		if (_objArray[2]) {
-			// We currently skip this, as addTitle still needs ObjTextOut updates.
-			warning("TODO: Align title");
-		}
 	}
 }
 
