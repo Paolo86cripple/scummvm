@@ -57,6 +57,8 @@ MODULE_OBJS = \
 	lingo/lingo-profiler.o \
 	lingo/lingo-the.o \
 	lingo/lingo-utils.o \
+	lingo/lingo-sound.o \
+	lingo/lingo-values.o \
 	lingo/lingodec/ast.o \
 	lingo/lingodec/context.o \
 	lingo/lingodec/codewritervisitor.o \
@@ -193,6 +195,7 @@ MODULE_OBJS = \
 	lingo/xlibs/x/xwin.o \
 	lingo/xlibs/y/yasix.o \
 	lingo/xtras-cast/cursorxtra.o \
+	lingo/xtras-cast/shockwave3dservices.o \
 	lingo/xtras-cast/textxtra.o \
 	lingo/xtras/a/audio.o \
 	lingo/xtras/b/border.o \
@@ -228,6 +231,53 @@ MODULE_OBJS = \
 	lingo/xtras/s/staytoonedtoon.o \
 	lingo/xtras/t/timextra.o \
 	lingo/xtras/x/xsound.o
+
+# Shockwave 3D needs a renderer. The same condition is in types.h
+ifdef USE_TINYGL
+MODULE_OBJS += \
+	lingo/xtras-cast/shockwave3devents.o \
+	lingo/xtras-cast/shockwave3dobject.o \
+	lingo/xtras-cast/shockwave3dprops.o \
+	lingo/xtras-cast/shockwave3dxtra.o \
+	vendor/u3d/CIFXBitStreamX.o \
+	vendor/u3d/IFXHistogramDynamic.o \
+	w3d/w3d.o \
+	w3d/w3dcollision.o \
+	w3d/w3dextruder.o \
+	w3d/w3dmerge.o \
+	w3d/w3dmesh.o \
+	w3d/w3dmotion.o \
+	w3d/w3dparticles.o \
+	w3d/w3dpicking.o \
+	w3d/w3drenderer.o \
+	w3d/w3drenderer_opengl.o \
+	w3d/w3drenderer_tinygl.o \
+	w3d/w3dshapes.o \
+	w3d/w3dsubdivision.o
+else # create_project cannot handle else and ifdef on the same line
+ifdef USE_OPENGL_GAME
+MODULE_OBJS += \
+	lingo/xtras-cast/shockwave3devents.o \
+	lingo/xtras-cast/shockwave3dobject.o \
+	lingo/xtras-cast/shockwave3dprops.o \
+	lingo/xtras-cast/shockwave3dxtra.o \
+	vendor/u3d/CIFXBitStreamX.o \
+	vendor/u3d/IFXHistogramDynamic.o \
+	w3d/w3d.o \
+	w3d/w3dcollision.o \
+	w3d/w3dextruder.o \
+	w3d/w3dmerge.o \
+	w3d/w3dmesh.o \
+	w3d/w3dmotion.o \
+	w3d/w3dparticles.o \
+	w3d/w3dpicking.o \
+	w3d/w3drenderer.o \
+	w3d/w3drenderer_opengl.o \
+	w3d/w3drenderer_tinygl.o \
+	w3d/w3dshapes.o \
+	w3d/w3dsubdivision.o
+endif
+endif
 
 
 ifdef USE_IMGUI

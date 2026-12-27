@@ -70,6 +70,7 @@ static const LingoV4Bytecode lingoV4[] = {
 	{ 0x1d, LC::c_telldone,		"" },
 	{ 0x1e, LC::cb_list,		"" },
 	{ 0x1f, LC::cb_proplist,	"" },
+	{ 0x21, LC::c_stackswap,	"" },
 
 	{ 0x41, LC::c_intpush,		"B" },
 	{ 0x42, LC::c_argcnoretpush,"b" },
@@ -107,6 +108,8 @@ static const LingoV4Bytecode lingoV4[] = {
 	{ 0x65, LC::c_stackdrop, 	"b" },
 	{ 0x66, LC::cb_v4theentitynamepush, "bN" },
 	{ 0x67, LC::cb_call,		"bN" }, // D5+ objcall
+	{ 0x6d, LC::cb_chunkvarrefpush, "b" },
+	{ 0x70, LC::cb_objectfieldrefpush, "bN" },
 
 	{ 0x81, LC::c_intpush,		"W" },
 	{ 0x82, LC::c_argcnoretpush,"w" },
@@ -143,6 +146,11 @@ static const LingoV4Bytecode lingoV4[] = {
 	{ 0xa5, LC::c_stackdrop, 	"w" },
 	{ 0xa6, LC::cb_v4theentitynamepush, "wN" },
 	{ 0xa7, LC::cb_call,		"wN" }, // D5+ objcall
+	{ 0xae, LC::c_intpush,		"W" },
+	{ 0xb0, LC::cb_objectfieldrefpush, "wN" },
+
+	{ 0xef, LC::c_intpush,		"L" },
+	{ 0xf1, LC::c_floatpush,	"F" },
 	{ 0, nullptr, nullptr }
 };
 
@@ -347,7 +355,7 @@ void Lingo::initBytecode() {
 	}
 }
 
-Datum Lingo::findVarV4(int varType, const Datum &id) {
+Datum Lingo::findVarV4(int varType, const Datum &id, bool isScaledInD7) {
 	Datum res;
 	switch (varType) {
 	case 1: // global
@@ -370,7 +378,10 @@ Datum Lingo::findVarV4(int varType, const Datum &id) {
 			}
 			int stride = 6;
 			if (g_director->getVersion() >= 500) {
-				stride = 8;
+				// D7 and later write plain indexes, but only since D8.5 for all
+				// the opcodes. They also play older movies.
+				const ScriptContext *ctx = callstack.back()->sp.ctx;
+				stride = ctx && ctx->getCast() && ctx->getCast()->_version >= (isScaledInD7 ? kFileVer850 : kFileVer700) ? 1 : 8;
 			}
 			if (id.asInt() % stride != 0) {
 				warning("BUILDBOT: findVarV4: invalid var ID %d for var type %d (not divisible by %d)", id.asInt(), varType, stride);
@@ -426,10 +437,17 @@ void LC::cb_unk2() {
 void LC::cb_delete() {
 	int varType = g_lingo->readInt();
 	Datum varID = g_lingo->pop();
-	Datum var = g_lingo->findVarV4(varType, varID);
+	Datum var = g_lingo->findVarV4(varType, varID, true);
 	Datum chunkRef = readChunkRef(var);
 	g_lingo->push(chunkRef);
 	LC::c_delete();
+}
+
+// Reference to the variable with the text of a chunk, as in "put x into text.word[2]"
+void LC::cb_chunkvarrefpush() {
+	int varType = g_lingo->readInt();
+	Datum varID = g_lingo->pop();
+	g_lingo->push(g_lingo->findVarV4(varType, varID));
 }
 
 void LC::cb_hilite() {
@@ -463,7 +481,7 @@ void LC::cb_objectcall() {
 	Datum varId = g_lingo->pop();
 	Datum nargs = g_lingo->pop();
 
-	Datum var = g_lingo->findVarV4(varType, varId);
+	Datum var = g_lingo->findVarV4(varType, varId, true);
 	if (!var.isVarRef()) {
 		warning("cb_objectcall: first arg did not resolve to variable");
 		return;
@@ -595,6 +613,14 @@ void LC::cb_objectfieldassign() {
 	g_lingo->setObjectProp(object, fieldName, value);
 }
 
+// Used instead of cb_objectfieldpush in the middle of a chain: the position in
+// "x.position.z". Changing a part of the result changes the property, too.
+void LC::cb_objectfieldrefpush() {
+	Common::String fieldName = g_lingo->readString();
+	Datum object = g_lingo->pop();
+	g_lingo->getObjectProp(object, fieldName, true);
+}
+
 void LC::cb_objectfieldpush() {
 	Common::String fieldName = g_lingo->readString();
 	Datum object = g_lingo->pop();
@@ -708,7 +734,7 @@ void LC::cb_v4assign2() {
 	int varType = arg & 0xF;
 	Datum varId = g_lingo->pop();
 
-	Datum var = g_lingo->findVarV4(varType, varId);
+	Datum var = g_lingo->findVarV4(varType, varId, op == 1);
 	Datum ref = readChunkRef(var);
 	g_lingo->push(ref);
 
@@ -1365,6 +1391,8 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 		stream.readUint16();
 		stream.readUint16();
 		stream.readUint16();
+		if (version >= kFileVer850)
+			stream.readUint32();	// stack size needed
 
 		if (startOffset < codeStoreOffset) {
 			warning("Function %d start offset is out of bounds!", i);
@@ -1452,7 +1480,10 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 
 		// Size of an entry in the consts index.
 		int constEntrySize = 0;
-		if (version >= kFileVer500) {
+		if (version >= kFileVer850) {
+			// Since D8.5 the operands are plain indices
+			constEntrySize = 1;
+		} else if (version >= kFileVer500) {
 			// For D5 this is uint32 type + uint32 offset
 			constEntrySize = 8;
 		} else {
@@ -1529,6 +1560,7 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 				size_t argc = strlen(g_lingo->_lingoV4[opcode]->proto);
 				if (argc) {
 					bool codeName = false;
+					bool codeAsFloat = false;
 					int arg = 0;
 					for (uint c = 0; c < argc; c++) {
 						switch (g_lingo->_lingoV4[opcode]->proto[c]) {
@@ -1563,6 +1595,17 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 							byteOffsets.push_back(_currentAssembly->size());
 							arg = (int16)READ_BE_INT16(&codeStore[pointer]);
 							pointer += 2;
+							break;
+						case 'L':
+						case 'F':
+							// read one int32 or float as an argument
+							for (int b = 0; b < 4; b++) {
+								offsetList.push_back(_currentAssembly->size());
+								byteOffsets.push_back(_currentAssembly->size());
+							}
+							arg = (int32)READ_BE_UINT32(&codeStore[pointer]);
+							codeAsFloat = g_lingo->_lingoV4[opcode]->proto[c] == 'F';
+							pointer += 4;
 							break;
 						case 'n':
 							// argument is negative
@@ -1607,6 +1650,8 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 					}
 					if (codeName) {
 						codeString(_assemblyArchive->getName(arg).c_str());
+					} else if (codeAsFloat) {
+						codeFloat(READ_BE_FLOAT32(&codeStore[pointer - 4]));
 					} else {
 						codeInt(arg);
 					}
@@ -1629,6 +1674,19 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 					byteOffsets.push_back(_currentAssembly->size());
 					codeInt((uint)codeStore[pointer]);
 					pointer += 1;
+				} else if (opcode >= 0xc0) { // 5 byte instruction
+					int arg = (int32)READ_BE_UINT32(&codeStore[pointer]);
+					debugC(5, kDebugCompile, "Unimplemented opcode: 0x%02x (%d)", opcode, arg);
+					offsetList.push_back(_currentAssembly->size());
+					byteOffsets.push_back(_currentAssembly->size());
+					code1(LC::cb_unk1);
+					codeInt(opcode);
+					for (int b = 0; b < 4; b++) {
+						offsetList.push_back(_currentAssembly->size());
+						byteOffsets.push_back(_currentAssembly->size());
+					}
+					codeInt(arg);
+					pointer += 4;
 				} else { // 3 byte instruction
 					debugC(5, kDebugCompile, "Unimplemented opcode: 0x%02x (%d, %d)", opcode, (uint)codeStore[pointer], (uint)codeStore[pointer+1]);
 					offsetList.push_back(_currentAssembly->size());

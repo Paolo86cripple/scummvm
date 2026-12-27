@@ -438,7 +438,9 @@ public:
 	void varAssign(const Datum &var, const Datum &value);
 	Datum varFetch(const Datum &var, bool silent = false);
 	Common::U32String evalChunkRef(const Datum &var);
-	Datum findVarV4(int varType, const Datum &id);
+	// Text cast members, but not fields, have their own rules for chunks
+	bool isTextXtraRef(const Datum &var);
+	Datum findVarV4(int varType, const Datum &id, bool isScaledInD7 = false);
 	CastMemberID resolveCastMember(const Datum &memberID, const Datum &castLib, CastType type);
 	CastMemberID toCastMemberID(const Datum &member, const Datum &castLib);
 	void exposeXObject(const char *name, Datum obj);
@@ -490,6 +492,7 @@ public:
 
 	// global kTheEntity
 	Datum _actorList;
+	Datum _rendererServices;	// A RendererServicesObject, once it is used
 	Common::u32char_type_t _itemDelimiter;
 	bool _exitLock;
 	bool _preLoadEventAbort; // no-op, everything is always preloaded
@@ -512,7 +515,9 @@ public:
 	void setTheField(Datum &id1, int field, Datum &d);
 	Datum getTheChunk(Datum &chunk, int field);
 	void setTheChunk(Datum &chunk, int field, Datum &d);
-	void getObjectProp(Datum &obj, Common::String &propName);
+	Datum getChunkProp(Datum &chunk, const Common::String &propName);
+	void setChunkProp(Datum &chunk, const Common::String &propName, Datum &val);
+	void getObjectProp(Datum &obj, Common::String &propName, bool asRef = false);
 	void setObjectProp(Datum &obj, Common::String &propName, Datum &d);
 	Datum getTheDate(int field);
 	Datum getTheTime(int field);
@@ -530,6 +535,7 @@ public:
 	bool _freezePlay;
 	bool _playDone;
 	bool _abort;
+	bool _abortAll = false;	// Also the scripts which called this one, after an error
 	bool _expectError;
 	bool _caughtError;
 

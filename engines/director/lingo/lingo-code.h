@@ -90,6 +90,7 @@ void c_arraypush();
 void c_proparraypush();
 void c_stackpeek();
 void c_stackdrop();
+void c_stackswap();
 void c_assign();
 bool verify(const Symbol &s);
 
@@ -149,6 +150,7 @@ void cb_unk2();
 
 // bytecode-related instructions
 void cb_call();
+void cb_chunkvarrefpush();
 void cb_delete();
 void cb_hilite();
 void cb_globalassign();
@@ -158,6 +160,7 @@ void cb_localcall();
 void cb_objectcall();
 void cb_objectfieldassign();
 void cb_objectfieldpush();
+void cb_objectfieldrefpush();
 void cb_varrefpush();
 void cb_theassign();
 void cb_theassign2();

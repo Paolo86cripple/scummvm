@@ -131,6 +131,7 @@ public:
 
 	bool renderTransition(uint16 frameId, RenderMode mode);
 	void renderFrame(uint16 frameId, RenderMode mode = kRenderModeNormal, bool sound1Changed = true, bool sound2Changed = true);
+	void runMemberEvents();
 	void incrementFilmLoops();
 	void updateSprites(RenderMode mode = kRenderModeNormal, bool withClean = false);
 	bool renderPrePaletteCycle(RenderMode mode = kRenderModeNormal);
@@ -138,7 +139,7 @@ public:
 	bool isPaletteColorCycling();
 	void renderPaletteCycle(RenderMode mode = kRenderModeNormal);
 	void renderCursor(Common::Point pos, bool forceUpdate = false);
-	void updateWidgets(bool hasVideoPlayback);
+	void updateWidgets(bool hasVideoPlayback, bool isScriptRunning = false);
 
 	void invalidateRectsForMember(CastMember *member);
 
@@ -149,6 +150,7 @@ public:
 	Common::MemoryReadStreamEndian *getSpriteDetailsStream(int spriteIdx);
 
 	// They live in lingo/lingo-events.cpp
+	void sendScriptChannelEvent(LEvent event);
 	void killScriptInstances(int frameNum);
 	void createScriptInstances(int frameNum);
 	Datum createScriptInstance(BehaviorElement *behavior);

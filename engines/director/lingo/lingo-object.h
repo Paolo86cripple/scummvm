@@ -59,12 +59,19 @@ public:
 	virtual Symbol getMethod(const Common::String &methodName) = 0;
 	virtual bool hasProp(const Common::String &propName) = 0;
 	virtual Datum getProp(const Common::String &propName) = 0;
+	// The property itself instead of a copy, if its value can be changed in place
+	virtual Datum getPropRef(const Common::String &propName) { return getProp(propName); }
 	virtual Common::String getPropAt(uint32 index) = 0;
 	virtual uint32 getPropCount() = 0;
 	virtual void setProp(const Common::String &propName, const Datum &value, bool force = false) = 0;
 	virtual bool hasField(int field) = 0;
 	virtual Datum getField(int field) = 0;
 	virtual void setField(int field, const Datum &value) = 0;
+
+	// For kValueObj: comparison, and arithmetics where at least one of the
+	// operands is this object. Returns false if it is not supported.
+	virtual bool equals(const AbstractObject *obj) const { return this == obj; }
+	virtual bool binaryOp(char op, const Datum &d1, const Datum &d2, Datum &result) { return false; }
 };
 
 template <typename Derived>

@@ -37,11 +37,13 @@
 #include "director/movie.h"
 #include "director/picture.h"
 #include "director/score.h"
+#include "director/util.h"
 #include "director/sprite.h"
 #include "director/types.h"
 #include "director/window.h"
 #include "director/castmember/bitmap.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/lingo-values.h"
 
 namespace Director {
 
@@ -930,6 +932,50 @@ CollisionTest BitmapCastMember::isWithin(const Common::Rect &bbox, const Common:
 	return kCollisionYes;
 }
 
+void BitmapCastMember::getPaletteColors(const byte *&colors, uint &count) {
+	const PaletteV4 *palette = _clut.isNull() ? nullptr : g_director->getPalette(_clut);
+	if (_bitsPerPixel == 2)
+		palette = &g_director->getLoaded4Palette();
+	colors = palette ? palette->palette : g_director->_wm->getPalette();
+	count = palette ? palette->length : g_director->_wm->getPaletteSize();
+}
+
+Graphics::Surface *BitmapCastMember::getRGBImage() {
+	load();
+	if (!_picture || !_picture->_surface.getPixels())
+		return nullptr;
+
+	const byte *colors;
+	uint count;
+	getPaletteColors(colors, count);
+	return _picture->_surface.convertTo(Graphics::PixelFormat::createFormatRGBA32(), colors, count);
+}
+
+bool BitmapCastMember::hasProp(const Common::String &propName) {
+	return (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image")) || CastMember::hasProp(propName);
+}
+
+Datum BitmapCastMember::getProp(const Common::String &propName) {
+	if (g_director->getVersion() < 800 || !propName.equalsIgnoreCase("image"))
+		return CastMember::getProp(propName);
+
+	load();
+	if (!_picture || !_picture->_surface.getPixels()) {
+		g_lingo->lingoError("Member %s has no image", _name.c_str());
+		return Datum();
+	}
+	const byte *colors;
+	uint count;
+	getPaletteColors(colors, count);
+	if (_picture->_surface.format.bytesPerPixel == 1)
+		return Datum(new ImageObject(_picture->_surface, MIN<int>(_bitsPerPixel, 8), colors, count));
+	Graphics::Surface *image = getRGBImage();
+	Datum result(new ImageObject(*image, MAX<int>(_bitsPerPixel, 16), colors, count));
+	image->free();
+	delete image;
+	return result;
+}
+
 bool BitmapCastMember::hasField(int field) {
 	switch (field) {
 	case kTheDepth:
@@ -1006,6 +1052,14 @@ Datum BitmapCastMember::getField(int field) {
 				d = Datum("vivid");
 				d.type = SYMBOL;
 				break;
+			case kClutWeb216:
+				d = Datum("web216");
+				d.type = SYMBOL;
+				break;
+			case kClutVGA:
+				d = Datum("vga");
+				d.type = SYMBOL;
+				break;
 			default:
 				break;
 			}
@@ -1069,26 +1123,7 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 			if (d.isCastRef()) {
 				newClut = *d.u.cast;
 			} else if (d.type == SYMBOL) {
-				Common::String name = *d.u.s;
-				if (name.equalsIgnoreCase("systemMac")) {
-					newClut = CastMemberID(kClutSystemMac, -1);
-				} else if (name.equalsIgnoreCase("systemWinDir4")) {
-					newClut = CastMemberID(kClutSystemWin, -1);
-				} else if (name.equalsIgnoreCase("systemWin")) {
-					newClut = CastMemberID(kClutSystemWinD5, -1);
-				} else if (name.equalsIgnoreCase("grayscale")) {
-					newClut = CastMemberID(kClutGrayscale, -1);
-				} else if (name.equalsIgnoreCase("metallic")) {
-					newClut = CastMemberID(kClutMetallic, -1);
-				} else if (name.equalsIgnoreCase("NTSC")) {
-					newClut = CastMemberID(kClutNTSC, -1);
-				} else if (name.equalsIgnoreCase("pastels")) {
-					newClut = CastMemberID(kClutPastels, -1);
-				} else if (name.equalsIgnoreCase("rainbow")) {
-					newClut = CastMemberID(kClutRainbow, -1);
-				} else if (name.equalsIgnoreCase("vivid")) {
-					newClut = CastMemberID(kClutVivid, -1);
-				}
+				getPaletteBySymbol(*d.u.s, newClut);
 			}
 			if (newClut != _clut) {
 				_clut = newClut;

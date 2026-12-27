@@ -112,6 +112,7 @@ void b_installMenu(int nargs);
 void b_label(int nargs);
 void b_marker(int nargs);
 void b_move(int nargs);
+void b_new(int nargs);
 void b_moveableSprite(int nargs);
 void b_pasteClipBoardInto(int nargs);
 void b_puppetPalette(int nargs);
@@ -214,6 +215,10 @@ void b_window(int nargs);
 void b_windowPresent(int nargs);
 
 void b_charPosToLoc(int nargs);
+void b_delete(int nargs);
+void b_setContents(int nargs);
+void b_setContentsAfter(int nargs);
+void b_setContentsBefore(int nargs);
 void b_linePosToLocV(int nargs);
 void b_locToCharPos(int nargs);
 void b_locVToLinePos(int nargs);

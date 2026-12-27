@@ -346,6 +346,7 @@ void Score::step() {
 				}
 
 				_soundManager->processCuePoints();
+				_soundManager->processPlayLists();
 			} else 	if (_version >= kFileVer500) {
 				// In D5, these events are only generated if a mouse button is pressed
 				bool isButtonDown = !Director::DT::isMouseInputIgnored() && (g_system->getEventManager()->getButtonState() != 0);
@@ -674,7 +675,10 @@ void Score::update() {
 		// exitFrame is not called in this case.
 		if (_haveInteractivity && !_window->_skipFrameAdvance && !_exitFrameCalled) {
 			// Exit the current frame. This can include scopeless ScoreScripts.
-			_movie->processEvent(kEventExitFrame);
+			if (_version >= kFileVer600)
+				_movie->broadcastEvent(kEventExitFrame);
+			else
+				_movie->processEvent(kEventExitFrame);
 			_exitFrameCalled = true;
 			_skipIdle = false;
 		}
@@ -700,8 +704,9 @@ void Score::update() {
 		return;
 	}
 
-	// Kill behaviors if they are going to expire next frame
-	if (!_window->_playbackPaused)
+	// Kill behaviors if they are going to expire next frame.
+	// A movie which has just started stays in its first frame.
+	if (!_window->_playbackPaused && (_nextFrame || !_window->_newMovieStarted))
 		killScriptInstances(_nextFrame ? _nextFrame : _curFrameNumber + 1);
 
 	CastMemberID oldSound1 = _currentFrame->_mainChannels.sound1;
@@ -778,6 +783,9 @@ void Score::update() {
 
 			_movie->broadcastEvent(kEventPrepareFrame);
 
+			if (!_window->_playbackPaused)
+				runMemberEvents();
+
 			_disableGoPlayUpdateStage = prevDis;
 		}
 	}
@@ -829,7 +837,9 @@ void Score::update() {
 	count = _window->frozenLingoStateCount();
 	if (!_window->_playbackPaused) {
 		_exitFrameCalled = false;
-		if (_version >= kFileVer400) {
+		if (_version >= kFileVer600) {
+			_movie->broadcastEvent(kEventEnterFrame);
+		} else if (_version >= kFileVer400) {
 			_movie->processEvent(kEventEnterFrame);
 		}
 	}
@@ -924,6 +934,18 @@ bool Score::renderTransition(uint16 frameId, RenderMode mode) {
 		}
 	}
 	return false;
+}
+
+// The events which Asset Xtras have for Lingo
+void Score::runMemberEvents() {
+	Common::Array<CastMemberID> members;	// The handlers may change the sprites
+	for (auto &it : _channels)
+		if (it->_sprite->_cast && Common::find(members.begin(), members.end(), it->_sprite->_castId) == members.end())
+			members.push_back(it->_sprite->_castId);
+
+	for (auto &it : members)
+		if (CastMember *member = _movie->getCastMember(it))
+			member->runEvents();
 }
 
 // increment filmloops or movie cast members
@@ -1497,12 +1519,15 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
 	_currentCursor = _defaultCursor.getRef();
 }
 
-void Score::updateWidgets(bool hasVideoPlayback) {
+void Score::updateWidgets(bool hasVideoPlayback, bool isScriptRunning) {
 	for (uint16 i = 0; i < _channels.size(); i++) {
 		Channel *channel = _channels[i];
 		CastMember *cast = channel->_sprite->_cast;
 		if (hasVideoPlayback)
 			channel->updateVideoTime();
+		// Asset Xtras are drawn once per frame, or by updateStage
+		if (isScriptRunning && cast && cast->_type == kCastXtra)
+			continue;
 		if (cast && (cast->_type != kCastDigitalVideo || hasVideoPlayback) && cast->isModified()) {
 			channel->replaceWidget();
 			channel->setNeedsDraw();

@@ -64,6 +64,8 @@ public:
 	virtual bool isEditable() { return false; }
 	virtual void setEditable(bool editable) {}
 	virtual bool isModified() { return _modified; }
+	// Drawn in front of the other sprites, whatever its channel is
+	virtual bool isDirectToStage() { return false; }
 	virtual bool needsReload() { return _needsReload; }
 	bool isChanged() const { return _isChanged; }
 	void setModified(bool modified);
@@ -71,6 +73,8 @@ public:
 	virtual void updateWidget(Graphics::MacWidget *widget, Channel *channel) {}
 	virtual void updateFromWidget(Graphics::MacWidget *widget, bool spriteEditable) {}
 	virtual Common::Rect getInitialRect() { return _initialRect; }
+	// A copy of the picture as 32-bit RGBA, or nullptr. The caller has to free it.
+	virtual Graphics::Surface *getRGBImage() { return nullptr; }
 
 	virtual void setColors(uint32 *fgcolor, uint32 *bgcolor) { return; }
 	virtual uint32 getForeColor() { return 0; }
@@ -81,6 +85,14 @@ public:
 	bool hasProp(const Common::String &propName) override;
 	Datum getProp(const Common::String &propName) override;
 	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+	// Properties of the sprites which show this cast member, for Asset Xtras
+	virtual bool hasSpriteProp(const Common::String &propName) { return false; }
+	virtual Datum getSpriteProp(int spriteId, const Common::String &propName) { return Datum(); }
+	virtual void setSpriteProp(int spriteId, const Common::String &propName, const Datum &value) {}
+	// Methods of these sprites. The sprite is the first argument, unless there is a target.
+	virtual Symbol getSpriteMethod(const Common::String &methodName) { return Symbol(); }
+	// Called before a frame is drawn, if a sprite shows this member. May run Lingo.
+	virtual void runEvents() {}
 	bool hasField(int field) override;
 	Datum getField(int field) override;
 	void setField(int field, const Datum &value) override;
