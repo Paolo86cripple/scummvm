@@ -912,6 +912,9 @@ static void t2PlayReel(CORO_PARAM, int x, int y, bool bRestore, int speed, SCNHA
 		if (_ctx->bPrinciple && AboutToJumpOrEnd(&_ctx->thisAnim)) {
 			_vm->_actor->IncLoopCount(_ctx->reelActor);
 			_ctx->loopBase = _ctx->frameCount;
+			// The new pass has not shown a frame yet: don't let WAITFRAME
+			// see the stale end-of-pass step count.
+			_vm->_actor->StoreActorLoopSteps(_ctx->reelActor, 0);
 		}
 
 		if (StepAnimScript(&_ctx->thisAnim) == ScriptFinished)
