@@ -149,6 +149,8 @@ public:
 	void StoreActorPos(int ano, int x, int y);
 	void StoreActorSteps(int ano, int steps);
 	int GetActorSteps(int ano);
+	void StoreActorLoopSteps(int ano, int steps);
+	int GetActorLoopSteps(int ano);
 
 	void StoreActorZpos(int ano, int z, int column = -1);
 	int GetActorZpos(int ano, int column);

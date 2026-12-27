@@ -79,6 +79,7 @@ struct ACTORINFO {
 	bool		bTalking;
 
 	int			steps;
+	int			loopSteps;	// Noir: frames shown since the current loop pass began
 	int			loopCount;
 
 	// DW2 new fields and alternates
@@ -523,6 +524,18 @@ int Actor::GetActorSteps(int ano) {
 	return _actorInfo[ano - 1].steps;
 }
 
+void Actor::StoreActorLoopSteps(int ano, int steps) {
+	assert(ano > 0 && ano <= _numActors); // illegal actor number
+
+	_actorInfo[ano - 1].loopSteps = steps;
+}
+
+int Actor::GetActorLoopSteps(int ano) {
+	assert(ano > 0 && ano <= _numActors); // illegal actor number
+
+	return _actorInfo[ano - 1].loopSteps;
+}
+
 void Actor::StoreActorZpos(int ano, int z, int column) {
 	assert(ano > 0 && ano <= _numActors); // illegal actor number
 
@@ -957,6 +970,7 @@ void Actor::SetActorLatestFilm(int ano, SCNHANDLE hFilm) {
 
 	_actorInfo[ano - 1].latestFilm = hFilm;
 	_actorInfo[ano - 1].steps = 0;
+	_actorInfo[ano - 1].loopSteps = 0;
 }
 
 SCNHANDLE Actor::GetActorLatestFilm(int ano) {

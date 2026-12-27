@@ -4010,16 +4010,47 @@ static void Vibrate() {
  */
 static void WaitFrame(CORO_PARAM, int actor, int frameNumber, bool escOn, int myEscape) {
 	CORO_BEGIN_CONTEXT;
+		int startLoops;
+		bool needWrap;
+		int lastSteps;
+		int stalled;
+		bool wrapped;
+		int steps;
 	CORO_END_CONTEXT(_ctx);
 
 	CORO_BEGIN_CODE(_ctx);
 
-	while (_vm->_actor->GetActorSteps(actor) < frameNumber) {
-		// Don't do it if it's not wanted
-		if (escOn && myEscape != GetEscEvents())
-			break;
+	if (TinselVersion == 3) {
+		// Noir uses WAITFRAME to start a second film in lockstep with a looping one
+		// (the pianist's mouth follows his body). The frame number refers to the
+		// current pass of the loop, so if that frame has already gone by, wait for
+		// the next pass instead of returning at once.
+		_ctx->startLoops = _vm->_actor->GetLoopCount(actor);
+		_ctx->needWrap = _vm->_actor->GetActorLoopSteps(actor) >= frameNumber;
+		_ctx->lastSteps = _vm->_actor->GetActorSteps(actor);
+		_ctx->stalled = 0;
+		for (;;) {
+			if (escOn && myEscape != GetEscEvents())
+				break;
+			_ctx->wrapped = _vm->_actor->GetLoopCount(actor) != _ctx->startLoops;
+			if (_vm->_actor->GetActorLoopSteps(actor) >= frameNumber && (_ctx->wrapped || !_ctx->needWrap))
+				break;
+			// A film that does not loop can never reach the frame again.
+			_ctx->steps = _vm->_actor->GetActorSteps(actor);
+			_ctx->stalled = (_ctx->steps == _ctx->lastSteps) ? _ctx->stalled + 1 : 0;
+			_ctx->lastSteps = _ctx->steps;
+			if (_ctx->stalled > 120)
+				break;
+			CORO_SLEEP(1);
+		}
+	} else {
+		while (_vm->_actor->GetActorSteps(actor) < frameNumber) {
+			// Don't do it if it's not wanted
+			if (escOn && myEscape != GetEscEvents())
+				break;
 
-		CORO_SLEEP(1);
+			CORO_SLEEP(1);
+		}
 	}
 
 	CORO_END_CODE;

@@ -716,6 +716,7 @@ static void t2PlayReel(CORO_PARAM, int x, int y, bool bRestore, int speed, SCNHA
 		bool bGotHidden;
 		int	stepCount;
 		int	frameCount;
+		int	loopBase;
 		bool bEscapedAlready;
 		bool	bPrinciple;	// true if this is the first column in a film for one actor
 		bool	bRelative;	// true if relative specified in script
@@ -739,6 +740,7 @@ static void t2PlayReel(CORO_PARAM, int x, int y, bool bRestore, int speed, SCNHA
 	_ctx->bGotHidden = false;
 	_ctx->stepCount = 0;
 	_ctx->frameCount = 0;
+	_ctx->loopBase = 0;
 
 	_ctx->bEscapedAlready = false;
 
@@ -902,12 +904,15 @@ static void t2PlayReel(CORO_PARAM, int x, int y, bool bRestore, int speed, SCNHA
 		if (_ctx->stepCount++ == 0) {
 			_ctx->frameCount++;
 			_vm->_actor->StoreActorSteps(_ctx->reelActor, _ctx->frameCount);
+			_vm->_actor->StoreActorLoopSteps(_ctx->reelActor, _ctx->frameCount - _ctx->loopBase);
 		}
 		if (_ctx->stepCount == speed)
 			_ctx->stepCount = 0;
 
-		if (_ctx->bPrinciple && AboutToJumpOrEnd(&_ctx->thisAnim))
+		if (_ctx->bPrinciple && AboutToJumpOrEnd(&_ctx->thisAnim)) {
 			_vm->_actor->IncLoopCount(_ctx->reelActor);
+			_ctx->loopBase = _ctx->frameCount;
+		}
 
 		if (StepAnimScript(&_ctx->thisAnim) == ScriptFinished)
 			break;
