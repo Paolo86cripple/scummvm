@@ -454,6 +454,9 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		maskChunk = 12;
 	if (!loadWalkMap(*source, maskChunk))
 		return false;
+	_smallPassageMask.clear();
+	if (_room->id == kPassage)
+		loadPassageMap();
 	if (_room->id == kTemple)
 		setTempleLevel(restore ? flag(kUpperPlatform) != 0 : entry == 7023);
 	if (entry == 2062) {
@@ -517,6 +520,9 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		_barPhoto = 0;
 		_barLoops = 0;
 	}
+	_yachtVerb = 0;
+	_roomFadeDuration = 0;
+	_roomFadeIn = true;
 	if (_room->id == kHallway && !restore)
 		setFlag(kSuitVerb, randomVariant(3));
 	if (_room->id == kSeaLock) {
@@ -533,6 +539,10 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		_seatedFrame = entry == 5010 && !restore ? 0 : 75;
 	}
 	_parrotFrame = 0;
+	if (chapter == 6 && (newChapter || restore))
+		_pirateActions = PirateActions();
+	if (_room->id == kBalcony)
+		initBalconyAnimations();
 	_offerGrog = _room->id == kOffice && randomVariant(2);
 	_doorDirection = 0;
 	if (_room->id == kHummers) {
@@ -851,6 +861,8 @@ bool RunawayEngine::canWalkToZone(byte zone) const {
 		return zone <= 11 && (flag(kWazowskiAway) || (zone != 5 && zone != 6));
 	case kTank:
 		return flag(kUpperWalkway) ? zone == 1 : zone >= 2 && zone <= 6;
+	case kPassage:
+		return zone != 4 || flag(kTrap) == 2;
 	case kTreasure:
 		if (flag(kGallery))
 			return zone == 1;
@@ -882,7 +894,8 @@ void RunawayEngine::walk(Common::Point target, byte facing, bool scripted, bool 
 	// use the zones behind the scenery, which determine the actor's draw order.
 	if (!scripted) {
 		Common::Array<byte> floor;
-		if (_room->id == kBeach || _room->id == kTemple || _room->id == kLookout || _room->id == kTank || _room->id == kTreasure) {
+		if (_room->id == kBeach || _room->id == kTemple || _room->id == kLookout || _room->id == kTank ||
+				_room->id == kPassage || _room->id == kTreasure) {
 			floor.assign(_maps.begin(), _maps.begin() + 256);
 			for (byte &zone : floor) {
 				if (!canWalkToZone(zone))
@@ -1145,12 +1158,20 @@ RunawayEngine::Combination RunawayEngine::itemAction(byte id) const {
 		return {_selected == kRing ? 344u : 343u, "PUT # IN @"};
 	if (_room->id == kCrypt && id == 2 && _selected == kStenchazol && flag(kNeedDistraction))
 		return {323, "LEAVE # AS CLOSE AS POSSIBLE TO THE TIKI TEMPLE"};
-	if (_room->id == kStatueMouth && id == 3 && _selected == kStrongBag && flag(kLiftedHat) && !flag(kCaughtSpider))
-		return {317, "PUT THE SPIDER UNDER THE HAT INTO THE BAG"};
 	if (_room->id == kCockpit && id == 6 && _selected == kHairClip && flag(kLeverSlips))
 		return {324, "BLOCK THE LEVER USING GINA'S #"};
 	if (_room->id == kPlane && id == 3 && flag(kUnlocked) && _selected != kSnowshoes)
 		return {_selected == kMonkey ? 70u : 317u, "PUT # IN @"};
+	if (_room->id == kHallway && id == 3 && _selected == kTrident && flag(kPassword))
+		return {319, "BLOCK THE DOOR SHUT USING THE TRIDENT"};
+	if (_room->id == kStairwell && (id == 6 || id == 8) && has(kCaseKey)) {
+		if (_selected == kTrident)
+			return {325, "FORCE OPEN THE GLASS CASE"};
+		if (_selected == kSaw)
+			return {325, "SMASH OPEN THE GLASS CASE"};
+	}
+	if (_room->id == kTank && id == 1 && _selected == kBroom && flag(kTestedDoor))
+		return {330, "BLOCK THE DOOR USING THE BROOM"};
 
 	for (uint i = 0; i < _room->itemCount; ++i) {
 		const ItemAction &entry = _room->items[i];
@@ -1261,7 +1282,7 @@ void RunawayEngine::drawGraphic(uint chunk, uint frame, int offsetX, int offsetY
 void RunawayEngine::drawRoom() {
 	if (_room->id == kLaunch && _backgroundChunk == 20) {
 		_screen.copyRectToSurface(_background, 0, kRunawayViewportTop, _background.getBounds());
-		drawGraphic(21, _animation ? _animationFrame : _speechIndex >= 0 && !_npcSpeaking ? _audio.mouth(_system->getMillis() - _speechStart) : 0);
+		drawChapterFive();
 		return;
 	}
 	if (_room->id == kCabin && _backgroundChunk == 31) {
@@ -1516,7 +1537,11 @@ void RunawayEngine::drawBrian() {
 	} else {
 		ready = _bodyIdle || _actor.setFrame(_facing, _walk.frame(), head);
 	}
-	if (ready)
+	if (!ready)
+		return;
+	if (!_smallPassageMask.empty())
+		drawSmallPassageBrian(params);
+	else
 		_actor.draw(_screen, params, _mask, _maps);
 }
 
@@ -1565,6 +1590,18 @@ Common::U32String RunawayEngine::hotspotName(byte id) const {
 			return _strings.translate("DOORMAT WITH ROLL OF TAPE ON TOP");
 		if (id == 13 && flag(kSawPlatform))
 			return _strings.translate("MOTORIZED PLATFORM");
+	} else if (_room->id == kStatueHead) {
+		if (id == 7 && flag(kSawCrown))
+			return _strings.translate("CROWN");
+		if ((id == 8 || id == 9) && flag(kSawEar))
+			return _strings.translate("EAR-HORN");
+	} else if (_room->id == kCrypt && id == 4 && flag(kSawGod)) {
+		return _strings.translate("POULTRY GOD");
+	} else if (_room->id == kBallRoom && has(kAmoebaChart)) {
+		if (id == 2 || id == 6)
+			return _strings.translate("AMOEBA");
+		if (id == 4 || id == 5)
+			return _strings.translate(id == 4 ? "POINT A" : "POINT B");
 	}
 	if (_room->id == kRiver && id == 1 && flag(kSawTower))
 		return _strings.translate("WAZOWSKI'S CABIN");
@@ -1629,6 +1666,8 @@ Common::U32String RunawayEngine::hotspotName(byte id) const {
 			id = 17;
 		else if (id == 6 && flag(kCutHead))
 			id = 16;
+		else if (id == 7 && flag(kCheckedWire))
+			id = 14;
 	}
 	const Hotspot *spot = hotspot(id);
 	if (!spot)
