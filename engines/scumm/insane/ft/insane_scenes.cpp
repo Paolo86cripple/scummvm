@@ -692,7 +692,7 @@ void Insane::setEnemyCostumes() {
 	smlayer_setActorLayer(0, 1, 1);
 	smlayer_setActorLayer(0, 2, 5);
 	smlayer_setActorLayer(0, 0, 10);
-	smlayer_putActor(0, 2, _actor[0].x+11, _actor[0].y1+102, _smlayer_room2);
+	smlayer_putActor(0, 2, _actor[0].x+17, _actor[0].y1+102, _smlayer_room2);
 	smlayer_putActor(0, 1, _actor[0].x, _actor[0].y1+200, _smlayer_room2);
 	smlayer_putActor(0, 0, _actor[0].x, _actor[0].y1+200, _smlayer_room2);
 
@@ -1248,9 +1248,10 @@ void Insane::postCase8(byte *renderBitmap, int32 codecparam, int32 setupsan12,
 	if (curFrame >= maxFrame && !_needSceneSwitch) {
 		_actor[0].damage = 0;
 
+		// The 1995 release resumes from the mine fight position (_continueFrame)
 		if (_firstBattle) {
 			queueSceneSwitch(13, _smush_minefiteFlu, "minefite.san", 64, 0,
-							 _continueFrame, 1300);
+							 _continueFrame1, 1300);
 		} else {
 			if ((_vm->_game.features & GF_DEMO) && (_vm->_game.platform == Common::kPlatformDOS)) {
 				queueSceneSwitch(1, 0, "minedriv.san", 64, 0, 0, 0);
@@ -1259,7 +1260,7 @@ void Insane::postCase8(byte *renderBitmap, int32 codecparam, int32 setupsan12,
 					queueSceneSwitch(21, 0, "rottfite.san", 64, 0, 0, 0);
 				} else {
 					queueSceneSwitch(1, _smush_minedrivFlu, "minedriv.san", 64, 0,
-							 _continueFrame, 1300);
+							 _continueFrame1, 1300);
 				}
 			}
 		}
@@ -1374,6 +1375,7 @@ void Insane::postCase12(byte *renderBitmap, int32 codecparam, int32 setupsan12,
 		case EN_TORQUE:
 			turnBen(false);
 			writeArray(1, _posFatherTorque);
+			_currSceneId = 0;
 			smush_setToFinish();
 			break;
 		case EN_ROTT1:
