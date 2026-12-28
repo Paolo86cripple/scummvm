@@ -64,18 +64,37 @@ public:
 
 	virtual void resize(int w, int h);
 	bool processEvent(Common::Event &event) override;
+	bool isTrackingMouse() const override { return _inTextSelection || _thumbOffset != -1 || _pressedArrow; }
 
 	bool needsRedraw() override { return _contentIsDirty || _cursorDirty; }
 
-	WindowClick isInScrollBar(int x, int y) const;
-	void setScrollBar(bool enable);
-	void resizeScrollBar(int w, int h);
+	bool isInScrollBar(int x, int y) const;
+	int getScrollPos() const { return _scrollPos; }
+	void setScrollPos(int pos);
+	/**
+	 * Lets the scroll bar go down to the last line, instead of the last full page.
+	 */
+	void setScrollToLastLine(bool enable) { _scrollToLastLine = enable; }
+	/**
+	 * Lets a click next to a wrapped line put the cursor behind the blank at its end, instead of before it.
+	 */
+	void setCursorBehindBlank(bool enable) { _cursorBehindBlank = enable; }
+	/**
+	 * Calculates where the text would be after scrolling by whole lines or pages.
+	 */
+	int getScrolledPos(int pos, int count, bool byPage) const;
+	/**
+	 * Calculates where the text would be to show the line of a character in the middle, if it is not visible.
+	 */
+	int getPosForChar(int pos, int index);
 
 	void setAutoSelect(bool enable) { _autoSelect = enable; }
 
 	void render();
 	void undrawCursor();
-	void drawStep(ManagedSurface *g, ManagedSurface *src,  ManagedSurface *border, int x, int y, int w, int h, int xoff, int yoff, uint32 transcolor, uint32 btcolor);
+	void drawFrame(ManagedSurface *g, uint32 borderColor, uint32 shadowColor);
+	void drawTextShadow(ManagedSurface *g, int xoff, int yoff, int size);
+	void drawStep(ManagedSurface *g, ManagedSurface *src, int x, int y, int w, int h, int xoff, int yoff, uint32 transcolor);
 	void draw(ManagedSurface *g, int x, int y, int w, int h, int xoff, int yoff);
 	bool draw(ManagedSurface *g, bool forceRedraw = false) override;
 	bool draw(bool forceRedraw = false) override;
@@ -89,6 +108,7 @@ public:
 	int getInterLinear() { return _canvas._interLinear; }
 	void setInterLinear(int interLinear);
 	void setMaxWidth(int maxWidth);
+	void setWordWrap(bool wordWrap);
 	void setDefaultFormatting(uint16 fontId, byte textSlant, uint16 fontSize,
 														uint16 palinfo1, uint16 palinfo2, uint16 palinfo3);
 	const MacFontRun &getDefaultFormatting() { return _defaultFormatting; }
@@ -119,6 +139,7 @@ public:
 	void setTextSize(int textSize);
 
 	int getTextSize(int start, int end);
+	int getTextLineHeight(int start, int end);
 	void setTextSize(int textSize, int start, int end);
 
 	uint32 getTextColor() { return _defaultFormatting.fgcolor; }
@@ -134,9 +155,15 @@ public:
 
 	// director text related-functions
 	int getMouseChar(int x, int y);
+	bool selectWord(int x, int y);
 	int getMouseWord(int x, int y);
-	int getMouseItem(int x, int y);
+	int getMouseItem(int x, int y, Common::u32char_type_t delimiter = ',');
 	int getMouseLine(int x, int y);
+	/**
+	 * Returns the left end of the base line of a character, relative to the text.
+	 */
+	Common::Point getCharPos(int index);
+	int getLineY(int line) const { return _canvas._text[line].y; }
 	Common::U32String getMouseLink(int x, int y);
 
 	/** List the links of the text in reading order. Links in tables are not listed. */
@@ -176,7 +203,6 @@ public:
 
 	void getChunkPosFromIndex(int index, uint &lineNum, uint &chunkNum, uint &offset);
 	void getRowCol(int x, int y, int *sx, int *sy, int *row, int *col, int *chunk_ = nullptr);
-	void getLineCharacter(int x, int y, int *sx, int *sy, int *line, int *character, int *chunk_ = nullptr);
 	Common::U32String getTextChunk(int startRow, int startCol, int endRow, int endCol, bool formatted = false, bool newlines = true);
 
 	Common::U32String getSelection(bool formatted = false, bool newlines = true);
@@ -200,8 +226,18 @@ public:
 	Common::U32String getPlainText();
 
 	void setSelRange(int selStart, int selEnd);
+	int getCursorIndex();
+	void setCursorIndex(int pos);
 
 	void scroll(int delta);
+	int getPageHeight() const;
+	uint getLineAt(int y) const;
+	int getScrollRange() const;
+	Common::Rect getScrollBar() const;
+	Common::Rect getThumb() const;
+	void drawScrollBar(ManagedSurface *g, uint32 black, uint32 white);
+	void drawMacOS9ScrollBar(ManagedSurface *g);
+	bool clickScrollBar(int x, int y);
 
 	// Markdown
 public:
@@ -212,6 +248,7 @@ private:
 	bool isCutAllowed();
 
 	void recalcDims();
+	void createMasks();
 
 	void drawSelection(int xoff, int yoff);
 	void updateCursorPos();
@@ -244,9 +281,11 @@ protected:
 
 	bool _fixedDims;
 	bool _scrollBar;
-	MacWindowBorder _scrollBorder;
-	ManagedSurface _borderSurface;
-	ManagedSurface _borderMaskSurface;
+	bool _scrollToLastLine = false;
+	bool _cursorBehindBlank = false;
+	int _thumbOffset = -1; // Where the thumb is dragged at
+	int _dragPos = -1; // Mac OS 9: where a dragged thumb will go, in pixels from the top of the bar
+	int _pressedArrow = 0; // Mac OS 9: -1 up, 1 down
 
 	int _selEnd;
 	int _selStart;
@@ -260,14 +299,16 @@ private:
 	ManagedSurface *_cursorSurface;
 	ManagedSurface *_cursorSurface2;
 
-	ManagedSurface *_glyphMaskSurface;
-	ManagedSurface *_charBoxMaskSurface;
+	ManagedSurface *_glyphMaskSurface = nullptr;
+	ManagedSurface *_charBoxMaskSurface = nullptr;
 
 	int _editableRow;
 
 	bool _addInputPadding;
 
 	bool _inTextSelection;
+	uint32 _lastClickTime = 0;
+	Common::Point _lastClickPos;
 	SelectedText _selectedText;
 	bool _selectionIsDirty;
 

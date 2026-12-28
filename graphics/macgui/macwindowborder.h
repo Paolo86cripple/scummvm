@@ -54,6 +54,15 @@ enum {
 	kWindowBorderMacOSNoBorderScrollbar
 };
 
+// Frames of Windows 95, which are drawn without bitmaps
+enum {
+	kWindowBorderWindowsSizeable = 2000,
+	kWindowBorderWindowsFixed,
+	kWindowBorderWindowsFixedNoClose,
+	kWindowBorderWindowsNoTitle,
+	kWindowBorderWindowsLine
+};
+
 struct BorderOffsets {
 	int left;
 	int right;
@@ -147,15 +156,22 @@ public:
 
 	void setScroll(int scrollPos, int scrollSize) { _scrollPos = scrollPos, _scrollSize = scrollSize; }
 
-	void drawTitle(ManagedSurface *g, int titleOffset, int minWidth);
+	void drawTitle(ManagedSurface *g, int titleOffset, int minWidth, bool active = true);
 
 	void drawScrollBar(ManagedSurface *g);
+
+	/** Draw a box of the title bar while the mouse holds it down. The box is a WindowClick. */
+	void drawPressedBox(ManagedSurface *g, const Common::Point &pos, int box) const;
 
 	// we should call this method as soon as the macwindowborder is constructed
 	void setWindow(MacWindow *window) { _window = window; }
 	void setWindowManager(MacWindowManager *wm) { _wm = wm; }
 
 	void setBorderType(int type);
+	bool isWindowsBorder() const { return _useInternalBorder && _borderType >= kWindowBorderWindowsSizeable; }
+
+	bool isInternalBorder() const { return _useInternalBorder; }
+	bool isMacOS9Border() const;
 
 	void disableBorder();
 
@@ -166,6 +182,8 @@ public:
 	void setBorder(Graphics::ManagedSurface *surface, uint32 flags, int lo = -1, int ro = -1, int to = -1, int bo = -1);
 	void setBorder(Graphics::ManagedSurface *surface, uint32 flags, const BorderOffsets &offsets);
 private:
+	void drawWindowsBorder(ManagedSurface &g, uint32 flags);
+
 	int _scrollPos, _scrollSize;
 	Common::String _title;
 

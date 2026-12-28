@@ -34,7 +34,7 @@ MacWidget::MacWidget(MacWidget *parent, int x, int y, int w, int h, MacWindowMan
 	_dims.left = x;
 	_dims.right = x + w + (2 * border) + (2 * gutter) + shadow;
 	_dims.top = y;
-	_dims.bottom = y + h + (2 * border) + gutter + shadow;
+	_dims.bottom = y + h + (2 * border) + gutter / 2 * 2 + shadow;
 
 	_fgcolor = fgcolor;
 	_bgcolor = bgcolor;
@@ -49,7 +49,7 @@ MacWidget::MacWidget(MacWidget *parent, int x, int y, int w, int h, MacWindowMan
 	_active = false;
 	_editable = false;
 
-	_borderColor = 0xff;
+	_borderColor = _wm->_pixelformat.isCLUT8() ? 0xff : _wm->_colorBlack;
 }
 
 MacWidget::~MacWidget() {

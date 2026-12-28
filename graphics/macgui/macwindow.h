@@ -65,6 +65,7 @@ enum WindowClick {
 	kBorderDragged,
 	kBorderResized,
 	kBorderMaximizeButton,
+	kBorderCollapseButton,
 };
 
 enum {
@@ -79,6 +80,8 @@ using namespace MacWindowConstants;
  */
 class BaseMacWindow : public MacWidget {
 public:
+	bool _wasActive = true;	// Before the last click
+
 	/**
 	 * Base constructor.
 	 * @param id ID of the window.
@@ -262,6 +265,19 @@ public:
 	void setInnerDimensions(const Common::Rect &r);
 
 	/**
+	 * Let the lower right corner of the content resize the window, for windows which draw a size box there.
+	 * @param size Width and height of the box, 0 for none.
+	 */
+	void setSizeBox(int size) { _sizeBox = size; }
+
+	/**
+	 * Set whether the border has a zoom box, which switches between the size of the window and the whole screen.
+	 */
+	void setZoomable(bool zoomable) { _borderIsDirty |= zoomable != _zoomable; _zoomable = zoomable; }
+	bool isZoomable() const { return _zoomable; }
+	bool isZoomed() const { return !_unzoomedDims.isEmpty(); }
+
+	/**
 	 * Set a background pattern for the window.
 	 * @param pattern
 	 */
@@ -337,7 +353,8 @@ public:
 	 * See BaseMacWindow.
 	 */
 	bool processEvent(Common::Event &event) override;
-	bool hasAllFocus() override { return _beingDragged || _beingResized; }
+	bool hasAllFocus() override { return _beingDragged || _beingResized || isTitleBox(_highlightedPart); }
+	bool isMacOS9Border() const { return _macBorder.isMacOS9Border(); }
 
 	/**
 	 * Set arbitrary border from a BMP data stream, with custom border offsets.
@@ -414,7 +431,12 @@ private:
 	void updateOuterDims();
 
 	bool isInCloseButton(int x, int y) const;
+	bool isInZoomButton(int x, int y) const;
+	static bool isTitleBox(WindowClick part) { return part == kBorderCloseButton || part == kBorderMaximizeButton || part == kBorderCollapseButton; }
+	Common::Rect getTitleBox(WindowClick part) const;
+	void toggleCollapse();
 	bool isInResizeButton(int x, int y) const;
+	void toggleZoom();
 	WindowClick isInScroll(int x, int y) const;
 
 protected:
@@ -439,6 +461,9 @@ private:
 
 	bool _scrollable;
 	bool _resizable;
+	int _sizeBox = 0;
+	bool _zoomable = false;
+	Common::Rect _unzoomedDims;	// Inner dimensions, empty if the window is not zoomed
 
 	bool _closeable;
 	bool _isTitleVisible;
@@ -449,6 +474,8 @@ private:
 	int _draggedX, _draggedY;
 
 	WindowClick _highlightedPart;
+	bool _isBoxPressed = false;	// The mouse is above the box which it holds down
+	bool _isCollapsed = false;	// Only the title bar is visible
 
 	Common::String _title;
 	Common::String _shadowedTitle;

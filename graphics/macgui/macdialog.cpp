@@ -47,6 +47,7 @@
 #include "common/events.h"
 #include "common/system.h"
 
+#include "graphics/cursorman.h"
 #include "graphics/font.h"
 #include "graphics/managed_surface.h"
 #include "graphics/primitives.h"
@@ -186,8 +187,9 @@ int MacDialog::run() {
 
 	_tempSurface->copyRectToSurface(_screen->getBasePtr(_bbox.left, _bbox.top), _screen->pitch, 0, 0, _bbox.width() + 1, _bbox.height() + 1);
 	_wm->pushCursor(kMacCursorArrow, nullptr);
+	CursorMan.showMouse(true);
 
-	while (!shouldQuit) {
+	while (!shouldQuit && !_shouldClose) {
 		Common::Event event;
 
 		while (g_system->getEventManager()->pollEvent(event)) {
@@ -213,6 +215,12 @@ int MacDialog::run() {
 				case Common::KEYCODE_ESCAPE:
 					_pressedButton = -1;
 					shouldQuit = true;
+					break;
+				case Common::KEYCODE_RETURN:
+				case Common::KEYCODE_KP_ENTER:
+					_pressedButton = _defaultButton;
+					shouldQuit = true;
+					break;
 				default:
 					break;
 				}

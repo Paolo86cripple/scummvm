@@ -742,7 +742,13 @@ void Channel::replaceWidget(CastMemberID previousCastId, bool force) {
 		return;
 	}
 
+	int cursor = -1;
 	if (_widget) {
+		// The cursor stays where it is when the text is changed, only Director 5 and 6 select everything
+		const int version = g_director->getVersion();
+		if ((version < 500 || version >= 700) && _sprite && _sprite->_castId == previousCastId && _widget->isEditable())
+			if (Graphics::MacText *text = dynamic_cast<Graphics::MacText *>(_widget))
+				cursor = text->getCursorIndex();
 		delete _widget;
 		_widget = nullptr;
 	}
@@ -766,6 +772,8 @@ void Channel::replaceWidget(CastMemberID previousCastId, bool force) {
 		_widget = _sprite->_cast->createWidget(bbox, this, _sprite->_spriteType);
 		if (_widget) {
 			_widget->_priority = _priority;
+			if (cursor != -1 && _sprite->_cast->_type == kCastText && _widget->_active)
+				((Graphics::MacText *)_widget)->setCursorIndex(cursor);
 			_widget->draw();
 
 			// Only auto-expanding text (and buttons) size the sprite from the widget:

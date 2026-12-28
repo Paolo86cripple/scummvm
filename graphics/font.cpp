@@ -39,6 +39,11 @@ int Font::getFontLeading() const {
 	return -1;
 }
 
+void Font::getUnderline(int &offset, int &thickness) const {
+	offset = 1;
+	thickness = 1;
+}
+
 int Font::getKerningOffset(uint32 left, uint32 right) const {
 	return 0;
 }
@@ -568,6 +573,10 @@ int Font::wordWrapText(const Common::String &str, int maxWidth, Common::Array<Co
 int Font::wordWrapText(const Common::U32String &str, int maxWidth, Common::Array<Common::U32String> &lines, int initWidth, uint32 mode) const {
 	Common::Array<bool> dummyLineContinuation;
 	return wordWrapTextImpl(*this, str, maxWidth, lines, dummyLineContinuation, initWidth, mode);
+}
+
+int Font::wordWrapText(const Common::String &str, int maxWidth, Common::Array<Common::String> &lines, Common::Array<bool> &lineContinuation, int initWidth, uint32 mode) const {
+	return wordWrapTextImpl(*this, str, maxWidth, lines, lineContinuation, initWidth, mode);
 }
 
 int Font::wordWrapText(const Common::U32String &str, int maxWidth, Common::Array<Common::U32String> &lines, Common::Array<bool> &lineContinuation, int initWidth, uint32 mode) const {

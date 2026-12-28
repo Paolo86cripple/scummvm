@@ -317,6 +317,13 @@ public:
 		uint16 width;
 		uint16 height;
 		CodecType codecType;
+		uint32 mediaType; // 'vide', 'soun', 'text' etc.
+		bool isEnabled;
+		Rect box;         // The place of the track in the movie
+		uint32 id;
+		bool isPreloaded; // Always loaded as a whole before it is played
+		String title;     // As set by SoundEdit
+		Array<uint32> chapterTracks; // IDs of the text tracks with the chapters of this one
 
 		Array<SampleDesc *> sampleDescs;
 
@@ -379,7 +386,8 @@ protected:
 	uint32 _duration;       // movie time
 	Rational _scaleFactorX;
 	Rational _scaleFactorY;
-	Array<Track *> _tracks;
+	Array<Track *> _tracks;    // Only the ones with a known codec type
+	Array<Track *> _allTracks;
 	Navigation _nav;
 	QTVRType _qtvrType;
 	uint16 _winX;
@@ -433,6 +441,7 @@ private:
 	int readWAVE(Atom atom);
 	int readESDS(Atom atom);
 	int readSMI(Atom atom);
+	int readCHAP(Atom atom);
 	int readCTYP(Atom atom);
 	int readWLOC(Atom atom);
 	int readNAVG(Atom atom);
@@ -444,6 +453,8 @@ private:
 	int readSTRT(Atom atom);
 	int readPLNK(Atom atom);
 	int readPNAV(Atom atom);
+	int readLOAD(Atom atom);
+	int readSEP(Atom atom);
 };
 
 /** @} */

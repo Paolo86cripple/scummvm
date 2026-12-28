@@ -41,7 +41,7 @@ static bool isSaveRoom(SceneId id, bool demo) {
 		return true;
 	return !demo && (isChapter1(id) || isHospitalReturnRoom(id) || id == kCasino || id == kRecreation || id == kTelevision ||
 		(isChapter3(id) && id != kPhoneCall && id != kBennett && id != kSheriff) || (isChapter5(id) && id != kSession) ||
-		id == kScaffold || id == kLaundry || id == kGoldenChicken);
+		id == kScaffold || id == kLaundry || id == kGoldenChicken || id == kConstruction || id == kRooftop || id == kAwning);
 }
 
 bool RunawayEngine::canSaveGameStateCurrently(Common::U32String *) {
@@ -72,17 +72,17 @@ Common::Error RunawayEngine::saveGameStream(Common::WriteStream *stream, bool) {
 	stream->writeByte(_state.items.size());
 	for (byte item : _state.items)
 		stream->writeByte(item);
-	if (isChapter3(_state.room)) {
-		stream->writeByte(_state.hospitalItems.size());
-		for (byte item : _state.hospitalItems)
+	if (isChapter3(_state.room) || (_state.room == kIroningRoom && _state.flags[kChapter6Phase])) {
+		const Common::Array<byte> &items = isChapter3(_state.room) ? _state.hospitalItems : _state.brianItems;
+		stream->writeByte(items.size());
+		for (byte item : items)
 			stream->writeByte(item);
 	}
 	return stream->err() ? Common::kWritingFailed : Common::kNoError;
 }
 
 Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) {
-	const byte version = stream->readByte();
-	if (version < 1 || version > kSaveVersion)
+	if (stream->readByte() != kSaveVersion)
 		return Common::kReadingFailed;
 	State state;
 	const Room *room = findRoom(stream->readUint16LE());
@@ -93,8 +93,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 	state.position.y = stream->readSint16LE();
 	state.facing = stream->readByte();
 	const int camera = stream->readSint16LE();
-	const uint flagCount = version == 1 ? kHospitalPhase : version == 2 ? kChapter6Phase : kFlagCount;
-	if (stream->read(state.flags, flagCount) != flagCount || state.facing > 7)
+	if (stream->read(state.flags, kFlagCount) != kFlagCount || state.facing > 7)
 		return Common::kReadingFailed;
 	for (uint i = 0; i < kFlagCount; ++i) {
 		byte limit = 1;
@@ -121,6 +120,8 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kLastHint:
 			limit = 37;
 			break;
+		case kVolunteerHint:
+		case kEscapeHint:
 		case kFanAction:
 		case kTVChannel:
 			limit = 8;
@@ -129,25 +130,45 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kHintGreeting:
 			limit = 7;
 			break;
+		case kReportsHint:
 		case kMissionTopic:
 			limit = 6;
 			break;
+		case kMoneyHint:
+		case kSeenChairs:
+		case kTriedPillow:
 		case kTriedSuitcase:
+		case kTriedDresser:
 			limit = 5;
 			break;
+		case kBedroomTableAction:
+		case kExaminedBoard:
+		case kPhoneDescription:
+		case kRibbonDescription:
+		case kNextHintGreeting:
+		case kWaxHint:
 		case kErnieTopic:
 		case kSeenSteel:
 		case kSeenRearSteel:
+		case kHitSlab:
 		case kTriedRaven:
 		case kTriedSlab:
 		case kTriedGraves:
 		case kTalkedToNice:
 		case kSeenSecurityDoor:
 		case kNextCall:
-		case kTriedDresser:
+		case kDresserAction:
 		case kSeenPictures:
 			limit = 4;
 			break;
+		case kDisguiseHint:
+		case kPoolHint:
+		case kSeenBookman:
+		case kTalkedToBookman:
+		case kIronAction:
+		case kBucketAction:
+		case kChairAction:
+		case kPingPongAction:
 		case kBennettAction:
 		case kAskedShow:
 		case kDuctEntrance:
@@ -168,8 +189,10 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kTriedTools:
 		case kTriedExit:
 		case kOutsideResults:
-		case kPhoneDescription:
-		case kRibbonDescription:
+		case kCableAction:
+		case kPropDescription:
+		case kManualDescription:
+		case kBoxDescription:
 		case kSeenAgatha:
 		case kSeenGrave:
 		case kReadSlab:
@@ -180,7 +203,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kCasinoHatch:
 		case kCoconutState:
 		case kBrianPortrait:
-		case kTriedPillow:
+		case kMarceloBookAction:
 		case kAskedHatch:
 		case kSeenDownstairs:
 		case kTriedForest:
@@ -190,6 +213,10 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kAskedAboutEnvelope:
 		case kAskedAboutFriend:
 		case kSheriffFarewell:
+		case kTriedCabinWardrobe:
+		case kTriedToilet:
+		case kTriedArmyChest:
+		case kPicturesAction:
 		case kTriedPaper:
 		case kSearchedDresser:
 		case kSeenBoxingPhoto:
@@ -206,6 +233,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kSeenFootball:
 		case kSeenShower:
 		case kSeenBathStove:
+		case kSeenCabinStove:
 		case kSearchedHoles:
 		case kTriedLaptopName:
 		case kTriedLaptopFamily:
@@ -214,6 +242,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kExaminedLight:
 		case kCallsMade:
 		case kTriedAlleyEnd:
+		case kChapter6Phase:
 		case kCaseContents:
 			limit = 3;
 			break;
@@ -231,6 +260,7 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kTriedTubs:
 		case kTriedClimb:
 		case kSeenPoolExit:
+		case kHintImage:
 		case kBowlState:
 		case kVacuumState:
 		case kSeenLadder:
@@ -265,6 +295,21 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kAskedResults:
 		case kSeenWreath:
 		case kSeenGraves:
+		case kFoodStandAction:
+		case kSeenCoconuts:
+		case kSeenCigars:
+		case kBookmanAction:
+		case kAtlasAction:
+		case kHitRaven:
+		case kMarceloTableAction:
+		case kBedAction:
+		case kTriedFlower:
+		case kTriedFrontSteel:
+		case kTriedRearSteel:
+		case kTriedRiggedAngel:
+		case kBasketDescription:
+		case kGloveDescription:
+		case kUrnDescription:
 		case kTalkRaven:
 		case kSeenCryptFromGrave:
 		case kBoxState:
@@ -298,21 +343,25 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kSeenSmallBox:
 		case kTriedBedroomPhoto:
 		case kTriedBall:
-		case kTriedCabinWardrobe:
+		case kTriedMakingBed:
+		case kTriedBoxes:
+		case kSeenDresser:
+		case kTriedDiscarding:
+		case kArmyChestAction:
+		case kGinaSuitcaseAction:
+		case kToiletAction:
+		case kCoffeeAction:
 		case kTriedGinaSuitcase:
+		case kSeenBathDoor:
 		case kSeenBathHole:
 		case kSeenToilet:
-		case kTriedToilet:
 		case kSeenArmyChest:
-		case kTriedArmyChest:
 		case kTriedCabinetHole:
 		case kSeenEmptyHole:
 		case kCalledFather:
 		case kExaminedMobile:
 		case kExaminedEnvelope:
 		case kExaminedArrow:
-		case kExaminedRope:
-		case kExaminedBow:
 		case kExaminedMask:
 		case kExaminedGloves:
 		case kExaminedPaddle:
@@ -358,13 +407,17 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kSeenSofa:
 		case kSeenArmchair:
 		case kTriedCooking:
+		case kSeenUtensils:
 		case kTriedUtensils:
 		case kSeenCabinFridge:
 		case kTriedCabinFridge:
 		case kAskedCoffee:
 		case kTriedCoffee:
 		case kTriedMakingCoffee:
-		case kChapter6Phase:
+		case kTriedGinaWindow:
+		case kTriedRoofWindow:
+		case kBullRoof:
+		case kBullLaundry:
 		case kStoryProgress:
 		case kLightRubble:
 		case kTestedRubble:
@@ -379,13 +432,18 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 	if ((isHospitalReturnRoom(state.room) && state.flags[kHospitalPhase] != kPlanningEscape) ||
 			(state.flags[kHospitalPhase] && (_demo || state.room / 1000 != 2)))
 		return Common::kReadingFailed;
-	const bool chapter6 = state.flags[kChapter6Phase] != 0;
-	if ((chapter6 && state.room / 1000 != 6) ||
-			(!chapter6 && (state.room == kScaffold || state.room == kLaundry || state.room == kGoldenChicken)) ||
+	const byte phase = state.flags[kChapter6Phase];
+	const bool chapter6 = phase != 0;
+	const bool gina = chapter6 && state.room == kIroningRoom;
+	if ((chapter6 && !gina && state.room / 1000 != 6) ||
+			(!chapter6 && state.room / 1000 == 6 && !isChapter5(state.room)) ||
+			(gina && phase != 2) || (state.room == kAwning && phase != 3) ||
 			(state.flags[kUsingLaundryWindow] && state.room != kLaundry))
 		return Common::kReadingFailed;
 	const uint count = stream->readByte();
-	if (count > (_demo ? 6 : isChapter1(state.room) ? 19 : chapter6 ? (uint)kTray : isChapter5(state.room) ? 10 : isChapter3(state.room) ? 17 : 26))
+	const uint maxItems = _demo ? 6 : isChapter1(state.room) ? 19 : chapter6 && !gina ? (uint)kTray :
+		isChapter5(state.room) ? 10 : isChapter3(state.room) ? 17 : 26;
+	if (count > maxItems)
 		return Common::kReadingFailed;
 	bool seen[kKey + 1] = {};
 	for (uint i = 0; i < count; ++i) {
@@ -409,17 +467,18 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		seen[item] = true;
 		state.items.push_back(item);
 	}
-	if (version >= 2 && isChapter3(state.room)) {
-		const uint hospitalCount = stream->readByte();
-		if (hospitalCount > kKey)
+	if (isChapter3(state.room) || gina) {
+		const uint savedCount = stream->readByte();
+		if (savedCount > (gina ? (uint)kTray : (uint)kKey))
 			return Common::kReadingFailed;
-		bool hospitalSeen[kKey + 1] = {};
-		for (uint i = 0; i < hospitalCount; ++i) {
+		bool savedSeen[kKey + 1] = {};
+		Common::Array<byte> &items = gina ? state.brianItems : state.hospitalItems;
+		for (uint i = 0; i < savedCount; ++i) {
 			const byte item = stream->readByte();
-			if (!isChapter2Item(item) || hospitalSeen[item])
+			if ((gina ? !item || item > kTray : !isChapter2Item(item)) || savedSeen[item])
 				return Common::kReadingFailed;
-			hospitalSeen[item] = true;
-			state.hospitalItems.push_back(item);
+			savedSeen[item] = true;
+			items.push_back(item);
 		}
 	}
 	if (stream->err() || stream->eos() || state.position.x < 0 || state.position.y < 0 ||

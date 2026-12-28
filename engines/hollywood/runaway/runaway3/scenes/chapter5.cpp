@@ -25,7 +25,7 @@ namespace Hollywood {
 namespace Runaway3 {
 
 void RunawayEngine::startChapter5() {
-	_state = State();
+	clearChapterState();
 	showChapterTitle(5);
 	_state.items.push_back(kAlleyFunnel);
 	enter(kAlley, Common::Point(989, 442), 4);
@@ -42,29 +42,18 @@ void RunawayEngine::startChapter5() {
 	say(0, 2);
 }
 
-uint32 RunawayEngine::chapter5Hint(int &image) {
+RunawayEngine::Hint RunawayEngine::chapter5Hint() {
 	// Mr Pendulo illustrates some clues only on a repeat call.
-	byte *flags = _state.flags;
-	const uint previous = flags[kLastHint];
+	const byte *flags = _state.flags;
 	auto hint = [&](byte step, uint32 line, int picture, bool alternate) {
-		if (step == previous) {
-			image = picture;
-			if (alternate) {
-				image += flags[kHintImage];
-				flags[kHintImage] ^= 1;
-			}
-		} else {
-			flags[kHintImage] = 0;
-			flags[kLastHint] = step;
-		}
-		return line;
+		if (alternate)
+			return Hint(line, repeatImage(step, picture, picture + 1));
+		return Hint(line, repeatedHint(step) ? picture : -1);
 	};
 
-	if (_state.room == kAlley || _state.room == kLadder) {
-		image = 0;
-		return 497000;
-	}
-	if (_state.room == kIroningRoom) {
+	if (_bank == 6)
+		return Hint(497000, 0);
+	if (_bank == 7) {
 		if (!flags[kWindowOpen])
 			return 2050010;
 		if (!hasItem(kScarf))
@@ -91,17 +80,12 @@ uint32 RunawayEngine::chapter5Hint(int &image) {
 		return hint(4, 699060, 3, true);
 	if (flags[kCoconutState] == 1)
 		return hint(5, 699100, 3, false);
-	if (!flags[kAskedMission] || !flags[kAskedGlue]) {
-		image = 5;
-		return flags[kAskedMission] ? 699120 : 699110;
-	}
+	if (!flags[kAskedMission] || !flags[kAskedGlue])
+		return Hint(flags[kAskedMission] ? 699120 : 699110, 5);
 	if (flags[kCoconutState] == 2)
 		return hint(8, 699130, 6, false);
-	if (!flags[kGaveCoconut]) {
-		image = previous == 9 ? 3 : 5;
-		flags[kLastHint] = 9;
-		return 699140;
-	}
+	if (!flags[kGaveCoconut])
+		return Hint(699140, repeatedHint(9) ? 3 : 5, 2050000);
 	if (!flags[kGrenadeUSB])
 		return hint(10, 699150, 7, false);
 	if (!flags[kEvidence])
@@ -112,6 +96,8 @@ uint32 RunawayEngine::chapter5Hint(int &image) {
 uint RunawayEngine::chapter5ItemFrame(byte item) const {
 	if (_bank == 7) {
 		static const byte frames[] = {0, 0, 1, 3, 5, 6, 7, 8, 10, 11, 12};
+		if (item == kCans && _state.flags[kPiercedCans])
+			return 2 * 6;
 		if (item == kBucket && _state.flags[kFullBucket])
 			return 4 * 6;
 		if (item == kScarf && _state.flags[kMarkedScarf])
@@ -165,6 +151,10 @@ void RunawayEngine::examineChapter5(byte item) {
 		uint variant = 0;
 		if (item == kTiePin || item == kCuffs || item == kIron)
 			variant = _random.getRandomBit();
+		if (item == kTiePin && flags[kPiercedCans] && _random.getRandomBit())
+			variant = 2;
+		if (item == kCans)
+			variant = flags[kPiercedCans];
 		if (item == kBucket)
 			variant = flags[kFullBucket] ? 2 : _random.getRandomBit();
 		if (item == kScarf)
@@ -211,7 +201,25 @@ void RunawayEngine::combineChapter5(byte item) {
 	_held = 0;
 	byte *flags = _state.flags;
 	if (_bank == 7) {
-		if (a == kJuice && b == kBucket) {
+		if (a == kCans && b == kTiePin) {
+			if (flags[kPiercedCans]) {
+				inventoryLine(12, 1);
+			} else {
+				inventoryLine(12, 0);
+				flags[kPiercedCans] = 1;
+				playMovie("DATAVE00.000", 197, 6010);
+			}
+		} else if (a == kCans && b == kCord) {
+			if (!flags[kPiercedCans]) {
+				inventoryLine(13, 0);
+			} else {
+				inventoryLine(13, 1);
+				removeItem(kCans);
+				removeItem(kCord);
+				showChapter5Item(kCommunicator, 13, 2);
+				take(kCommunicator, 0);
+			}
+		} else if (a == kJuice && b == kBucket) {
 			inventoryLine(11, 0);
 			_inventory = false;
 			removeItem(kJuice);

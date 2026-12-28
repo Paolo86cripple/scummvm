@@ -224,7 +224,7 @@ void RunawayEngine::combine(byte item) {
 		combineChapter1(item);
 	else if (isChapter3(_state.room))
 		combineChapter3(item);
-	else if (_state.flags[kChapter6Phase])
+	else if (_bank == 6 && _state.flags[kChapter6Phase])
 		combineChapter6(item);
 	else if (isChapter5(_state.room))
 		combineChapter5(item);
@@ -237,7 +237,7 @@ void RunawayEngine::examine(byte item) {
 		examineChapter1(item);
 	else if (isChapter3(_state.room))
 		examineChapter3(item);
-	else if (_state.flags[kChapter6Phase])
+	else if (_bank == 6 && _state.flags[kChapter6Phase])
 		examineChapter6(item);
 	else if (isChapter5(_state.room))
 		examineChapter5(item);
@@ -252,6 +252,8 @@ byte RunawayEngine::inventoryAt(Common::Point pos) const {
 
 void RunawayEngine::toggleMenuInventory() {
 	stopFightDialogue();
+	if (_state.room == kWorkshop && _ambientLine >= 0)
+		stopAmbientSpeech();
 	if (_demo && _state.room != kBedroom && _state.room != kCorridor)
 		return;
 	_inventory = !_inventory;
@@ -259,82 +261,121 @@ void RunawayEngine::toggleMenuInventory() {
 	_toolbarTime = 0;
 }
 
-void RunawayEngine::showHelp() {
-	const SceneId scene = _state.room;
-	const Common::Point camera = _camera;
-	int image = -1;
-	const byte previousHint = _state.flags[kLastHint];
-	uint32 line = _bank == 1 ? chapter1Hint(image) : _bank == 2 ?
-		(_state.flags[kHospitalPhase] ? chapter4Hint(image) : chapter2Hint(image)) :
-		_bank == 3 ? chapter3Hint(image) : _state.flags[kChapter6Phase] ? chapter6Hint(image) : chapter5Hint(image);
-	if (!line)
+void RunawayEngine::openGuide(bool hints) {
+	if (_demo || _busy || _inventory || _state.room == kEnd)
 		return;
-	const Room help = {kHelpRoom, kWidth, kHeight, 12, "RESOURCE.H01", 0, 0, 0};
-	if (!loadRoom(help)) {
-		fail("Cannot load the Runaway 3 help screen");
-		return;
-	}
-	_music.pause(true);
-	_musicCue.pause(true);
-	_ambientVoice.pause(true);
-	for (SoundChannel &channel : _ambience)
-		channel.pause(true);
-	_camera = Common::Point();
-	_state.room = kHelpRoom;
+	stopFightDialogue();
+	_busy = true;
+	_scrollLeft = _scrollRight = false;
 	_toolbarTime = _spot = 0;
-	byte &greeting = _state.flags[kHintGreeting];
-	if (!greeting) {
-		playMovie("DATAVH00.000");
-		for (uint i = 3; i <= 7; ++i)
-			speak(2000000 + i * 10, true);
-	} else if (greeting < _bank) {
-		speak(2002010, true);
-		speak(2002060, true);
-	}
-	greeting = _bank;
-	if (line == 497150) {
-		if (previousHint != 23) {
-			speak(line, true);
-			_state.flags[kLastHint] = 23;
-		}
-		line = choosePlanHint(image);
-	}
-	if (image >= 0) {
-		if (!loadBackground(help, 1))
-			fail("Cannot load the Runaway 3 hint display");
-		_animation = _bank == 1 ? 6 : _bank == 2 ? (_state.flags[kHospitalPhase] ? 9 : 7) : _bank == 3 ? 8 : 10;
-		_frame = image;
-	}
-	if (line)
-		speak(line, true);
-	if (line == 295870)
-		speak(295880, true);
-	if (line == 194510 && previousHint == 35)
-		speak(194520, true);
-	if (line == 699140 || line == 194420)
-		speak(2050000, true);
-	_animation = -1;
-	_state.room = scene;
-	_camera = camera;
-	_music.pause(false);
-	_musicCue.pause(false);
+	const byte held = _held;
+	_held = 0;
+	_ambientVoice.pause(true);
+	if (hints)
+		showHelp();
+	else
+		showAlmanac();
 	_ambientVoice.pause(false);
-	for (SoundChannel &channel : _ambience)
-		channel.pause(false);
-	if (running() && !loadRoom(*findRoom(scene)))
-		fail("Cannot return from the Runaway 3 help screen");
+	_held = held;
+	_cursor = -1;
+	_time = _system->getMillis();
+	_busy = false;
+}
+
+// Some commands change while the pointer stays on the same object.
+// The displayed verb and the response must use the same variant.
+void RunawayEngine::updateTimedCommands() {
+	byte *flags = _state.flags;
+	if (!_demo && (_state.room == kCorridor || _state.room == kBedroom || _state.room == kRecreation) &&
+			_time - _radiatorTime >= 6000) {
+		// All the hospital radiators share one verb, on a separate timer.
+		static const byte variants[] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10};
+		const bool tried = flags[flags[kChuckState] ? kTriedRepairedRadiator : kTriedRadiator];
+		_radiatorAction = tried ? variants[_random.getRandomNumber(ARRAYSIZE(variants) - 1)] : 0;
+		_radiatorTime = _time;
+	}
+	if (_state.room == kKurgan || _state.room == kIncinerator) {
+		if (flags[kFanAction] < 2 || _time - _commandTime < 6000)
+			return;
+		static const byte variants[] = {7, 7, 8, 8, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6};
+		byte next;
+		do {
+			next = variants[_random.getRandomNumber(ARRAYSIZE(variants) - 1)];
+		} while (flags[kFanAction] == next);
+		flags[kFanAction] = next;
+	} else if (_state.room == kCryptExterior) {
+		if (_time - _commandTime < 3000)
+			return;
+		if (flags[kSeenAtlas])
+			flags[kBallAction] = _random.getRandomBit();
+		flags[kAtlasAction] = _random.getRandomNumber(2);
+		flags[kMachineAction] = flags[kAgathaOutside] || _random.getRandomBit();
+		flags[kOutsideCableAction] = flags[kAskedCable] && _random.getRandomNumber(2) != 0;
+	} else if (_time - _commandTime < 4000) {
+		return;
+	} else if (_state.room == kCrypt || _state.room == kAngel || _state.room == kBasement) {
+		if (_state.room == kCrypt)
+			flags[kTombAction] ^= 1;
+		else if (_state.room == kAngel)
+			flags[kStatueAction] ^= 1;
+		// In the original the cable action stops changing as soon as Gina learns its name.
+		if (!flags[kAskedCable] || _restoredContent)
+			flags[kCableAction] = (flags[kCableAction] + 1 + _random.getRandomNumber(2)) % 4;
+	} else if (_state.room == kShed) {
+		if (flags[kTriedCrates])
+			flags[kShedCrate] = _random.getRandomNumber(4);
+	} else if (_state.room == kCabinBedroom || _state.room == kCabinBathroom || _state.room == kCabinInterior) {
+		updateCabinCommands();
+	} else if (_state.room == kBedroom) {
+		updateBedroomCommands();
+	} else if (_state.room == kCorridor && !_demo) {
+		_photoBoardAction = flags[kCasinoUnlocked] || flags[kUsedPhotoBoard] >= 2 ? _random.getRandomBit() : flags[kUsedPhotoBoard];
+	} else if (_state.room == kPhotos && !_demo) {
+		_markerActions ^= 0x7fff;
+	} else if (_state.room == kCasino && !_demo) {
+		if (flags[kSeenScales])
+			_scalesAction = _random.getRandomBit();
+		if (_restoredContent && !flags[kHospitalPhase])
+			_pokerTableAction = _random.getRandomNumber(2);
+	} else if (_state.room == kRecreation) {
+		flags[kChairAction] = (flags[kChairAction] + 1) % 4;
+		if (flags[kTriedBookman])
+			flags[kBookmanAction] = (flags[kBookmanAction] + 1) % 3;
+		flags[kPingPongAction] = flags[kHospitalPhase] == kMedicated ? 1 : 2 * flags[kGaveMint] + _random.getRandomBit();
+	} else if (_state.room == kLadder) {
+		flags[kFoodStandAction] = _random.getRandomBit() ? 0 : 1 + _random.getRandomBit();
+	} else if (_state.room == kIroningRoom) {
+		if (hasItem(kIron) || flags[kMarkedScarf])
+			flags[kIronAction] = _random.getRandomNumber(3);
+		if (hasItem(kBucket) || flags[kBucketOnWindow])
+			flags[kBucketAction] = _random.getRandomNumber(3);
+		flags[kSwitchAction] = flags[kChapter6Phase] && (!flags[kSeenSwitchJoke] || !_random.getRandomNumber(9));
+	} else if (_state.room == kTreatment) {
+		if (flags[kTriedTreatmentTable])
+			flags[kTableAction] ^= 1;
+	} else if (_state.room == kOffice) {
+		if (flags[kTriedPainting])
+			flags[kPaintingAction] ^= 1;
+		if (flags[kTriedBennett])
+			flags[kBennettAction] = (flags[kBennettAction] + 1) % 4;
+	} else {
+		return;
+	}
+	_commandTime = _time;
 }
 
 Verb RunawayEngine::defaultVerb(byte spot) const {
 	if (_inventory || spot >= kHelpButton || _state.room == kEnd)
 		return kUse;
 	if (isChapter3(_state.room)) {
-		if ((_state.room == kCabinBedroom && spot == 5) || (_state.room == kCabinExterior && spot == 12))
+		if (_state.room == kCabinInterior && (spot == 5 || spot == 6))
+			return kUse;
+		if (_state.room == kCabinExterior && spot == 12)
 			return kTalk;
 		if (spot == kTurnAround || spot == 1 || (_state.room == kCabinHallway && (spot == 2 || spot == 3)) ||
-				(_state.room == kBackPorch && (spot == 2 || spot == 3 || spot == 6)) ||
+				(_state.room == kBackPorch && (spot == 2 || spot == 3)) ||
 				(_state.room == kCabinInterior && (spot == 3 || spot == 20 || spot == 22 || spot == 28)) ||
-				(_state.room == kCabinExterior && ((spot >= 2 && spot <= 5) || spot == 8)) ||
+				(_state.room == kCabinExterior && spot >= 2 && spot <= 4) ||
 				(_state.room == kCabinBedroom && (spot == 2 || spot == 3)))
 			return kGo;
 		return kLook;
@@ -342,10 +383,10 @@ Verb RunawayEngine::defaultVerb(byte spot) const {
 	if (isChapter1(_state.room)) {
 		if ((_state.room == kWorkshop || _state.room == kCemeteryEntrance) && spot == 2)
 			return kTalk;
-		if ((_state.room == kGallery && (spot == 2 || spot == 4 || spot == 8 || spot == 9)) ||
-				((_state.room == kCemeteryEntrance || _state.room == kCrack) && spot == 4))
+		if ((_state.room == kGallery && (spot == 2 || spot == 4 || spot == 8)) ||
+				((_state.room == kCrack || (_state.room == kCemeteryEntrance && !_state.flags[kTriedExit])) && spot == 4))
 			return kGo;
-		if (((_state.room == kCrypt || _state.room == kCryptExterior) && spot == 4) || (_state.room == kGrave && spot == 8))
+		if ((_state.room == kCrypt || _state.room == kCryptExterior) && spot == 4)
 			return kTalk;
 		if (spot == 1 || (_state.room == kBasement && spot == 2) ||
 				((_state.room == kCrypt || _state.room == kCryptExterior || _state.room == kGrave) && (spot == 2 || spot == 3)) ||
@@ -353,13 +394,18 @@ Verb RunawayEngine::defaultVerb(byte spot) const {
 			return kGo;
 		return kLook;
 	}
-	if ((_state.room == kLaundry && spot == 11) ||
-			(_state.room == kLadder && spot == 2 && _state.flags[kCalledFinnegan] && !_state.flags[kPitchedStory]))
+	if (_state.room == kAlley && spot == 4 && _state.flags[kTriedAvenue] && _state.flags[kChapter6Phase] < 3)
+		return kLook;
+	if (_state.room == kLadder && spot == 2 && _state.flags[kCalledFinnegan] && !_state.flags[kPitchedStory])
 		return kTalk;
 	if ((_state.room == kAlley && spot >= 1 && spot <= (_state.flags[kLaundryUnlocked] ? 5 : 4)) ||
 			(_state.room == kScaffold && (spot == 1 || spot == 2)) ||
+			(_state.room == kConstruction && (spot == 1 || spot == 2)) ||
+			(_state.room == kAwning && spot == 1) ||
+			(_state.room == kRooftop && spot == 1) ||
+			(_state.room == kLadder && spot == 7 && _state.flags[kVisitedRoof]) ||
 			(_state.room == kGoldenChicken && spot == 1) ||
-			(_state.room == kLaundry && (spot == 1 || spot == 4 || spot == 5 || spot == 17)) ||
+			(_state.room == kLaundry && spot == 17) ||
 			(_state.room == kLadder && (spot == 1 || spot == 2 || spot == 8)) ||
 			((_state.room == kTent || _state.room == kCamp) && spot == 1))
 		return kGo;
@@ -375,40 +421,52 @@ Verb RunawayEngine::defaultVerb(byte spot) const {
 			(_state.room == kCorridor && ((spot >= 1 && spot <= 4) || spot >= 14)) ||
 			(_state.room == kPhotos && spot == 15))
 		return kGo;
-	if (((_state.room == kCasino || _state.room == kTelevision) && spot == 1) ||
+	if ((_state.room == kCasino && (spot == 1 || spot == 2)) || (_state.room == kTelevision && spot == 1) ||
 			(_state.room == kRecreation && (spot == 1 || spot == 2 || spot == 31)))
 		return kGo;
 	if ((_state.room == kCorridor && (spot == 5 || spot == 6 || spot == 9)) ||
-			(_state.room == kRecreation && (spot == 3 || spot == 4)))
+			(_state.room == kRecreation && (spot == 3 || spot == 4 || (spot >= 16 && spot <= 18))))
 		return kTalk;
 	return kLook;
 }
 
-Verb RunawayEngine::alternateVerb(byte spot) const {
-	if (!_inventory && _state.room == kCabinBathroom && spot == 1 && _state.flags[kTriedShower] >= 2)
-		return kUse;
-	if (!_inventory && ((_state.room == kGallery && spot == 7) || (_state.room == kCrack && (spot == 1 || spot == 4))))
+Verb RunawayEngine::nextVerb(byte spot, Verb verb) const {
+	if (_inventory)
+		return verb == kUse ? kLook : kUse;
+
+	const SceneId room = _state.room;
+	// The original varies which of three verbs is offered next.
+	// Cycle through all three so that each is always reachable.
+	if ((room == kOffice && spot == 2) || (room == kGrave && (spot == 7 || spot == 8)) ||
+			(room == kRecreation && spot == 26))
+		return verb == kTalk ? kLook : verb == kLook ? kUse : kTalk;
+
+	if (room == kDucts || (room == kAngel && spot == 1) || (room == kCrack && (spot == 1 || spot == 4)))
 		return kGo;
-	if (!_inventory && ((_state.room == kAngel && spot == 2) || (_state.room == kCemeteryPath && spot == 7)))
+	if (room == kCabinBathroom && spot == 1 && _state.flags[kTriedShower] >= 2)
+		return verb == kGo ? kUse : kGo;
+
+	// All other hotspots pair Look with one other verb.
+	if (verb != kLook)
+		return kLook;
+	const Verb first = defaultVerb(spot);
+	if (first != kLook)
+		return first;
+	if ((room == kGallery && (spot == 7 || spot == 9)) || (room == kAngel && spot == 2) ||
+			(room == kCemeteryEntrance && spot == 4) || (room == kCemeteryPath && spot == 7) ||
+			(room == kRecreation && spot == 10) || (room == kCabinExterior && (spot == 5 || spot == 8)) ||
+			(room == kBackPorch && spot == 6) || (room == kAlley && spot == 4) ||
+			((room == kLadder || room == kCamp) && spot == 6) ||
+			(room == kAwning && (spot == 3 || spot == 4)) || (room == kRooftop && (spot == 4 || spot == 5)) ||
+			(room == kLaundry && (spot == 1 || spot == 4 || spot == 5 || spot == 12)) ||
+			(room == kIroningRoom && ((spot == 1 && _state.flags[kWindowOpen]) || (spot == 10 && _state.flags[kChapter6Phase]))))
 		return kGo;
-	if (!_inventory && _state.room == kIroningRoom && spot == 1 && _state.flags[kWindowOpen])
-		return kGo;
-	if (!_inventory && _state.room == kDucts)
-		return kGo;
-	if (!_inventory && ((_state.room == kCasino && spot == 2) || (_state.room == kRecreation && spot == 10)))
-		return kGo;
-	if (!_inventory && _state.room == kRecreation && (spot == 16 || spot == 17 || spot == 18 || spot == 26))
+	if ((room == kBedroom && (spot == 1 || spot == 22 || spot == 26 || spot == 27)) ||
+			(room == kCabinBedroom && spot == 5) || (room == kAwning && spot == 2) ||
+			(room == kLaundry && spot == 11) || (room == kCamp && spot == 2) ||
+			(room == kTent && ((spot >= 2 && spot <= 4) || spot == 6)))
 		return kTalk;
-	if (!_inventory && _state.room == kLadder && spot == 6)
-		return kGo;
-	if (!_inventory && _state.room == kCamp && spot == 6)
-		return kGo;
-	if (!_inventory && ((_state.room == kCamp && spot == 2) ||
-			(_state.room == kTent && ((spot >= 2 && spot <= 4) || spot == 6))))
-		return kTalk;
-	if (!_inventory && _state.room == kBedroom && (spot == 1 || spot == 22 || spot == 26 || spot == 27))
-		return kTalk;
-	return defaultVerb(spot) == kLook ? kUse : kLook;
+	return kUse;
 }
 
 static Common::U32String expandCommand(const Common::U32String &custom, const Common::U32String &item, const Common::U32String &target) {
@@ -434,17 +492,44 @@ Common::U32String RunawayEngine::command() const {
 		return _held ? _strings.caption(7, 0, 3) + item : Common::U32String();
 	const Common::U32String target = _inventory ? _strings.caption(4, 0, itemLabel(_spot)) : hotspotName(_spot);
 	if (_held) {
-		Common::U32String custom = _inventory ? _strings.caption(6, 0, _held, _spot) : _strings.caption(3, roomNumber(_state.room), _spot, _held);
+		Common::U32String custom;
+		if (_inventory && _bank == 3)
+			custom = cabinInventoryCommand(_spot);
+		else if (_inventory)
+			custom = _strings.caption(6, 0, _held, _spot);
+		else if (_bank == 1)
+			custom = chapter1ItemCommand(_spot, _held);
+		else
+			custom = _strings.caption(3, roomNumber(_state.room), _spot, _held);
 		if (!_inventory && isChapter3(_state.room) && custom.empty())
 			custom = cabinItemCommand(_spot, _held);
-		if (!_inventory && _state.room == kGallery && _spot == 6) {
-			if (_held == kGlove && _state.flags[kGloveState])
-				custom = _strings.caption(3, 7, 10, 20);
-			if (_held == kUrn && _state.flags[kUrnState] == 2)
-				custom = _strings.caption(3, 7, 9, 20);
+		if (_inventory && _bank == 1) {
+			const bool heldTie = _held == kStrap || _held == kOtherStrap || _held == kRibbon;
+			const bool targetTie = _spot == kStrap || _spot == kOtherStrap || _spot == kRibbon;
+			const bool container = _spot == kWoodenBox || _spot == kUrn;
+			const byte other = container ? _held : _spot;
+			if ((_held == kUrn && _spot == kGlove) || (_held == kGlove && _spot == kUrn)) {
+				if (_state.flags[kUrnState] == 2)
+					custom = _strings.caption(6, 0, 20, 2);
+			} else if (_restoredContent && _held == kUrn && !_state.flags[kUrnState] && _spot == kBasket) {
+				custom = _strings.caption(6, 0, 22, 20);
+			} else if (_restoredContent && (container || _held == kWoodenBox || _held == kUrn) &&
+					(other == kCarKey || other == kCryptKey || other == kManual)) {
+				custom = _strings.caption(6, 0, 20, container ? 23 : 24);
+			} else if (heldTie && targetTie) {
+				custom = _strings.caption(6, 0, 12, _held == kRibbon || _spot == kRibbon ? 8 : 13);
+			} else if (_held == kTorch) {
+				custom = _strings.caption(6, 0, 20, 22);
+			} else if (heldTie || targetTie) {
+				custom = _strings.caption(6, 0, 20, heldTie ? 20 : 21);
+			} else if (_restoredContent && container && _held != kUrn && _held != kWoodenBox) {
+				custom = _strings.caption(6, 0, 20, 25);
+			} else if (_restoredContent && (_spot == kBollard || _spot == kProp)) {
+				return expandCommand(_strings.caption(6, 0, 21, 20), target, item);
+			} else if (_restoredContent && (_spot == kGrinder || _spot == kLongGrinder) && _held != kBasket) {
+				return expandCommand(_strings.caption(6, 0, 21, 21), target, item);
+			}
 		}
-		if (!_inventory && _state.room == kCrack && _spot == 2)
-			custom = _strings.caption(3, 12, 2, 1);
 		if (!_inventory && _state.room == kTent) {
 			if (_spot == 7 && _held == kGrenade && _state.flags[kGrenadeUSB])
 				custom = _strings.caption(3, roomNumber(kTent), 11, 5);
@@ -470,8 +555,35 @@ Common::U32String RunawayEngine::command() const {
 		if (!_inventory && _state.flags[kChapter6Phase] && custom.empty() &&
 				(_state.room == kScaffold || _state.room == kLadder || _state.room == kLaundry))
 			custom = _strings.caption(3, roomNumber(_state.room), _spot, 20);
-		if (!_inventory && _state.room == kAlley && custom.empty())
-			custom = _strings.caption(3, roomNumber(kAlley), _spot, 0);
+		if (!_inventory && _state.room == kConstruction && _held != kTray && custom.empty()) {
+			uint action = 20;
+			if (_spot == 3 && _held != kIronHook)
+				action = _held == kBlowtorch ? 21 : (_held == kHammer || _held == kRubble) ? 22 : 23;
+			custom = _strings.caption(3, roomNumber(kConstruction), _spot, action);
+		}
+		if (!_inventory && _state.room == kRooftop && _held != kAlleyFunnel && _held != kPlan && _held != kTray && custom.empty()) {
+			// Several targets share the same item captions in row 20.
+			uint action = 20;
+			if (_spot >= 6)
+				action = _held == kIronHook ? 27 : 28;
+			else if (_spot == 5)
+				action = _held == kIronHook ? 36 : 35;
+			else if (_spot >= 2) {
+				switch (_held) {
+				case kGasMask:
+				case kSuit: action = _spot == 4 ? 20 : 26; break;
+				case kSpray: action = 30; break;
+				case kRubble: action = 31; break;
+				case kBills:
+				case kTenMillion: action = 32; break;
+				case kHammer: action = 33; break;
+				case kIronHook: action = 34; break;
+				}
+			}
+			custom = _strings.caption(3, roomNumber(kRooftop), action == 20 ? _spot : 20, action);
+		}
+		if (!_inventory && (_state.room == kAlley || (_state.room == kAwning && _held != kPlan && _held != kTray)) && custom.empty())
+			custom = _strings.caption(3, roomNumber(_state.room), _spot, 0);
 		if (!_inventory && _state.room == kCamp && custom.empty())
 			custom = _strings.caption(3, roomNumber(kCamp), _spot, 1);
 		if (!_inventory && _state.room == kIroningRoom && custom.empty()) {
@@ -484,9 +596,55 @@ Common::U32String RunawayEngine::command() const {
 				action = 21;
 			custom = _strings.caption(3, roomNumber(kIroningRoom), _spot, action);
 		}
-		if (!_inventory && _state.room == kRecreation && _held == kPhotocopy && !custom.empty()) {
-			// The template names the photocopy and takes the recipient as its argument.
-			return expandCommand(custom, target, target);
+		if (_inventory && _bank == 2 && !_demo && !_state.flags[kHospitalPhase]) {
+			if (_held == kMachete && _spot != kFunnel)
+				custom = _strings.caption(6, 0, 40, 30);
+			else if (_held == kTube && _spot != kFunnel)
+				custom = _strings.caption(6, 0, 32, 30);
+			else if (_spot == kTube && _held != kFunnel && _held != kFlower && _held != kBox)
+				custom = _strings.caption(6, 0, 33, 30);
+		}
+		if (!_inventory && _state.room == kCasino) {
+			if (_spot == 3 && (_held == kWeight || _held == kForceps || _held == kIronBar || _held == kShackles))
+				custom = _strings.caption(3, roomNumber(kCasino), 3, 30);
+			else if (_restoredContent && !_state.flags[kHospitalPhase] && _spot <= 2 && custom.empty())
+				custom = _strings.caption(3, roomNumber(kCasino), 10, 29 + _spot);
+			else if (_restoredContent && !_state.flags[kHospitalPhase] && custom.empty() && (_held == kChips || _held == kFunnel))
+				custom = _strings.caption(3, roomNumber(kCasino), 10, _held);
+		}
+		if (!_inventory && _state.room == kPhotos && !_demo && _spot <= 14) {
+			if (_held == kMarker && _spot != 6) {
+				// The three staff portraits and Quickle start with their own captions.
+				static const byte captions[] = {0, 17, 18, 19, 16, 16, 6, 16, 23, 24, 25, 22, 16, 21, 20};
+				const bool alternate = (_markerActions & (1 << _spot)) != 0;
+				const bool specific = _spot <= 3 || _spot == 14;
+				const byte id = specific != alternate ? captions[_spot] : 16;
+				custom = _strings.caption(3, roomNumber(kPhotos), id, kMarker);
+			} else if (_held == kPen) {
+				custom = _strings.caption(3, roomNumber(kPhotos), 1, kPen);
+			}
+		}
+		if (!_inventory && _state.room == kRecreation) {
+			const uint room = roomNumber(kRecreation);
+			if (_held == kPhotocopy && !custom.empty()) {
+				// The template names the photocopy and takes the recipient as its argument.
+				return expandCommand(custom, target, target);
+			}
+			if (isRecreationRadiator(_spot) && canDamageRadiator(_held))
+				custom = _strings.caption(3, room, _state.flags[kChuckState] ? 51 : 50, 30);
+			else if (isRecreationRadiator(_spot) && (_held == kCandles || _held == kBowl))
+				custom = _strings.caption(3, room, 52, 30);
+			else if (_spot == 20 && _held == kMachete && _state.flags[kCutElastics])
+				custom = _strings.caption(3, room, 20, 30);
+			else if (_spot == 20 && _held != kMachete)
+				custom = _strings.caption(3, room, 20, 31);
+			else if (_held == kFlashlight && !isRecreationExit(_spot) &&
+					_spot != 3 && (_spot < 16 || _spot > 18) && _spot != 19)
+				custom = _strings.caption(3, room, 53, 30);
+			else if (custom.empty() && _spot != 11 && _held != kKurganBody)
+				custom = _strings.caption(3, room, _spot, 30);
+			else if (_spot == 11 && (_held == kMachete || _held == kForceps || _held == kIronBar))
+				custom = _strings.caption(3, room, 11, 30);
 		}
 		if (!_inventory && _state.room == kTreatment && custom.empty()) {
 			uint id = _spot;
@@ -500,11 +658,15 @@ Common::U32String RunawayEngine::command() const {
 		if (!_inventory && custom.empty() && (_state.room == kKurgan || _state.room == kBars || _state.room == kGrille))
 			custom = _strings.caption(3, roomNumber(_state.room), _spot, 30);
 		if (!_inventory && _state.room == kCorridor) {
-			if (_spot == 5 && _held != kFunnel && custom.empty()) {
-				if (_held == kMachete || _held == kElastics)
-					custom = _strings.caption(3, roomNumber(kCorridor), 5, _held == kMachete ? 30 : 31);
+			if ((_spot == 8 || _spot == 11) && _held == kWeight && _state.flags[kChuckState]) {
+				custom = _strings.caption(3, roomNumber(kCorridor), _spot, 30);
+			} else if ((_spot == 5 || _spot == 6) && _held != kFunnel && custom.empty()) {
+				if (_held == kMachete || _held == kElastics || _held == kTube)
+					custom = _strings.caption(3, roomNumber(kCorridor), _spot, _held == kMachete ? 30 : 31);
 				else
 					custom = _strings.caption(3, roomNumber(kCorridor), 30, 30);
+			} else if (_spot == 7) {
+				custom = _strings.caption(3, roomNumber(kCorridor), 7, 30);
 			} else if (_spot <= 4 || (_spot >= 14 && _spot <= 16)) {
 				custom = _strings.caption(3, roomNumber(kCorridor), 25, 30);
 			}
@@ -526,6 +688,14 @@ Common::U32String RunawayEngine::command() const {
 			case 16: action = 2; break;
 			case 12: action = 12; break;
 			case 15: action = 11; break;
+			case 17:
+				if (_held != kChips)
+					action = 13;
+				break;
+			case 20:
+				if (_held == kWeight && _state.flags[kChuckState])
+					action = 9;
+				break;
 			case 18:
 			case 19: action = 1; break;
 			case 36:
@@ -538,6 +708,8 @@ Common::U32String RunawayEngine::command() const {
 		}
 		if (_inventory && custom.empty())
 			custom = _strings.caption(6, 0, _spot, _held);
+		if (custom.empty() && target.empty())
+			return _strings.caption(7, 0, 3) + item;
 		if (custom.empty())
 			return _strings.caption(7, 0, 3) + item + _strings.caption(7, 0, 10) + target;
 		return expandCommand(custom, item, target);
@@ -581,24 +753,34 @@ Common::U32String RunawayEngine::command() const {
 		if (_verb == kUse && _state.room == kGrave && (_spot == 7 || _spot == 8))
 			id = 31;
 		if (_state.room == kCryptExterior) {
+			if (_verb == kUse && _spot == 5 && flags[kSeenAtlas])
+				id = 20 + flags[kBallAction];
 			if (_verb == kUse && _spot == 6)
 				id = 29;
-			if (_spot == 11 && _state.flags[kAskedMachine])
-				id = _verb == kLook ? 34 : 30;
-			if (_verb == kUse && _spot == 13 && _state.flags[kAskedCable])
-				id = 33;
+			if (_verb == kUse && _spot == 7)
+				id = 22 + flags[kAtlasAction];
+			if (_spot == 11) {
+				if (_verb == kUse)
+					id = (flags[kAskedMachine] ? 30 : 25) + flags[kMachineAction];
+				else if (flags[kAskedMachine])
+					id = 34;
+			}
+			if (_verb == kUse && _spot == 13 && flags[kAskedCable])
+				id = flags[kOutsideCableAction] ? 32 : 33;
 		}
+		// The same cable can be reached from three rooms.
+		const uint cable = !flags[kAskedCable] ? 0 : flags[kCableAction] < 2 ? 1 : flags[kCableAction] == 2 ? 0 : 2;
 		if (_verb == kUse && _state.room == kCrypt && _spot == 11)
-			id = 13;
+			id = cable == 1 ? 12 : cable == 2 ? 14 : 13;
 		if (_verb == kUse && _state.room == kAngel) {
 			if (_spot == 5)
 				id = 4;
 			if (_spot == 6 || _spot == 7)
-				id = _spot == 6 ? 30 : 33;
+				id = _spot == 6 ? 30 + cable : 33 + flags[kStatueAction];
 		}
 		if (_verb == kUse && _state.room == kBasement) {
 			switch (_spot) {
-			case 3: id = 30; break;
+			case 3: id = 30 + cable; break;
 			case 4: id = 33; break;
 			case 7: id = 19; break;
 			case 8: id = 21; break;
@@ -628,33 +810,51 @@ Common::U32String RunawayEngine::command() const {
 			if (_verb == kGo && _spot == 2)
 				id = _camera.y ? 25 : 26;
 			if (_verb == kUse && _spot == 4)
-				id = 20;
+				id = 20 + flags[kFoodStandAction];
 			if (_verb == kUse && _spot == 5)
 				id = 24;
 		}
+		if (_verb == kUse && _state.room == kConstruction) {
+			if (_spot == 3)
+				id = flags[kCraneOpen] ? 22 : 21 + flags[kTriedCrane];
+			if (_spot == 4 || _spot == 5)
+				id = (_spot == 4 ? 23 : 26) + (_time / (4 * kFrameTime)) % 3;
+			if (_spot == 6 && flags[kTakenRubble])
+				id = 20;
+		}
+		if (_verb == kUse && _state.room == kRooftop) {
+			if (_spot == 2 || _spot == 3)
+				id = 20;
+			if (_spot == 6) {
+				id = flags[kChapter6Phase] >= 2 ? 25 : 24;
+				if (flags[kTriedGinaWindow])
+					id = 25 + flags[kTriedGinaWindow];
+			}
+			if (_spot == 7 || _spot == 8)
+				id = 21 + flags[kTriedRoofWindow];
+		}
+		if (_verb == kTalk && _state.room == kAwning && _spot == 2 && flags[kTriedBull])
+			id = 5;
+		if (_verb == kLook && _state.room == kIroningRoom && _spot == 14)
+			id = 27 + flags[kSwitchAction];
 		if (_verb == kUse && _state.room == kIroningRoom) {
 			if (_spot == 3)
-				id = hasItem(kIron) || _state.flags[kMarkedScarf] ? 22 : 20;
+				id = hasItem(kIron) || flags[kMarkedScarf] ? 21 + flags[kIronAction] : 20;
 			if (_spot == 5)
-				id = hasItem(kBucket) || _state.flags[kBucketOnWindow] ? 24 : 20;
+				id = hasItem(kBucket) || flags[kBucketOnWindow] ? 21 + flags[kBucketAction] : 20;
 			if (_spot == 7)
 				id = hasItem(kJuice) || _state.flags[kFullBucket] ? 26 : 25;
 		}
 		if (_verb == kUse && _state.room == kTent && _spot == 7)
 			id = _state.flags[kGrenadeUSB] && !_state.flags[kEvidence] ? 11 : 10;
-		if (_verb == kUse && _state.room == kCamp && (_spot == 4 || _spot == 5))
-			id = _spot == 4 ? 20 + (hasItem(kCoconut) || _state.flags[kGaveCoconut]) : 22 + _state.flags[kTakenCigar];
-		if (_verb == kUse && _state.room == kBedroom) {
-			switch (_spot) {
-			case 2: id = 31; break;
-			case 3: id = 23; break;
-			case 4: id = 33; break;
-			case 9: id = 24; break;
-			case 16: id = 24; break;
-			case 18: id = 30; break;
-			case 19: id = 29; break;
-			}
+		if (_verb == kUse && _state.room == kCamp) {
+			if (_spot == 4)
+				id = flags[kSeenCoconuts] ? 20 + (hasItem(kCoconut) || flags[kGaveCoconut]) : 4;
+			if (_spot == 5)
+				id = flags[kSeenCigars] ? 22 + flags[kTakenCigar] : 4;
 		}
+		if (_verb == kUse && _state.room == kBedroom)
+			id = bedroomCommand(_spot);
 		if (_verb == kUse && isVentilationFan(_state.room, _spot)) {
 			const byte action = flags[kFanAction];
 			return _strings.caption(5, 0, action < 2 || action >= 7 ? 30 : 31, 3);
@@ -674,12 +874,46 @@ Common::U32String RunawayEngine::command() const {
 				id = 20 + flags[kPaintingAction];
 		}
 		if (_verb == kUse && _state.room == kCorridor && _spot == 10)
-			id = 31;
+			id = 30 + _photoBoardAction;
+		if (_verb == kUse && _state.room == kCasino) {
+			if (_spot == 4)
+				id = _scalesAction ? 10 : 11;
+			if (_spot == 7 && _restoredContent && !flags[kHospitalPhase])
+				id = 12 + _pokerTableAction;
+		}
+		if (!_demo && _verb == kUse && ((_state.room == kBedroom && _spot == 20) ||
+				(_state.room == kCorridor && (_spot == 8 || _spot == 11)) ||
+				(_state.room == kRecreation && isRecreationRadiator(_spot)))) {
+			if (_state.room == kCorridor && _spot == 8 && flags[kChuckState] == 1)
+				return _strings.caption(2, roomNumber(kCorridor), 34, kUse);
+			static const byte commands[] = {30, 31, 31, 32, 32, 32, 32, 33, 34, 35, 36};
+			return _strings.caption(5, 0, commands[_radiatorAction], kUse);
+		}
 		if (isChapter3(_state.room))
 			id = chapter3Command(_spot, _verb);
+		uint action = _verb;
+		if (_state.room == kRecreation) {
+			if (_spot == 2 && _verb == kGo && flags[kHospitalPhase])
+				action = 3;
+			if (_spot == 26 && _verb == kUse && flags[kBookmanAction])
+				id = 34;
+			if (_spot == 27 && _verb == kLook && flags[kSeenChairs])
+				action = 3;
+			if (_spot == 27 && _verb == kUse) {
+				id = 33;
+				action = 1 + flags[kChairAction];
+			}
+			if (_spot == 28 && _verb == kLook)
+				action = flags[kGaveMint] && flags[kHospitalPhase] != kMedicated ? 4 : 3;
+			if (_spot == 28 && _verb == kUse)
+				id = flags[kPingPongAction] == 2 ? 39 : 35 + flags[kPingPongAction];
+			if (_spot == 32 && _verb == kUse && hasTakenMarker())
+				id = 40;
+		}
+		if (_state.room == kLaundry && _spot == 12 && _verb == kGo)
+			action = kUse;
 		// The first search covers the entire room. Later searches use
 		// the individual furniture captions stored under verb 3.
-		uint action = _verb;
 		if (_state.room == kCabinInterior && _verb == kUse && isCabinFurniture(_spot)) {
 			action = flags[kSearchedCabin] ? 3 : 1;
 			if (!flags[kSearchedCabin])
@@ -720,14 +954,8 @@ void RunawayEngine::click(bool right) {
 			showHotspotMarkers();
 		else if (_spot == kInventoryButton)
 			toggleMenuInventory();
-		else if (!_demo && (_spot == kHelpButton || _spot == kAlmanacButton)) {
-			_busy = true;
-			if (_spot == kHelpButton)
-				showHelp();
-			else
-				showAlmanac();
-			_busy = false;
-		}
+		else if (_spot == kHelpButton || _spot == kAlmanacButton)
+			openGuide(_spot == kHelpButton);
 		return;
 	}
 	if (_inventory && !_spot) {
@@ -736,10 +964,7 @@ void RunawayEngine::click(bool right) {
 	}
 	if (right) {
 		if (_spot && _spot != kTurnAround && !(_state.room == kPhotos && _spot == 15)) {
-			if (!_inventory && _state.room == kOffice && _spot == 2)
-				_verb = _verb == kTalk ? kLook : _verb == kLook ? kUse : kTalk;
-			else
-				_verb = _verb == defaultVerb(_spot) ? alternateVerb(_spot) : defaultVerb(_spot);
+			_verb = nextVerb(_spot, _verb);
 			_cursorStart = _time;
 		}
 		return;
@@ -824,7 +1049,7 @@ void RunawayEngine::drawInventory() {
 }
 
 void RunawayEngine::drawSubtitle() {
-	const Common::U32String &subtitle = _subtitle.empty() ? _quickleText : _subtitle;
+	const Common::U32String &subtitle = _subtitle.empty() && _state.room != kHelpRoom ? _ambientText : _subtitle;
 	if (subtitle.empty() || (!ConfMan.getBool("subtitles") && !ConfMan.getBool("speech_mute")))
 		return;
 	Common::Array<Common::U32String> lines;
@@ -859,15 +1084,17 @@ void RunawayEngine::draw() {
 	}
 	if (!_choices.empty())
 		_choices.draw(_screen, _font, _mouse);
-	else if (_speaking || (!_inventory && _quickleLine >= 0))
+	else if (_speaking || (!_inventory && _ambientLine >= 0))
 		drawSubtitle();
-	else if (!_busy && _state.room != kEnd) {
-		const Common::U32String text = command();
-		if (!text.empty()) {
-			_screen.fillRect(Common::Rect(0, kHeight - 38, kWidth, kHeight), 0);
-			_font.drawString(_screen.surfacePtr(), text, 12, kHeight - 33, kWidth - 24, RunawayFont::getColor(15), Graphics::kTextAlignCenter);
-		}
-	}
+	else if (!_busy && _state.room != kEnd)
+		drawCommand(command());
+}
+
+void RunawayEngine::drawCommand(const Common::U32String &text) {
+	if (text.empty())
+		return;
+	_screen.fillRect(Common::Rect(0, kHeight - 38, kWidth, kHeight), 0);
+	_font.drawString(_screen.surfacePtr(), text, 12, kHeight - 33, kWidth - 24, RunawayFont::getColor(15), Graphics::kTextAlignCenter);
 }
 
 uint RunawayEngine::crossCursorTile(uint frame) {
@@ -907,6 +1134,8 @@ uint RunawayEngine::actionCursorTile(byte spot, Verb verb, uint frame, const Com
 			(_state.room == kCabinHallway && (spot == 6 || spot == 7)) ||
 			(_state.room == kCabinInterior && (spot == 5 || spot == 23)) ||
 			(_state.room == kCabinBathroom && spot == 2 && !_state.flags[kTakenLight]) ||
+			(_state.room == kConstruction && (spot == 6 || spot == 7)) ||
+			(_state.room == kIroningRoom && (spot == 8 || spot == 9)) ||
 			(_state.room == kLadder && spot == 3) || (_state.room == kCamp && (spot == 4 || spot == 5)) ||
 			(_state.room == kIroningRoom && ((spot >= 3 && spot <= 7) || spot == 12 || spot == 13));
 		if (take) {
@@ -991,6 +1220,12 @@ uint RunawayEngine::actionCursorTile(byte spot, Verb verb, uint frame, const Com
 		} else if (_state.room == kRecreation) {
 			direction = spot == 1 ? 2 : spot == 2 ? 11 : spot == 31 ? 9 : 0;
 			turn = spot == 2 || spot == 31;
+		} else if (_state.room == kConstruction) {
+			direction = spot == 1 ? 1 : 0;
+		} else if (_state.room == kRooftop) {
+			direction = spot == 1 ? 6 : spot == 4 ? 3 : 0;
+		} else if (_state.room == kAwning) {
+			direction = spot == 1 ? 1 : 0;
 		} else if (_state.room == kScaffold) {
 			direction = spot == 1 ? 3 : 6;
 		} else if (_state.room == kGoldenChicken) {

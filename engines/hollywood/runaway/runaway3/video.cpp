@@ -208,10 +208,17 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 		{4, 1, 99, 52}, {4, 60, 99, 53}, {4, 165, -1, 0}, {4, 244, 99, 54}, {4, 290, -1, 0},
 		{4, 819, 99, 56}, {4, 880, -1, 0},
 		{5, 40, 3, 10}, {5, 86, 3, 12}, {5, 154, -1, 0},
+		{8, 20, 0, 50}, {8, 77, 0, 51}, {8, 144, 0, 52}, {8, 200, -1, 0}, {8, 243, 0, 53},
+		{8, 274, -1, 0}, {8, 486, 0, 54}, {8, 520, -1, 0},
 		{9, 45, 91, 0}, {9, 105, 90, 0}, {9, 117, -1, 0}, {9, 155, 91, 1}, {9, 300, -1, 0},
 		{11, 400, 0, 13}, {11, 560, -1, 0},
+		{12, 6, 31, 3}, {12, 105, 31, 4}, {12, 200, -1, 0},
 		{13, 17, 0, 0}, {13, 170, 0, 1}, {13, 280, 0, 2}, {13, 370, -1, 0}, {13, 498, 0, 3},
 		{13, 672, -1, 0},
+		{18, 182, 6, 30}, {18, 221, 6, 31}, {18, 251, 6, 32}, {18, 317, 6, 33}, {18, 357, 6, 34},
+		{18, 380, 6, 35}, {18, 407, 6, 36}, {18, 445, 6, 37}, {18, 480, 6, 38}, {18, 549, 6, 39},
+		{18, 591, 6, 40}, {18, 620, -1, 0},
+		{20, 10, 0, 12}, {20, 42, 0, 11}, {20, 110, 0, 14}, {20, 138, -1, 0},
 		{22, 122, 91, 0}, {22, 302, -1, 0},
 		{23, 1, 25, 10}, {23, 150, 25, 11}, {23, 310, -1, 0},
 		{29, 186, 42, 3}, {29, 280, 42, 4}, {29, 342, -1, 0},
@@ -252,6 +259,17 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 		{91, 4373, 91, 27}, {91, 4470, -1, 0}, {91, 4482, 91, 28}, {91, 4589, 91, 29},
 		{91, 4691, 91, 30}, {91, 4740, -1, 0}
 	};
+	if (!strcmp(file, "DATAVH00.000")) {
+		if (frame == 75)
+			_audio.play("RESOURCE.S00", 17, Audio::Mixer::kSFXSoundType, _effect, 128, true);
+		else if (frame == 169)
+			_effect.setVolume(255);
+		else if (frame == 172)
+			_audio.play("RESOURCE.S02", 80, Audio::Mixer::kSFXSoundType, _footstep, 190);
+		else if (frame == 306)
+			_audio.play("RESOURCE.S00", 14, Audio::Mixer::kSFXSoundType, _effect, 190, true);
+		return;
+	}
 	if (!strcmp(file, "DATAVZ00.000")) {
 		creditsCue(frame);
 		return;
@@ -280,12 +298,24 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 	} else if (cabin && movie == 5) {
 		if (frame == 51 || frame == 74 || frame == 116)
 			playEffect(frame == 51 ? 60 : frame == 74 ? 61 : 59);
+		// Gina peers back into the well after the arrow hits the boot.
+		if (_restoredContent && frame == 160) {
+			const int index = _audio.findLine(lineId(10, 10));
+			_speaking = index >= 0 && _audio.playLine(index, _subtitle);
+			_speechStart = _system->getMillis();
+		} else if (frame > 160 && _speaking && _system->getMillis() - _speechStart >= _audio.lineDuration()) {
+			finishSpeech();
+		}
 	} else if (cabin && movie == 9 && frame == 1) {
 		playMusicCue(17);
 	} else if (cabin && movie == 18 && frame == 792) {
 		playMusicCue(19);
 	} else if (cabin && movie == 7 && frame == 1) {
 		playMusicCue(18);
+	} else if (ending && movie == 16 && frame == 1) {
+		playEffect(4);
+	} else if (ending && movie == 19 && (frame == 4 || frame == 10)) {
+		playEffect(frame == 4 ? 68 : 69);
 	} else if (ending && movie >= 91) {
 		endingCue(movie, frame);
 	}
@@ -328,7 +358,8 @@ bool RunawayEngine::playMovieRange(const char *file, uint first, uint last) {
 	return playMovie(file, first, 0, 0, last - first);
 }
 
-bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint hold, uint last, uint extraLines) {
+bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint hold, uint last,
+                              uint speechDelay, const Common::Array<uint32> &following) {
 #ifdef USE_BINK
 	if (!running())
 		return false;
@@ -350,6 +381,7 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 		_npc = false;
 	int voice = speech ? _audio.findLine(speech) : -1;
 	uint32 voiceStart = 0;
+	uint nextLine = 0;
 	if (!first && voice >= 0 && _audio.playLine(voice, _subtitle))
 		voiceStart = _system->getMillis();
 	// The password sequence advances by one frame per typed character.
@@ -368,10 +400,16 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 			break;
 		}
 		if ((still || (!first && voiceStart)) && _system->getMillis() - voiceStart >= _audio.lineDuration()) {
-			// A description may span several consecutive speech records.
-			const uint32 next = voice >= 0 ? _audio.lineId(voice + 1) / 10 : 0;
-			if (next >= speech / 10 && next <= speech / 10 + extraLines && voice >= 0 && _audio.playLine(voice + 1, _subtitle)) {
-				++voice;
+			// Finish all records of one line before advancing to the next part of a description.
+			int next = -1;
+			if (voice >= 0 && _audio.lineId(voice + 1) / 10 == speech / 10) {
+				next = voice + 1;
+			} else if (nextLine < following.size()) {
+				speech = following[nextLine++];
+				next = _audio.findLine(speech);
+			}
+			if (next >= 0 && _audio.playLine(next, _subtitle)) {
+				voice = next;
 				voiceStart = _system->getMillis();
 				if (still) {
 					_screen.copyRectToSurface(*still, 0, 0, bounds);
@@ -395,7 +433,7 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 			if (image) {
 				if (!first || !speech) {
 					movieCue(file, frame);
-				} else if (frame == first) {
+				} else if (frame == first + speechDelay) {
 					if (voice >= 0)
 						_audio.playLine(voice, _subtitle);
 					voiceStart = _system->getMillis();

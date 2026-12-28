@@ -92,6 +92,9 @@ MacWindow::MacWindow(const MacWindow &source) :
 	_hasPattern(source._hasPattern),
 	_scrollable(source._scrollable),
 	_resizable(source._resizable),
+	_sizeBox(source._sizeBox),
+	_zoomable(source._zoomable),
+	_unzoomedDims(source._unzoomedDims),
 	_closeable(source._closeable),
 	_isTitleVisible(source._isTitleVisible),
 	_borderWidth(source._borderWidth),
@@ -228,11 +231,10 @@ bool MacWindow::draw(ManagedSurface *g, bool forceRedraw) {
 	if (!draw(forceRedraw))
 		return false;
 
-	g->blitFrom(*_composeSurface, Common::Rect(0, 0, _composeSurface->w, _composeSurface->h), Common::Point(_innerDims.left, _innerDims.top));
+	if (!_isCollapsed)
+		g->blitFrom(*_composeSurface, Common::Rect(0, 0, _composeSurface->w, _composeSurface->h), Common::Point(_innerDims.left, _innerDims.top));
 
-	uint32 transcolor = _wm->_pixelformat.isCLUT8() ? _wm->_colorGreen : 0;
-
-	g->transBlitFrom(_borderSurface, Common::Rect(0, 0, _borderSurface.w, _borderSurface.h), Common::Point(_dims.left, _dims.top), transcolor);
+	g->transBlitFrom(_borderSurface, Common::Rect(0, 0, _borderSurface.w, _borderSurface.h), Common::Point(_dims.left, _dims.top), _wm->_colorGreen);
 
 	return true;
 }
@@ -248,7 +250,9 @@ uint32 MacWindow::getBorderFlags() const {
 	uint32 flags = 0;
 	if (_active)
 		flags |= kWindowBorderActive;
-	if (!_title.empty() && _borderType != 0x02 && _borderType != 0x03 && _borderType != 0x0a && _borderType != 0x0b)
+	// The types 1 to 15 which have no title bar
+	const bool hasNoTitleBar = _borderType == 0x01 || (_borderType >= 0 && _borderType < 0x10 && (_borderType & 2));
+	if (!_title.empty() && !hasNoTitleBar)
 		flags |= kWindowBorderTitle;
 	if (_hasScrollBar)
 		flags |= kWindowBorderScrollbar;
@@ -276,6 +280,11 @@ void MacWindow::updateInnerDims() {
 		return;
 
 	uint32 flags = getBorderFlags();
+
+	if (_isCollapsed) {
+		_innerDims.moveTo(_dims.left + _macBorder.getOffset().left, _dims.top + _macBorder.getOffset().top);
+		return;
+	}
 
 	if (_macBorder.hasBorder(flags) && _macBorder.hasOffsets()) {
 		_innerDims = Common::Rect(
@@ -308,6 +317,17 @@ void MacWindow::updateOuterDims() {
 		_dims = _innerDims;
 		_dims.grow(kBorderWidth);
 	}
+
+	// The title bar and the lower edge of the border
+	if (_isCollapsed)
+		_dims.bottom = _innerDims.top + 1;
+}
+
+void MacWindow::toggleCollapse() {
+	_isCollapsed = !_isCollapsed;
+	updateOuterDims();
+	_borderIsDirty = true;
+	_wm->setFullRefresh(true);
 }
 
 void MacWindow::drawBorder() {
@@ -327,6 +347,11 @@ void MacWindow::drawBorder() {
 		return;
 	}
 
+	if (_isBoxPressed && isTitleBox(_highlightedPart) && !_macBorder.isWindowsBorder() && getTitleBox(_highlightedPart).width() == 11) {
+		const Common::Rect box = getTitleBox(_highlightedPart);
+		_macBorder.drawPressedBox(g, Common::Point(box.left - _dims.left, box.top - _dims.top), _highlightedPart);
+	}
+
 	if (_highlightedPart == kBorderScrollUp || _highlightedPart == kBorderScrollDown) {
 		_macBorder.drawScrollBar(g);
 
@@ -337,10 +362,17 @@ void MacWindow::drawBorder() {
 }
 
 void MacWindow::drawBorderFromSurface(ManagedSurface *g, uint32 flags) {
-	if (_wm->_pixelformat.isCLUT8()) {
-		g->clear(_wm->_colorGreen);
+	g->clear(_wm->_colorGreen);
+	if (_isCollapsed) {
+		// The lowest line, its light and its shadow follow directly after the title bar
+		const int edge = 3;
+		ManagedSurface border(g->w, _innerDims.height() + _macBorder.getOffset().top + _macBorder.getOffset().bottom, g->format);
+		border.clear(_wm->_colorGreen);
+		_macBorder.blitBorderInto(border, flags);
+		g->blitFrom(border, Common::Rect(0, 0, g->w, g->h - edge), Common::Point(0, 0));
+		g->blitFrom(border, Common::Rect(0, border.h - edge, g->w, border.h), Common::Point(0, g->h - edge));
+		return;
 	}
-
 	_macBorder.blitBorderInto(*g, flags);
 }
 
@@ -436,11 +468,29 @@ void MacWindow::fillRect(ManagedSurface *g, int x, int y, int w, int h, int colo
 }
 
 WindowClick MacWindow::isInBorder(int x, int y) const {
+	if (isMacOS9Border() && _macBorder.getOffset().titleTop >= 0 && getTitleBox(kBorderCollapseButton).contains(x, y))
+		return kBorderCollapseButton;
+
+	if (_isCollapsed)
+		return isInCloseButton(x, y) ? kBorderCloseButton : _zoomable && isInZoomButton(x, y) ? kBorderMaximizeButton : kBorderBorder;
+
+	Common::Rect sizeBox(_innerDims.right - _sizeBox, _innerDims.bottom - _sizeBox, _innerDims.right, _innerDims.bottom);
+	// It is a part of the border in Mac OS 9 and reaches to the edge of the window
+	if (_sizeBox && isMacOS9Border()) {
+		sizeBox.right = _dims.right;
+		sizeBox.bottom = _dims.bottom;
+	}
+	if (sizeBox.contains(x, y))
+		return kBorderResizeButton;
+
 	if (_innerDims.contains(x, y))
 		return kBorderInner;
 
 	if (isInCloseButton(x, y))
 		return kBorderCloseButton;
+
+	if (_zoomable && isInZoomButton(x, y))
+		return kBorderMaximizeButton;
 
 	if (_resizable)
 		if (isInResizeButton(x, y))
@@ -453,20 +503,62 @@ WindowClick MacWindow::isInBorder(int x, int y) const {
 }
 
 bool MacWindow::isInCloseButton(int x, int y) const {
+	if (_macBorder.isWindowsBorder()) {
+		const BorderOffsets &offsets = _macBorder.getOffset();
+		const Common::Point pos(_innerDims.right - offsets.closeButtonLeft, _innerDims.top - offsets.closeButtonTop);
+		return Common::Rect(pos, offsets.closeButtonWidth, offsets.closeButtonWidth - 2).contains(x, y);
+	}
+
 	int bLeft = kBorderWidth;
 	int bTop = kBorderWidth;
 	if (_macBorder.hasOffsets()) {
 		bLeft = _macBorder.getOffset().left;
 		bTop = _macBorder.getOffset().top;
 	}
-	if (_macBorder.getOffset().closeButtonTop > -1 && _macBorder.getOffset().closeButtonLeft > -1 &&
-		_macBorder.getOffset().closeButtonWidth > 0) {
-		int closeButtonTop = _macBorder.getOffset().closeButtonTop;
-		int closeButtonLeft = _macBorder.getOffset().closeButtonLeft;
-		int closeWidth = _macBorder.getOffset().closeButtonWidth;
-		return (x >= _innerDims.left + closeButtonLeft && x < _innerDims.left + closeButtonLeft + closeWidth && y >= _innerDims.top - closeButtonTop && y < _innerDims.top - closeButtonTop + closeWidth);
-	}
+	if (_macBorder.getOffset().closeButtonTop > -1 && _macBorder.getOffset().closeButtonWidth > 0)
+		return getTitleBox(kBorderCloseButton).contains(x, y);
+	if (_macBorder.isInternalBorder())
+		return false;
 	return (x >= _innerDims.left - bLeft && x < _innerDims.left && y >= _innerDims.top - bTop && y < _innerDims.top);
+}
+
+// The mirror image of the close button on the Mac, to the left of it on Windows
+bool MacWindow::isInZoomButton(int x, int y) const {
+	const BorderOffsets &offsets = _macBorder.getOffset();
+	if (_macBorder.isWindowsBorder()) {
+		const Common::Point start(_innerDims.right - offsets.closeButtonLeft - offsets.closeButtonWidth - 2, _innerDims.top - offsets.closeButtonTop);
+		return Common::Rect(start, offsets.closeButtonWidth, offsets.closeButtonWidth - 2).contains(x, y);
+	}
+
+	return getTitleBox(kBorderMaximizeButton).contains(x, y);
+}
+
+Common::Rect MacWindow::getTitleBox(WindowClick part) const {
+	// Not all borders of Mac OS 9 have a close box
+	if (part == kBorderCollapseButton)
+		return Common::Rect(Common::Point(_innerDims.right - 10, _innerDims.top - 17), 11, 11);
+
+	const BorderOffsets &offsets = _macBorder.getOffset();
+	Common::Point pos(_innerDims.left + offsets.closeButtonLeft, _innerDims.top - offsets.closeButtonTop);
+	if (part == kBorderMaximizeButton) {
+		pos.x = _innerDims.right - offsets.closeButtonLeft - offsets.closeButtonWidth;
+		if (isMacOS9Border())
+			pos.x -= 16;	// The collapse box is to the right of it
+	}
+	return Common::Rect(pos, offsets.closeButtonWidth, offsets.closeButtonWidth);
+}
+
+void MacWindow::toggleZoom() {
+	Common::Rect dims = _unzoomedDims;
+	_unzoomedDims = Common::Rect();
+	if (dims.isEmpty()) {
+		const BorderOffsets &offsets = _macBorder.getOffset();
+		_unzoomedDims = _innerDims;
+		dims = _wm->getScreenBounds();
+		dims = Common::Rect(dims.left + offsets.left, dims.top + offsets.top, dims.right - offsets.right, dims.bottom - offsets.bottom);
+	}
+	setInnerDimensions(dims);
+	setTitle(_title);
 }
 
 bool MacWindow::isInResizeButton(int x, int y) const {
@@ -527,13 +619,32 @@ WindowClick MacWindow::isInScroll(int x, int y) const {
 }
 
 bool MacWindow::processEvent(Common::Event &event) {
-	WindowClick click = isInBorder(event.mouse.x, event.mouse.y);
+	WindowClick click = _beingResized && _sizeBox ? kBorderResizeButton : isInBorder(event.mouse.x, event.mouse.y);
 
 	bool result = false;
 
+	// The first click on a window of the Mac only activates it
+	if (event.type == Common::EVENT_LBUTTONDOWN && !_wasActive && isTitleBox(click) && !_macBorder.isWindowsBorder())
+		click = kBorderNone;
+
+	if (isTitleBox(_highlightedPart)) {
+		const bool isInside = click == _highlightedPart;
+		if (event.type == Common::EVENT_MOUSEMOVE) {
+			if (isInside != _isBoxPressed)
+				_borderIsDirty = true;
+			_isBoxPressed = isInside;
+			return true;
+		}
+		if (event.type == Common::EVENT_LBUTTONUP && !isInside) {
+			setHighlight(kBorderNone);
+			return true;
+		}
+	}
+
 	switch (event.type) {
 	case Common::EVENT_MOUSEMOVE:
-		if (_wm->_mouseDown && _wm->_hoveredWidget && !_wm->_hoveredWidget->_dims.contains(event.mouse.x - _dims.left, event.mouse.y - _dims.top)) {
+		// Text fields keep the focus and the selection
+		if (_wm->_mouseDown && _wm->_hoveredWidget && !_wm->_hoveredWidget->isEditable() && !_wm->_hoveredWidget->_dims.contains(event.mouse.x - _dims.left, event.mouse.y - _dims.top)) {
 			_wm->_hoveredWidget->setActive(false);
 			// since we de-active the hoveredWidget, so we need to check whether it's the activeWidget of wm
 			if (_wm->getActiveWidget() == _wm->_hoveredWidget)
@@ -577,6 +688,7 @@ bool MacWindow::processEvent(Common::Event &event) {
 		break;
 	case Common::EVENT_LBUTTONDOWN:
 		setHighlight(click);
+		_isBoxPressed = isTitleBox(click);
 
 		if (click == kBorderBorder) {
 			_beingDragged = true;
@@ -598,6 +710,14 @@ bool MacWindow::processEvent(Common::Event &event) {
 
 		break;
 	case Common::EVENT_LBUTTONUP:
+		if (isTitleBox(click) && _highlightedPart != click)
+			click = kBorderBorder;	// Pressed somewhere else
+
+		if (click == kBorderMaximizeButton)
+			toggleZoom();
+		if (click == kBorderCollapseButton)
+			toggleCollapse();
+
 		if (_beingDragged || _beingResized) {
 			WindowClick click1 = _beingDragged ? kBorderDragged : kBorderResized;
 			if (_callback)
@@ -647,7 +767,13 @@ bool MacWindow::processEvent(Common::Event &event) {
 	event.mouse.y -= _dims.top;
 
 	MacWidget *w = findEventHandler(event, -_dims.left + _innerDims.left, -_dims.top + _innerDims.top);
-	if (w && w != this) {
+	MacWidget *active = _wm->getActiveWidget();
+	if ((event.type == Common::EVENT_MOUSEMOVE || event.type == Common::EVENT_LBUTTONUP) && active && active->isTrackingMouse()) {
+		// Text is also selected while the mouse is outside of it, even in another window
+		Common::Event ev(event);
+		ev.mouse += Common::Point(_dims.left, _dims.top) - active->getAbsolutePos();
+		result = active->processEvent(ev);
+	} else if (w && w != this) {
 		_wm->_hoveredWidget = w;
 
 		if (w->processEvent(event))
@@ -666,6 +792,7 @@ void MacWindow::setBorderType(int borderType) {
 	} else {
 		_macBorder.setBorderType(borderType);
 	}
+	_borderIsDirty = true;
 }
 
 void MacWindow::loadInternalBorder(uint32 flags) {

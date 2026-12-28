@@ -23,6 +23,7 @@
 #define IMAGE_PICT_H
 
 #include "common/array.h"
+#include "common/hashmap.h"
 #include "common/rect.h"
 #include "common/scummsys.h"
 #include "graphics/palette.h"
@@ -34,6 +35,7 @@ class SeekableReadStream;
 }
 
 namespace Graphics {
+class MacFontManager;
 struct Surface;
 }
 
@@ -44,6 +46,8 @@ namespace Image {
  * @ingroup image
  *
  * @brief Decoder for PICT images.
+ *
+ * Draws bitmaps, lines and shapes, and also text if there are fonts for it.
  *
  * Used in engines:
  * - Mohawk
@@ -64,6 +68,12 @@ public:
 	void destroy() override;
 	const Graphics::Surface *getSurface() const override { return _outputSurface; }
 	const Graphics::Palette &getPalette() const override { return _palette; }
+
+	/**
+	 * Sets the source of the fonts for text. Without one, text is left out.
+	 * It is not owned by the decoder.
+	 */
+	void setFontManager(Graphics::MacFontManager *fontManager) { _fontManager = fontManager; }
 
 	struct PixMap {
 		uint32 baseAddr;
@@ -89,20 +99,89 @@ public:
 private:
 	Common::Rect _imageRect;
 	Graphics::Palette _palette;
-	byte _penPattern[8];
-	Common::Point _currentPenPosition;
 	Graphics::Surface *_outputSurface;
+	uint16 _opcode;
 	bool _continueParsing;
+	bool _isQuickTime;
 	int _version;
 
+	// The state of QuickDraw
+	struct Color {
+		byte r, g, b;
+	};
+
+	struct Pattern {
+		byte data[8];
+	};
+
+	// In the coordinates of the surface. The mask has the size of the picture, it is empty for rectangles
+	struct Region {
+		Common::Rect bounds;
+		Common::Array<byte> mask;
+		int width;
+
+		Region() : bounds(-0x8000, -0x8000, 0x7fff, 0x7fff), width(0) {}
+		bool isRect() const { return mask.empty(); }
+		bool contains(int x, int y) const { return bounds.contains(x, y) && (isRect() || (x >= 0 && x < width && y >= 0 && y * width + x < (int)mask.size() && mask[y * width + x])); }
+		void intersect(const Region &region);
+	};
+
+	Common::Rect _frame; // What the surface shows
+	Region _clip;
+	Color _foreColor, _backColor, _opColor;
+	Pattern _backPattern, _penPattern, _fillPattern;
+	Common::Point _penPosition, _penSize, _ovalSize;
+	uint _penMode;
+	Common::Rect _lastRect;
+	int16 _startAngle, _arcAngle;
+	Common::Array<Common::Point> _lastPolygon;
+	Region _lastRegion;
+
+	Graphics::MacFontManager *_fontManager;
+	Common::HashMap<int, int> _fontIds;
+	uint16 _textFont, _textFace, _textSize, _textMode;
+	double _spaceExtra, _charExtra;
+	Common::Point _textPosition, _textNumerator, _textDenominator;
+
+	// As long as there is nothing else than a PixMap, it is the surface itself
+	bool _isPixMapOnly;
+	Common::Rect _pixMapRect;
+	uint _pixMapMode;
+	Region _pixMapClip;
+
+	Common::Array<byte> _mask;
+	Common::Rect _maskRect;
+
 	// Utility Functions
-	void unpackBitsRectOrRgn(Common::SeekableReadStream &stream, bool compressed, bool hasRegion);
-	void unpackBits(Common::SeekableReadStream &stream, bool compressed, bool hasRegion);
-	void unpackBitsRect(Common::SeekableReadStream &stream, bool withPalette, PixMap pixMap);
-	void unpackBitsLine(byte *out, uint32 length, Common::SeekableReadStream *stream, byte bitsPerPixel, byte bytesPerPixel);
-	void skipBitsRect(Common::SeekableReadStream &stream, bool withPalette);
+	static Common::Rect readRect(Common::SeekableReadStream &stream);
+	static Common::Point readPoint(Common::SeekableReadStream &stream);
+	static Color readColor(Common::SeekableReadStream &stream);
+	void readRegion(Common::SeekableReadStream &stream, Region &region);
+	static void readColorTable(Common::SeekableReadStream &stream, Graphics::Palette &palette);
+	Graphics::Surface *readPixels(Common::SeekableReadStream &stream, const PixMap &pixMap, const Common::Rect &srcRect, bool packed);
+	void skipOpcode(Common::SeekableReadStream &stream);
 	void decodeCompressedQuickTime(Common::SeekableReadStream &stream);
-	void outputPixelBuffer(byte *&out, byte value, byte bitsPerPixel);
+
+	// Drawing
+	class Pen;
+	Common::Rect toSurface(const Common::Rect &rect) const;
+	bool prepareSurface();
+	void createPalette();
+	static Color getColor(const Graphics::Surface &surface, const Graphics::Palette &palette, int x, int y);
+	uint32 findColor(const Color &color);
+	void setColor(int x, int y, const Color &color);
+	void drawColor(int x, int y, const Color &src, uint mode);
+	void drawBit(int x, int y, bool bit, uint mode);
+	void drawBitMap(const Graphics::Surface &bitMap, const Common::Rect &dst, uint mode, const Region &clip);
+	void drawPixMap(const Graphics::Surface &pixMap, const Graphics::Palette &palette, const Common::Rect &dst, uint mode, const Region &clip);
+	void fillMask(int left, int top, int right, int bottom, byte value = 1);
+	void paintMask(const Pattern &pattern, uint mode);
+	void drawLine(const Common::Point &start, const Common::Point &end);
+	void drawRoundRect(const Common::Point &ovalSize, bool isFrame);
+	void cutArc();
+	void drawPolygon(bool isFrame);
+	void drawRegion(bool isFrame);
+	void drawText(const Common::String &text);
 
 	// Opcodes
 	typedef void (PICTDecoder::*OpcodeProcPICT)(Common::SeekableReadStream &stream);
@@ -115,40 +194,34 @@ private:
 	};
 	Common::Array<PICTOpcode> _opcodes;
 
-	// Common Opcodes
-	void setupOpcodesCommon();
+	void setupOpcodes();
 	DECLARE_OPCODE(o_nop);
 	DECLARE_OPCODE(o_clip);
 	DECLARE_OPCODE(o_txFont);
 	DECLARE_OPCODE(o_txFace);
+	DECLARE_OPCODE(o_txMode);
+	DECLARE_OPCODE(o_spExtra);
+	DECLARE_OPCODE(o_chExtra);
+	DECLARE_OPCODE(o_fontName);
 	DECLARE_OPCODE(o_pnSize);
-	DECLARE_OPCODE(o_pnPat);
+	DECLARE_OPCODE(o_pnMode);
+	DECLARE_OPCODE(o_pattern);
+	DECLARE_OPCODE(o_pixPat);
+	DECLARE_OPCODE(o_ovSize);
+	DECLARE_OPCODE(o_origin);
+	DECLARE_OPCODE(o_oldColor);
+	DECLARE_OPCODE(o_rgbColor);
 	DECLARE_OPCODE(o_txSize);
 	DECLARE_OPCODE(o_txRatio);
-	DECLARE_OPCODE(o_versionOp);
-	DECLARE_OPCODE(o_shortLine);
-	DECLARE_OPCODE(o_shortLineFrom);
-	DECLARE_OPCODE(o_longText);
-	DECLARE_OPCODE(o_bitsRgn);
-	DECLARE_OPCODE(o_packBitsRgn);
+	DECLARE_OPCODE(o_line);
+	DECLARE_OPCODE(o_shape);
+	DECLARE_OPCODE(o_text);
+	DECLARE_OPCODE(o_bits);
 	DECLARE_OPCODE(o_shortComment);
 	DECLARE_OPCODE(o_longComment);
 	DECLARE_OPCODE(o_opEndPic);
 	DECLARE_OPCODE(o_headerOp);
-	DECLARE_OPCODE(o_versionOp1);
-
-	// Regular-mode Opcodes
-	void setupOpcodesNormal();
-	DECLARE_OPCODE(on_bitsRect);
-	DECLARE_OPCODE(on_packBitsRect);
-	DECLARE_OPCODE(on_directBitsRect);
-	DECLARE_OPCODE(on_compressedQuickTime);
-
-	// QuickTime-mode Opcodes
-	void setupOpcodesQuickTime();
-	DECLARE_OPCODE(oq_packBitsRect);
-	DECLARE_OPCODE(oq_directBitsRect);
-	DECLARE_OPCODE(oq_compressedQuickTime);
+	DECLARE_OPCODE(o_compressedQuickTime);
 };
 
 #undef DECLARE_OPCODE
