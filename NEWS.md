@@ -42,6 +42,12 @@ For a more comprehensive changelog of the latest experimental code, see:
 
  MADS:
    - MT32 crash fixes for Dragonsphere.
+   - Fix crash talking to auxiliary power in Rex Nebular room 103.
+   - Fix crash talking to the monkey in Rex Nebular room 209.
+   - Fix prisoner speech line count in Rex Nebular room 307.
+   - Fix crash entering the elevator in Rex Nebular room 701.
+   - Fix text spacing on platforms where char is unsigned.
+   - Add upper bound check for save slots.
 
  MM:
    - Integrated Dragoo84's M&M1 Bugfix and Enhanced Mode improvements pack
@@ -67,6 +73,8 @@ For a more comprehensive changelog of the latest experimental code, see:
  SCUMM:
    - Added optional hotspot highlighting with object names.
    - Various fixes to Full Throttle bike fights.
+   - Fixed rendering accuracy issues in the TurboGrafx-16 version of Loom, such
+     as at the twisted stairs and at the entrance of the forge.
 
  Sherlock:
    - Improved resource handling by not keeping entire resource files in memory at all times.

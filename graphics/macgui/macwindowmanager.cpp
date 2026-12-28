@@ -81,97 +81,154 @@ static const byte macCursorArrow[] = {
 };
 
 static const byte macCursorBeam[] = {
-	0, 0, 3, 3, 3, 0, 0, 3, 3, 3, 3,
-	3, 3, 0, 3, 0, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 0, 3, 0, 3, 3, 3, 3, 3, 3,
-	0, 0, 3, 3, 3, 0, 0, 3, 3, 3, 3,
+	3, 3, 3, 3, 0, 0, 3, 3, 3, 0, 0, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 0, 3, 0, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 0, 3, 0, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 0, 0, 3, 3, 3, 0, 0, 3, 3, 3, 3, 3,
 };
 
 static const byte macCursorBeamMask[] = {
-	2, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0,
-	0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0,
-	2, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0,
+	0, 0, 0, 0, 2, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 2, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0,
 };
-
 
 static const byte macCursorCrossHair[] = {
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
 };
+
+static const byte macCursorCrossHairMask[] = {
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+};
+
 static const byte macCursorWatch[] = {
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 0, 1, 1, 1, 1, 1, 1, 0, 1, 3,
-	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 3,
-	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 3,
-	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
-	0, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0,
-	0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 3,
-	0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 3,
-	3, 0, 1, 1, 1, 1, 1, 1, 0, 1, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 0, 1, 1, 1, 1, 1, 1, 0, 3, 3, 3, 3, 3, 3, 3,
+	0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 3, 3, 3, 3, 3, 3,
+	0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 3, 3, 3, 3, 3, 3,
+	0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 3, 3, 3, 3, 3,
+	0, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 3, 3, 3, 3, 3,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 3, 3, 3, 3, 3, 3,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 3, 3, 3, 3, 3, 3,
+	3, 0, 1, 1, 1, 1, 1, 1, 0, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3,
+};
+
+static const byte macCursorWatchMask[] = {
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
 };
 static const byte macCursorCrossBar[] = {
-	3, 3, 3, 0, 0, 0, 0, 3, 3, 3, 3,
-	3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3,
-	3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3,
-	3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3,
-	0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 3,
-	0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0,
-	0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0,
-	0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
-	3, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
-	3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3,
-	3, 3, 3, 0, 1, 1, 0, 0, 3, 3, 3,
-	3, 3, 3, 0, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 3, 3, 0, 0, 0, 0, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-	3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 1, 0, 0, 0, 0, 0, 1, 3, 3, 3, 3, 3,
+	3, 3, 3, 3, 1, 0, 1, 1, 1, 0, 0, 1, 3, 3, 3, 3,
+	3, 3, 3, 3, 1, 0, 1, 1, 1, 0, 0, 1, 3, 3, 3, 3,
+	1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1,
+	1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 3,
+	1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1,
+	1, 0, 1, 1, 1, 1, 0, 3, 0, 1, 1, 1, 1, 0, 0, 1,
+	1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1,
+	1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1,
+	3, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1,
+	3, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1,
+	3, 3, 3, 3, 1, 0, 1, 1, 1, 0, 0, 1, 3, 3, 3, 3,
+	3, 3, 3, 3, 1, 0, 0, 0, 0, 0, 0, 1, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 1, 0, 0, 0, 0, 0, 1, 3, 3, 3, 3,
+	3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3,
+};
+
+static const byte macCursorCrossBarMask[] = {
+	0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0,
+	0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0,
+	1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 2, 0, 2, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0,
+	0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
 };
 
 template<typename T>
@@ -199,6 +256,7 @@ MacWindowManager::MacWindowManager(uint32 mode, MacPatterns *patterns, Common::L
 	_activeWidget = nullptr;
 	_lockedWidget = nullptr;
 	_backgroundWindow = nullptr;
+	_activateBackground = true;
 
 	_mouseDown = false;
 	_hoveredWidget = nullptr;
@@ -408,8 +466,9 @@ void MacWindowManager::setLockedWidget(MacWidget *widget) {
 	_lockedWidget = widget;
 }
 
-void MacWindowManager::setBackgroundWindow(MacWindow *window) {
+void MacWindowManager::setBackgroundWindow(MacWindow *window, bool activateByClick) {
 	_backgroundWindow = window;
+	_activateBackground = activateByClick;
 }
 
 void MacWindowManager::clearWidgetRefs(MacWidget *widget) {
@@ -767,7 +826,7 @@ bool MacWindowManager::isMenuActive() {
 	return _menu->isVisible();
 }
 
-void MacWindowManager::setActiveWindow(int id) {
+void MacWindowManager::setActiveWindow(int id, bool toFront) {
 	if (_activeWindow == id)
 		return;
 
@@ -778,8 +837,26 @@ void MacWindowManager::setActiveWindow(int id) {
 
 	_windows[id]->setActive(true);
 
+	if (toFront) {
+		_windowStack.remove(_windows[id]);
+		_windowStack.push_back(_windows[id]);
+	}
+
+	_fullRefresh = true;
+}
+
+void MacWindowManager::moveWindowToBack(int id) {
 	_windowStack.remove(_windows[id]);
-	_windowStack.push_back(_windows[id]);
+	_windowStack.push_front(_windows[id]);
+
+	if (_activeWindow == id) {
+		for (auto it = _windowStack.reverse_begin(); it != _windowStack.end(); --it) {
+			if ((*it)->isVisible()) {
+				setActiveWindow((*it)->getId());
+				break;
+			}
+		}
+	}
 
 	_fullRefresh = true;
 }
@@ -1184,7 +1261,9 @@ bool MacWindowManager::processEvent(Common::Event &event) {
 		} else {
 			// here, we use _inEditableArea is distinguish whether the current Beam cursor is set by director or ourself
 			// if we are not in the editable area but we are drawing the Beam cursor, then the cursor is set by director, thus we don't replace it
-			if (getCursorType() == kMacCursorBeam && _inEditableArea) {
+			// The Beam also stays outside while the user is selecting text
+			const bool isSelecting = _activeWidget && _activeWidget->isTrackingMouse() && event.type != Common::EVENT_LBUTTONUP;
+			if (getCursorType() == kMacCursorBeam && _inEditableArea && !isSelecting) {
 				replaceCursor(_tempType, _cursor);
 				_inEditableArea = false;
 			}
@@ -1196,10 +1275,17 @@ bool MacWindowManager::processEvent(Common::Event &event) {
 		BaseMacWindow *w = *it;
 		if (_lockedWidget != nullptr && w != _lockedWidget)
 			continue;
+		// The windows in front of the background window get no keys when that is active
+		if (event.type == Common::EVENT_KEYDOWN && _backgroundWindow && _backgroundWindow->getId() == _activeWindow && w != _backgroundWindow)
+			continue;
 		if (w->hasAllFocus() || (event.type == Common::EVENT_KEYDOWN) ||
 				(w->isVisible() && w->getDimensions().contains(event.mouse.x, event.mouse.y))) {
-			if ((event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP) && (!_backgroundWindow || w != _backgroundWindow))
-				setActiveWindow(w->getId());
+			const bool isBackground = w == _backgroundWindow;
+			if (event.type == Common::EVENT_LBUTTONDOWN)
+				w->_wasActive = w->getId() == _activeWindow;
+			if (isBackground ? (event.type == Common::EVENT_LBUTTONDOWN && _activateBackground) :
+					(event.type == Common::EVENT_LBUTTONDOWN || event.type == Common::EVENT_LBUTTONUP))
+				setActiveWindow(w->getId(), !isBackground);
 
 			return w->processEvent(event);
 		}
@@ -1237,8 +1323,9 @@ void MacWindowManager::removeMarked() {
 		removeFromWindowList(*it);
 		if (_lockedWidget == *it)
 			_lockedWidget = nullptr;
+		if (_activeWindow == (*it)->getId())
+			_activeWindow = -1;
 		delete *it;
-		_activeWindow = -1;
 		_fullRefresh = true;
 	}
 	_windowsToRemove.clear();
@@ -1273,75 +1360,25 @@ void MacWindowManager::removeFromWindowList(BaseMacWindow *target) {
 }
 
 
-void MacWindowManager::addZoomBox(ZoomBox *box) {
-	_zoomBoxes.push_back(box);
-}
-
-void MacWindowManager::renderZoomBox(bool redraw) {
+void MacWindowManager::invertOutline(const Common::Rect &rect, bool isGray, const Common::Point &origin) {
 	Common::StackLock lock(_mutex);
 
-	if (!_zoomBoxes.size())
+	if (!_screen || rect.isEmpty())
 		return;
 
-	ZoomBox *box = _zoomBoxes.front();
-	uint32 t = g_system->getMillis();
-
-	MacPlotData pd(_screen, nullptr, &getPatterns(), Graphics::kPatternCheckers, 0, 0, {1, 1}, 0, true);
-
-	// Undraw the previous boxes
-	if (box->last.size() != 0) {
-		for (uint i = 0; i < box->last.size(); i++) {
-			Common::Rect r = box->last.remove_at(i);
-			zoomBoxInner(r, pd);
+	const PixelFormat &format = _screen->format;
+	const uint32 mask = format.bytesPerPixel == 1 ? 0xff : format.RGBToColor(0xff, 0xff, 0xff) ^ format.RGBToColor(0, 0, 0);
+	const Common::Rect screen(_screen->w, _screen->h);
+	for (int y = rect.top; y < rect.bottom; y++) {
+		const bool isEdge = y == rect.top || y == rect.bottom - 1;
+		for (int x = rect.left; x < rect.right; x += isEdge ? 1 : MAX(rect.width() - 1, 1)) {
+			const bool isDrawn = !isGray || (x - origin.x + y - origin.y) % 2 == 0;
+			if (isDrawn && screen.contains(x, y))
+				_screen->setPixel(x, y, _screen->getPixel(x, y) ^ mask);
 		}
 	}
 
-	if (box->nextTime > t)
-		return;
-
-	const int numSteps = 14;
-	// We have 15 steps in total, and we have flying rectange
-	// from switching 3/4 frames
-
-	int start, end;
-	// Determine, how many rectangles and what are their numbers
-	if (box->step <= 5) {
-		start = 1;
-		end = box->step - 1;
-	} else {
-		start = box->step - 4;
-		end = MIN(start + 3 - box->step % 2, 7);
-	}
-
-	for (int i = start; i <= end; i++) {
-		Common::Rect r(box->start.left   + (box->end.left   - box->start.left)   * i / 8,
-					   box->start.top    + (box->end.top    - box->start.top)    * i / 8,
-					   box->start.right  + (box->end.right  - box->start.right)  * i / 8,
-					   box->start.bottom + (box->end.bottom - box->start.bottom) * i / 8);
-
-		zoomBoxInner(r, pd);
-		box->last.push_back(r);
-	}
-
-	box->step++;
-	box->nextTime = box->startTime + 1000 * box->step * box->delay / 60;
-
-	if (redraw) {
-		g_system->copyRectToScreen(_screen->getPixels(), _screen->pitch, 0, 0, _screen->getBounds().width(), _screen->getBounds().height()); // zoomBox
-	}
-
-	if (box->step >= numSteps) {
-		delete _zoomBoxes[0];
-		_zoomBoxes.remove_at(0);
-	}
-}
-
-void MacWindowManager::zoomBoxInner(Common::Rect &r, Graphics::MacPlotData &pd) {
-	Primitives &primitives = getDrawPrimitives();
-	primitives.drawHLine(r.left, r.right, r.top, 0xff, &pd);
-	primitives.drawVLine(r.right, r.top, r.bottom, 0xff, &pd);
-	primitives.drawHLine(r.left, r.right, r.bottom, 0xff, &pd);
-	primitives.drawVLine(r.left, r.top, r.bottom, 0xff, &pd);
+	g_system->copyRectToScreen(_screen->getPixels(), _screen->pitch, 0, 0, _screen->w, _screen->h);
 }
 
 /////////////////
@@ -1362,33 +1399,19 @@ MacCursorType MacWindowManager::getCursorType() const {
 }
 
 void MacWindowManager::pushCursor(MacCursorType type, Cursor *cursor) {
+	const byte *data, *colors, *mask;
+	int w, h, hotspotX, hotspotY, transColor;
+
 	switch (type) {
 	case kMacCursorOff:
 		CursorMan.pushCursor(nullptr, 0, 0, 0, 0, 0);
 		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
 		break;
-	case kMacCursorArrow:
-		CursorMan.pushCursor(macCursorArrow, 11, 16, 1, 1, 3);
-		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorBeam:
-		if (g_system->getFeatureState(OSystem::kFeatureCursorMaskInvert))
-			CursorMan.replaceCursor(macCursorBeam, 11, 16, 3, 8, 3, NULL, macCursorBeamMask);
-		else
-			CursorMan.replaceCursor(macCursorBeam, 11, 16, 3, 8, 3);
-		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorCrossHair:
-		CursorMan.pushCursor(macCursorCrossHair, 11, 16, 5, 5, 3);
-		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorCrossBar:
-		CursorMan.pushCursor(macCursorCrossBar, 11, 16, 4, 4, 3);
-		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorWatch:
-		CursorMan.pushCursor(macCursorWatch, 11, 16, 5, 8, 3);
-		CursorMan.pushCursorPalette(cursorPalette, 0, 2);
+	default:
+		if (getBuiltInCursorData(type, data, colors, mask, w, h, hotspotX, hotspotY, transColor)) {
+			CursorMan.pushCursor(data, w, h, hotspotX, hotspotY, transColor, nullptr, mask);
+			CursorMan.pushCursorPalette(colors, 0, 2);
+		}
 		break;
 	case kMacCursorCustom:
 		if (!cursor) {
@@ -1403,33 +1426,19 @@ void MacWindowManager::pushCursor(MacCursorType type, Cursor *cursor) {
 }
 
 void MacWindowManager::replaceCursor(MacCursorType type, Cursor *cursor) {
+	const byte *data, *colors, *mask;
+	int w, h, hotspotX, hotspotY, transColor;
+
 	switch (type) {
 	case kMacCursorOff:
 		CursorMan.replaceCursor(nullptr, 0, 0, 0, 0, 0);
 		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
 		break;
-	case kMacCursorArrow:
-		CursorMan.replaceCursor(macCursorArrow, 11, 16, 1, 1, 3);
-		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorBeam:
-		if (g_system->getFeatureState(OSystem::kFeatureCursorMaskInvert))
-			CursorMan.replaceCursor(macCursorBeam, 11, 16, 3, 8, 3, NULL, macCursorBeamMask);
-		else
-			CursorMan.replaceCursor(macCursorBeam, 11, 16, 3, 8, 3);
-		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorCrossHair:
-		CursorMan.replaceCursor(macCursorCrossHair, 11, 16, 5, 5, 3);
-		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorCrossBar:
-		CursorMan.replaceCursor(macCursorCrossBar, 11, 16, 4, 4, 3);
-		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
-		break;
-	case kMacCursorWatch:
-		CursorMan.replaceCursor(macCursorWatch, 11, 16, 5, 8, 3);
-		CursorMan.replaceCursorPalette(cursorPalette, 0, 2);
+	default:
+		if (getBuiltInCursorData(type, data, colors, mask, w, h, hotspotX, hotspotY, transColor)) {
+			CursorMan.replaceCursor(data, w, h, hotspotX, hotspotY, transColor, nullptr, mask);
+			CursorMan.replaceCursorPalette(colors, 0, 2);
+		}
 		break;
 	case kMacCursorCustom:
 		if (!cursor) {
@@ -1449,7 +1458,7 @@ bool MacWindowManager::getBuiltInCursorData(MacCursorType type, const byte *&dat
 	data = nullptr;
 	paletteData = cursorPalette;
 	mask = nullptr;
-	w = 11;
+	w = 16;
 	h = 16;
 	hotspotX = 0;
 	hotspotY = 0;
@@ -1458,28 +1467,32 @@ bool MacWindowManager::getBuiltInCursorData(MacCursorType type, const byte *&dat
 	switch (type) {
 	case kMacCursorArrow:
 		data = macCursorArrow;
+		w = 11;
 		hotspotX = 1;
 		hotspotY = 1;
 		return true;
 	case kMacCursorBeam:
 		data = macCursorBeam;
 		mask = macCursorBeamMask;
-		hotspotX = 3;
-		hotspotY = 8;
+		hotspotX = 7;
+		hotspotY = 4;
 		return true;
 	case kMacCursorCrossHair:
 		data = macCursorCrossHair;
+		mask = macCursorCrossHairMask;
 		hotspotX = 5;
 		hotspotY = 5;
 		return true;
 	case kMacCursorCrossBar:
 		data = macCursorCrossBar;
-		hotspotX = 4;
-		hotspotY = 4;
+		mask = macCursorCrossBarMask;
+		hotspotX = 8;
+		hotspotY = 8;
 		return true;
 	case kMacCursorWatch:
 		data = macCursorWatch;
-		hotspotX = 5;
+		mask = macCursorWatchMask;
+		hotspotX = 8;
 		hotspotY = 8;
 		return true;
 	case kMacCursorCustom:
@@ -1552,6 +1565,15 @@ void MacWindowManager::passPalette(const byte *pal, uint size) {
 uint32 MacWindowManager::findBestColor(byte cr, byte cg, byte cb) {
 	if (!_pixelformat.isCLUT8())
 		return _pixelformat.RGBToColor(cr, cg, cb);
+
+	// Mac palettes start with white and end with black. If there are more of them,
+	// use these, since the others can have another color in the next palette
+	if (_paletteSize == 256) {
+		for (int i = 0; i < 256; i += 255) {
+			if (_palette[i * 3] == cr && _palette[i * 3 + 1] == cg && _palette[i * 3 + 2] == cb)
+				return i;
+		}
+	}
 
 	return _paletteLookup.findBestColor(cr, cg, cb);
 }
@@ -1635,6 +1657,9 @@ void MacWindowManager::printWMMode(int debuglevel) {
 
 	if (_mode & kWMModeWin95)
 		out += " kWMModeWin95";
+
+	if (_mode & kWMModeMacOS9)
+		out += " kWMModeMacOS9";
 
 	debug(debuglevel, "WM mode: %s", out.c_str());
 }

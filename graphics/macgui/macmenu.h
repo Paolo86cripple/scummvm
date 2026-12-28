@@ -53,7 +53,6 @@ struct MacMenuSubMenu {
 
 	void enableAllItems();
 
-	int ytoItem(int y, int itemHeight) { return MIN<int>((y - bbox.top) / itemHeight, items.size() - 1); }
 };
 
 struct MacMenuItem {
@@ -177,11 +176,15 @@ public:
 	int getLastSelectedSubmenuItem() { return _lastActiveSubItem; };
 	void getMenuShortCut(uint16 key, int &menuItem, int &submenuItem);
 
+	bool drawColorApple(int x, int y);
 	void renderSubmenu(MacMenuSubMenu *menu, bool recursive = true);
 
 	int getScrollDirection() { return _scrollDirection; }
 
 	int getDropdownItemHeight() { return _menuDropdownItemHeight; }
+
+	/** Draw disabled items and separators in gray like a Mac with colors, not with a pattern. */
+	void setGrayItems(bool enable) { _hasGrayItems = enable; }
 
 	void setOverlayDirty(bool dirty) { _overlayDirty = dirty; _contentIsDirty |= dirty; }
 
@@ -198,8 +201,8 @@ protected:
 	int _activeItem;
 	int _activeSubItem;
 
-	bool _isModal;
-
+	const Font *getMenuFont(int slant = kMacFontRegular);
+	int getItemHeight(const MacMenuItem *item) const;
 	void calcSubMenuBounds(MacMenuSubMenu *menu, int x, int y);
 
 private:
@@ -207,15 +210,18 @@ private:
 	TextAlign _align;
 	int _menuLeftDropdownPadding;
 	int _menuRightDropdownPadding;
+	bool _isWin95Look;
+	bool _hasGrayItems = false;
 
 private:
 	bool checkCallback(bool unicode = false);
-	const Font *getMenuFont(int slant = kMacFontRegular);
 	Common::CodePage getMenuEncoding() const;
 	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
 	void processTabs();
 	void processSubmenuTabs(MacMenuSubMenu *submenu);
 
+	int getItemsHeight(const MacMenuSubMenu *menu, uint count) const;
+	int ytoItem(const MacMenuSubMenu *menu, int y) const;	// Counted from the first visible one
 	int calcSubMenuWidth(MacMenuSubMenu *menu);
 
 	bool keyEvent(Common::Event &event);

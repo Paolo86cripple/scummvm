@@ -97,14 +97,17 @@ enum {
 };
 
 class Font;
+struct WindowsFontProto;
 
 struct FontInfo {
 	Common::Language lang;
 	Common::CodePage encoding;
 	int aliasForId;
 	Common::String name;
+	const WindowsFontProto *windowsFont; // Draw with this font of Windows
+	bool isMissing; // Unless a font with this name is embedded
 
-	FontInfo() : lang(Common::UNK_LANG), encoding(Common::kCodePageInvalid), aliasForId(-1) {}
+	FontInfo() : lang(Common::UNK_LANG), encoding(Common::kCodePageInvalid), aliasForId(-1), windowsFont(nullptr), isMissing(false) {}
 };
 
 class MacFont {
@@ -199,6 +202,62 @@ public:
 	 */
 	int registerFontName(Common::String name, int preferredId = -1);
 
+	/**
+	 * Whether a font can be shown without a replacement
+	 * @param windows	Look for a font of Windows
+	 */
+	bool hasFont(const Common::String &name, bool windows);
+
+	/**
+	 * Registers a Mac font which does not exist. It is another one, except when a font with this name gets embedded.
+	 */
+	int registerMissingFont(const Common::String &name, int replacementId);
+
+	/**
+	 * Register a font of Windows. The files of Windows are used when they are present,
+	 * e.g. serife.fon or arial.ttf in the extra path, or else similar fonts of fonts.dat.
+	 * Like in Windows, a default font takes the place of an unknown one.
+	 * @param name name of the font, which can also be the name of a Mac font
+	 * @param unknownFont the default font, one of Windows
+	 * @return the font's ID, or -1 if there is no font for it
+	 */
+	int registerWindowsFont(const Common::String &name, const Common::String &unknownFont = "Arial");
+	bool isWindowsSymbolFont(uint16 id) const;
+	bool isWindowsFont(uint16 id) const { return _fontInfo.contains(id) && _fontInfo[id]->windowsFont; }
+
+	/**
+	 * Add a font which comes with a movie. Text finds it by its name.
+	 * @param name name of the font
+	 * @param originalName name of the font which it was made from, or empty
+	 * @param slant the style of the font, bold and italic
+	 * @param bitmapSizes the sizes which it also has bitmaps for
+	 * @param ttf the TrueType font, which the font manager disposes of
+	 * @return a number for removeEmbeddedFont()
+	 */
+	int addEmbeddedFont(const Common::String &name, const Common::String &originalName, int slant, const Common::Array<uint16> &bitmapSizes, Common::SeekableReadStream *ttf);
+	void removeEmbeddedFont(int number);
+	enum EmbeddedFontFlags {
+		kEmbeddedFontBitmaps = 1,	// Use its bitmaps, where it has some of this size and style
+		kEmbeddedFontKerning = 2,
+		kEmbeddedFontMatchCase = 4
+	};
+#ifdef USE_FREETYPE2
+	/**
+	 * Bold characters are only made when the edges are not smooth.
+	 * @param flags EmbeddedFontFlags, none for text which is drawn by the system
+	 * @return nullptr if there is no such font
+	 */
+	const Font *getEmbeddedFont(const Common::String &name, int size, int slant, TTFRenderMode renderMode, int flags = 0);
+#endif
+	bool hasEmbeddedFont(const Common::String &name) const;
+	/**
+	 * Get the metrics of the outlines, in units of which the size of the font has unitsPerEm
+	 * @return false if there is no such font
+	 */
+	bool getEmbeddedFontMetrics(const Common::String &name, int slant, int &unitsPerEm, int &ascent, int &descent, int &lineGap) const;
+	// Of the font which was made from this one, or empty
+	Common::String getEmbeddedFontName(const Common::String &originalName) const;
+
 	void forceBuiltinFonts() { _builtInFonts = true; }
 	int parseSlantFromName(const Common::String &name);
 	Common::String getNameFromSlant(int slantVal);
@@ -226,11 +285,13 @@ private:
 	void loadFonts();
 	void loadJapaneseFonts();
 
+	const Font *getWindowsFont(const WindowsFontProto *proto, int size, int slant);
+
 	void generateFontSubstitute(MacFont &macFont);
 	void generateFONTFont(MacFont &toFont, MacFont &fromFont);
 
 #ifdef USE_FREETYPE2
-	void generateTTFFont(MacFont &toFront, Common::SeekableReadStream *stream);
+	void generateTTFFont(MacFont &toFront, Common::SeekableReadStream *stream, bool fakeBold = false);
 	TTFRenderMode _ttfRenderMode = Graphics::kTTFRenderModeMonochrome;
 #endif
 
@@ -245,6 +306,7 @@ private:
 
 	Common::HashMap<int, FontInfo *> _fontInfo;
 	Common::HashMap<Common::String, int> _fontIds;
+	Common::HashMap<Common::String, int> _windowsFontIds;
 
 	int parseFontSlant(Common::String slant);
 
@@ -252,6 +314,16 @@ private:
 	Common::HashMap<Common::String, const Graphics::Font *> _uniFontRegistry;
 
 	Common::HashMap<Common::String, Common::SeekableReadStream *> _ttfData;
+
+	struct EmbeddedFont {
+		Common::String name, originalName;
+		int slant;
+		Common::Array<uint16> bitmapSizes;
+		Common::Array<byte> ttf;
+		int users;	// Of the same font. Without any it stays, as text can still be drawn with it
+	};
+	Common::Array<EmbeddedFont> _embeddedFonts;
+	int findEmbeddedFont(const Common::String &name, int slant) const;
 };
 
 } // End of namespace Graphics

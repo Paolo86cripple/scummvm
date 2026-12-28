@@ -32,6 +32,10 @@ namespace Graphics {
 
 enum {
 	kConScrollStep = 12,
+	kDoubleClickTime = 500, // in ms
+	kConScrollBarWidth = 16,
+	kConMacOS9ThumbHeight = 17,
+	kConMacOS9ArrowHeight = 15,
 
 	kCursorMaxHeight = 100
 };
@@ -55,6 +59,31 @@ const Font *MacFontRun::getFont() {
 	font = wm->_fontMan->getFont(macFont);
 
 	return font;
+}
+
+int MacFontRun::getLineHeight() {
+	// Windows separates the lines by a pixel
+	return getFont()->getFontHeight() + (wm->_fontMan->isWindowsFont(fontId) ? 1 : 0);
+}
+
+// QuickDraw moves letters with an outline or a shadow down by one row
+int MacFontRun::getAscent() {
+	const bool isLower = (textSlant & (kMacFontOutline | kMacFontShadow)) && !wm->_fontMan->isWindowsFont(fontId);
+	return getFont()->getFontAscent() + (isLower ? 1 : 0);
+}
+
+// Keeps the values for toString() in step
+void MacFontRun::setColor(uint32 color) {
+	fgcolor = color;
+
+	byte r, g, b;
+	if (wm->_pixelformat.isCLUT8())
+		wm->getPaletteEntry(color, r, g, b);
+	else
+		wm->_pixelformat.colorToRGB(color, r, g, b);
+	palinfo1 = r * 0x101;
+	palinfo2 = g * 0x101;
+	palinfo3 = b * 0x101;
 }
 
 const Common::String MacFontRun::toString() {
@@ -132,10 +161,7 @@ MacText::MacText(MacWidget *parent, int x, int y, int w, int h, MacWindowManager
 	_fullRefresh = true;
 
 	_fixedDims = fixedDims;
-	_scrollBorder.setWindowManager(wm);
-	setScrollBar(scrollBar);
 	_wm = wm;
-	_scrollBorder.setWindowManager(wm);
 
 	if (macFont) {
 		_defaultFormatting = MacFontRun(_wm);
@@ -162,10 +188,7 @@ MacText::MacText(const Common::U32String &s, MacWindowManager *wm, const MacFont
 	_str = s;
 
 	_fixedDims = fixedDims;
-	_scrollBorder.setWindowManager(wm);
-	setScrollBar(scrollBar);
 	_wm = wm;
-	_scrollBorder.setWindowManager(wm);
 
 	if (macFont) {
 		_defaultFormatting = MacFontRun(_wm, macFont->getId(), macFont->getSlant(), macFont->getSize(), 0, 0, 0);
@@ -192,8 +215,6 @@ MacText::MacText(const Common::U32String &s, MacWindowManager *wm, const Font *f
 	_str = s;
 
 	_fixedDims = fixedDims;
-	_scrollBorder.setWindowManager(wm);
-	setScrollBar(scrollBar);
 	_wm = wm;
 
 	if (font) {
@@ -221,7 +242,6 @@ void MacText::init(uint32 fgcolor, uint32 bgcolor, int maxWidth, TextAlign textA
 	_canvas._textMaxWidth = 0;
 	_canvas._textMaxHeight = 0;
 	_canvas._surface = nullptr;
-	_canvas._shadowSurface = nullptr;
 
 	if (!_fixedDims) {
 		int right = _dims.right;
@@ -232,10 +252,7 @@ void MacText::init(uint32 fgcolor, uint32 bgcolor, int maxWidth, TextAlign textA
 		}
 	}
 
-	_charBoxMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
-	_charBoxMaskSurface->clear(0);
-	_glyphMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
-	_glyphMaskSurface->clear(0);
+	createMasks();
 
 	_selEnd = -1;
 	_selStart = -1;
@@ -301,11 +318,6 @@ MacText::~MacText() {
 
 	g_system->getTimerManager()->removeTimerProc(&cursorTimerHandler);
 
-	_borderSurface.free();
-	_borderMaskSurface.free();
-	_charBoxMaskSurface->free();
-	_glyphMaskSurface->free();
-
 	delete _cursorRect;
 	delete _cursorSurface;
 	delete _cursorSurface2;
@@ -313,54 +325,287 @@ MacText::~MacText() {
 	delete _glyphMaskSurface;
 }
 
-WindowClick MacText::isInScrollBar(int x, int y) const {
-	int bTop = kBorderWidth;
-	int bRight = kBorderWidth;
-	int bBottom = kBorderWidth;
-	if (_scrollBorder.hasOffsets()) {
-		bTop = _scrollBorder.getOffset().top;
-		bRight = _scrollBorder.getOffset().right;
-		bBottom = _scrollBorder.getOffset().bottom;
-	}
-
-	if (x >= _dims.right - bRight && x < _dims.right) {
-		if (y < _dims.top + bTop)
-			return kBorderBorder;
-
-		if (y >= _dims.bottom - bBottom)
-			return kBorderBorder;
-
-		if (y >= _dims.top + _dims.height() / 2)
-			return kBorderScrollDown;
-
-		return kBorderScrollUp;
-	}
-
-	return kBorderBorder;
-}
-void MacText::setScrollBar(bool enable) {
-	if (enable && _fixedDims) {
-		_scrollBorder.setBorderType(kWindowBorderMacOSNoBorderScrollbar);
-		_scrollBorder.loadInternalBorder(kWindowBorderScrollbar | kWindowBorderActive);
-		resizeScrollBar(_dims.width(), _dims.height());
-	} else {
-		_scrollBorder.disableBorder();
-	}
+// The scroll bar covers the gutter, but not the border
+Common::Rect MacText::getScrollBar() const {
+	if (!_scrollBar)
+		return Common::Rect();
+	const int right = _dims.width() - _shadow - _border;
+	return Common::Rect(right - kConScrollBarWidth, _border, right, _dims.height() - _shadow - _border);
 }
 
-void MacText::resizeScrollBar(int w, int h) {
-	_borderSurface.free();
-	_borderSurface.create(w, h, _wm->_pixelformat);
-	if (_wm->_pixelformat.isCLUT8()) {
-		_borderSurface.clear(_wm->_colorGreen);
+bool MacText::isInScrollBar(int x, int y) const {
+	return getScrollBar().contains(x - _dims.left, y - _dims.top);
+}
+
+int MacText::getPageHeight() const {
+	return MAX<int>(0, _dims.height() - 2 * _border - _gutter / 2 * 2 - _shadow);
+}
+
+uint MacText::getLineAt(int y) const {
+	uint line = 0;
+	while (line + 1 < _canvas._text.size() && _canvas._text[line + 1].y <= y)
+		line++;
+	return line;
+}
+
+int MacText::getScrollRange() const {
+	int range = _canvas._textMaxHeight - getPageHeight();
+	if (range > 0 && !_scrollToLastLine && !_canvas._text.empty())
+		range += _canvas._textMaxHeight - _canvas._text.back().y;
+	return MAX(range, 0);
+}
+
+int MacText::getScrolledPos(int pos, int count, bool byPage) const {
+	const int lines = _canvas._text.size(), page = getPageHeight(), total = _canvas._textMaxHeight;
+	if (!lines)
+		return 0;
+
+	int current = getLineAt(pos);
+	if (_scrollToLastLine) {
+		// Counts from the nearest line
+		const int next = current + 1 < lines ? _canvas._text[current + 1].y : total;
+		if (next - pos < pos - _canvas._text[current].y)
+			current++;
 	}
-	_scrollBorder.blitBorderInto(_borderSurface, kWindowBorderScrollbar | kWindowBorderActive);
+	if (byPage) {
+		// The lines which are at least partly visible. One of them stays
+		int visible = 1;
+		if (count > 0) {
+			while (current + visible < lines && _canvas._text[current + visible].y < _canvas._text[current].y + page)
+				visible++;
+			visible = MAX(visible - 1, 1);
+		} else {
+			while (visible < current && _canvas._text[current - visible].y > _canvas._text[MIN(current, lines - 1)].y - page)
+				visible++;
+			if (!_scrollToLastLine)
+				visible = MAX(visible - 1, 1);
+		}
+		count *= visible;
+	}
 
-	_borderMaskSurface.free();
-	_borderMaskSurface.create(w, h, Graphics::PixelFormat::createFormatCLUT8());
-	_borderMaskSurface.clear(0);
+	// The last full page starts at the last line that can be at the top
+	int last = lines - 1;
+	if (!_scrollToLastLine)
+		last = total > page ? getLineAt(total - page - 1) + 1 : 0;
 
-	_scrollBorder.blitBorderInto(_borderMaskSurface, kWindowBorderScrollbar | kWindowBorderActive, true, 0xff);
+	int line = current + count;
+	if (line > last && line > current)
+		line = last;
+	return _canvas._text[CLIP(line, 0, lines - 1)].y;
+}
+
+int MacText::getPosForChar(int pos, int index) {
+	uint row, chunk, offset;
+	getChunkPosFromIndex(index, row, chunk, offset);
+	if (_canvas._text.empty() || _canvas._textMaxHeight <= getPageHeight())
+		return 0;
+
+	row = MIN<uint>(row, _canvas._text.size() - 1);
+	const int page = getPageHeight(), top = _canvas._text[getLineAt(pos)].y;
+	const int bottom = _canvas._text[row].y + getLineHeight(row);
+	if (_canvas._text[row].y >= top && bottom + getLineHeight(row) <= top + page)
+		return pos;
+
+	uint first = row;
+	while (first > 0 && bottom - _canvas._text[first - 1].y <= page)
+		first--;
+	return getScrolledPos(_canvas._text[first].y, 0, false);
+}
+
+Common::Rect MacText::getThumb() const {
+	const Common::Rect bar = getScrollBar();
+	const int range = getScrollRange();
+	if (_wm->_mode & kWMModeMacOS9) {
+		// The lines of the thumb and of the arrows cover each other
+		const int way = bar.height() - 2 * kConMacOS9ArrowHeight - kConMacOS9ThumbHeight;
+		if (!range || way <= 0)
+			return Common::Rect();
+		const int top = bar.top + (way * CLIP(_scrollPos, 0, range) + range / 2) / range;
+		return Common::Rect(bar.left, top, bar.right, top + kConMacOS9ThumbHeight);
+	}
+
+	const int way = bar.height() - 3 * kConScrollBarWidth;
+	if (!range || way <= 0)
+		return Common::Rect();
+	const int top = bar.top + kConScrollBarWidth + (way * CLIP(_scrollPos, 0, range) + range / 2) / range;
+	return Common::Rect(bar.left, top, bar.right, top + kConScrollBarWidth);
+}
+
+// The scroll bar of System 7
+void MacText::drawScrollBar(ManagedSurface *g, uint32 black, uint32 white) {
+	static const uint16 arrow[] = { 0x0100, 0x0280, 0x0440, 0x0820, 0x1010, 0x2008, 0x783c, 0x0820, 0x0820, 0x0820, 0x0fe0 };
+
+	const Common::Rect bar = getScrollBar(), thumb = getThumb();
+	if (bar.height() < 2 * kConScrollBarWidth)
+		return;
+
+	g->fillRect(bar, white);
+	g->frameRect(bar, black);
+	g->hLine(bar.left, bar.top + kConScrollBarWidth - 1, bar.right - 1, black);
+	g->hLine(bar.left, bar.bottom - kConScrollBarWidth, bar.right - 1, black);
+	for (int y = 0; y < ARRAYSIZE(arrow); y++) {
+		for (int x = 0; x < kConScrollBarWidth; x++) {
+			if (arrow[y] & (0x8000 >> x)) {
+				g->setPixel(bar.left + x, bar.top + 2 + y, black);
+				g->setPixel(bar.left + x, bar.bottom - 3 - y, black);
+			}
+		}
+	}
+	if (thumb.isEmpty())
+		return;
+
+	for (int y = bar.top + kConScrollBarWidth; y < bar.bottom - kConScrollBarWidth; y++)
+		for (int x = bar.left + 1; x < bar.right - 1; x++)
+			if (((_dims.left + x) & 3) == ((_dims.top + y) & 1 ? 2 : 0))
+				g->setPixel(x, y, black);
+
+	g->fillRect(thumb, black);
+	g->fillRect(Common::Rect(thumb.left + 2, thumb.top + 1, thumb.right - 2, thumb.bottom - 1), white);
+}
+
+// A thumb of Mac OS 9 with its ridges. The colors are the edge at the top left, the face, the edge at the
+// bottom right, the corner, the light and the dark ridges
+static void drawMacOS9Thumb(ManagedSurface *g, const Common::Rect &thumb, const uint32 *colors) {
+	const Common::Rect face(thumb.left + 1, thumb.top + 1, thumb.right - 1, thumb.bottom - 1);
+	g->fillRect(face, colors[1]);
+	g->hLine(face.left, face.bottom - 1, face.right - 1, colors[2]);
+	g->vLine(face.right - 1, face.top, face.bottom - 1, colors[2]);
+	g->hLine(face.left, face.top, face.right - 2, colors[0]);
+	g->vLine(face.left, face.top, face.bottom - 2, colors[0]);
+	g->setPixel(face.left, face.top, colors[3]);
+	g->setPixel(face.right - 1, face.top, colors[1]);
+	g->setPixel(face.left, face.bottom - 1, colors[1]);
+	for (int y = face.top + 3; y < face.top + 11; y += 2) {
+		g->hLine(face.left + 3, y, face.left + 9, colors[0]);
+		g->setPixel(face.left + 3, y, colors[3]);
+		g->hLine(face.left + 4, y + 1, face.left + 10, colors[4]);
+	}
+}
+
+// Both arrows are at the lower end
+void MacText::drawMacOS9ScrollBar(ManagedSurface *g) {
+	const Common::Rect bar = getScrollBar(), thumb = getThumb();
+	if (bar.height() < 2 * kConMacOS9ArrowHeight + 2)
+		return;
+
+	const bool active = !thumb.isEmpty();
+	const uint32 black = _wm->findBestColor(0, 0, 0);
+	auto gray = [this](byte level) { return _wm->findBestColor(level, level, level); };
+	const int arrows[2] = { bar.bottom - 1 - 2 * kConMacOS9ArrowHeight, bar.bottom - 1 - kConMacOS9ArrowHeight };
+
+	g->fillRect(bar, gray(active ? 0xaa : 0xee));
+
+	if (active) {
+		// Shadows where the shaft starts, behind the thumb once more
+		for (int i = 0; i < 2; i++) {
+			const int top = (i ? thumb.bottom : bar.top + 1), bottom = i ? arrows[0] : thumb.top;
+			if (top >= bottom)
+				continue;
+			g->vLine(bar.left + 2, top, bottom - 1, gray(0x88));
+			g->vLine(bar.right - 3, top, bottom - 1, gray(0xbb));
+			if (top + 1 < bottom)
+				g->hLine(bar.left + 2, top + 1, bar.right - 4, gray(0x88));
+			g->hLine(bar.left + 1, top, bar.right - 3, gray(0x77));
+			g->vLine(bar.left + 1, top, bottom - 1, gray(0x77));
+			g->vLine(bar.right - 2, top, bottom - 1, gray(0xcc));
+		}
+	}
+
+	for (int i = 0; i < 2; i++) {
+		const Common::Rect face(bar.left + 1, arrows[i] + 1, bar.right - 1, arrows[i] + kConMacOS9ArrowHeight);
+		if (active) {
+			const bool isPressed = _pressedArrow == (i ? 1 : -1);
+			g->fillRect(face, gray(isPressed ? 0x77 : 0xdd));
+			g->hLine(face.left, face.bottom - 1, face.right - 1, gray(isPressed ? 0x99 : 0xbb));
+			g->vLine(face.right - 1, face.top, face.bottom - 1, gray(isPressed ? 0x99 : 0xbb));
+			g->hLine(face.left, face.top, face.right - 2, gray(isPressed ? 0x55 : 0xff));
+			g->vLine(face.left, face.top, face.bottom - 2, gray(isPressed ? 0x55 : 0xff));
+			g->setPixel(face.right - 1, face.top, gray(isPressed ? 0x77 : 0xdd));
+			g->setPixel(face.left, face.bottom - 1, gray(isPressed ? 0x77 : 0xdd));
+		}
+		for (int y = 0; y < 4; y++)
+			g->hLine(face.left + 6 - y, face.top + (i ? 8 - y : 5 + y), face.left + 7 + y, active ? black : gray(0x88));
+	}
+
+	g->hLine(bar.left, bar.top, bar.right - 1, active ? black : gray(0x55));
+	g->hLine(bar.left, arrows[0], bar.right - 1, active ? black : gray(0x55));
+	g->hLine(bar.left, arrows[1], bar.right - 1, active ? black : gray(0x88));
+	g->hLine(bar.left, bar.bottom - 1, bar.right - 1, black);
+	g->vLine(bar.left, bar.top, bar.bottom - 1, black);
+	g->vLine(bar.right - 1, bar.top, bar.bottom - 1, black);
+	if (!active)
+		return;
+
+	const uint32 normal[] = { _wm->findBestColor(0xcc, 0xcc, 0xff), _wm->findBestColor(0x99, 0x99, 0xff), _wm->findBestColor(0x66, 0x66, 0xcc), gray(0xee), _wm->findBestColor(0x33, 0x33, 0x99) };
+	const uint32 pressed[] = { normal[1], normal[2], normal[4], normal[0], _wm->findBestColor(0, 0, 0x55) };
+	g->hLine(bar.left, thumb.top, bar.right - 1, black);
+	g->hLine(bar.left, thumb.bottom - 1, bar.right - 1, black);
+	drawMacOS9Thumb(g, thumb, _thumbOffset != -1 ? pressed : normal);
+
+	if (_dragPos == -1 || bar.top + _dragPos == thumb.top)
+		return;
+
+	// The place where it will go
+	const Common::Rect ghost(bar.left + 1, bar.top + _dragPos, bar.right - 1, bar.top + _dragPos + kConMacOS9ThumbHeight);
+	g->fillRect(ghost, gray(0xbb));
+	g->vLine(ghost.left, ghost.top, ghost.bottom - 1, gray(0x99));
+	g->vLine(ghost.left + 1, ghost.top, ghost.bottom - 1, gray(0xaa));
+	g->vLine(ghost.right - 2, ghost.top, ghost.bottom - 1, gray(0xcc));
+	g->vLine(ghost.right - 1, ghost.top, ghost.bottom - 1, gray(0xdd));
+	for (int y = ghost.top + 4; y < ghost.top + 12; y += 2) {
+		g->hLine(ghost.left + 3, y, ghost.left + 9, gray(0xdd));
+		g->hLine(ghost.left + 4, y + 1, ghost.left + 10, gray(0x99));
+	}
+	for (int i = 0; i < 2; i++) {
+		const int y = i ? ghost.bottom - 1 : ghost.top;
+		g->hLine(ghost.left + 2, y, ghost.right - 3, gray(0x77));
+		g->setPixel(ghost.left, y, gray(0x44));
+		g->setPixel(ghost.left + 1, y, gray(0x55));
+		g->setPixel(ghost.right - 2, y, gray(0x99));
+		g->setPixel(ghost.right - 1, y, gray(0xbb));
+	}
+}
+
+// shortcut: the arrows do not repeat while the mouse button is held, add a timer when a movie needs it
+bool MacText::clickScrollBar(int x, int y) {
+	if (!isInScrollBar(x, y))
+		return false;
+
+	const Common::Rect bar = getScrollBar(), thumb = getThumb();
+	y -= _dims.top;
+	int pos = _scrollPos;
+	const bool isMacOS9 = _wm->_mode & kWMModeMacOS9;
+	const int upTop = isMacOS9 ? bar.bottom - 1 - 2 * kConMacOS9ArrowHeight : bar.top;
+	const int downTop = bar.bottom - kConScrollBarWidth;
+	if (isMacOS9 && thumb.isEmpty())
+		return true;
+	if (y >= upTop && y < (isMacOS9 ? downTop : upTop + kConScrollBarWidth)) {
+		pos = getScrolledPos(pos, -1, false);
+		_pressedArrow = isMacOS9 ? -1 : 0;
+	} else if (y >= downTop) {
+		pos = getScrolledPos(pos, 1, false);
+		_pressedArrow = isMacOS9 ? 1 : 0;
+	} else if (!thumb.isEmpty()) {
+		if (y < thumb.top)
+			pos = getScrolledPos(pos, -1, true);
+		else if (y >= thumb.bottom)
+			pos = getScrolledPos(pos, 1, true);
+		else
+			_thumbOffset = y - thumb.top;
+	}
+	setScrollPos(pos);
+	if (isMacOS9)
+		_contentIsDirty = true;
+	return true;
+}
+
+void MacText::setScrollPos(int pos) {
+	if (pos == _scrollPos)
+		return;
+	undrawCursor();
+	_cursorY -= pos - _scrollPos;
+	_scrollPos = pos;
+	_contentIsDirty = true;
 }
 
 // this func returns the fg color of the first character we met in text
@@ -383,6 +628,14 @@ int getStringWidth(MacFontRun &format, const Common::U32String &str) {
 		return format.getFont()->getStringWidth(Common::convertFromU32String(str, format.getEncoding()));
 	else
 		return format.getFont()->getStringWidth(str);
+}
+
+void MacText::setWordWrap(bool wordWrap) {
+	if (wordWrap == _canvas._wordWrap)
+		return;
+
+	_canvas._wordWrap = wordWrap;
+	setText(_str);
 }
 
 void MacText::setMaxWidth(int maxWidth) {
@@ -485,35 +738,46 @@ void MacText::setTextColor(uint32 color, uint32 line) {
 	}
 
 	for (uint j = 0; j < _canvas._text[line].chunks.size(); j++) {
-		_canvas._text[line].chunks[j].fgcolor = color;
+		_canvas._text[line].chunks[j].setColor(color);
 	}
 
 	// if we are calling this func separately, then here need a refresh
 }
 
+// The chunk is the one after the last at the end of a line
 void MacText::getChunkPosFromIndex(int index, uint &lineNum, uint &chunkNum, uint &offset) {
-	if (_canvas._text.empty()) {
-		lineNum = chunkNum = offset = 0;
-		return;
-	}
+	lineNum = chunkNum = offset = 0;
 	for (uint i = 0; i < _canvas._text.size(); i++) {
-		if (_canvas.getLineCharWidth(i) <= index) {
-			// include carriage return
-			index -= _canvas.getLineCharWidth(i) + 1;
-		} else {
-			lineNum = i;
+		lineNum = i;
+		if (index < _canvas.getLineCharWidth(i)) {
 			chunkNum = _canvas._text[i].getChunkNum(&index);
 			offset = index;
 			return;
 		}
+		chunkNum = _canvas._text[i].chunks.size();
+		if (index < _canvas.getLineLength(i))
+			return;
+		index -= _canvas.getLineLength(i);
 	}
-	lineNum = _canvas._text.size() - 1;
-	chunkNum = _canvas._text[lineNum].chunks.size() - 1;
-	offset = 0;
+}
+
+Common::Point MacText::getCharPos(int index) {
+	uint row, chunk, offset;
+	getChunkPosFromIndex(index, row, chunk, offset);
+	if (_canvas._text.empty())
+		return Common::Point();
+
+	MacTextLine &line = _canvas._text[row];
+	int x = _canvas.getAlignOffset(row) + line.indent + line.firstLineIndent, ascent = 0;
+	for (uint i = 0; i < line.chunks.size() && i <= chunk; i++) {
+		ascent = MAX(ascent, line.chunks[i].getAscent());
+		x += getStringWidth(line.chunks[i], i == chunk ? line.chunks[i].text.substr(0, offset) : line.chunks[i].text);
+	}
+	return Common::Point(x, line.y + ascent);
 }
 
 void setTextColorCallback(MacFontRun &macFontRun, int color) {
-	macFontRun.fgcolor = color;
+	macFontRun.setColor(color);
 }
 
 void MacText::setTextColor(uint32 color, uint32 start, uint32 end) {
@@ -595,7 +859,8 @@ void MacText::setTextFont(int fontId, int start, int end) {
 }
 
 void setTextSlantCallback(MacFontRun &macFontRun, int textSlant) {
-	macFontRun.textSlant = textSlant;
+	// Styles add up, only plain text removes them
+	macFontRun.textSlant = textSlant ? macFontRun.textSlant | textSlant : 0;
 	macFontRun.font = nullptr;
 	macFontRun.getFont();
 }
@@ -607,9 +872,7 @@ void MacText::setTextSlant(int textSlant, int start, int end) {
 void MacText::enforceTextSlant(int textSlant) {
 	for (uint i = 0; i < _canvas._text.size(); i++) {
 		for (uint j = 0; j < _canvas._text[i].chunks.size(); j++) {
-			_canvas._text[i].chunks[j].textSlant = textSlant;
-			_canvas._text[i].chunks[j].font = nullptr;
-			_canvas._text[i].chunks[j].getFont();
+			setTextSlantCallback(_canvas._text[i].chunks[j], textSlant);
 		}
 	}
 
@@ -634,6 +897,10 @@ uint32 MacText::getTextColor(int start, int end) {
 	return getTextChunks(start, end).fgcolor;
 }
 
+int MacText::getTextLineHeight(int start, int end) {
+	return getTextChunks(start, end).getLineHeight();
+}
+
 int MacText::getTextFont(int start, int end) {
 	return getTextChunks(start, end).fontId;
 }
@@ -653,7 +920,8 @@ MacFontRun MacText::getTextChunks(int start, int end) {
 	uint offset;
 
 	getChunkPosFromIndex(start, startRow, startCol, offset);
-	return _canvas._text[startRow].chunks[startCol];
+	const Common::Array<MacFontRun> &chunks = _canvas._text[startRow].chunks;
+	return chunks.empty() ? _defaultFormatting : chunks[MIN(startCol, chunks.size() - 1)];
 }
 
 void MacText::setDefaultFormatting(uint16 fontId, byte textSlant, uint16 fontSize,
@@ -670,8 +938,6 @@ void MacText::render() {
 		_canvas._surface->clear(_canvas._tbgcolor);
 		_canvas._glyphMask->clear(0);
 		_canvas._charBoxMask->clear(0);
-		if (_canvas._textShadow)
-			_canvas._shadowSurface->clear(_canvas._tbgcolor);
 
 		_canvas.render(0, _canvas._text.size());
 
@@ -703,7 +969,8 @@ void MacText::recalcDims() {
 	_canvas.recalcDims();
 
 	if (!_fixedDims) {
-		int newBottom = _dims.top + _canvas._textMaxHeight + (2 * _border) + _gutter + _shadow;
+		// Half of the gutter above and below the text, an odd pixel is lost
+		int newBottom = _dims.top + _canvas._textMaxHeight + (2 * _border) + _gutter / 2 * 2 + _shadow;
 		if (newBottom > _dims.bottom) {
 			_dims.bottom = newBottom;
 			delete _composeSurface;
@@ -716,19 +983,7 @@ void MacText::recalcDims() {
 			_fullRefresh = true;
 			_contentIsDirty = true;
 
-			if (_charBoxMaskSurface) {
-				_charBoxMaskSurface->free();
-				delete _charBoxMaskSurface;
-				_charBoxMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
-				_charBoxMaskSurface->clear(0);
-			}
-
-			if (_glyphMaskSurface) {
-				_glyphMaskSurface->free();
-				delete _glyphMaskSurface;
-				_glyphMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
-				_glyphMaskSurface->clear(0);
-			}
+			createMasks();
 		}
 	}
 }
@@ -813,10 +1068,20 @@ void MacText::resize(int w, int h) {
 		_composeSurface = new ManagedSurface(w, h, _wm->_pixelformat);
 		_dims.right = _dims.left + w;
 		_dims.bottom = _dims.top + h;
+		createMasks();
 
 		_contentIsDirty = true;
 		_fullRefresh = true;
 	}
+}
+
+void MacText::createMasks() {
+	delete _charBoxMaskSurface;
+	delete _glyphMaskSurface;
+	_charBoxMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+	_glyphMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+	_charBoxMaskSurface->clear(0);
+	_glyphMaskSurface->clear(0);
 }
 
 void MacText::appendText(const Common::U32String &str, int fontId, int fontSize, int fontSlant, bool skipAdd) {
@@ -941,7 +1206,7 @@ void MacText::removeLastLine() {
 	if (!_canvas._text.size())
 		return;
 
-	int h = getLineHeight(_canvas._text.size() - 1) + _canvas._interLinear;
+	int h = getLineHeight(_canvas._text.size() - 1);
 
 	_canvas._surface->fillRect(Common::Rect(0, _canvas._textMaxHeight - h, _canvas._surface->w, _canvas._textMaxHeight), _canvas._tbgcolor);
 
@@ -949,7 +1214,7 @@ void MacText::removeLastLine() {
 	_canvas._textMaxHeight -= h;
 }
 
-void MacText::drawStep(ManagedSurface *g, ManagedSurface *src, ManagedSurface *border, int x, int y, int w, int h, int xoff, int yoff, uint32 tcolor, uint32 btcolor) {
+void MacText::drawStep(ManagedSurface *g, ManagedSurface *src, int x, int y, int w, int h, int xoff, int yoff, uint32 tcolor) {
 	// The fill covers the destination area the blits below write to, so it has
 	// to be expressed in destination coordinates and clipped to the surface:
 	// Common::Rect is 16 bit and asserts in its constructor, before any clipping
@@ -959,14 +1224,22 @@ void MacText::drawStep(ManagedSurface *g, ManagedSurface *src, ManagedSurface *b
 	if ((x + w < src->w || y + h < src->h) && xoff < fillRight && yoff < fillBottom)
 		g->fillRect(Common::Rect(xoff, yoff, fillRight, fillBottom), tcolor);
 
-	// blit shadow surface first
-	if (_canvas._textShadow)
-		g->blitFrom(*src, Common::Rect(MIN<int>(src->w, x), MIN<int>(src->h, y), MIN<int>(src->w, x + w), MIN<int>(src->h, y + h)), Common::Point(xoff + _canvas._textShadow, yoff + _canvas._textShadow));
-
 	g->simpleBlitFrom(*src, Common::Rect(MIN<int>(src->w, x), MIN<int>(src->h, y), MIN<int>(src->w, x + w), MIN<int>(src->h, y + h)), Common::Point(xoff, yoff));
+}
 
-	if (_scrollBar && _scrollBorder.hasBorder(kWindowBorderScrollbar))
-		g->transBlitFrom(*border, Common::Rect(0, 0, border->w, border->h), Common::Point(0, 0), btcolor);
+// A black copy of the text to the lower right, behind the text
+void MacText::drawTextShadow(ManagedSurface *g, int xoff, int yoff, int size) {
+	// Backwards, so that the shadow does not cast a shadow
+	for (int y = MIN(g->h, _glyphMaskSurface->h) - 1; y >= yoff + size; y--) {
+		for (int x = MIN(g->w, _glyphMaskSurface->w) - 1; x >= xoff + size; x--) {
+			if (!_glyphMaskSurface->getPixel(x - size, y - size) || _glyphMaskSurface->getPixel(x, y))
+				continue;
+
+			g->setPixel(x, y, _wm->_colorBlack);
+			_glyphMaskSurface->setPixel(x, y, 0xff);
+			_charBoxMaskSurface->setPixel(x, y, 0xff);
+		}
+	}
 }
 
 void MacText::draw(ManagedSurface *g, int x, int y, int w, int h, int xoff, int yoff) {
@@ -975,13 +1248,18 @@ void MacText::draw(ManagedSurface *g, int x, int y, int w, int h, int xoff, int 
 
 	render();
 
-	drawStep(g, _canvas._surface, &_borderSurface, x, y, w, h, xoff, yoff, _canvas._tbgcolor, _wm->_pixelformat.isCLUT8() ? _wm->_colorGreen : 0);
+	drawStep(g, _canvas._surface, x, y, w, h, xoff, yoff, _canvas._tbgcolor);
 
 	//_canvas._surface->rawSurface().debugPrint(0, 0, 0, 0, 0, 1, 320);
 	//_canvas._glyphMask->rawSurface().debugPrint(0, 0, 0, 0, 0, 1, 320);
 	//_canvas._charBoxMask->rawSurface().debugPrint(0, 0, 0, 0, 0, 1, 320);
-	drawStep(_glyphMaskSurface, _canvas._glyphMask, &_borderMaskSurface, x, y, w, h, xoff, yoff, 0, 0);
-	drawStep(_charBoxMaskSurface, _canvas._charBoxMask, &_borderMaskSurface, x, y, w, h, xoff, yoff, 0, 0);
+	_glyphMaskSurface->clear(0);
+	_charBoxMaskSurface->clear(0);
+	drawStep(_glyphMaskSurface, _canvas._glyphMask, x, y, w, h, xoff, yoff, 0);
+	drawStep(_charBoxMaskSurface, _canvas._charBoxMask, x, y, w, h, xoff, yoff, 0);
+
+	if (_canvas._textShadow)
+		drawTextShadow(g, xoff, yoff, _canvas._textShadow);
 
 	_contentIsDirty = false;
 	_cursorDirty = false;
@@ -1019,16 +1297,6 @@ void MacText::draw(ManagedSurface *g, int x, int y, int w, int h, int xoff, int 
 		Image::writePNG(out, _charBoxMaskSurface->rawSurface(), pal);
 		out.flush();
 		out.close();
-	}
-
-	if (_scrollBar) {
-		filename = Common::Path(Common::String::format("z-%p-2-borderMask.png", (void *)this));
-		if (out.open(filename)) {
-			warning("Wrote: %s", filename.toString().c_str());
-			Image::writePNG(out, _borderMaskSurface.rawSurface(), pal);
-			out.flush();
-			out.close();
-		}
 	}
 
 	filename = Common::Path(Common::String::format("z-%p-3-c-glyphMask.png", (void *)this));
@@ -1079,17 +1347,20 @@ bool MacText::draw(bool forceRedraw) {
 	if (!(_contentIsDirty || forceRedraw))
 		return true;
 
-	draw(_composeSurface, 0, _scrollPos, _canvas._surface->w, _canvas._surface->h, offset.x, offset.y);
+	draw(_composeSurface, 0, CLIP<int>(_scrollPos, 0, _canvas._textMaxHeight), _canvas._surface->w, _canvas._surface->h, offset.x, offset.y);
 
-	for (int bb = 0; bb < _shadow; bb++) {
-		_composeSurface->hLine(_shadow, _composeSurface->h - _shadow + bb, _composeSurface->w, 0);
-		_composeSurface->vLine(_composeSurface->w - _shadow + bb, _shadow, _composeSurface->h - _shadow, 0);
+	if (_scrollBar) {
+		if (_wm->_mode & kWMModeMacOS9)
+			drawMacOS9ScrollBar(_composeSurface);
+		else
+			drawScrollBar(_composeSurface, _wm->_colorBlack, _wm->_colorWhite);
+		drawScrollBar(_glyphMaskSurface, 0xff, 0xff);
+		drawScrollBar(_charBoxMaskSurface, 0xff, 0xff);
 	}
 
-	for (int bb = 0; bb < _border; bb++) {
-		Common::Rect borderRect(bb, bb, _composeSurface->w - bb, _composeSurface->h - bb);
-		_composeSurface->frameRect(borderRect, _borderColor);
-	}
+	drawFrame(_composeSurface, _borderColor, _wm->_colorBlack);
+	drawFrame(_glyphMaskSurface, 0xff, 0xff);
+	drawFrame(_charBoxMaskSurface, 0xff, 0xff);
 
 	if (_selectedText.endY != -1)
 		drawSelection(offset.x, offset.y);
@@ -1097,6 +1368,16 @@ bool MacText::draw(bool forceRedraw) {
 	_contentIsDirty = false;
 
 	return true;
+}
+
+void MacText::drawFrame(ManagedSurface *g, uint32 borderColor, uint32 shadowColor) {
+	for (int bb = 0; bb < _shadow; bb++) {
+		g->hLine(_shadow, g->h - _shadow + bb, g->w, shadowColor);
+		g->vLine(g->w - _shadow + bb, _shadow, g->h - _shadow, shadowColor);
+	}
+
+	for (int bb = 0; bb < _border; bb++)
+		g->frameRect(Common::Rect(bb, bb, g->w - _shadow - bb, g->h - _shadow - bb), borderColor);
 }
 
 bool MacText::draw(ManagedSurface *g, bool forceRedraw) {
@@ -1185,7 +1466,8 @@ void MacText::drawSelection(int xoff, int yoff) {
 	int maxSelectionHeight = getDimensions().height() - _border - _gutter / 2;
 	int maxSelectionWidth = getDimensions().width() - _border - _gutter;
 
-	if (s.endCol == _canvas.getLineCharWidth(s.endRow))
+	// Behind the last character of the text it goes to the edge, in other lines only the characters are inverted
+	if ((uint)s.endRow == _canvas._text.size() - 1 && s.endCol == _canvas.getLineCharWidth(s.endRow))
 		s.endX = maxSelectionWidth;
 
 	end = MIN((int)maxSelectionHeight, end);
@@ -1252,12 +1534,15 @@ void MacText::drawSelection(int xoff, int yoff) {
 		}
 		numLines--;
 
-		byte *ptr = (byte *)_composeSurface->getBasePtr(x1, MIN<int>(y + yoff, maxSelectionHeight - 1));
-		byte *maskPtr = (byte *)_glyphMaskSurface->getBasePtr(x1, MIN<int>(y + yoff, maxSelectionHeight - 1));
+		x1 = MAX(x1, 0);
+		const int rowY = MIN<int>(y + yoff, maxSelectionHeight - 1);
+		byte *maskPtr = (byte *)_glyphMaskSurface->getBasePtr(x1, rowY);
 
-		for (int x = x1; x < x2; x++, ptr++, maskPtr++) {
-			*ptr = (*ptr == _canvas._tfgcolor) ? _canvas._tbgcolor : _canvas._tfgcolor;
+		for (int x = x1; x < x2; x++, maskPtr++) {
+			const bool isText = _composeSurface->getPixel(x, rowY) == _canvas._tfgcolor;
+			_composeSurface->setPixel(x, rowY, isText ? _canvas._tbgcolor : _canvas._tfgcolor);
 			*maskPtr = (*maskPtr == 0xff) ? 0x00 : 0xff;
+			_charBoxMaskSurface->setPixel(x, rowY, 0xff);
 		}
 	}
 }
@@ -1284,22 +1569,41 @@ void MacText::clearSelection() {
 uint MacText::getSelectionIndex(bool start) {
 	int pos = 0;
 
-	if (!_inTextSelection && (_selectedText.startY < 0 && _selectedText.endY < 0))
+	// Without a selection it is the text cursor
+	if (!_inTextSelection && _selectedText.endY < 0) {
+		pos = _cursorCol;
+		for (int row = 0; row < _cursorRow; row++)
+			pos += _canvas.getLineLength(row);
 		return pos;
+	}
 
 	if (start) {
 		for (int row = 0; row < _selectedText.startRow; row++)
-			pos += _canvas.getLineCharWidth(row);
+			pos += _canvas.getLineLength(row);
 
 		pos += _selectedText.startCol;
 		return pos;
 	} else {
 		for (int row = 0; row < _selectedText.endRow; row++)
-			pos += _canvas.getLineCharWidth(row);
+			pos += _canvas.getLineLength(row);
 
 		pos += _selectedText.endCol;
 		return pos;
 	}
+}
+
+// The character the text cursor stands at, or -1 if there is a selection or no cursor
+int MacText::getCursorIndex() {
+	if (!_active || !_editable || _canvas._text.empty() || (_canvas._text.size() == 1 && !_canvas.getLineCharWidth(0)))
+		return -1;
+
+	const int start = getSelectionIndex(true);
+	return start == (int)getSelectionIndex(false) ? start : -1;
+}
+
+void MacText::setCursorIndex(int pos) {
+	setSelection(pos, true);
+	setSelection(pos, false);
 }
 
 void MacText::setSelection(int pos, bool start) {
@@ -1311,7 +1615,9 @@ void MacText::setSelection(int pos, bool start) {
 
 	if (pos > 0) {
 		while (pos > 0) {
-			if (pos < _canvas.getLineCharWidth(row)) {
+			const int length = _canvas.getLineLength(row);
+			// A selection up to the end of a line does not reach the next one
+			if (pos < length || (!start && pos == length && row + 1 < (int)_canvas._text.size())) {
 				for (uint i = 0; i < _canvas._text[row].chunks.size(); i++) {
 					if ((uint)pos < _canvas._text[row].chunks[i].text.size()) {
 						colX += getStringWidth(_canvas._text[row].chunks[i], _canvas._text[row].chunks[i].text.substr(0, pos));
@@ -1326,7 +1632,7 @@ void MacText::setSelection(int pos, bool start) {
 				}
 				break;
 			} else {
-				pos -= _canvas.getLineCharWidth(row); // (row ? 1 : 0);
+				pos -= length;
 			}
 
 			row++;
@@ -1563,19 +1869,38 @@ bool MacText::processEvent(Common::Event &event) {
 		return true;
 	}
 
-	if (event.type == Common::EVENT_LBUTTONDOWN && _scrollBar) {
-		switch (isInScrollBar(event.mouse.x, event.mouse.y)) {
-		case kBorderScrollDown:
-			scroll(2);
-			return true;
-			break;
-		case kBorderScrollUp:
-			scroll(-2);
-			return true;
-			break;
-		default:
-			break;
+	if (event.type == Common::EVENT_LBUTTONDOWN && clickScrollBar(event.mouse.x, event.mouse.y))
+		return true;
+
+	if (_pressedArrow && event.type == Common::EVENT_LBUTTONUP) {
+		_pressedArrow = 0;
+		_contentIsDirty = true;
+		return true;
+	}
+
+	if ((_wm->_mode & kWMModeMacOS9) && _thumbOffset != -1 && (event.type == Common::EVENT_MOUSEMOVE || event.type == Common::EVENT_LBUTTONUP)) {
+		// The text only moves when the thumb is let go
+		const Common::Rect bar = getScrollBar();
+		const int way = bar.height() - 2 * kConMacOS9ArrowHeight - kConMacOS9ThumbHeight;
+		_dragPos = CLIP(event.mouse.y - _dims.top - _thumbOffset - bar.top, 0, MAX(way, 0));
+		_contentIsDirty = true;
+		if (event.type == Common::EVENT_LBUTTONUP) {
+			if (way > 0 && !_canvas._text.empty())
+				setScrollPos(_canvas._text[getLineAt(_dragPos * getScrollRange() / way)].y);
+			_thumbOffset = _dragPos = -1;
 		}
+		return true;
+	}
+
+	if (_thumbOffset != -1 && (event.type == Common::EVENT_MOUSEMOVE || event.type == Common::EVENT_LBUTTONUP)) {
+		const Common::Rect bar = getScrollBar();
+		const int range = getScrollRange(), way = bar.height() - 3 * kConScrollBarWidth;
+		const int thumb = event.mouse.y - _dims.top - _thumbOffset - bar.top - kConScrollBarWidth;
+		if (way > 0 && !_canvas._text.empty())
+			setScrollPos(_canvas._text[getLineAt(CLIP(thumb, 0, way) * range / way)].y);
+		if (event.type == Common::EVENT_LBUTTONUP)
+			_thumbOffset = -1;
+		return true;
 	}
 
 	if (!_selectable)
@@ -1584,6 +1909,14 @@ bool MacText::processEvent(Common::Event &event) {
 	if (event.type == Common::EVENT_LBUTTONDOWN) {
 		bool active = _active;
 		_wm->setActiveWidget(this);
+
+		const uint32 now = g_system->getMillis();
+		const bool isDouble = _lastClickTime && now - _lastClickTime < kDoubleClickTime && _lastClickPos.sqrDist(event.mouse) < 25;
+		_lastClickTime = isDouble ? 0 : now;
+		_lastClickPos = event.mouse;
+		if (isDouble && selectWord(event.mouse.x, event.mouse.y))
+			return true;
+
 		if (active == true) {
 			// inactive -> active switching, we don't start marking the selection, because we have initial selection
 			startMarking(event.mouse.x, event.mouse.y);
@@ -1608,7 +1941,20 @@ bool MacText::processEvent(Common::Event &event) {
 				int y = event.mouse.y - getDimensions().top + _scrollPos - offset.y;
 
 				getRowCol(x, y, nullptr, nullptr, &_cursorRow, &_cursorCol);
+
+				const int row = _cursorRow;
+				const bool behindBlank = _cursorBehindBlank && row + 1 < getLineCount() && _cursorCol == _canvas.getLineCharWidth(row) &&
+						!_canvas._text[row].paragraphEnd && !_canvas._text[row].wordContinuation;
+				if (behindBlank) {
+					_cursorRow++;
+					_cursorCol = 0;
+				}
 				updateCursorPos();
+				if (behindBlank) {
+					// It still appears at the end of the line
+					_cursorX = _canvas.getLineWidth(row) + _canvas.getAlignOffset(row) + _canvas._text[row].lastChunk().getFont()->getCharWidth(' ');
+					_cursorY = _canvas._text[row].y - _scrollPos;
+				}
 			} else {
 				if (_menu) {
 					_menu->enableCommand("Edit", "Copy", true);
@@ -1687,32 +2033,59 @@ void MacText::updateTextSelection(int x, int y) {
 	_selectionIsDirty = true;
 }
 
+static bool isWordChar(uint32 c) {
+	return c >= 0x80 || Common::isAlnum(c) || c == '\'';
+}
+
+// Returns false if there is no word at that place
+bool MacText::selectWord(int x, int y) {
+	Common::U32String text;
+	for (uint i = 0; i < _canvas._text.size(); i++) {
+		for (auto &chunk : _canvas._text[i].chunks)
+			text += chunk.text;
+		if (_canvas.getLineLength(i) > _canvas.getLineCharWidth(i))
+			text += '\n';
+	}
+
+	int start = getMouseChar(x, y) - 1;
+	if (start < 0 || start >= (int)text.size() || !isWordChar(text[start]))
+		return false;
+
+	int end = start + 1;
+	while (start > 0 && isWordChar(text[start - 1]))
+		start--;
+	while (end < (int)text.size() && isWordChar(text[end]))
+		end++;
+
+	setSelection(start, true);
+	setSelection(end, false);
+	_cursorRow = _selectedText.endRow;
+	_cursorCol = _selectedText.endCol;
+	_inTextSelection = false;
+	return true;
+}
+
 int MacText::getMouseChar(int x, int y) {
 	Common::Point offset = calculateOffset();
-	x -= getDimensions().left - offset.x;
-	y -= getDimensions().top - offset.y;
+	x -= getDimensions().left + offset.x;
+	y -= getDimensions().top + offset.y;
 	y += _scrollPos;
 
-	int dx, dy, row, col;
-	getLineCharacter(x, y, &dx, &dy, &row, &col);
+	int row, col;
+	getRowCol(x, y, nullptr, nullptr, &row, &col);
 	debug(5, "mouseChar: x: %d, y: %d, row: %d, col: %d", x, y, row, col);
 
-	int index = 1;
-	for (int r = 0; r < row; r++) {
-		debug(5, "mouseChar: char %d: \"%s\"", index, _canvas.getTextChunk(r, 0, r, _canvas.getLineCharWidth(r)).encode().c_str());
-		index += _canvas.getLineCharWidth(r);
-		index++; // linebreak
-	}
-	debug(5, "mouseChar: char %d: \"%s\"", index, _canvas.getTextChunk(row, 0, row, col).encode().c_str());
-	index += col;
+	int index = 1 + col;
+	for (int r = 0; r < row; r++)
+		index += _canvas.getLineLength(r);
 
 	return index;
 }
 
 int MacText::getMouseWord(int x, int y) {
 	Common::Point offset = calculateOffset();
-	x -= getDimensions().left - offset.x;
-	y -= getDimensions().top - offset.y;
+	x -= getDimensions().left + offset.x;
+	y -= getDimensions().top + offset.y;
 	y += _scrollPos;
 
 	int dx, dy, row, col;
@@ -1781,10 +2154,10 @@ int MacText::getMouseWord(int x, int y) {
 	return index;
 }
 
-int MacText::getMouseItem(int x, int y) {
+int MacText::getMouseItem(int x, int y, Common::u32char_type_t delimiter) {
 	Common::Point offset = calculateOffset();
-	x -= getDimensions().left - offset.x;
-	y -= getDimensions().top - offset.y;
+	x -= getDimensions().left + offset.x;
+	y -= getDimensions().top + offset.y;
 	y += _scrollPos;
 
 	int dx, dy, row, col;
@@ -1792,24 +2165,24 @@ int MacText::getMouseItem(int x, int y) {
 
 	// getMouseItem
 	// - starts from index 1
-	// - an item goes from the first non-comma character up until a comma
+	// - an item goes from the first character that is no delimiter up until a delimiter
 	// - trailing whitespace or empty space at the end of a line
 	//   counts as part of the item on the next line
 	// - empty space at the end of the text counts as an item
 	int index = 1;
-	bool onComma = false;
+	bool onDelimiter = false;
 	for (int i = 0; i < row; i++) {
 		for (uint j = 0; j < _canvas._text[i].chunks.size(); j++) {
 			if (_canvas._text[i].chunks[j].text.empty())
 				continue;
-			Common::String data = _canvas._text[i].chunks[j].getEncodedText();
+			const Common::U32String &data = _canvas._text[i].chunks[j].text;
 			for (auto it : data) {
-				if (onComma) {
+				if (onDelimiter) {
 					index += 1;
-					onComma = false;
+					onDelimiter = false;
 				}
-				if (it == ',') {
-					onComma = true;
+				if (it == delimiter) {
+					onDelimiter = true;
 				}
 			}
 		}
@@ -1819,14 +2192,14 @@ int MacText::getMouseItem(int x, int y) {
 	for (uint i = 0; i < _canvas._text[row].chunks.size(); i++) {
 		if (_canvas._text[row].chunks[i].text.empty())
 			continue;
-		Common::String data = _canvas._text[row].chunks[i].getEncodedText();
+		const Common::U32String &data = _canvas._text[row].chunks[i].text;
 		for (auto it : data) {
-			if (onComma) {
+			if (onDelimiter) {
 				index += 1;
-				onComma = false;
+				onDelimiter = false;
 			}
-			if (it == ',') {
-				onComma = true;
+			if (it == delimiter) {
+				onDelimiter = true;
 			}
 			cur++;
 			if (cur > col)
@@ -1836,25 +2209,34 @@ int MacText::getMouseItem(int x, int y) {
 			break;
 	}
 
+	// Behind a delimiter at the end of the line
+	if (onDelimiter && cur <= col)
+		index++;
+
 	return index;
 }
 
 int MacText::getMouseLine(int x, int y) {
 	Common::Point offset = calculateOffset();
-	x -= getDimensions().left - offset.x;
-	y -= getDimensions().top - offset.y;
+	x -= getDimensions().left + offset.x;
+	y -= getDimensions().top + offset.y;
 	y += _scrollPos;
 
-	int dx, dy, row, col;
-	getLineCharacter(x, y, &dx, &dy, &row, &col);
+	int row;
+	getRowCol(x, y, nullptr, nullptr, &row, nullptr);
 
-	return row + 1;
+	// Wrapped lines don't count
+	int line = 1;
+	for (int i = 0; i < row; i++)
+		line += _canvas._text[i].paragraphEnd;
+
+	return line;
 }
 
 Common::U32String MacText::getMouseLink(int x, int y) {
 	Common::Point offset = calculateOffset();
-	x -= getDimensions().left - offset.x;
-	y -= getDimensions().top - offset.y;
+	x -= getDimensions().left + offset.x;
+	y -= getDimensions().top + offset.y;
 	y += _scrollPos;
 
 	int row, chunk;
@@ -1974,7 +2356,8 @@ void MacText::getRowCol(int x, int y, int *sx, int *sy, int *row, int *col, int 
 
 		Common::U32String str = _canvas._text[nrow].chunks[chunk].text;
 
-		ncol = mcol;
+		// Left of an aligned line is its start
+		ncol = pmcol;
 		nsx = pwidth;
 
 		for (int i = str.size(); i >= 0; i--) {
@@ -2000,42 +2383,6 @@ void MacText::getRowCol(int x, int y, int *sx, int *sy, int *row, int *col, int 
 	if (chunk_)
 		*chunk_ = (int)chunk;
 }
-
-void MacText::getLineCharacter(int x, int y, int *sx, int *sy, int *line, int *character, int *chunk_) {
-	int nsx = 0, nsy = 0, nrow = 0, ncol = 0;
-	getRowCol(x, y, &nsx, &nsy, &nrow, &ncol, chunk_);
-
-	int nline = 0, ncharacter = 0;
-	// Determine the position in character space, taking into account newlines.
-	for (int i = 0; i < nrow; i++) {
-		if (_canvas._text[i].paragraphEnd) {
-			nline += 1;
-			ncharacter = 0;
-		} else {
-			for (auto &it : _canvas._text[i].chunks) {
-				ncharacter += it.text.size();
-			}
-		}
-	}
-
-
-	for (uint i = 0; i < _canvas._text[nrow].chunks.size(); i++) {
-		Common::U32String &text =  _canvas._text[nrow].chunks[i].text;
-		if (ncol > (int)text.size()) {
-			ncol -= text.size();
-			ncharacter += text.size();
-		} else {
-			ncharacter += ncol;
-		}
-	}
-
-	if (line)
-		*line = nline;
-	if (character)
-		*character = ncharacter;
-}
-
-
 
 Common::U32String MacText::getTextChunk(int startRow, int startCol, int endRow, int endCol, bool formatted, bool newlines) {
 	return _canvas.getTextChunk(startRow, startCol, endRow, endCol, formatted, newlines);
@@ -2089,6 +2436,8 @@ void MacText::insertTextFromClipboard() {
 }
 
 void MacText::setText(const Common::U32String &str) {
+	const int cursor = getCursorIndex();
+
 	_str = str;
 	_canvas._text.clear();
 	_canvas.splitString(_str, -1, _defaultFormatting);
@@ -2099,7 +2448,9 @@ void MacText::setText(const Common::U32String &str) {
 	_fullRefresh = true;
 	render();
 
-	if (_selectable) {
+	if (cursor != -1) {
+		setCursorIndex(cursor);
+	} else if (_selectable) {
 		setSelection(_selStart, true);
 		setSelection(_selEnd, false);
 	}
@@ -2213,6 +2564,7 @@ void MacText::deletePreviousCharInternal(int *row, int *col) {
 			_canvas._text[*row].firstChunk().text.clear();
 		}
 		_canvas._text[*row].paragraphEnd = _canvas._text[*row + 1].paragraphEnd;
+		_canvas._text[*row].wordContinuation = _canvas._text[*row + 1].wordContinuation;
 
 		for (uint i = 1; i < _canvas._text[*row + 1].chunks.size(); i++)
 			_canvas._text[*row].chunks.push_back(MacFontRun(_canvas._text[*row + 1].chunks[i]));

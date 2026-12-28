@@ -39,6 +39,7 @@ enum SceneId {
 	kBennett = 3080, kCabinHallway = 3090, kBackPorch = 3100, kShed = 3110, kSheriff = 3120, kCabinInterior = 3150,
 	kSession = 5010, kTent = 5030, kCamp = 5040,
 	kScaffold = 6010, kAlley = 6020, kLadder = 6030, kFinnegan = 6040, kLaundry = 6050, kGoldenChicken = 6060,
+	kConstruction = 6070, kAwning = 6100, kRooftop = 6110,
 	kIroningRoom = 7010, kHelpRoom = 8010
 };
 
@@ -84,6 +85,10 @@ inline bool isChapter5(SceneId id) {
 	return id == kAlley || id == kLadder || id == kSession || id == kTent || id == kCamp || id == kIroningRoom;
 }
 
+inline bool isAlleyExterior(SceneId id) {
+	return id == kScaffold || id == kAlley || id == kLadder || id == kConstruction || id == kAwning;
+}
+
 inline uint roomNumber(SceneId id) {
 	return id / 10 % 100;
 }
@@ -97,6 +102,18 @@ enum Item {
 	kWeight, kPlans, kFlashlight, kForceps, kIronBar, kHose, kBowl, kCandles, kVacuum, kTube,
 	kShackles, kPen, kPhotocopy, kChips, kPill, kKurganBody, kFunnel, kKey
 };
+
+inline bool isRecreationExit(byte spot) {
+	return spot == 1 || spot == 2 || spot == 10;
+}
+
+inline bool isRecreationRadiator(byte spot) {
+	return spot == 8 || spot == 9 || spot == 15 || spot == 24 || spot == 29 || spot == 30 || spot == 38;
+}
+
+inline bool canDamageRadiator(byte item) {
+	return item == kWeight || item == kForceps || item == kIronBar || item == kVacuum || item == kShackles;
+}
 
 // Inventory numbers are local to the currently loaded resource bank.
 enum CemeteryItem {
@@ -124,19 +141,23 @@ enum LaundryItem {
 enum Verb { kLook = 1, kUse, kTalk, kGo };
 
 enum Flag {
-	kCheckedPillow, kEnteredBedroom, kMetGabbo, kTriedHatch, kCutElastics, kMadeBraces, kOfferedBox, kOfferedBraces,
+	kCheckedPillow, kEnteredBedroom, kMetGabbo, kAskedGabboHatch, kTriedHatch, kCutElastics, kMadeBraces, kOfferedBox, kOfferedBraces,
 	kMetMarcelo, kAskedHatch, kAskedAct, kAskedRope, kAskedBox, kAskedRetirement,
 	kErnieState, kAskedDoctors, kSeenPoster, kSeenWindow,
 	kSeenPhotos, kBrianPortrait, kSeenSuitcase, kSeenHatch, kOpenedWindow, kTriedKeypad,
 	kSeenRoom303, kSeenRoom301, kSeenRoom302, kSeenCasino, kTriedCasino, kSeenKeypad,
 	kSeenSecurityDoor, kSeenRadiator, kTriedRadiator, kSeenMarcelo, kSeenPillow, kTriedPillow,
-	kTriedTable, kTriedOtherTable, kTriedTableAfterHatch, kTriedOtherTableAfterHatch,
-	kSeenWardrobe, kTriedWardrobe, kTriedOtherWardrobe, kPutDownItem,
+	kBedroomTableAction, kMarceloTableAction, kMarceloBookAction, kBedAction, kWardrobeAction,
+	kSeenWardrobe, kSeenMachetePillow, kSeenBedroomShelves, kPutDownItem,
 	kSeenSleepingMarcelo, kTalkedToSleepingMarcelo,
 	kSeenRecreation, kSeenHollister, kTalkedToHollister, kTalkedToDriver, kGaveMint,
 	kBoardState, kTalkedToNice, kNiceApproaches,
-	kSeenMarker, kSeenBoards, kTriedSuitcase, kSeenTV, kTVChannel, kTVDocumentary, kTVFilm, kMetPalmer,
-	kCasinoUnlocked, kCasinoHatch, kSeenScales,
+	kSeenBookman, kTalkedToBookman, kTriedBookman, kBookmanAction, kSeenChairs, kChairAction, kPingPongAction,
+	kSeenRecreationHatch, kTriedRecreationHatch, kTriedWeapon,
+	kSeenBoards, kTriedSuitcase, kSeenTV, kTVChannel, kTVDocumentary, kTVFilm, kMetPalmer,
+	kExaminedImaginaryBox, kExaminedMachete, kExaminedBoard, kExaminedWeight, kExaminedTube, kTriedFlower,
+	kTriedBoardSwap, kTriedCutElastics, kTriedErniePhoto, kSeenRepairedRadiator, kTriedRepairedRadiator, kSeenChucksRadiator,
+	kCasinoUnlocked, kCasinoHatch, kSeenScales, kSeenCopier, kSeenCasinoExit, kTriedCasinoPoster,
 	kQuickleState, kUsedPhotoBoard, kTriedUnmaskedHit, kChuckState, kTalkedToChuck, kToolboxState,
 	kTriedDoors, kSeenDoors, kSewer, kDumpster, kPosters, kAlleyWindow, kTriedAlleyWindow, kTriedAvenue,
 	kSeenTentExit, kSeenGina, kTalkGina, kSeenTarantula, kTalkTarantula, kTalkBrian, kOpenedCapsule,
@@ -146,16 +167,24 @@ enum Flag {
 	kMissionTopic, kAskedMission, kAskedSupplies, kAskedIntelligence,
 	kExaminedKnife, kExaminedEvidence, kExaminedSpray, kExaminedMessage,
 	kBucketOnWindow, kTriedScarf, kWindowOpen, kSeenStreet, kMarkedScarf, kFullBucket,
-	kListened, kTriedSwitch, kSeenBasket, kSeenChute, kLastHint, kHintImage, kHintGreeting,
+	kListened, kTriedSwitch, kSeenBasket, kSeenChute, kSeenSwitchJoke, kSwitchAction,
+	kIronAction, kBucketAction, kFoodStandAction, kLastHint, kHintImage, kHintGreeting, kNextHintGreeting,
+	kEscapeHint, kHeadHint, kNailHint, kWaxHint, kReportsHint, kPoolHint,
+	kVolunteerHint, kDisguiseHint, kMoneyHint, kTrapHint,
 	kSeenPath, kSeenCrypt, kSeenGrave, kSeenFarCemetery, kSeenGallery, kKnowsHolmgren, kReadHolmgren,
 	kTookRibbon, kSeenWreath, kSeenBareWreath, kReadSlab, kTriedSlab, kSeenGraves, kTriedGraves,
 	kSeenRaven, kTalkRaven, kTriedRaven, kRavenFrame, kCalledBrian, kSeenCryptFromGrave,
+	kHitSlab, kHitRaven, kTiedRaven, kCooledOutsideCable,
 	kMetAgatha, kAgathaOutside, kAgathaLeft, kSeenMachine,
-	kPhoneDescription, kRibbonDescription, kCarKeyDescription, kAtlasPropped, kTriedStrap, kSeenAtlas,
+	kPhoneDescription, kRibbonDescription, kCarKeyDescription, kPropDescription, kPhotoDescription, kBoxDescription,
+	kKeyDescription, kFileDescription, kManualDescription, kBasketDescription, kGloveDescription, kUrnDescription,
+	kAtlasPropped, kTriedStrap, kSeenAtlas, kTriedAtlas, kSeenProppedBall, kBallAction, kAtlasAction,
+	kTriedMachine, kSeenNamedMachine, kMachineAction,
 	kOutsideResults, kAskedOutside, kSeenStrap, kSeenGravestone, kTalkedOutside, kSeenAgatha, kAskedResults, kAskedHistory,
 	kAskedBrothers, kAskedManual, kAskedManualOutside, kDiscussedHolmgren, kAskedSpirits,
 	kSeenPainting, kSeenStatue, kSeenBook, kTriedBrickWall, kSeenBrickWall,
-	kSeenVase, kSeenFragment, kSeenSteel, kSeenRearSteel, kTriedFrontSteel, kHeardHistory, kHeardMurder,
+	kSeenVase, kSeenFragment, kSeenSteel, kSeenRearSteel, kTriedFrontSteel, kTriedRearSteel, kTriedRiggedAngel,
+	kHeardHistory, kHeardMurder, kStatueAction, kTombAction, kCableAction, kOutsideCableAction,
 	kVisitedCrypt, kTalkedAgatha, kAskedAgatha, kAskedMachine, kAskedCable, kAskedGhost,
 	kTakenTorch, kSeenInscription,
 	kVisitedBasement, kVisitedChamber, kTakenUrn, kMovedPainting, kFiledStone,
@@ -185,31 +214,34 @@ enum Flag {
 	kNextCall, kCalledGabbo, kSeenChapmanNote, kFoundLaptop, kOpenedEnvelope, kTiedArrow, kReadGloves, kTakenCabinKeys,
 	kTakenEnvelope, kSeenEnvelope, kTriedEnvelope, kTriedThinItem, kTakenLight, kLookedInHole, kSeenGinaCar, kTriedGinaCar,
 	kSeenBennettCar, kTriedBennettCar, kSeenRoad, kTriedRoad, kTriedBridge, kTriedPadlock, kTriedPadlockItem,
-	kLookedUnderBridge, kSeenStairs, kSeenTransformer, kSeenSmallBox, kTriedBedroomPhoto, kSeenCabinBed, kTriedMakingBed,
+	kSeenGabboUnderBridge, kSeenStairs, kSeenTransformer, kSeenSmallBox, kTriedBedroomPhoto, kSeenCabinBed, kTriedMakingBed,
 	kTriedBoxes, kSeenDresser, kTriedBall, kTriedCabinWardrobe, kSeenCabinWindow, kSeenBathtub, kTriedGinaSuitcase,
 	kSeenBathHole, kSeenToilet, kTriedToilet, kSeenArmyChest, kTriedArmyChest, kSeenGinaSuitcase, kSeenBathDoor,
 	kTriedCabinetHole, kSeenEmptyHole, kCalledFather, kExaminedMobile, kExaminedEnvelope, kExaminedArrow, kExaminedRope,
 	kExaminedBow, kExaminedMask, kExaminedGloves, kExaminedPaddle, kSeenCabin, kSeenPorch, kSeenBedroomPhoto,
-	kSeenCabinWardrobe, kSeenFootball, kTriedSmallBox, kSeenShower, kSeenBathStove, kSearchedHoles, kTriedShower,
-	kTriedLaptopName, kTriedLaptopFamily, kTriedLaptopDate, kExaminedShades, kExaminedLight, kCallsMade,
-	kSeenCabinetHole, kSeenPictures, kTriedDresser,
+	kSeenCabinWardrobe, kSeenFootball, kTriedSmallBox, kSeenShower, kSeenBathStove, kTriedBathStove,
+	kSearchedHoles, kTriedShower, kTriedLaptopName, kTriedLaptopFamily, kTriedLaptopDate, kExaminedShades, kExaminedLight,
+	kCallsMade, kSeenCabinetHole, kSeenPictures, kTriedDresser, kTriedToiletLid,
+	kCabinBedAction, kCabinWindowAction, kCabinWardrobeAction, kDresserAction, kBoxesAction,
+	kArmyChestAction, kGinaSuitcaseAction, kPicturesAction, kToiletAction, kDiscardAction, kCoffeeAction,
+	kExaminedSecondArrow, kExaminedHook, kKnowsKeySource, kExaminedKeys, kExaminedBoot, kExaminedMaskAfterBennett,
+	kTriedPacking, kTriedPiercing, kTriedWrapping,
 	kEnteredCabin, kEnteredCabinBedroom, kAskedForKeys, kBennettGreeting, kOfferedCoffee, kChapmanHistory,
 	kAskedAboutCleaning, kAskedAboutFishing, kAskedAboutClues, kAskedAboutFBI, kAskedAboutGabbo, kBennettGoodbye,
 	kSeenHallway, kSeenDownstairs, kSeenQuiver, kSeenTapestry, kTakenArrows, kTakenBow, kSeenHallWindow, kSeenBridgeWindow, kSeenRiverWindow, kSeenForestWindow,
 	kSeenWellLock, kSeenWell, kWellLid, kLitWell, kRetrievedBoot, kTriedWellRope, kSeenBoot, kSeenWellBottom,
 	kSeenFish, kTakenHook, kSeenBackDoor, kSeenFrontPath, kTriedForest, kTakenMask, kTakenRope, kSeenShedExit,
-	kSeenCrates, kShedCrate, kSeenWasher, kTriedWasher, kWashedItem, kWashedPaper, kSeenDryer, kTriedDryer,
-	kDriedItem, kSeenShedPhoto, kTriedShedPhoto, kSeenWetsuit, kTriedWetsuit, kSeenRaincoat, kTriedRaincoat, kSeenRodHolder,
-	kTriedRodHolder, kUsedRodHolder, kRaincoatVisits, kSeenShedTable, kTriedShedTable, kSeenBasketInShed,
-	kTriedBasketInShed, kSeenShedTools, kTriedShedTools, kSeenShedBoot, kTriedShedBoot,
+	kSeenCrates, kTriedCrates, kShedCrate, kSeenWasher, kTriedWasher, kWashedItem, kWashedPaper, kSeenDryer, kTriedDryer,
+	kDriedItem, kSeenShedPhoto, kSeenSheriffPhoto, kTriedShedPhoto, kSeenWetsuit, kTriedWetsuit, kSeenRaincoat, kTriedRaincoat,
+	kSeenRodHolder, kTriedRodHolder, kUsedRodHolder, kRaincoatVisits, kSeenShedTable, kTriedShedTable,
+	kSeenBasketInShed, kTriedBasketInShed, kSeenShedTools, kTriedShedTools, kSeenShedBoot, kTriedShedBoot,
 	kSheriffVisits, kSheriffTopic, kDeclinedCoffee, kSheriffAttempts, kAskedAboutEnvelope, kAskedAboutFriend,
 	kSheriffFarewell, kSearchedCabin, kCabinStairs, kSeenCabinStairs, kSearchedDresser, kTakenGloves,
 	kSeenBoxingPhoto, kTriedBoxingPhoto, kSeenBat, kTriedBat, kSearchedShelves, kSearchedBooks,
-	kSearchedCupboards, kSearchedDrawers, kSeenDrawers, kSeenRocker, kUsedRocker, kSeenSofa, kSeenArmchair,
-	kTriedArmchair, kReadNewspaper, kTriedPaper, kPaperAlternatives, kSeenBathroom,
-	kTakenPaddle, kTriedCooking, kTriedUtensils, kSeenCabinFridge, kTriedCabinFridge, kSeenKitchenCabinet,
+	kSearchedCupboards, kSearchedDrawers, kSeenCupboards, kSeenDrawers, kSeenRocker, kUsedRocker, kSeenSofa, kSeenArmchair,
+	kTriedArmchair, kReadNewspaper, kTriedPaper, kPaperAlternatives, kSeenBathroom, kSeenCabinStove,
+	kTakenPaddle, kTriedCooking, kSeenUtensils, kTriedUtensils, kSeenCabinFridge, kTriedCabinFridge, kSeenKitchenCabinet,
 	kTriedKitchenCabinet, kSeenCoffeeMaker, kAskedCoffee, kTriedCoffee, kTriedMakingCoffee,
-	// Version 1 saves end immediately before the hospital return.
 	kHospitalPhase, kAskedPen, kAskedAboutKurgan, kAskedAboutEscape, kGabboReturn,
 	kDuctEntrance, kSeenDucts, kFoundTreatment, kPoolState, kPoolDrawer, kTriedPoolDrawer, kSeenPool,
 	kSeenTreatmentVent, kSeenHose, kTriedForceps, kSeenHole, kTriedHole, kSeenCart, kTriedControls,
@@ -227,13 +259,18 @@ enum Flag {
 	kFanAction, kTriedChecklist, kTableAction, kPaintingAction, kTriedPainting, kBennettAction, kTriedBennett,
 	kChapter6Phase, kCalledFinnegan, kPitchedStory, kAskedAppointment, kAskedSign, kAskedRoof, kAskedIdeas, kMetFinnegan,
 	kStoryProgress, kAskedAboutJob, kAskedAboutTrophy, kAskedAboutTheft, kKnowsWinner, kAskedCans, kGotScript,
-	kSeenUpperAlley, kSeenShutter, kSeenScaffold, kSeenAlleyEnd, kTriedAlleyEnd, kTakenIronHook,
+	kSeenUpperAlley, kSeenShutter, kSeenScaffold, kSeenAlleyEnd, kTriedAlleyEnd, kSeenIronHook, kTakenIronHook,
 	kMetJonah, kAskedActing, kImitatedBrian, kNeedsScript, kAskedChicken, kAskedHunger,
 	kVisitedBar, kSeenBarExit, kSeenTrophy, kTriedTrophy, kTriedSwap, kTestedRubble, kTakenBills,
 	kFoundScarf, kTakenFlyers, kTakenSuit, kSeenBuckets, kSeenLaundryIron, kTriedLaundryIron,
 	kOpenedLaundryDoor, kSeenLaundryDoor, kTriedLaundryDoor, kSeenLaundryChute, kCheckedLaundryTank,
 	kTalkedToGina, kIronedSuit, kAskedGinaSuit, kTriedLaundryExit, kEnteredLaundry, kAskedGinaMovie, kUsingLaundryWindow, kLaundryUnlocked, kFreightLiftUp,
 	kPaintedCase, kCaseContents, kLightRubble, kSeenCans, kOpenedCans,
+	kVisitedConstruction, kTriedCrane, kCraneOpen, kPlateRaised, kCrossedTrench, kTakenCase, kSeenRubble, kTakenRubble,
+	kSeenHammer, kTakenHammer, kTriedCraneGlass, kTriedChloroform, kSeenRiggedCase, kVisitedRoof, kStruckSign, kSeenBrokenJoint,
+	kSeenBennettRoof, kTriedBennettRoof, kTriedSlide, kTriedGinaWindow, kTriedRoofWindow,
+	kTakenCans, kPiercedCans, kTakenCord, kTakenFunnel, kCheckedChute, kVisitedAwning, kTriedBull,
+	kSeenEntrance, kTriedEntrance, kSeenAwning, kTriedAwning, kBullRoof, kBullOffice, kAskedTomAboutBull, kBullLaundry, kBullTrench,
 	kFlagCount
 };
 
@@ -253,7 +290,8 @@ extern const Room kScene2150, kScene2160, kScene2190, kScene2200, kScene2990;
 extern const Room kScene3010, kScene3020, kScene3030, kScene3060, kScene3070;
 extern const Room kScene3080, kScene3090, kScene3100, kScene3110, kScene3120, kScene3150;
 extern const Room kScene5010, kScene5030, kScene5040;
-extern const Room kScene6010, kScene6020, kScene6030, kScene6040, kScene6050, kScene6060, kScene7010;
+extern const Room kScene6010, kScene6020, kScene6030, kScene6040, kScene6050, kScene6060;
+extern const Room kScene6070, kScene6100, kScene6110, kScene7010;
 
 const Room *findRoom(uint id);
 

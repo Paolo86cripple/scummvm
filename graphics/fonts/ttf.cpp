@@ -172,12 +172,14 @@ public:
 	int getFontHeight() const override;
 	Common::String getFontName() const override;
 	int getFontAscent() const override;
+	void getUnderline(int &offset, int &thickness) const override;
 
 	int getMaxCharWidth() const override;
 
 	int getCharWidth(uint32 chr) const override;
 
 	int getKerningOffset(uint32 left, uint32 right) const override;
+	int getExactKerningOffset(uint32 left, uint32 right) const override;
 
 	Common::Rect getBoundingBox(uint32 chr) const override;
 	bool getGlyphOutline(uint32 chr, Common::Array<GlyphContour> &outline) const override;
@@ -205,6 +207,7 @@ private:
 		FT_UInt slot;
 	};
 
+	FT_UInt getSlot(uint32 chr) const;
 	bool cacheGlyph(Glyph &glyph, uint32 chr) const;
 	typedef Common::HashMap<uint32, Glyph> GlyphCache;
 	mutable GlyphCache _glyphs;
@@ -213,8 +216,9 @@ private:
 
 	Common::SeekableReadStream *readTTFTable(FT_ULong tag) const;
 
+	int getKerning(uint32 left, uint32 right, FT_UInt mode) const;
 	int computePointSize(int size, TTFSizeMode sizeMode) const;
-	int readPointSizeFromVDMXTable(int height) const;
+	bool readVDMXTable(int height, int &pointSize, int &ascent, int &descent) const;
 	int computePointSizeFromHeaders(int height) const;
 	void drawCharIntern(Surface *dst, uint32 chr, int x, int y, uint32 color,
 		const uint32 *transparentColor, bool alpha) const;
@@ -225,12 +229,13 @@ private:
 
 	bool _fakeBold;
 	bool _fakeItalic;
+	bool _isUnhinted;	// Only the shape of the glyphs, their width still is the hinted one
 };
 
 TTFFont::TTFFont()
 	: _initialized(false), _stream(), _face(), _ttfFile(0), _width(0), _height(0), _ascent(0),
 	  _descent(0), _glyphs(), _loadFlags(FT_LOAD_TARGET_NORMAL), _renderMode(FT_RENDER_MODE_NORMAL),
-	  _hasKerning(false), _allowLateCaching(false), _fakeBold(false), _fakeItalic(false),
+	  _hasKerning(false), _allowLateCaching(false), _fakeBold(false), _fakeItalic(false), _isUnhinted(false),
 	  _disposeAfterUse(DisposeAfterUse::NO) {
 }
 
@@ -267,6 +272,10 @@ bool TTFFont::load(Common::SeekableReadStream *ttfFile, DisposeAfterUse::Flag di
 		return false;
 	}
 
+	// Symbol fonts have no Unicode character map
+	if (!_face->charmap)
+		FT_Select_Charmap(_face, FT_ENCODING_MS_SYMBOL);
+
 	// Check if the fixed font has the requested size
 	if (!FT_IS_SCALABLE(_face)) {
 		FT_Pos reqsize = computePointSize(size, sizeMode) * 64;
@@ -300,8 +309,10 @@ bool TTFFont::load(Common::SeekableReadStream *ttfFile, DisposeAfterUse::Flag di
 #endif
 	}
 
-	// Check whether we have kerning support
-	_hasKerning = (FT_HAS_KERNING(_face) != 0);
+	const bool isExact = sizeMode == kTTFSizeModeCharacterUnhinted || sizeMode == kTTFSizeModeCharacterUnhintedKerned;
+
+	// Check whether we have kerning support. The text output of Windows and QuickDraw does not use it
+	_hasKerning = FT_HAS_KERNING(_face) && sizeMode != kTTFSizeModeCharacterWindows && sizeMode != kTTFSizeModeCharacterMac && sizeMode != kTTFSizeModeCharacterUnhinted;
 
 	if (FT_Set_Char_Size(_face, 0, computePointSize(size, sizeMode) * 64, xdpi, ydpi)) {
 		g_ttf.closeFont(_face);
@@ -358,6 +369,36 @@ bool TTFFont::load(Common::SeekableReadStream *ttfFile, DisposeAfterUse::Flag di
 	_height = ftCeil26_6(FT_MulFix(_face->height, yScale));
 #endif
 
+	if (sizeMode == kTTFSizeModeCharacterMac) {
+		// Each one to the nearest number, halves up, also below zero
+		const FT_Fixed scale = _face->size->metrics.y_scale;
+		const int leading = _face->height - _face->ascender + _face->descender;
+		_ascent = (FT_MulFix(_face->ascender, scale) + 32) >> 6;
+		_descent = (FT_MulFix(_face->descender, scale) + 32) >> 6;
+		_height = _ascent - _descent + ((FT_MulFix(leading, scale) + 32) >> 6);
+	}
+
+	if (isExact) {
+		_ascent = FT_MulDiv(_face->ascender, size, _face->units_per_EM);
+		_descent = FT_MulDiv(_face->descender, size, _face->units_per_EM);
+		_height = _ascent - _descent + FT_MulDiv(MAX(_face->height - _face->ascender + _face->descender, 0), size, _face->units_per_EM);
+		_loadFlags |= FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP;
+	}
+
+	if (sizeMode == kTTFSizeModeCharacterWindows) {
+		if (readVDMXTable(0, size, _ascent, _descent))
+			_height = _ascent - _descent;
+
+		// Windows reports the rest of the line gap as external leading
+		const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(_face, ft_sfnt_os2);
+		if (os2) {
+			const int leading = MAX<int>(0, _face->height - os2->usWinAscent - os2->usWinDescent);
+			const int pixels = (leading * size + _face->units_per_EM / 2) / _face->units_per_EM;
+			_ascent += pixels;
+			_height += pixels;
+		}
+	}
+
 #if FAKE_BOLD > 0
 	// Width isn't modified when we can't fake bold
 	if (_fakeBold) {
@@ -372,13 +413,14 @@ bool TTFFont::load(Common::SeekableReadStream *ttfFile, DisposeAfterUse::Flag di
 		// 16.16 fixed-point
 		FT_Matrix slantMat;
 		slantMat.xx = (1 << 16);      // 1.
-		slantMat.xy = (1 << 16) >> 2; // .25
+		slantMat.xy = sizeMode == kTTFSizeModeCharacterWindows || isExact ? 0x5700 : (1 << 16) >> 2; // Windows: .34, .25
 		slantMat.yx = 0;              // 0.
 		slantMat.yy = (1 << 16);      // 1.
 		FT_Set_Transform(_face, &slantMat, nullptr);
 
 		// Don't try to load bitmap version of font as we have to transform the strokes
 		_loadFlags |= FT_LOAD_NO_BITMAP;
+		_isUnhinted = sizeMode == kTTFSizeModeCharacterWindows;
 	}
 
 	if (!mapping) {
@@ -432,9 +474,8 @@ int TTFFont::computePointSize(int size, TTFSizeMode sizeMode) const {
 	int ptSize = 0;
 	switch (sizeMode) {
 	case kTTFSizeModeCell: {
-		ptSize = readPointSizeFromVDMXTable(size);
-
-		if (ptSize == 0) {
+		int ascent, descent;
+		if (!readVDMXTable(size, ptSize, ascent, descent)) {
 			ptSize = computePointSizeFromHeaders(size);
 		}
 
@@ -445,6 +486,10 @@ int TTFFont::computePointSize(int size, TTFSizeMode sizeMode) const {
 		break;
 	}
 	case kTTFSizeModeCharacter:
+	case kTTFSizeModeCharacterWindows:
+	case kTTFSizeModeCharacterMac:
+	case kTTFSizeModeCharacterUnhinted:
+	case kTTFSizeModeCharacterUnhintedKerned:
 		ptSize = size;
 		break;
 	default:
@@ -476,14 +521,15 @@ Common::SeekableReadStream *TTFFont::readTTFTable(FT_ULong tag) const {
 	return new Common::MemoryReadStream(buf, size, DisposeAfterUse::YES);
 }
 
-int TTFFont::readPointSizeFromVDMXTable(int height) const {
+// Finds the record with the height, or when it is 0, the one with the point size
+bool TTFFont::readVDMXTable(int height, int &pointSize, int &ascent, int &descent) const {
 	// The Vertical Device Metrics table matches font heights with point sizes.
 	// FreeType does not expose it, we have to parse it ourselves.
 	// See https://docs.microsoft.com/en-us/typography/opentype/spec/vdmx
 
 	Common::ScopedPtr<Common::SeekableReadStream> vdmxBuf(readTTFTable(TTAG_VDMX));
 	if (!vdmxBuf) {
-		return 0;
+		return false;
 	}
 
 	// Read the main header
@@ -508,7 +554,7 @@ int TTFFont::readPointSizeFromVDMXTable(int height) const {
 		}
 	}
 	if (selectedRatio < 0) {
-		return 0;
+		return false;
 	}
 
 	// Read from group table positions table to get the group table offset
@@ -520,21 +566,24 @@ int TTFFont::readPointSizeFromVDMXTable(int height) const {
 	uint16 numRecords = vdmxBuf->readUint16BE();
 	vdmxBuf->skip(2); // Skip the table bounds
 
-	// Search a record matching the required height
+	// Search a record matching the required height or point size
 	for (uint16 i = 0; i < numRecords; i++) {
-		uint16 pointSize = vdmxBuf->readUint16BE();
+		uint16 recordSize = vdmxBuf->readUint16BE();
 		int16 yMax = vdmxBuf->readSint16BE();
 		int16 yMin = vdmxBuf->readSint16BE();
 
-		if (yMax + -yMin > height) {
-			return 0;
+		if (height ? yMax + -yMin > height : recordSize > pointSize) {
+			return false;
 		}
-		if (yMax + -yMin == height) {
-			return pointSize;
+		if (height ? yMax + -yMin == height : recordSize == pointSize) {
+			pointSize = recordSize;
+			ascent = yMax;
+			descent = yMin;
+			return true;
 		}
 	}
 
-	return 0;
+	return false;
 }
 
 int TTFFont::computePointSizeFromHeaders(int height) const {
@@ -562,6 +611,18 @@ int TTFFont::getFontAscent() const {
 	return _ascent;
 }
 
+void TTFFont::getUnderline(int &offset, int &thickness) const {
+	const TT_Postscript *post = (const TT_Postscript *)FT_Get_Sfnt_Table(_face, ft_sfnt_post);
+	if (!post) {
+		Font::getUnderline(offset, thickness);
+		return;
+	}
+
+	const FT_Fixed scale = _face->size->metrics.y_scale;
+	offset = (FT_MulFix(-post->underlinePosition, scale) + 32) >> 6;
+	thickness = MAX<int>(1, (FT_MulFix(post->underlineThickness, scale) + 32) >> 6);
+}
+
 int TTFFont::getMaxCharWidth() const {
 	return _width;
 }
@@ -575,7 +636,7 @@ int TTFFont::getCharWidth(uint32 chr) const {
 		return glyphEntry->_value.advance;
 }
 
-int TTFFont::getKerningOffset(uint32 left, uint32 right) const {
+int TTFFont::getKerning(uint32 left, uint32 right, FT_UInt mode) const {
 	if (!_hasKerning)
 		return 0;
 
@@ -603,8 +664,16 @@ int TTFFont::getKerningOffset(uint32 left, uint32 right) const {
 		return 0;
 
 	FT_Vector kerningVector;
-	FT_Get_Kerning(_face, leftGlyph, rightGlyph, FT_KERNING_DEFAULT, &kerningVector);
-	return (kerningVector.x / 64);
+	FT_Get_Kerning(_face, leftGlyph, rightGlyph, mode, &kerningVector);
+	return kerningVector.x;
+}
+
+int TTFFont::getKerningOffset(uint32 left, uint32 right) const {
+	return getKerning(left, right, FT_KERNING_DEFAULT) / 64;
+}
+
+int TTFFont::getExactKerningOffset(uint32 left, uint32 right) const {
+	return (int)((int64)getKerning(left, right, FT_KERNING_UNSCALED) * _face->size->metrics.x_scale / 64);
 }
 
 Common::Rect TTFFont::getBoundingBox(uint32 chr) const {
@@ -808,7 +877,7 @@ void TTFFont::drawCharIntern(Surface * dst, uint32 chr, int x, int y, uint32 col
 
 bool TTFFont::getGlyphOutline(uint32 chr, Common::Array<GlyphContour> &outline) const {
 	outline.clear();
-	const FT_UInt slot = FT_Get_Char_Index(_face, chr);
+	const FT_UInt slot = getSlot(chr);
 	if (!slot || FT_Load_Glyph(_face, slot, _loadFlags | FT_LOAD_NO_BITMAP) || _face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
 		return false;
 
@@ -827,8 +896,22 @@ bool TTFFont::getGlyphOutline(uint32 chr, Common::Array<GlyphContour> &outline) 
 	return true;
 }
 
+FT_UInt TTFFont::getSlot(uint32 chr) const {
+	const FT_UInt slot = FT_Get_Char_Index(_face, chr);
+	if (slot || !_face->charmap || _face->charmap->encoding != FT_ENCODING_MS_SYMBOL)
+		return slot;
+
+	// The symbol fonts of Windows have their 256 characters at 0xF000
+	if (chr >= 0x80) {
+		const Common::String encoded = Common::U32String(chr).encode(Common::kWindows1252);
+		if (encoded.size() == 1)
+			chr = (byte)encoded[0];
+	}
+	return chr < 0x100 ? FT_Get_Char_Index(_face, 0xF000 + chr) : 0;
+}
+
 bool TTFFont::cacheGlyph(Glyph &glyph, uint32 chr) const {
-	FT_UInt slot = FT_Get_Char_Index(_face, chr);
+	FT_UInt slot = getSlot(chr);
 	if (!slot)
 		return false;
 
@@ -840,6 +923,12 @@ bool TTFFont::cacheGlyph(Glyph &glyph, uint32 chr) const {
 	if (FT_Load_Glyph(_face, slot, _loadFlags))
 		return false;
 
+	// Outlines without hinting have exact widths
+	glyph.advance = _loadFlags & FT_LOAD_NO_HINTING ? (_face->glyph->advance.x + 32) >> 6 : ftCeil26_6(_face->glyph->advance.x);
+
+	if (_isUnhinted && FT_Load_Glyph(_face, slot, _loadFlags | FT_LOAD_NO_HINTING))
+		return false;
+
 	if (FT_Render_Glyph(_face->glyph, _renderMode))
 		return false;
 
@@ -848,8 +937,6 @@ bool TTFFont::cacheGlyph(Glyph &glyph, uint32 chr) const {
 
 	glyph.xOffset = _face->glyph->bitmap_left;
 	glyph.yOffset = _ascent - _face->glyph->bitmap_top;
-
-	glyph.advance = ftCeil26_6(_face->glyph->advance.x);
 
 	const FT_Bitmap *bitmap;
 #if FAKE_BOLD == 1
@@ -958,10 +1045,10 @@ void TTFFont::assureCached(uint32 chr) const {
 	}
 }
 
-Font *loadTTFFont(Common::SeekableReadStream *stream, DisposeAfterUse::Flag disposeAfterUse, int size, TTFSizeMode sizeMode, uint xdpi, uint ydpi, TTFRenderMode renderMode, const uint32 *mapping, bool stemDarkening) {
+Font *loadTTFFont(Common::SeekableReadStream *stream, DisposeAfterUse::Flag disposeAfterUse, int size, TTFSizeMode sizeMode, uint xdpi, uint ydpi, TTFRenderMode renderMode, const uint32 *mapping, bool stemDarkening, bool fakeBold, bool fakeItalic) {
 	TTFFont *font = new TTFFont();
 
-	if (!font->load(stream, disposeAfterUse, size, sizeMode, xdpi, ydpi, renderMode, mapping, stemDarkening)) {
+	if (!font->load(stream, disposeAfterUse, size, sizeMode, xdpi, ydpi, renderMode, mapping, stemDarkening, 0, fakeBold, fakeItalic)) {
 		delete font;
 		return 0;
 	}
@@ -987,7 +1074,8 @@ Font *loadTTFFontFromArchive(const Common::String &filename, int size, TTFSizeMo
 
 	Common::File *f = new Common::File();
 
-	if (!f->open(Common::Path(filename, Common::Path::kNoSeparator), *archive)) {
+	// The user or the game can have fonts of their own
+	if (!f->open(Common::Path(filename, Common::Path::kNoSeparator), *archive) && !f->open(Common::Path(filename, Common::Path::kNoSeparator))) {
 		delete archive;
 		archiveStream = nullptr;
 

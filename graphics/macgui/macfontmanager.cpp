@@ -19,6 +19,8 @@
  */
 
 #include "common/archive.h"
+#include "common/memstream.h"
+#include "common/ptr.h"
 #include "common/stream.h"
 #include "common/compression/unzip.h"
 #include "common/macresman.h"
@@ -110,38 +112,40 @@ static const AliasProto japaneseModeAliases[] = {
 	{ kMacFontNonStandard,		kMacFontNonStandard,	NULL }
 };
 
-static const char *const fontStyleSuffixes[] = {
-	"Regular",
-	"Bold",
-	"Italic",
-	"Underline",
-	"Outline",
-	"Shadow",
-	"Condense",
-	"Extend"
+struct WindowsFontProto {
+	const char *name;
+	const char *file;       // Name of the bitmap font or beginning of the TrueType fonts, from Windows
+	const char *substitute; // The same for the font in fonts.dat, or nullptr if there is none like it
 };
 
-int parseSlant(const Common::String &fontname) {
-	int res = 0;
+static const WindowsFontProto windowsFonts[] = {
+	{ "Arial",		"arial",	"LiberationSans" },
+	{ "Courier",		"coure.fon",	"courier.fon" },
+	{ "Courier New",	"cour",		"LiberationMono" },
+	{ "Fixedsys",		"vgafix.fon",	"fixedsys.fon" },
+	{ "MS Sans Serif",	"sserife.fon",	"ms_sans_serif.fon" },
+	{ "MS Serif",		"serife.fon",	"LiberationSerif" },
+	{ "Small Fonts",	"smalle.fon",	"small_fonts.fon" },
+	{ "Symbol",		"symbol",	nullptr },
+	{ "System",		"vgasys.fon",	"system.fon" },
+	{ "Terminal",		"dosapp.fon",	"fixedsys.fon" },
+	{ "Times New Roman",	"times",	"LiberationSerif" },
+	{ "Webdings",		"webdings",	nullptr },
+	{ "Wingdings",		"wingding",	nullptr },
+	// Other names in WIN.INI
+	{ "Helv",		"sserife.fon",	"ms_sans_serif.fon" },
+	{ "Helvetica",		"arial",	"LiberationSans" },
+	{ "Times",		"times",	"LiberationSerif" },
+	{ "Tms Rmn",		"serife.fon",	"LiberationSerif" },
+	{ nullptr,		nullptr,	nullptr }
+};
 
-	for (int i = 1; i < 7; i++)
-		if (fontname.contains(fontStyleSuffixes[i]))
-			res |= (1 << (i - 1));
-
-	return res;
-}
-
-Common::String cleanFontName(const Common::String &fontname) {
-	const char *pos;
+// A family like "Geneva Bold" is not the bold style of "Geneva", only "-Regular" means nothing
+static Common::String cleanFontName(const Common::String &fontname) {
 	Common::String f = fontname;
-	for (int i = 0; i < 7; i++) {
-		if ((pos = strstr(f.c_str(), fontStyleSuffixes[i]))) {
-			while (pos > f.c_str() && *(pos - 1) == '-')
-				pos--;
-
-			f = Common::String(f.c_str(), pos);
-		}
-	}
+	const size_t pos = f.find("-Regular");
+	if (pos != Common::String::npos)
+		f = f.substr(0, pos);
 	f.trim();
 
 	return f;
@@ -295,6 +299,9 @@ void MacFontManager::loadFonts() {
 		loadFonts(stream);
 	}
 
+	// Not in the archive, but the user can have a copy of it
+	loadFonts(Common::Path("Zapf Dingbats"));
+
 	_builtInFonts = false;
 
 	delete dat;
@@ -362,8 +369,6 @@ void MacFontManager::loadFonts(const Common::Path &fileName) {
 }
 
 void MacFontManager::loadMacFont(Common::MacResManager *fontFile, const Common::String &family, Common::SeekableReadStream *fond) {
-	int familySlant = parseSlant(family);
-
 	Common::String familyName = cleanFontName(family);
 
 	Graphics::MacFontFamily *fontFamily = new MacFontFamily(familyName);
@@ -374,7 +379,7 @@ void MacFontManager::loadMacFont(Common::MacResManager *fontFile, const Common::
 	bool fontFamilyUsed = false;
 
 	for (uint i = 0; i < assoc->size(); i++) {
-		debugC(5, kDebugLevelMacGUI, "size: %d style: %d id: %d", (*assoc)[i]._fontSize, (*assoc)[i]._fontStyle | familySlant,
+		debugC(5, kDebugLevelMacGUI, "size: %d style: %d id: %d", (*assoc)[i]._fontSize, (*assoc)[i]._fontStyle,
 								(*assoc)[i]._fontID);
 
 		Common::SeekableReadStream *fontstream;
@@ -390,7 +395,7 @@ void MacFontManager::loadMacFont(Common::MacResManager *fontFile, const Common::
 		if (!fontstream) {
 			// The sfnt resource should be just a copy of a TTF
 			fontstream = fontFile->getResource(MKTAG('s', 'f', 'n', 't'), (*assoc)[i]._fontID);
-			Common::String fontName = Common::String::format("%s-%d-0", familyName.c_str(), (*assoc)[i]._fontStyle | familySlant);
+			Common::String fontName = Common::String::format("%s-%d-0", familyName.c_str(), (*assoc)[i]._fontStyle);
 			_ttfData[fontName] = fontstream;
 			continue;
 		}
@@ -408,7 +413,7 @@ void MacFontManager::loadMacFont(Common::MacResManager *fontFile, const Common::
 		fontFamilyUsed = true;
 
 		font = new Graphics::MacFONTFont;
-		font->loadFont(*fontstream, fontFamily, (*assoc)[i]._fontSize, (*assoc)[i]._fontStyle | familySlant);
+		font->loadFont(*fontstream, fontFamily, (*assoc)[i]._fontSize, (*assoc)[i]._fontStyle);
 
 		delete fontstream;
 
@@ -430,9 +435,9 @@ void MacFontManager::loadMacFont(Common::MacResManager *fontFile, const Common::
 			_fontInfo[id] = info;
 		}
 
-		Common::String fontName = Common::String::format("%s-%d-%d", familyName.c_str(), (*assoc)[i]._fontStyle | familySlant, (*assoc)[i]._fontSize);
+		Common::String fontName = Common::String::format("%s-%d-%d", familyName.c_str(), (*assoc)[i]._fontStyle, (*assoc)[i]._fontSize);
 
-		macfont = new MacFont(_fontIds.getValOrDefault(familyName, kMacFontNonStandard), (*assoc)[i]._fontSize, (*assoc)[i]._fontStyle | familySlant);
+		macfont = new MacFont(_fontIds.getValOrDefault(familyName, kMacFontNonStandard), (*assoc)[i]._fontSize, (*assoc)[i]._fontStyle);
 		macfont->setName(fontName);
 
 		FontMan.assignFontToName(fontName, font);
@@ -499,6 +504,20 @@ const Font *MacFontManager::getFont(MacFont *macFont) {
 	}
 
 	printFontRegistry(3, kDebugLevelMacGUI);
+
+#ifdef USE_FREETYPE2
+	if (!_embeddedFonts.empty() && _fontInfo.contains(macFont->getId())) {
+		font = getEmbeddedFont(_fontInfo[macFont->getId()]->name, macFont->getSize(), macFont->getSlant(), _ttfRenderMode);
+		if (font)
+			return font;
+	}
+#endif
+
+	if (isWindowsFont(macFont->getId())) {
+		font = getWindowsFont(_fontInfo[macFont->getId()]->windowsFont, macFont->getSize(), macFont->getSlant());
+		if (font)
+			return font;
+	}
 
 	if (!_builtInFonts) {
 		Common::Language lang = getFontLanguage(macFont->getId());
@@ -724,6 +743,266 @@ int MacFontManager::registerFontName(Common::String name, int preferredId) {
 	return id;
 }
 
+static const WindowsFontProto *findWindowsFont(const Common::String &name) {
+	for (const WindowsFontProto *proto = windowsFonts; proto->name; proto++)
+		if (name.equalsIgnoreCase(proto->name))
+			return proto;
+	return nullptr;
+}
+
+int MacFontManager::registerWindowsFont(const Common::String &name, const Common::String &unknownFont) {
+	const WindowsFontProto *proto = findWindowsFont(name);
+	// Without its file such a font is an unknown one
+	if (proto && !proto->substitute && !getWindowsFont(proto, 12, kMacFontRegular))
+		proto = nullptr;
+	const Common::String key = proto ? name : name + '\n' + unknownFont;
+	if (_windowsFontIds.contains(key))
+		return _windowsFontIds[key];
+
+	if (!proto)
+		proto = findWindowsFont(unknownFont);
+	assert(proto);
+
+	int id = -1;
+	// Fonts of the game have precedence
+	if (!_winFontRegistry.contains(name) && getWindowsFont(proto, 12, kMacFontRegular)) {
+		id = 100;
+		while (_fontInfo.contains(id))
+			id++;
+
+		FontInfo *info = new FontInfo;
+		info->name = name;
+		info->encoding = Common::kWindows1252;
+		info->windowsFont = proto;
+		_fontInfo[id] = info;
+	}
+	_windowsFontIds[key] = id;
+	return id;
+}
+
+bool MacFontManager::hasFont(const Common::String &name, bool windows) {
+	if (hasEmbeddedFont(name))
+		return true;
+	if (windows) {
+		const WindowsFontProto *proto = findWindowsFont(name);
+		return _winFontRegistry.contains(name) || (proto && (proto->substitute || getWindowsFont(proto, 12, kMacFontRegular)));
+	}
+	if (_builtInFonts)
+		return true;
+
+	for (auto &it : _fontIds) {
+		if (!it._key.equalsIgnoreCase(name))
+			continue;
+		int id = it._value;
+		if (id == kMacFontSystem || id == kMacFontApplication)	// Not names of fonts
+			continue;
+		while (_fontInfo.contains(id) && _fontInfo[id]->aliasForId > -1 && _fontInfo[id]->aliasForId != id)
+			id = _fontInfo[id]->aliasForId;
+		if (!_fontInfo.contains(id))
+			continue;
+		if (_fontInfo[id]->lang == Common::JA_JPN)	// Only loaded when they are used
+			return true;
+		const Common::String prefix = cleanFontName(_fontInfo[id]->name) + "-";
+		for (auto &font : _fontRegistry)
+			if (font._key.hasPrefix(prefix) && !font._value->isGenerated())
+				return true;
+		for (auto &font : _ttfData)
+			if (font._key.hasPrefix(prefix))
+				return true;
+	}
+	return false;
+}
+
+int MacFontManager::registerMissingFont(const Common::String &name, int replacementId) {
+	const Common::String key = Common::String::format("%s\n%d", name.c_str(), replacementId);
+	if (_fontIds.contains(key))
+		return _fontIds[key];
+
+	int id = 100;
+	while (_fontInfo.contains(id))
+		id++;
+	FontInfo *info = new FontInfo;
+	info->name = name;
+	info->encoding = Common::kMacRoman;
+	info->aliasForId = replacementId;
+	info->isMissing = true;
+	_fontInfo[id] = info;
+	_fontIds[key] = id;
+	return id;
+}
+
+const Font *MacFontManager::getWindowsFont(const WindowsFontProto *proto, int size, int slant) {
+	// The other styles do not exist in Windows, and underlines are a part of the text
+	const bool bold = slant & kMacFontBold, italic = slant & kMacFontItalic;
+	const Common::String key = Common::String::format("%s-Windows-%d-%d", proto->name, slant & (kMacFontBold | kMacFontItalic), size);
+
+	if (_winFontRegistry.contains(key))
+		return _winFontRegistry[key];
+	if (_uniFontRegistry.contains(key))
+		return _uniFontRegistry[key];
+
+	// These have one file for all styles
+	const bool oneFile = !proto->substitute;
+
+	Common::ScopedPtr<Common::Archive> dat;
+	for (int i = 0; i < (oneFile ? 1 : 2); i++) {
+		Common::String file = i ? proto->substitute : proto->file;
+		const bool isBitmap = file.hasSuffix(".fon");
+		if (!isBitmap) {
+			if (i)
+				file += bold ? (italic ? "-BoldItalic" : "-Bold") : (italic ? "-Italic" : "-Regular");
+			else if (!oneFile)
+				file += bold ? (italic ? "bi" : "bd") : (italic ? "i" : "");
+			file += ".ttf";
+		}
+
+		Common::SeekableReadStream *stream = nullptr;
+		if (i == 0) {
+			stream = SearchMan.createReadStreamForMember(Common::Path(file));
+		} else {
+			dat.reset(Common::makeZipArchive("fonts.dat"));
+			if (dat)
+				stream = dat->createReadStreamForMember(Common::Path(file));
+		}
+		if (!stream)
+			continue;
+
+		if (isBitmap) {
+			WinFont *font = new WinFont();
+			bool loaded = font->loadFromFON(*stream, WinFontDirEntry(proto->name, 0, size));
+			// Terminal can be replaced by another font
+			if (!loaded) {
+				stream->seek(0);
+				loaded = font->loadFromFON(*stream);
+			}
+			delete stream;
+			if (loaded) {
+				font->addStyle(bold && !(font->getStyle() & kMacFontBold), italic);
+				_winFontRegistry[key] = font;
+				return font;
+			}
+			delete font;
+		} else {
+#ifdef USE_FREETYPE2
+			const Font *font = loadTTFFont(stream, DisposeAfterUse::YES, size, kTTFSizeModeCharacterWindows, 0, 0, _ttfRenderMode, nullptr, false, oneFile && bold, oneFile && italic);
+			if (font) {
+				_uniFontRegistry[key] = font;
+				return font;
+			}
+#endif
+			delete stream;
+		}
+	}
+	return nullptr;
+}
+
+int MacFontManager::addEmbeddedFont(const Common::String &name, const Common::String &originalName, int slant, const Common::Array<uint16> &bitmapSizes, Common::SeekableReadStream *ttf) {
+	EmbeddedFont font = { name, originalName, slant, bitmapSizes, Common::Array<byte>(ttf->size()), 1 };
+	ttf->read(font.ttf.data(), font.ttf.size());
+	delete ttf;
+
+	// Most movies of a game have the same fonts
+	for (uint i = 0; i < _embeddedFonts.size(); i++) {
+		EmbeddedFont &other = _embeddedFonts[i];
+		if (other.name == name && other.originalName == originalName && other.slant == slant && other.ttf == font.ttf) {
+			other.users++;
+			return i;
+		}
+	}
+	_embeddedFonts.push_back(font);
+	return _embeddedFonts.size() - 1;
+}
+
+void MacFontManager::removeEmbeddedFont(int number) {
+	_embeddedFonts[number].users--;
+}
+
+// The style is only a preference. -1 if there is none
+int MacFontManager::findEmbeddedFont(const Common::String &name, int slant) const {
+	int result = -1, best = 0;
+	for (uint i = 0; i < _embeddedFonts.size(); i++) {
+		const EmbeddedFont &font = _embeddedFonts[i];
+		const int rating = font.slant == slant ? 3 : font.slant == kMacFontRegular ? 2 : 1;
+		if (font.users && rating > best && font.name.equalsIgnoreCase(name)) {
+			result = i;
+			best = rating;
+		}
+	}
+	return result;
+}
+
+bool MacFontManager::hasEmbeddedFont(const Common::String &name) const {
+	return findEmbeddedFont(name, kMacFontRegular) != -1;
+}
+
+bool MacFontManager::getEmbeddedFontMetrics(const Common::String &name, int slant, int &unitsPerEm, int &ascent, int &descent, int &lineGap) const {
+	const int number = findEmbeddedFont(name, slant);
+	if (number == -1)
+		return false;
+
+	const Common::Array<byte> &ttf = _embeddedFonts[number].ttf;
+	Common::MemoryReadStream stream(ttf.data(), ttf.size());
+	stream.seek(4);
+	const uint tables = stream.readUint16BE();
+	bool hasHead = false, hasHhea = false;
+	for (uint i = 0; i < tables; i++) {
+		stream.seek(12 + i * 16);
+		const uint32 tag = stream.readUint32BE();
+		stream.skip(4);
+		const uint32 offset = stream.readUint32BE();
+		if (tag == MKTAG('h', 'e', 'a', 'd')) {
+			stream.seek(offset + 18);
+			unitsPerEm = stream.readUint16BE();
+			hasHead = unitsPerEm > 0;
+		} else if (tag == MKTAG('h', 'h', 'e', 'a')) {
+			stream.seek(offset + 4);
+			ascent = stream.readSint16BE();
+			descent = -stream.readSint16BE();
+			lineGap = stream.readSint16BE();
+			hasHhea = true;
+		}
+	}
+	return hasHead && hasHhea && !stream.err();
+}
+
+Common::String MacFontManager::getEmbeddedFontName(const Common::String &originalName) const {
+	for (auto &font : _embeddedFonts)
+		if (font.users && font.originalName.equalsIgnoreCase(originalName))
+			return font.name;
+	return Common::String();
+}
+
+#ifdef USE_FREETYPE2
+const Font *MacFontManager::getEmbeddedFont(const Common::String &name, int size, int slant, TTFRenderMode renderMode, int flags) {
+	slant &= kMacFontBold | kMacFontItalic;
+	const int number = findEmbeddedFont(name, slant);
+	if (number == -1 || ((flags & kEmbeddedFontMatchCase) && _embeddedFonts[number].name != name))
+		return nullptr;
+
+	const EmbeddedFont &font = _embeddedFonts[number];
+	const bool isBold = (slant & ~font.slant & kMacFontBold) && renderMode == kTTFRenderModeMonochrome;
+	const bool isItalic = (slant & ~font.slant) & kMacFontItalic;
+	const bool useBitmaps = (flags & kEmbeddedFontBitmaps) && slant == font.slant && Common::find(font.bitmapSizes.begin(), font.bitmapSizes.end(), size) != font.bitmapSizes.end();
+	const TTFSizeMode sizeMode = useBitmaps ? kTTFSizeModeCharacterMac : flags & kEmbeddedFontKerning ? kTTFSizeModeCharacterUnhintedKerned : kTTFSizeModeCharacterUnhinted;
+	const Common::String key = Common::String::format("%d-Embedded-%d-%d-%d-%d-%d", number, isBold, isItalic, size, sizeMode, renderMode);
+	if (!_uniFontRegistry.contains(key)) {
+		// The font needs its data as long as it exists
+		byte *data = (byte *)malloc(font.ttf.size());
+		memcpy(data, font.ttf.data(), font.ttf.size());
+		Common::SeekableReadStream *stream = new Common::MemoryReadStream(data, font.ttf.size(), DisposeAfterUse::YES);
+		Font *loaded = loadTTFFont(stream, DisposeAfterUse::YES, size, sizeMode, 0, 0, renderMode, nullptr, false, isBold, isItalic);
+		if (!loaded)
+			delete stream;
+		_uniFontRegistry[key] = loaded;
+	}
+	return _uniFontRegistry[key];
+}
+#endif
+
+bool MacFontManager::isWindowsSymbolFont(uint16 id) const {
+	return isWindowsFont(id) && !_fontInfo[id]->windowsFont->substitute;
+}
+
 int MacFontManager::registerTTFFont(const TTFMap ttfList[]) {
 	int defaultValue = 1;
 	int realId = 100;
@@ -782,19 +1061,14 @@ void MacFont::setName(const char *name) {
 }
 
 const Common::String MacFontManager::getFontName(uint16 id, int size, int slant, bool tryGen) {
-	Common::String rawName = getFontName(id);
-	Common::String n = cleanFontName(rawName);
-	int extraSlant = parseFontSlant(rawName);
-	// let's try parse slant from name
-	if (!extraSlant)
-		extraSlant = parseSlantFromName(rawName);
+	Common::String n = cleanFontName(getFontName(id));
 
 	if (n.empty()) {
 		warning("MacFontManager: Requested font ID %d not found. Falling back to Geneva", id);
 		n = "Geneva";
 	}
 
-	return Common::String::format("%s-%d-%d", n.c_str(), slant | extraSlant, size);
+	return Common::String::format("%s-%d-%d", n.c_str(), slant, size);
 }
 
 const Common::String MacFontManager::getFontName(const MacFont &font) {
@@ -844,7 +1118,7 @@ bool MacFontManager::isUnicodeFont(const Font *font) const {
 Common::CodePage MacFontManager::getFontEncoding(uint16 id) {
 	if (!_fontInfo.contains(id)) {
 		warning("MacFontManager::getFontEncoding: No _fontInfo entry for font ID %d", id);
-		return Common::kCodePageInvalid;
+		return Common::kMacRoman;	// getFontName() takes Geneva
 	}
 	if (_fontInfo[id]->aliasForId > -1) {
 		return getFontEncoding(_fontInfo[id]->aliasForId);
@@ -857,6 +1131,8 @@ int MacFontManager::getFontAliasForId(uint16 id) {
 		warning("MacFontManager::getFontAliasForId: No _fontInfo entry for font ID %d", id);
 		return -1;
 	}
+	if (_fontInfo[id]->isMissing && hasEmbeddedFont(_fontInfo[id]->name))
+		return -1;
 	return _fontInfo[id]->aliasForId;
 }
 
@@ -865,10 +1141,15 @@ Common::String MacFontManager::getFontName(uint16 id) {
 		warning("MacFontManager::getFontName: No _fontInfo entry for font ID %d", id);
 		return "";
 	}
-	if (_fontInfo[id]->aliasForId > -1) {
-		return getFontName(_fontInfo[id]->aliasForId);
+	const int aliasForId = getFontAliasForId(id);
+	if (aliasForId > -1) {
+		return getFontName(aliasForId);
 	}
-	return _fontInfo[id]->name;
+	// An unknown font has the name of its replacement
+	const FontInfo *info = _fontInfo[id];
+	if (info->windowsFont && !info->name.equalsIgnoreCase(info->windowsFont->name) && !hasEmbeddedFont(info->name))
+		return info->windowsFont->name;
+	return info->name;
 }
 
 void MacFontManager::generateFontSubstitute(MacFont &macFont) {
@@ -895,6 +1176,17 @@ void MacFontManager::generateFontSubstitute(MacFont &macFont) {
 			return;
 		}
 	}
+
+#ifdef USE_FREETYPE2
+	// Bold text is made from the outlines of the regular font
+	if (!(_mode & MacGUIConstants::kWMModeForceMacFonts) && macFont.getSlant() == kMacFontBold) {
+		name = getFontName(macFont.getId(), 0, kMacFontRegular);
+		if (_ttfData.contains(name)) {
+			generateTTFFont(macFont, _ttfData[name], true);
+			return;
+		}
+	}
+#endif
 
 	// Now try twice size
 	name = getFontName(macFont.getId(), macFont.getSize() * 2, macFont.getSlant());
@@ -966,13 +1258,13 @@ void MacFontManager::generateFontSubstitute(MacFont &macFont) {
 }
 
 #ifdef USE_FREETYPE2
-void MacFontManager::generateTTFFont(MacFont &toFont, Common::SeekableReadStream *stream) {
+void MacFontManager::generateTTFFont(MacFont &toFont, Common::SeekableReadStream *stream, bool fakeBold) {
 	debugC(1, kDebugLevelMacGUI, "Generating TTF font '%s'", toPrintable(getFontName(toFont)).c_str());
 
 	// TODO: Handle getSlant() flags
 
 	stream->seek(0);
-	Font *font = Graphics::loadTTFFont(stream, DisposeAfterUse::NO, toFont.getSize(), Graphics::kTTFSizeModeCharacter, 0, 0, _ttfRenderMode);
+	Font *font = Graphics::loadTTFFont(stream, DisposeAfterUse::NO, toFont.getSize(), Graphics::kTTFSizeModeCharacterMac, 0, 0, _ttfRenderMode, 0, false, fakeBold);
 
 	if (!font) {
 		warning("Failed to generate font '%s'", toPrintable(getFontName(toFont)).c_str());
@@ -1024,14 +1316,17 @@ void MacFont::setFallback(const Font *font, Common::String name) {
 }
 
 void MacFontManager::printFontRegistry(int debugLevel, uint32 channel) {
-		debugC(debugLevel, channel, "Font Registry: %d items", _fontRegistry.size());
+	if (!debugChannelSet(debugLevel, channel))
+		return;
 
-		for (auto &font : _fontRegistry) {
-			MacFont *f = font._value;
-			debugC(debugLevel, channel, "name: '%s' gen:%c ttf:%c ID: %d size: %d slant: %d fallback: '%s'",
-				toPrintable(f->getName()).c_str(), f->isGenerated() ? 'y' : 'n', f->isTrueType() ? 'y' : 'n',
-				f->getId(), f->getSize(), f->getSlant(), toPrintable(f->getFallbackName()).c_str());
-		}
+	debugC(debugLevel, channel, "Font Registry: %d items", _fontRegistry.size());
+
+	for (auto &font : _fontRegistry) {
+		MacFont *f = font._value;
+		debugC(debugLevel, channel, "name: '%s' gen:%c ttf:%c ID: %d size: %d slant: %d fallback: '%s'",
+			toPrintable(f->getName()).c_str(), f->isGenerated() ? 'y' : 'n', f->isTrueType() ? 'y' : 'n',
+			f->getId(), f->getSize(), f->getSlant(), toPrintable(f->getFallbackName()).c_str());
+	}
 }
 
 } // End of namespace Graphics

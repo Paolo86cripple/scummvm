@@ -79,6 +79,27 @@ enum TTFSizeMode {
 	kTTFSizeModeCharacter,
 
 	/**
+	 * Character height only, with the ascent and the height of the font in Windows, without kerning.
+	 */
+	kTTFSizeModeCharacterWindows,
+
+	/**
+	 * The same size, but ascent, descent and leading are rounded like in QuickDraw.
+	 */
+	kTTFSizeModeCharacterMac,
+
+	/**
+	 * The same size, with exact outlines, and without bitmaps and kerning. Ascent, descent,
+	 * leading and widths are rounded.
+	 */
+	kTTFSizeModeCharacterUnhinted,
+
+	/**
+	 * As before, but with kerning.
+	 */
+	kTTFSizeModeCharacterUnhintedKerned,
+
+	/**
 	 * Full cell height.
 	 *
 	 * This matches rendering obtained when calling
@@ -102,12 +123,15 @@ enum TTFSizeMode {
  *                   loading fails in case no glyph for it is found. When this
  *                   is non-null only characters given in the mapping are
  *                   supported.
+ * @param fakeBold   Draw the glyphs a pixel wider, unless the font is bold itself.
+ * @param fakeItalic Slant the glyphs, unless the font is italic itself.
  * @return 0 in case loading fails, otherwise a pointer to the Font object.
  */
-Font *loadTTFFont(Common::SeekableReadStream *stream, DisposeAfterUse::Flag disposeAfterUse, int size, TTFSizeMode sizeMode = kTTFSizeModeCharacter, uint xdpi = 0, uint ydpi = 0, TTFRenderMode renderMode = kTTFRenderModeLight, const uint32 *mapping = 0, bool stemDarkening = false);
+Font *loadTTFFont(Common::SeekableReadStream *stream, DisposeAfterUse::Flag disposeAfterUse, int size, TTFSizeMode sizeMode = kTTFSizeModeCharacter, uint xdpi = 0, uint ydpi = 0, TTFRenderMode renderMode = kTTFRenderModeLight, const uint32 *mapping = 0, bool stemDarkening = false, bool fakeBold = false, bool fakeItalic = false);
 
 /**
  * Loads a TTF font file from the common fonts archive.
+ * A font which is not in there can also be a file of the game or the user.
  *
  * @param filename   The name of the font to load.
  * @param size       The point size to load.

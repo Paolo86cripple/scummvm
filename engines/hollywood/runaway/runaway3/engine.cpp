@@ -30,7 +30,8 @@ namespace Hollywood {
 namespace Runaway3 {
 
 RunawayEngine::RunawayEngine(OSystem *system, bool demo) : RunawayMenuEngine(system, "runaway3", 0),
-		_demo(demo), _random("runaway3"), _audio(_mixer, _random), _menu(_mixer, _strings, _audio) {
+		_demo(demo), _restoredContent(!demo && ConfMan.getBool("restored_content")),
+		_random("runaway3"), _audio(_mixer, _random), _menu(_mixer, _strings, _audio) {
 }
 
 bool RunawayEngine::hasFeature(EngineFeature feature) const {
@@ -71,7 +72,7 @@ Common::Error RunawayEngine::run() {
 			playEnding();
 		else if (boot == 4)
 			startChapter4();
-		else if (boot == 6 || (boot >= 6010 && boot <= 6060 && findRoom(boot)))
+		else if (boot == 6 || boot == 7013 || (boot >= 6010 && boot <= 6110 && findRoom(boot)))
 			startChapter6(boot);
 		else if (boot == 5)
 			startChapter5();
@@ -102,13 +103,23 @@ bool RunawayEngine::hasItem(byte item) const {
 	return false;
 }
 
+void RunawayEngine::clearChapterState() {
+	// Mr Pendulo remembers earlier calls across the chapter transitions.
+	const byte greeting = _state.flags[kHintGreeting];
+	const byte next = _state.flags[kNextHintGreeting];
+	_state = State();
+	_state.flags[kHintGreeting] = greeting;
+	_state.flags[kNextHintGreeting] = next;
+}
+
 void RunawayEngine::take(byte item, uint32 speech) {
 	if (!hasItem(item))
 		_state.items.push_back(item);
 	_inventory = true;
 	_spot = item;
 	_audio.play("RESOURCE.S00", 1, Audio::Mixer::kSFXSoundType, _effect, 190);
-	speak(speech);
+	if (speech)
+		speak(speech);
 	_inventory = false;
 	_spot = 0;
 }
@@ -169,6 +180,11 @@ bool RunawayEngine::poll(bool interactive) {
 				if (interactive)
 					showMenu();
 				break;
+			case kShowHints:
+			case kShowAlmanac:
+				if (interactive)
+					openGuide(event.customType == kShowHints);
+				break;
 			case kToggleHotspots:
 				if (interactive)
 					showHotspotMarkers();
@@ -201,8 +217,17 @@ void RunawayEngine::tick() {
 	const uint32 now = _system->getMillis();
 	const uint elapsed = MIN<uint32>(now - _time, 100);
 	_time = now;
-	if (_quickleLine >= 0)
-		advanceQuickle(elapsed);
+	if (_state.room != kHelpRoom)
+		advanceScene(elapsed);
+	updatePointer();
+	draw();
+	present(_screen);
+	_system->delayMillis(10);
+}
+
+void RunawayEngine::advanceScene(uint elapsed) {
+	if (_ambientLine >= 0)
+		advanceAmbientSpeech(elapsed);
 	if (_walk.active()) {
 		if (_walk.advance(elapsed, _state.position, _state.facing))
 			playFootstep();
@@ -219,8 +244,7 @@ void RunawayEngine::tick() {
 		_toolbarTime -= MIN(_toolbarTime, elapsed);
 	}
 	if (!_inventory) {
-		if (_state.flags[kHospitalPhase])
-			updateHospitalCommands();
+		updateTimedCommands();
 		if (_busy && _choices.empty()) {
 			_idleFrame = _idleWait = 0;
 			_idleReverse = false;
@@ -233,13 +257,15 @@ void RunawayEngine::tick() {
 				advanceSheriff();
 			else if ((!_busy || !_choices.empty()) && (_state.room == kCorridor || _state.room == kBedroom || (!_demo && _state.room != kSession)))
 				advancePlayerIdle();
-			if (_state.room == kGoldenChicken) {
+			if (_state.room == kAwning)
+				advanceBull();
+			else if (_state.room == kGoldenChicken) {
 				_npcFrame = (_npcFrame + 1) % 55;
 				if (_state.flags[kTestedRubble] != 2 && (_animation != 4 || _frame < 55 || _frame > 172)) {
 					if (_npcFrame == 0 || _npcFrame == 27)
 						playEffect((_npcFrame ? 107 : 105) + _random.getRandomBit());
 				}
-			} else if (_state.room == kGrave && !_busy)
+			} else if (_state.room == kGrave && (!_busy || _animation == 14))
 				advanceRaven();
 			else if (!_busy && (_state.room == kCrypt || _state.room == kCryptExterior))
 				advanceAgatha();
@@ -264,17 +290,17 @@ void RunawayEngine::tick() {
 			else if (_state.room == kGabbo)
 				advanceGabbo();
 			else if (_state.room == kRecreation) {
-				advancePalmer();
-				advanceNice();
-				advanceHollister();
+				if (_state.flags[kHospitalPhase] == kMedicated) {
+					advanceGuard();
+				} else {
+					advancePalmer();
+					advanceNice();
+					advanceHollister();
+				}
 			}
 		}
 	}
 	updateMusic();
-	updatePointer();
-	draw();
-	present(_screen);
-	_system->delayMillis(10);
 }
 
 } // End of namespace Runaway3

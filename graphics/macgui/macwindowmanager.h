@@ -94,6 +94,7 @@ enum {
 	kWMModeForceMacBorder       = (1 << 12),
 	kWMModeForceMacFonts        = (1 << 13), // Enforce Mac fonts even when there are viable TTF substitutions
 	kWMModeNoSystemRedraw       = (1 << 14), // Skip g_system->copyRectToScreen (for 3D game backends)
+	kWMModeMacOS9               = (1 << 15), // Scroll bars and window borders of Mac OS 9
 };
 
 }
@@ -130,16 +131,6 @@ struct MacPlotData {
 	MacPlotData(Graphics::ManagedSurface *s, Graphics::ManagedSurface *m, MacPatterns *p, uint f, int fx, int fy, const Common::Point &t, uint bg, bool inv = false) :
 		surface(s), mask(m), patterns(p), fillType(f), fillOriginX(fx), fillOriginY(fy), thickness(t), bgColor(bg), invert(inv) {
 	}
-};
-
-struct ZoomBox {
-	Common::Rect start;
-	Common::Rect end;
-	Common::Array<Common::Rect> last;
-	int delay;
-	int step;
-	uint32 startTime;
-	uint32 nextTime;
 };
 
 /**
@@ -233,10 +224,23 @@ public:
 	/**
 	 * Set the desired window state to active.
 	 * @param id ID of the window that has to be set to active.
+	 * @param toFront Whether the window is also moved in front of the others.
 	 */
-	void setActiveWindow(int id);
+	void setActiveWindow(int id, bool toFront = true);
+
+	/**
+	 * Puts a window behind all other ones.
+	 * If it was active, the visible window in front gets active.
+	 * @param id ID of the window.
+	 */
+	void moveWindowToBack(int id);
 
 	int getActiveWindow() { return _activeWindow; }
+
+	/**
+	 * Accessor to the windows in their order, the last one is in front.
+	 */
+	const Common::List<BaseMacWindow *> &getWindowStack() const { return _windowStack; }
 
 	/**
 	 * Return Top Window containing a point
@@ -313,11 +317,11 @@ public:
 	void setLockedWidget(MacWidget *widget);
 
 	/**
-	 * Sets a background window, which is always active, this window cannot be
-	 * deactivated by clicking outside it, ie it is always in background.
+	 * Sets a background window, which always stays behind the others.
 	 * @param window Pointer to the widget to background, nullptr for no widget
+	 * @param activateByClick Whether a click on it makes the other windows inactive
 	 */
-	void setBackgroundWindow(MacWindow *window);
+	void setBackgroundWindow(MacWindow *window, bool activateByClick = true);
 
 	MacPatterns  &getBuiltinPatterns() { return _builtinPatterns; }
 
@@ -364,8 +368,11 @@ public:
 	const byte *getPalette() { return _palette; }
 	uint getPaletteSize() { return _paletteSize; }
 
-	void renderZoomBox(bool redraw = false);
-	void addZoomBox(ZoomBox *box);
+	/**
+	 * Invert the outline of a rectangle directly on the screen, a second call restores it.
+	 * A gray outline is dotted, its dots are aligned to origin.
+	 */
+	void invertOutline(const Common::Rect &rect, bool isGray = false, const Common::Point &origin = Common::Point());
 
 	void removeMarked();
 
@@ -374,6 +381,8 @@ public:
 	void cleanupDesktopBmp();
 
 	const BorderOffsets &getBorderOffsets(uint32 windowType);
+	/** Whether windows of this type have a border of Mac OS 9, see kWMModeMacOS9. */
+	bool isMacOS9Border(uint32 windowType) const;
 	Common::SeekableReadStream *getBorderFile(uint32 windowType, uint32 flags);
 	Common::SeekableReadStream *getFile(const Common::Path &filename);
 
@@ -434,8 +443,6 @@ private:
 	void removeFromStack(BaseMacWindow *target);
 	void removeFromWindowList(BaseMacWindow *target);
 
-	void zoomBoxInner(Common::Rect &r, Graphics::MacPlotData &pd);
-	bool haveZoomBox() { return !_zoomBoxes.empty(); }
 
 	void adjustDimensions(const Common::Rect &clip, const Common::Rect &dims, int &adjWidth, int &adjHeight);
 
@@ -487,14 +494,15 @@ private:
 	MacWidget *_activeWidget;
 	MacWidget *_lockedWidget;
 	MacWindow *_backgroundWindow;
+	bool _activateBackground;
 
 	PauseToken *_screenCopyPauseToken;
 
-	Common::Array<ZoomBox *> _zoomBoxes;
 	Graphics::PaletteLookup _paletteLookup;
 	Common::HashMap<uint, uint> _invertColorHash;
 
 	Common::Archive *_dataBundle;
+	int _dataVersion;
 
 	Common::U32String _clipboard;
 

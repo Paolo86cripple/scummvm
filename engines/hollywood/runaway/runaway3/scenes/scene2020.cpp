@@ -117,7 +117,7 @@ void RunawayEngine::advanceErnie() {
 		variant = _random.getRandomBit();
 	else if (_npcFrame == 128)
 		variant = 2 + _random.getRandomBit();
-	if (variant >= 0 && !_busy && _quickleLine < 0) {
+	if (variant >= 0 && !_busy && _ambientLine < 0) {
 		const int index = _audio.findLine(lineId(57, variant));
 		if (index >= 0)
 			_audio.play("DATAAA.000", index, Audio::Mixer::kSpeechSoundType, _ambientVoice, 190);
@@ -195,7 +195,7 @@ void RunawayEngine::advanceFight() {
 		stopFightDialogue();
 		return;
 	}
-	if (!_corridorDelay && !_npcFrame && (!_busy || _fightLine) && _quickleLine < 0) {
+	if (!_corridorDelay && !_npcFrame && (!_busy || _fightLine) && _ambientLine < 0) {
 		const int index = _audio.findLine(lineId(56, _fightLine * 10 + _random.getRandomNumber(3)));
 		++_fightLine;
 		if (index < 0 || !_audio.playLine(index, _subtitle)) {
@@ -244,7 +244,7 @@ void RunawayEngine::drawCorridor() {
 		drawAnimation(11, 14);
 	drawAnimation(19, 0);
 	static const byte shaking[] = {0, 1, 1, 0, 1, 0, 1, 0};
-	drawAnimation(48, _quickleLine >= 0 ? shaking[(_time / kChapter2FrameTime) % ARRAYSIZE(shaking)] : 0);
+	drawAnimation(48, _ambientLine >= 0 ? shaking[(_time / kChapter2FrameTime) % ARRAYSIZE(shaking)] : 0);
 	const uint blink = (_time % 3000) / kChapter2FrameTime;
 	drawAnimation(13, blink < 3 ? blink : 0);
 	drawAnimation(14, blink < 3 ? blink : 0);
@@ -325,25 +325,37 @@ void RunawayEngine::corridorAction(byte spot, Verb verb, byte item) {
 			faceCorridorSpot(spot);
 			speak(flags[kChuckState] ? 272010 : 272000);
 		} else if (item == kMarker && spot == 10) {
+			faceCorridorSpot(spot);
 			if (flags[kChuckState] == 1) {
-				walkTo(1081, 546, 1);
 				say(25, 10);
+				walkTo(1081, 546, 1);
 				enter(kPhotos, Common::Point(), 0);
 				_held = kMarker;
+			} else if (!flags[kChuckState] && _random.getRandomBit()) {
+				speak(1012000);
 			} else {
 				say(25, flags[kChuckState] ? 30 : 0);
 			}
-		} else if (spot == 5) {
+		} else if (spot == 5 || spot == 6) {
 			switch (item) {
-			case kFunnel: speak(280000 + 10 * _random.getRandomBit()); break;
-			case kMachete: speak(274100); break;
-			case kElastics: speak(274200); break;
+			case kChips: inventoryLine(78, _random.getRandomBit()); break;
+			case kFunnel: inventoryLine(80, _random.getRandomBit()); break;
+			case kMachete:
+				if (_demo)
+					speak(274100);
+				else
+					refuseWeapon();
+				break;
+			case kTube:
+			case kElastics: inventoryLine(74, _demo ? 20 : _random.getRandomBit()); break;
 			default: speak(1022000); break;
 			}
 		} else if (spot <= 4 || (spot >= 14 && spot <= 16)) {
 			speak(_random.getRandomBit() ? 1017000 : 1010000 + 10 * _random.getRandomBit());
-		} else if (item == kFunnel) {
-			speak(279000 + 10 * _random.getRandomBit());
+		} else if (item == kChips || item == kFunnel) {
+			inventoryLine(item == kChips ? 78 : 79, _random.getRandomBit());
+		} else if (spot == 7) {
+			say(53, 0);
 		} else {
 			refuse();
 		}
@@ -455,14 +467,21 @@ void RunawayEngine::corridorAction(byte spot, Verb verb, byte item) {
 			talkToQuickle();
 		break;
 	case 8:
-		if (look) {
-			speak(flags[kChuckState] ? 270010 : 270000);
-		} else if (flags[kChuckState]) {
+		if (look && flags[kChuckState] == 2 && !flags[kHospitalPhase]) {
+			const uint roll = _random.getRandomNumber(99);
+			if (!flags[kSeenChucksRadiator] || roll < 50)
+				say(20, 0);
+			else
+				inventoryLine(70, roll < 70 ? 1 : roll < 85 ? 3 : 4);
+			flags[kSeenChucksRadiator] = 1;
+		} else if (look) {
+			inventoryLine(70, flags[kChuckState] != 0);
+		} else if (flags[kChuckState] == 1) {
 			say(21, 2);
-		} else if (flags[kTriedRadiator]) {
+		} else if (flags[kChuckState] || _radiatorAction) {
 			radiatorAction(false);
 		} else {
-			if (_quickleLine >= 0)
+			if (_ambientLine >= 0)
 				say(21, 1);
 			say(21, 0);
 		}
@@ -486,7 +505,8 @@ void RunawayEngine::corridorAction(byte spot, Verb verb, byte item) {
 			} else if (!flags[kCasinoUnlocked] && flags[kUsedPhotoBoard] < 2) {
 				say(24, flags[kUsedPhotoBoard]);
 				++flags[kUsedPhotoBoard];
-			} else if (_random.getRandomBit()) {
+				_photoBoardAction = 1;
+			} else if (!_photoBoardAction) {
 				say(24, flags[kCasinoUnlocked] ? 3 : 0);
 			} else {
 				say(24, _random.getRandomNumber(3) ? 2 : 1);
@@ -503,7 +523,7 @@ void RunawayEngine::corridorAction(byte spot, Verb verb, byte item) {
 			say(28, flags[kSeenSecurityDoor]);
 			++flags[kSeenSecurityDoor];
 		} else {
-			say(28, MIN<uint>(3, _random.getRandomNumber(4)));
+			say(28, MIN<uint>(3, _random.getRandomNumber(9)));
 		}
 		break;
 	case 13:
@@ -566,7 +586,7 @@ void RunawayEngine::corridorAction(byte spot, Verb verb, byte item) {
 }
 
 void RunawayEngine::talkToQuickle() {
-	if (_quickleLine >= 0) {
+	if (_ambientLine >= 0) {
 		say(19, 0);
 		return;
 	}
@@ -584,11 +604,11 @@ void RunawayEngine::talkToQuickle() {
 			return;
 		}
 		if (choice == 1)
-			_quickleLine = _audio.findLine(lineId(93, 0));
+			_ambientLine = _audio.findLine(lineId(93, 0));
 	} else {
 		say(90, 1 + _random.getRandomNumber(2));
 	}
-	if (_quickleLine < 0) {
+	if (_ambientLine < 0) {
 		Common::Array<Choice> topics = {{94, 0}, {94, 1}, {94, 2}, {94, 3}};
 		if (!first) {
 			static const byte subjects[] = {10, 11, 12, 13, 20, 21, 22, 25, 26, 27, 35, 36};
@@ -599,40 +619,23 @@ void RunawayEngine::talkToQuickle() {
 		const int choice = choose(topics);
 		if (choice < 0 || topics[choice].variant == 37)
 			return;
-		_quickleLine = _audio.findLine(lineId(95, topics[choice].variant));
+		_ambientLine = _audio.findLine(lineId(95, topics[choice].variant));
 	}
-	if (_quickleLine >= 0)
-		advanceQuickle(0);
-}
-
-void RunawayEngine::advanceQuickle(uint elapsed) {
-	// Brian can walk and use the inventory while Quickle is shouting.
-	if (_quickleTime > elapsed) {
-		_quickleTime -= elapsed;
-		return;
-	}
-	if (_quickleTime) {
-		const uint32 line = _audio.lineId(_quickleLine) / 10;
-		if (_audio.lineId(++_quickleLine) / 10 != line) {
-			_quickleLine = -1;
-			_quickleTime = 0;
-			_quickleText.clear();
-			return;
-		}
-	}
-	_audio.readLine(_quickleLine, _quickleText);
-	_quickleTime = _audio.play("DATAAA.000", _quickleLine, Audio::Mixer::kSpeechSoundType, _ambientVoice, 190);
-	if (!_quickleTime)
-		_quickleTime = MAX<uint32>(1100, _quickleText.size() * 50);
+	if (_ambientLine >= 0)
+		advanceAmbientSpeech(0);
 }
 
 void RunawayEngine::damageRadiator() {
 	byte *flags = _state.flags;
-	if (flags[kChuckState]) {
+	if (flags[kChuckState] == 1) {
 		say(22, 70);
 		return;
 	}
-	const bool shouting = _quickleLine >= 0;
+	if (flags[kChuckState] == 2) {
+		inventoryLine(72, 1);
+		return;
+	}
+	const bool shouting = _ambientLine >= 0;
 	walkTo(248, 543, 7);
 	if (!flags[kCasinoHatch]) {
 		// The original shares this counter with examining Chuck's toolbox.
@@ -642,7 +645,7 @@ void RunawayEngine::damageRadiator() {
 			++tools;
 		return;
 	}
-	if (_quickleLine < 0) {
+	if (_ambientLine < 0) {
 		if (shouting) {
 			say(22, 10 + _random.getRandomBit());
 		} else if (!flags[kTriedUnmaskedHit]) {
@@ -666,9 +669,7 @@ void RunawayEngine::damageRadiator() {
 	animate(22, 0, 48);
 	_steamFrame = 1;
 	animate(22, 49);
-	_ambientVoice.stop();
-	_quickleLine = -1;
-	_quickleText.clear();
+	stopAmbientSpeech();
 	say(22, 30);
 	walkTo(798, 496, 1);
 	animate(23, 0, 13, 24);

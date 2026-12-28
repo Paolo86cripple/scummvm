@@ -2261,18 +2261,128 @@ void LB::b_preLoad(int nargs) {
 		g_lingo->dropStack(nargs - 1);
 }
 
+// The place of the media in the file. Members without media, like scripts and shapes, come before all others
+static uint32 getMediaOffset(CastMember *member) {
+	const bool isD6 = g_director->getVersion() >= 600;
+	uint32 tag;
+	switch (member->_type) {
+	case kCastBitmap:
+		tag = MKTAG('B', 'I', 'T', 'D');
+		break;
+	case kCastText:
+	case kCastButton:
+		tag = MKTAG('S', 'T', 'X', 'T');
+		break;
+	case kCastFilmLoop:
+		tag = MKTAG('S', 'C', 'V', 'W');
+		break;
+	case kCastSound:
+		tag = isD6 ? MKTAG('e', 'd', 'i', 'M') : MKTAG('s', 'n', 'd', ' ');
+		break;
+	default:
+		return 0;
+	}
+
+	Cast *cast = member->getCast();
+	int id = -1;
+	if (cast->_version < kFileVer400) {
+		id = member->getID() + cast->_castIDoffset;
+	} else {
+		for (auto &it : member->_children) {
+			if (it.tag == tag) {
+				id = it.index;
+				break;
+			}
+		}
+	}
+	const Common::SharedPtr<Archive> archive = cast->getArchive();
+	return id >= 0 && archive && archive->hasResource(tag, id) ? archive->getOffset(tag, id) : 0;
+}
+
+// preLoadCast [from [, to]]
 void LB::b_preLoadCast(int nargs) {
 	// We always pretend we preloaded all cast
 	// Returning the number of the last cast successfully "loaded"
+	Movie *movie = g_director->getCurrentMovie();
+	const bool isD7 = g_director->getVersion() >= 700;
 
-	if (nargs > 1) {
-		g_lingo->_theResult = g_lingo->pop();
-	} else {
-		g_lingo->_theResult = 1;
+	if (nargs > 2) {
+		g_lingo->dropStack(nargs - 2);
+		nargs = 2;
+	}
+	Datum args[2];
+	for (int i = nargs - 1; i >= 0; i--)
+		args[i] = g_lingo->pop();
+
+	if (isD7 && nargs == 1 && args[0].type == ARRAY) {
+		if (args[0].u.farr->arr.empty()) {
+			g_lingo->_theResult = 0;
+			return;
+		}
+		const Datum last = args[0].u.farr->arr.back();
+		args[0] = last;
 	}
 
-	if (nargs == 2)
-		g_lingo->pop();
+	Common::Array<int> libs;
+	for (auto &it : *movie->getCasts())
+		libs.push_back(it._key);
+	Common::sort(libs.begin(), libs.end());
+	if (libs.empty())
+		return;
+
+	CastMemberID range[2] = { CastMemberID(1, libs.front()), CastMemberID(g_lingo->getMembersNum(libs.back()), libs.back()) };
+	for (int i = 0; i < nargs; i++) {
+		const DatumType type = args[i].type;
+		if (type == INT || type == FLOAT || type == STRING || type == CASTREF || type == FIELDREF)
+			range[i] = args[i].asMemberID();
+		else
+			range[i] = CastMemberID(-1, 0);
+		if (range[i].member < 0 || range[i].member > g_lingo->getMembersNum(range[i].castLib)) {
+			g_lingo->lingoError("Cast member name expected");
+			return;
+		}
+	}
+	if (nargs == 1)
+		range[1] = range[0];
+
+	// Director 7 and later load the members by number until they meet the last one, or all others if there is none.
+	// Earlier ones load the members of the range in the order of the file.
+	// shortcut: the members of film loops are not included, they only count if the film loop was in memory before
+	int result = 0;
+	for (int lib : libs) {
+		if (lib < range[0].castLib)
+			continue;
+		if (!isD7 && lib > range[1].castLib)
+			break;
+
+		const Cast *cast = movie->getCasts()->getVal(lib);
+		const Cast *sharedCast = movie->getSharedCast();
+		bool found = false;
+		uint32 lastOffset = 0;
+		const int membersNum = g_lingo->getMembersNum(lib);
+		for (int i = lib == range[0].castLib ? MAX(range[0].member, 1) : 1; i <= membersNum; i++) {
+			if (!isD7 && lib == range[1].castLib && i > range[1].member)
+				break;
+
+			CastMember *member = cast->_loadedCast ? cast->_loadedCast->getValOrDefault(i, nullptr) : nullptr;
+			if (!member && sharedCast && sharedCast->_loadedCast)
+				member = sharedCast->_loadedCast->getValOrDefault(i, nullptr);
+			if (!member)
+				continue;
+
+			const uint32 offset = isD7 ? 0 : getMediaOffset(member);
+			if (isD7 || !found || offset > lastOffset) {
+				result = i;
+				lastOffset = offset;
+				found = true;
+			}
+			if (isD7 && CastMemberID(i, lib) == range[1]) {
+				g_lingo->_theResult = result;
+				return;
+			}
+		}
+	}
+	g_lingo->_theResult = result;
 }
 
 void LB::b_preLoadMovie(int nargs) {
@@ -2958,6 +3068,7 @@ void LB::b_installMenu(int nargs) {
 	// int linenum = -1; // We increment it before processing
 
 	Graphics::MacMenu *menu = g_director->_wm->addMenu();
+	menu->setGrayItems(true);
 	int submenu = -1;
 	Common::String submenuText;
 	Common::String command;
@@ -3753,29 +3864,36 @@ void LB::b_zoomBox(int nargs) {
 	}
 
 	// Looks for endSprite in the current frame, otherwise
-	// Looks for endSprite in the next frame
+	// Looks for endSprite in the next frame (before D5)
+	const bool isOldVersion = g_director->getVersion() < 500;
 	Common::Rect endRect = score->_channels[endSpriteId]->getBbox();
-	if (endRect.isEmpty()) {
+	if (endRect.isEmpty() && isOldVersion) {
 		if ((uint)curFrame + 1 < score->getFramesNum()) {
 			Frame *nextFrame = score->getFrameData(curFrame + 1);
-			Channel endChannel(nullptr, nextFrame->_sprites[endSpriteId]);
-			endRect = endChannel.getBbox();
-			delete nextFrame;
+			if (nextFrame) {
+				Channel endChannel(nullptr, nextFrame->_sprites[endSpriteId]);
+				endRect = endChannel.getBbox();
+				delete nextFrame;
+			}
 		}
 	}
 
-	if (endRect.isEmpty()) {
+	if (endRect.isEmpty() && isOldVersion) {
 		if ((uint)curFrame - 1 > 0) {
 			Frame *prevFrame = score->getFrameData(curFrame - 1);
-			Channel endChannel(nullptr, prevFrame->_sprites[endSpriteId]);
-			endRect = endChannel.getBbox();
-			delete prevFrame;
+			if (prevFrame) {
+				Channel endChannel(nullptr, prevFrame->_sprites[endSpriteId]);
+				endRect = endChannel.getBbox();
+				delete prevFrame;
+			}
 		}
 	}
 
-	if (endRect.isEmpty()) {
+	const bool isVisible = !endRect.isEmpty();
+	if (!isVisible) {
 		warning("b_zoomBox: unknown end sprite #%d", endSpriteId);
-		return;
+		if (isOldVersion)
+			return;
 	}
 
 	if (Director::g_director->desktopEnabled()) {
@@ -3785,15 +3903,21 @@ void LB::b_zoomBox(int nargs) {
 		endRect.translate(stageOffset.x, stageOffset.y);
 	}
 
-	Graphics::ZoomBox *box = new Graphics::ZoomBox;
-	box->start = startRect;
-	box->end = endRect;
-	box->delay = delayTicks;
-	box->step = 0;
-	box->startTime = g_system->getMillis();
-	box->nextTime  = g_system->getMillis() + 1000 * box->step / 60;
-
-	g_director->_wm->addZoomBox(box);
+	// Up to four boxes are visible, drawing one a second time removes it. The script waits for the end.
+	static const byte steps[] = { 1, 2, 3, 4, 1, 5, 2, 6, 3, 7, 4, 8, 5, 6, 7, 8 };
+	for (uint i = 0; i < ARRAYSIZE(steps); i++) {
+		if (isVisible) {
+			// The rounded edges can cross each other, such a box is empty
+			Common::Rect box;
+			box.left   = startRect.left   + (endRect.left   - startRect.left)   / 8 * steps[i];
+			box.top    = startRect.top    + (endRect.top    - startRect.top)    / 8 * steps[i];
+			box.right  = startRect.right  + (endRect.right  - startRect.right)  / 8 * steps[i];
+			box.bottom = startRect.bottom + (endRect.bottom - startRect.bottom) / 8 * steps[i];
+			g_director->_wm->invertOutline(box);
+			g_system->updateScreen();
+		}
+		g_director->delayMillis(delayTicks * 1000 / 60);
+	}
 }
 
 void LB::b_updateStage(int nargs) {

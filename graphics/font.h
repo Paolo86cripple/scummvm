@@ -143,6 +143,14 @@ public:
 	virtual int getFontLeading() const;
 
 	/**
+	 * Return the place of the underline of the font.
+	 *
+	 * @param offset     Pixels between the first row below the baseline and the underline.
+	 * @param thickness  Height of the underline in pixels.
+	 */
+	virtual void getUnderline(int &offset, int &thickness) const;
+
+	/**
 	 * Return the maximum width of the font.
 	 *
 	 * @return Maximum font width in pixels.
@@ -167,6 +175,13 @@ public:
 	 * @return The horizontal displacement.
 	 */
 	virtual int getKerningOffset(uint32 left, uint32 right) const;
+
+	/**
+	 * Query the kerning offset between two characters without rounding.
+	 *
+	 * @return The horizontal displacement in 1/65536 pixels.
+	 */
+	virtual int getExactKerningOffset(uint32 left, uint32 right) const { return getKerningOffset(left, right) * 65536; }
 
 	/**
 	 * Calculate the bounding box of a character.
@@ -366,6 +381,8 @@ public:
 	 * line in lines contains a splitted word.
 	 */
 	int wordWrapText(const Common::U32String &str, int maxWidth, Common::Array<Common::U32String> &lines, Common::Array<bool> &lineContinuation, int initWidth = 0, uint32 mode = kWordWrapOnExplicitNewLines) const;
+	/** @overload */
+	int wordWrapText(const Common::String &str, int maxWidth, Common::Array<Common::String> &lines, Common::Array<bool> &lineContinuation, int initWidth = 0, uint32 mode = kWordWrapOnExplicitNewLines) const;
 
 	/**
 	 * Scales the single gylph at @p chr the given the @p scale and the pointer @p grayScaleMap to the grayscale array. It fills @p scaleSurface surface 

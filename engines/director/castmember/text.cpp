@@ -408,9 +408,7 @@ CollisionTest TextCastMember::isWithin(const Common::Rect &bbox, const Common::P
 	if (!target)
 		return kCollisionYes;
 
-	Graphics::MacWindowConstants::WindowClick result = target->isInScrollBar(pos.x, pos.y);
-	if (result == Graphics::MacWindowConstants::kBorderScrollDown ||
-			result == Graphics::MacWindowConstants::kBorderScrollUp)
+	if (target->isInScrollBar(pos.x, pos.y))
 		return kCollisionHole;
 
 	return kCollisionYes;
@@ -492,7 +490,6 @@ void TextCastMember::setTextFont(const Common::String &fontName) {
 	if (!target)
 		return;
 	target->enforceTextFont((uint16) g_director->_wm->_fontMan->getFontIdByName(fontName));
-	_ptext = target->getPlainText();
 	_ftext = target->getTextChunk(0, 0, -1, -1, true);
 }
 
@@ -501,7 +498,6 @@ void TextCastMember::setTextFont(const Common::String &fontName, int start, int 
 	if (!target)
 		return;
 	target->setTextFont((uint16) g_director->_wm->_fontMan->getFontIdByName(fontName), start, end);
-	_ptext = target->getPlainText();
 	_ftext = target->getTextChunk(0, 0, -1, -1, true);
 }
 
@@ -535,7 +531,6 @@ void TextCastMember::setTextSize(int textSize) {
 	Graphics::MacText *target = getWidget();
 	if (target) {
 		target->setTextSize(textSize);
-		_ptext = target->getPlainText();
 		_ftext = target->getTextChunk(0, 0, -1, -1, true);
 		target->draw();
 	}
@@ -547,7 +542,6 @@ void TextCastMember::setTextSize(int textSize, int start, int end) {
 	Graphics::MacText *target = getWidget();
 	if (target) {
 		target->setTextSize(textSize, start, end);
-		_ptext = target->getPlainText();
 		_ftext = target->getTextChunk(0, 0, -1, -1, true);
 		target->draw();
 	}
@@ -577,7 +571,6 @@ void TextCastMember::setTextStyle(const Common::String &textStyle) {
 	int slant = g_director->_wm->_fontMan->parseSlantFromName(textStyle);
 	if (target) {
 		target->enforceTextSlant(slant);
-		_ptext = target->getPlainText();
 		_ftext = target->getTextChunk(0, 0, -1, -1, true);
 		target->draw();
 	}
@@ -594,7 +587,6 @@ void TextCastMember::setTextStyle(const Common::String &textStyle, int start, in
 	int slant = g_director->_wm->_fontMan->parseSlantFromName(textStyle);
 	if (target) {
 		target->setTextSlant(slant, start, end);
-		_ptext = target->getPlainText();
 		_ftext = target->getTextChunk(0, 0, -1, -1, true);
 		target->draw();
 	}

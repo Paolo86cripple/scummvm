@@ -327,6 +327,7 @@ MODULE_OBJS = \
 	runaway/runaway3/almanac.o \
 	runaway/runaway3/engine.o \
 	runaway/runaway3/graphics.o \
+	runaway/runaway3/hints.o \
 	runaway/runaway3/hotspots.o \
 	runaway/runaway3/menu.o \
 	runaway/runaway3/ui.o \
@@ -391,6 +392,9 @@ MODULE_OBJS = \
 	runaway/runaway3/scenes/scene6040.o \
 	runaway/runaway3/scenes/scene6050.o \
 	runaway/runaway3/scenes/scene6060.o \
+	runaway/runaway3/scenes/scene6070.o \
+	runaway/runaway3/scenes/scene6100.o \
+	runaway/runaway3/scenes/scene6110.o \
 	runaway/runaway3/scenes/scene7010.o
 
 # This module can be built as a plugin

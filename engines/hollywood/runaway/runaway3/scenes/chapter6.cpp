@@ -32,6 +32,8 @@ void RunawayEngine::startChapter6(int boot) {
 	if (flags[kDumpster])
 		_state.items.push_back(kSpray);
 	flags[kChapter6Phase] = 1;
+	// These are also the prerequisites for a direct start in chapter 6.
+	flags[kWindowOpen] = flags[kMarkedScarf] = flags[kFullBucket] = flags[kBucketOnWindow] = 1;
 	if (boot == 6) {
 		showChapterTitle(6);
 		enter(kLadder, Common::Point(652, 1178), 5);
@@ -41,13 +43,24 @@ void RunawayEngine::startChapter6(int boot) {
 		return;
 	}
 
-	// Direct entries to the laundry and bar start after the rooftop visit.
-	if (boot == kLaundry || boot == kGoldenChicken) {
-		flags[kChapter6Phase] = 2;
-		flags[kMetFinnegan] = flags[kPitchedStory] = 1;
+	const bool afterRoof = boot == 7013 || boot == kLaundry || boot == kGoldenChicken || boot == kAwning;
+	if (boot == kConstruction || boot == kRooftop || afterRoof) {
+		flags[kMetFinnegan] = flags[kPitchedStory] = flags[kTakenIronHook] = 1;
+		_state.items.push_back(kIronHook);
+	}
+	if (boot == kRooftop || afterRoof) {
+		flags[kVisitedConstruction] = flags[kCraneOpen] = flags[kPlateRaised] = 1;
+		flags[kTakenCase] = flags[kCaseContents] = 1;
+		flags[kTakenHammer] = flags[kTakenRubble] = 1;
 		_state.items.push_back(kBriefcase);
+		_state.items.push_back(kBlowtorch);
 		_state.items.push_back(kHammer);
 		_state.items.push_back(kRubble);
+	}
+	if (afterRoof) {
+		flags[kChapter6Phase] = 2;
+		flags[kVisitedRoof] = flags[kStruckSign] = 1;
+		removeItem(kAlleyFunnel);
 	}
 	switch (boot) {
 	case kScaffold:
@@ -63,15 +76,41 @@ void RunawayEngine::startChapter6(int boot) {
 		flags[kPitchedStory] = 1;
 		visitFinnegan();
 		break;
+	case kConstruction:
+		enterConstruction();
+		break;
+	case kRooftop:
+		enterRooftop();
+		break;
+	case 7013:
+		returnToIroningRoom();
+		break;
 	case kLaundry:
 		enterLaundry(true);
 		break;
 	case kGoldenChicken:
+	case kAwning:
 		flags[kFoundScarf] = flags[kLaundryUnlocked] = 1;
 		flags[kMetJonah] = flags[kAskedActing] = flags[kImitatedBrian] = flags[kNeedsScript] = 1;
 		flags[kAskedAboutJob] = flags[kAskedAboutTrophy] = flags[kAskedAboutTheft] = flags[kKnowsWinner] = 1;
 		_state.items.push_back(kPlan);
-		enterBar();
+		if (boot == kAwning) {
+			flags[kChapter6Phase] = flags[kCaseContents] = 3;
+			flags[kDumpster] = flags[kGotScript] = flags[kPaintedCase] = flags[kTakenSuit] = flags[kIronedSuit] = 1;
+			flags[kTestedRubble] = 2;
+			flags[kTakenFlyers] = flags[kTakenBills] = flags[kVisitedBar] = flags[kOpenedCans] = 1;
+			removeItem(kRubble);
+			_state.items.push_back(kSpray);
+			_state.items.push_back(kGasMask);
+			_state.items.push_back(kSuit);
+			_state.items.push_back(kScript);
+			_state.items.push_back(kTray);
+			_state.items.push_back(kBills);
+			_state.items.push_back(kFlyers);
+			enterAwning();
+		} else {
+			enterBar();
+		}
 		break;
 	}
 }
@@ -162,7 +201,10 @@ void RunawayEngine::combineChapter6(byte item) {
 			inventoryLine(16, 3);
 		} else {
 			flags[kPaintedCase] = 1;
-			inventoryLine(16, flags[kChapter6Phase] == 1 ? 0 : flags[kTakenSuit] ? 2 : 1);
+			inventoryLine(16, flags[kChapter6Phase] == 1 ? 0 : 1);
+			if (flags[kIronedSuit])
+				inventoryLine(16, 2);
+			checkPlan();
 		}
 	} else if (a == kFlyers && b == kBills) {
 		if (hasItem(kTenMillion) || flags[kCaseContents] >= 2) {
@@ -198,6 +240,52 @@ void RunawayEngine::combineChapter6(byte item) {
 	} else {
 		refuse();
 	}
+}
+
+bool RunawayEngine::checkPlan() {
+	byte *flags = _state.flags;
+	// A rigged case already contains the counterfeit money.
+	if (!running() || flags[kChapter6Phase] != 2 || !flags[kGotScript] || !flags[kIronedSuit] ||
+			!flags[kPaintedCase] || flags[kCaseContents] != 3)
+		return false;
+
+	_inventory = false;
+	_held = 0;
+	_state.facing = 4;
+	inventoryLine(53, 0);
+	inventoryLine(53, 1);
+	enter(kAlley, Common::Point(1084, 640), 7);
+	_animation = 18;
+	_frame = 0;
+	say(0, 10);
+	say(0, 11, true);
+	say(0, 12);
+	animate(18, 18, 26);
+	_animation = 18;
+	_frame = 26;
+	say(0, 13, true);
+	say(0, 14);
+	say(0, 15);
+	animate(18, 45, 75);
+
+	enter(kScaffold, Common::Point(1032, 556), 1);
+	const Common::Point camera = _camera;
+	_camera = Common::Point(0, 820);
+	_state.position = Common::Point(899, 1489);
+	_state.facing = 5;
+	_npcFrame = 27;
+	for (uint i = 0; i < 6; ++i)
+		say(0, i, !(i & 1));
+	animate(13, 33, 52);
+	_camera = camera;
+	_state.position = Common::Point(1032, 556);
+	_state.facing = 4;
+	_walk.reset(_state.position);
+	say(0, 6);
+	walkTo(1180, 700, 3);
+	flags[kChapter6Phase] = 3;
+	enterAwning();
+	return true;
 }
 
 void RunawayEngine::showPlan(bool intro) {
@@ -243,40 +331,45 @@ void RunawayEngine::showPlan(bool intro) {
 	playMovieRange("DATAVD00.000", 2544, 2592);
 }
 
-uint32 RunawayEngine::chapter6Hint(int &image) {
-	byte *flags = _state.flags;
-	if (flags[kChapter6Phase] == 2) {
-		if (!flags[kFoundScarf])
-			return 497130;
-		if (!flags[kLaundryUnlocked])
-			return 497140;
-		return 497150;
+RunawayEngine::Hint RunawayEngine::chapter6Hint() {
+	const byte *flags = _state.flags;
+	if (_bank == 7) {
+		if (!flags[kTakenCans])
+			return 598010;
+		if (!flags[kPiercedCans])
+			return Hint(2050020, 21 + alternateHint(22));
+		if (!flags[kTakenCord])
+			return 598050;
+		return hasItem(kCommunicator) ? 598070 : 598060;
 	}
-	if (!flags[kCalledFinnegan] && !flags[kMetFinnegan]) {
-		image = 0;
-		return 497010;
-	}
-	if (!flags[kPitchedStory]) {
-		image = 12;
-		return 497020;
-	}
-	if (!flags[kTakenIronHook]) {
-		if (flags[kLastHint] == 13)
-			image = 13;
-		flags[kLastHint] = 13;
-		return 497030;
-	}
-	if (!hasItem(kBriefcase)) {
-		image = 14 + flags[kHintImage];
-		flags[kHintImage] ^= 1;
-		return 497040;
-	}
-	image = flags[kCaseContents] ? 18 : 17;
-	return flags[kCaseContents] ? 497100 : 497060;
+	if (flags[kChapter6Phase] == 3)
+		return flags[kPlateRaised] ? Hint(497530, repeatedHint(32) ? 16 : -1) : Hint(497520, 16);
+	if (flags[kChapter6Phase] == 2)
+		return flags[kFoundScarf] ? 497140 : 497130;
+
+	if (!flags[kCalledFinnegan] && !flags[kMetFinnegan])
+		return Hint(497010, 0);
+	if (!flags[kMetFinnegan])
+		return Hint(497020, 12);
+	if (!flags[kSeenIronHook] && !flags[kTakenIronHook])
+		return Hint(497030, repeatedHint(13) ? 13 : -1);
+	if (!flags[kCraneOpen])
+		return Hint(497040, 14 + alternateHint(14));
+	if (!flags[kTakenCase])
+		return Hint(497050, 16);
+	if (!flags[kCaseContents])
+		return Hint(497060, 17);
+	if (!flags[kVisitedRoof])
+		return Hint(497100, 18);
+	if (!flags[kStruckSign])
+		return Hint(497110, 19);
+	return Hint(497120, 19 + alternateHint(19));
 }
 
-uint32 RunawayEngine::choosePlanHint(int &image) {
+void RunawayEngine::showPlanHints() {
 	const byte *flags = _state.flags;
+	if (!repeatedHint(23))
+		giveHint(497150);
 	Common::Array<Choice> topics;
 	if (!flags[kGotScript])
 		topics.push_back({97, 20, true});
@@ -286,54 +379,60 @@ uint32 RunawayEngine::choosePlanHint(int &image) {
 		topics.push_back({97, 22, true});
 	if (flags[kCaseContents] < 3)
 		topics.push_back({97, 23, true});
+	if (topics.empty())
+		return;
 	topics.push_back({97, 24, true});
-	const int answer = choose(topics, false, false);
-	if (answer < 0)
-		return 0;
-	switch (topics[answer].variant) {
+	while (running()) {
+		const int answer = choose(topics, false, false);
+		if (answer < 0 || topics[answer].variant == 24)
+			break;
+		giveHint(planHint(topics[answer].variant));
+	}
+}
+
+RunawayEngine::Hint RunawayEngine::planHint(uint topic) {
+	const byte *flags = _state.flags;
+	switch (topic) {
 	case 20:
 		if (!flags[kNeedsScript])
 			return 497300;
-		image = 12;
 		if (!flags[kAskedAboutJob])
-			return 497310;
+			return Hint(497310, 12);
+		if (!flags[kTakenRubble] || !flags[kTakenHammer])
+			return Hint(497320, 16);
 		if (!flags[kKnowsWinner])
-			return 497330;
-		if (!flags[kVisitedBar]) {
-			image = 23;
-			return 497340;
-		}
-		if (flags[kTestedRubble] < 2) {
-			image = 24 + flags[kTestedRubble];
-			return flags[kTestedRubble] ? 2050020 : 2050520;
-		}
-		return 497350;
+			return Hint(497330, 12);
+		if (!flags[kVisitedBar])
+			return Hint(497340, 23);
+		if (!flags[kTestedRubble])
+			return Hint(2050520, 24 + alternateHint(7, kVolunteerHint));
+		if (flags[kTestedRubble] == 1)
+			return Hint(2050020, 26 - alternateHint(8, kVolunteerHint));
+		return Hint(497350, 12);
 	case 21:
 		if (!flags[kTakenSuit])
-			return 497360;
+			return Hint(497360, repeatedHint(1, kDisguiseHint) ? 27 : -1);
 		if (!flags[kIronedSuit])
 			return 497400;
-		return flags[kDumpster] ? 497420 : 497410;
+		if (!flags[kDumpster])
+			return Hint(497410, repeatedHint(3, kDisguiseHint) ? 23 : -1);
+		return 497420;
 	case 22:
 		if (flags[kTestedRubble] < 2)
 			return 497430;
 		if (!flags[kTakenBills])
-			return 497440;
-		if (!flags[kTakenFlyers]) {
-			image = 27;
-			return 497450;
-		}
-		image = hasItem(kTenMillion) ? 17 : 29;
-		return 2050020;
+			return Hint(497440, repeatedHint(2, kMoneyHint) ? 28 : -1);
+		if (!flags[kTakenFlyers])
+			return Hint(497450, 27);
+		if (!hasItem(kTenMillion))
+			return Hint(2050020, repeatedHint(4, kMoneyHint) ? 29 : -1);
+		return Hint(2050020, repeatImage(5, 17, 29, kMoneyHint));
 	case 23:
-		if (!hasItem(kGasMask)) {
-			image = 23;
-			return 497460;
-		}
+		if (!hasItem(kGasMask))
+			return Hint(497460, alternateHint(1, kTrapHint) ? 23 : 15);
 		if (flags[kCaseContents] < 2)
 			return 497500;
-		image = 30;
-		return 497510;
+		return Hint(497510, 30);
 	default:
 		return 0;
 	}
