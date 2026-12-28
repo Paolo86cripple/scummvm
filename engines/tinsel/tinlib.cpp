@@ -3079,7 +3079,8 @@ void Stand(CORO_PARAM, int actor, int x, int y, SCNHANDLE hFilm) {
 	CORO_BEGIN_CODE(_ctx);
 
 	_ctx->pMover = GetMover(actor);
-	assert((TinselVersion <= 1) || (_ctx->pMover != NULL));
+	// Noir scripts may stand an actor that has no mover: ignore it.
+	assert((TinselVersion <= 1) || (TinselVersion == 3) || (_ctx->pMover != NULL));
 
 	if (_ctx->pMover) {
 		if (TinselVersion >= 2) {
@@ -4443,11 +4444,18 @@ static void WalkPoly(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool es
 		int thisWalk;
 	CORO_END_CONTEXT(_ctx);
 
-	assert(hp != NOPOLY); // WalkPoly() may only be called from a polygon code block
 	MOVER *pMover = GetMover(actor);
-	assert(pMover); // Can't walk a non-moving actor
+	if (TinselVersion != 3) {
+		assert(hp != NOPOLY); // WalkPoly() may only be called from a polygon code block
+		assert(pMover); // Can't walk a non-moving actor
+	}
 
 	CORO_BEGIN_CODE(_ctx);
+
+	if (TinselVersion == 3 && (!pMover || hp == NOPOLY)) {
+		warning("Noir WalkPoly ignored: actor %d has %s", actor, !pMover ? "no mover" : "no polygon");
+		return;
+	}
 
 	// Straight there if escaped
 	if (escOn && myEscape != GetEscEvents()) {
@@ -4471,8 +4479,11 @@ static void WalkPoly(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool es
 	_ctx->thisWalk = SetActorDest(pMover, pnodex, pnodey, false, film);
 	_vm->_scroll->DoScrollCursor();
 
-	while (!MoverIsInPolygon(pMover, hp) && MoverMoving(pMover)) {
+	while (pMover && !MoverIsInPolygon(pMover, hp) && MoverMoving(pMover)) {
 		CORO_SLEEP(1);
+
+		if (TinselVersion == 3 && !pMover)
+			return;
 
 		if (escOn && myEscape != GetEscEvents()) {
 			// Straight there if escaped
@@ -4487,7 +4498,7 @@ static void WalkPoly(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool es
 			CORO_KILL_SELF();
 	}
 
-	if (TinselVersion <= 1)
+	if (TinselVersion <= 1 && pMover)
 		FreeToken(pMover->actorToken);
 
 	CORO_END_CODE;
@@ -4504,6 +4515,13 @@ static void WalkTag(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool esc
 
 	MOVER *pMover = GetMover(actor);
 
+	if (TinselVersion != 3)
+		assert(pMover); // Can't walk a non-moving actor
+
+	CORO_BEGIN_CODE(_ctx);
+
+	int	pnodex, pnodey;
+
 	if (TinselVersion == 3) {
 		debug(1, "Noir WalkTag: actor %d film %08X poly %d mover %s", actor, film, (int)hp, pMover ? "yes" : "NO");
 		// The Noir scripts may name an actor that is not a mover, or call this
@@ -4512,14 +4530,9 @@ static void WalkTag(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool esc
 			warning("Noir WalkTag ignored: actor %d has %s", actor, !pMover ? "no mover" : "no polygon");
 			return;
 		}
+	} else {
+		assert(hp != NOPOLY); // walkpoly() may only be called from a polygon code block
 	}
-	assert(pMover); // Can't walk a non-moving actor
-
-	CORO_BEGIN_CODE(_ctx);
-
-	int	pnodex, pnodey;
-
-	assert(hp != NOPOLY); // walkpoly() may only be called from a polygon code block
 
 	// Straight there if escaped
 	if (escOn && myEscape != GetEscEvents()) {
@@ -4541,7 +4554,7 @@ static void WalkTag(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool esc
 	_ctx->thisWalk = SetActorDest(pMover, pnodex, pnodey, false, film);
 	_vm->_scroll->DoScrollCursor();
 
-	while (MoverMoving(pMover)) {
+	while (pMover && MoverMoving(pMover)) {
 		if (escOn && myEscape != GetEscEvents()) {
 			// Straight there if escaped
 			StandTag(actor, hp);
@@ -4552,10 +4565,17 @@ static void WalkTag(CORO_PARAM, int actor, SCNHANDLE film, HPOLYGON hp, bool esc
 
 		CORO_SLEEP(1);
 
+		// The mover can be dropped while we sleep (re-read on every resume).
+		if (TinselVersion == 3 && !pMover)
+			return;
+
 		// Die if superceded
 		if ((TinselVersion >= 2) && (_ctx->thisWalk != GetWalkNumber(pMover)))
 			CORO_KILL_SELF();
 	}
+
+	if (!pMover)
+		return;
 
 	// Adopt the tag-related reel
 	SCNHANDLE pFilm = GetPolyFilm(hp);

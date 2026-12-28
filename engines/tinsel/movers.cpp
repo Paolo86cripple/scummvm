@@ -225,8 +225,11 @@ void KillMover(MOVER *pMover) {
 	if (pMover->bActive) {
 		pMover->bActive = false;
 		MultiDeleteObjectIfExists(FIELD_WORLD, &pMover->actorObj);
-		assert(CoroScheduler.getCurrentProcess() != pMover->pProc);
-		CoroScheduler.killProcess(pMover->pProc);
+		if (pMover->pProc) {
+			assert(CoroScheduler.getCurrentProcess() != pMover->pProc);
+			CoroScheduler.killProcess(pMover->pProc);
+			pMover->pProc = nullptr;
+		}
 	}
 }
 
@@ -365,6 +368,7 @@ void UnHideMover(MOVER *pMover) {
  */
 static void InitMover(MOVER *pMover) {
 	pMover->bActive = false;
+	pMover->pProc = nullptr;
 	pMover->actorObj = nullptr;
 	pMover->objX = pMover->objY = 0;
 
@@ -573,6 +577,9 @@ bool GetMoverHitBounds(MOVER *pMover, int *left, int *top, int *right, int *bott
  */
 bool MoverIsInPolygon(MOVER *pMover, HPOLYGON hp) {
 	assert(pMover); // Checking if null moving actor is in polygon
+	// Noir: a 3D mover has no object until its process has run once.
+	if (TinselVersion == 3 && !pMover->actorObj)
+		return false;
 	assert(pMover->actorObj); // Checking if null moving actor is in polygon
 
 	int aniX, aniY;
@@ -1170,6 +1177,7 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 					pMover->actorID, pMover->objX, pMover->objY,
 					pMover->UtargetX, pMover->UtargetY);
 				_ctx->wasMoving = true;
+				_ctx->stuckTicks = 0;
 				newLeg = true;
 			} else if (_ctx->lastTargetX != pMover->UtargetX || _ctx->lastTargetY != pMover->UtargetY) {
 				debug(1, "T3MoverProcess: actor %d retargeted from (%d,%d) to (%d,%d) at (%d,%d)",
@@ -1296,6 +1304,7 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 					pMover->bMoving = false;
 					SetMoverStanding(pMover);
 					_ctx->wasMoving = false;
+					_ctx->stuckTicks = 0;
 				}
 			} else {
 				_ctx->stuckTicks = 0;
@@ -1321,7 +1330,7 @@ void MoverProcessCreate(int X, int Y, int id, MOVER *pMover) {
 		iStruct.Y = Y;
 		iStruct.pMover = pMover;
 
-		CoroScheduler.createProcess(PID_MOVER, (TinselVersion == 3) ? T3MoverProcess : T2MoverProcess, &iStruct, sizeof(MAINIT));
+		pMover->pProc = CoroScheduler.createProcess(PID_MOVER, (TinselVersion == 3) ? T3MoverProcess : T2MoverProcess, &iStruct, sizeof(MAINIT));
 	} else {
 		MoverProcessHelper(X, Y, id, pMover);
 		pMover->pProc = CoroScheduler.createProcess(PID_MOVER, T1MoverProcess, &pMover, sizeof(MOVER *));
