@@ -28,6 +28,8 @@ namespace Tinsel {
 
 // (Optionally) remove the "baked-in" letterboxing in Discworld 2/Noir.
 #define GAMEOPTION_CROP_HEIGHT_480_TO_432      GUIO_GAMEOPTIONS1
+// (Optionally) easier notebook entries in Noir: bigger hotspots, hover highlight, two-click combining.
+#define GAMEOPTION_NOIR_NOTEBOOK_ASSIST        GUIO_GAMEOPTIONS2
 
 enum TinselGameID {
 	GID_DW1 = 0,

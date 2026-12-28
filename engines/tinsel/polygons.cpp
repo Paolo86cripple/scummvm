@@ -3046,6 +3046,24 @@ public:
 		return -1;
 	}
 
+	Common::Rect lineBounds(int region) const override {
+		if (region < 0 || region >= _polyIndex)
+			return Common::Rect();
+		const POLYGON &p = _cluePoly[region];
+		int x0 = p.cx[0], x1 = p.cx[0], y0 = p.cy[0], y1 = p.cy[0];
+		for (int i = 1; i < 4; i++) {
+			x0 = MIN<int>(x0, p.cx[i]);
+			x1 = MAX<int>(x1, p.cx[i]);
+			y0 = MIN<int>(y0, p.cy[i]);
+			y1 = MAX<int>(y1, p.cy[i]);
+		}
+		return Common::Rect(x0, y0, x1 + 1, y1 + 1);
+	}
+
+	int numLineRegions() const override {
+		return _polyIndex;
+	}
+
 	NoteBookPoly mostSpecificHit(const Common::Point &point) const override {
 		auto line = lineHit(point);
 		if (line != -1) {

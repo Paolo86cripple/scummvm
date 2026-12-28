@@ -48,6 +48,17 @@ static const ADExtraGuiOptionsMap optionsList[] = {
 			0
 		}
 	},
+	{
+		GAMEOPTION_NOIR_NOTEBOOK_ASSIST,
+		{
+			_s("Easier notebook"),
+			_s("Makes the notebook entries easier to use: larger clickable areas, a highlight on the entry under the pointer, and combining clues with two clicks (pick up one clue, then click another)."),
+			"noir_notebook_assist",
+			false,
+			0,
+			0
+		}
+	},
 	AD_EXTRA_GUI_OPTIONS_TERMINATOR
 };
 
@@ -226,6 +237,7 @@ bool TinselMetaEngine::removeSaveState(const char *target, int slot) const {
 }
 
 void TinselMetaEngine::registerDefaultSettings(const Common::String &target) const {
+	ConfMan.registerDefault("noir_notebook_assist", false); // original behaviour by default
 	ConfMan.registerDefault("crop_black_bars", false); // show the black bars by default (original behaviour)
 }
 

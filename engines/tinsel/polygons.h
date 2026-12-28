@@ -189,6 +189,9 @@ public:
 
 	virtual NoteBookPoly mostSpecificHit(const Common::Point &point) const = 0;
 	virtual int lineHit(const Common::Point &point) const = 0;
+	// Bounding box of one of the (up to eight) clue line regions, and how many are defined.
+	virtual Common::Rect lineBounds(int region) const = 0;
+	virtual int numLineRegions() const = 0;
 	virtual bool isInsideNotebook(const Common::Point &point) const = 0;
 };
 

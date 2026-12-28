@@ -866,7 +866,7 @@ static const TinselGameDescription gameDescriptions[] = {
 	// ==== Discworld Noir entries ===============================================
 	// Note: All Discworld Noir versions are CD only, therefore we don't add the ADGF_CD flag
 
-#define NOIR_GUIOPTIONS GUIO1(GAMEOPTION_CROP_HEIGHT_480_TO_432)
+#define NOIR_GUIOPTIONS GUIO2(GAMEOPTION_CROP_HEIGHT_480_TO_432, GAMEOPTION_NOIR_NOTEBOOK_ASSIST)
 	{ // Discworld Noir, Windows 3CD version
 		{
 			"noir",

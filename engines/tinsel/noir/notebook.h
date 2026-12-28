@@ -91,6 +91,9 @@ private:
 	int getPageWithTitle(int id);
 	int getUntitledPage() const;
 	int pointedLine(const Common::Point &point) const;
+	int assistedLine(const Common::Point &point) const;
+	Common::Rect lineRect(int line) const;
+	void setHover(int line);
 	void followClue(int id);
 
 	void pageFlip(bool up);
@@ -117,6 +120,12 @@ private:
 	OBJECT *_pageObject = nullptr;
 
 	BOOKSTATE _state = BOOKSTATE::CLOSED;
+
+	// Optional comfort features ("noir_notebook_assist"): bigger hotspots,
+	// highlight of the entry under the pointer and two-click combining.
+	bool _assist = false;
+	OBJECT *_hoverObj = nullptr;
+	int _hoverLine = -1;
 };
 
 } // End of namespace Tinsel

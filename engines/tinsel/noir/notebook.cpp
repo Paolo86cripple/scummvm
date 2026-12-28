@@ -20,6 +20,7 @@
  */
 
 #include "tinsel/noir/notebook.h"
+#include "common/config-manager.h"
 #include "common/serializer.h"
 
 #include "tinsel/background.h"
@@ -86,6 +87,8 @@ void Notebook::reset() {
 	_pageAnim = {};
 	_object = nullptr;
 	_pageObject = nullptr;
+	_hoverObj = nullptr;
+	_hoverLine = -1;
 	_state = BOOKSTATE::CLOSED;
 }
 
@@ -126,6 +129,7 @@ void Notebook::addHyperlink(int32 id1, int32 id2) {
 }
 
 void Notebook::clearNotebookPage() {
+	setHover(-1);
 	if (_prevPage != -1 && (uint32)_prevPage < _numPages) {
 		_pages[_prevPage].clear();
 	}
@@ -220,8 +224,73 @@ int Notebook::getUntitledPage() const {
 	return -1;
 }
 
+// Margin (in pixels) added around each entry when the assist option is on.
+static const int ASSIST_MARGIN_X = 10;
+static const int ASSIST_MARGIN_Y = 7;
+
+// Finds the entry nearest to the pointer that lies within the assist margin.
+int Notebook::assistedLine(const Common::Point &point) const {
+	if (_currentPage >= _numPages)
+		return -1;
+	const bool sketchPage = _pages[_currentPage].getTitle() == 0;
+	int best = -1, bestDist = 0x7fffffff;
+	for (int i = 0; i < _polygons->numLineRegions(); i++) {
+		const Common::Rect r = _polygons->lineBounds(i);
+		if (r.isEmpty())
+			continue;
+		const int entry = sketchPage ? i / 4 : i;
+		if (!_pages[_currentPage].getClueForLine(entry))
+			continue;
+		const int dx = MAX(MAX(r.left - point.x, point.x - (r.right - 1)), 0);
+		const int dy = MAX(MAX(r.top - point.y, point.y - (r.bottom - 1)), 0);
+		if (dx > ASSIST_MARGIN_X || dy > ASSIST_MARGIN_Y)
+			continue;
+		if (dx + dy < bestDist) {
+			bestDist = dx + dy;
+			best = i;
+		}
+	}
+	return best;
+}
+
+Common::Rect Notebook::lineRect(int line) const {
+	Common::Rect r;
+	const bool sketchPage = _currentPage < _numPages && _pages[_currentPage].getTitle() == 0;
+	const int first = sketchPage ? line * 4 : line;
+	const int last = sketchPage ? first + 3 : first;
+	for (int i = first; i <= last; i++) {
+		const Common::Rect b = _polygons->lineBounds(i);
+		if (b.isEmpty())
+			continue;
+		if (r.isEmpty())
+			r = b;
+		else
+			r.extend(b);
+	}
+	return r;
+}
+
+void Notebook::setHover(int line) {
+	if (line == _hoverLine)
+		return;
+	MultiDeleteObjectIfExists(FIELD_STATUS, &_hoverObj);
+	_hoverLine = -1;
+	if (line < 0)
+		return;
+	const Common::Rect r = lineRect(line);
+	if (r.isEmpty())
+		return;
+	_hoverObj = TranslucentObject(r.width(), r.height());
+	MultiInsertObject(_vm->_bg->GetPlayfieldList(FIELD_STATUS), _hoverObj);
+	// Above the page and its entries: the dark translucent band shades the line.
+	MultiSetAniXYZ(_hoverObj, r.left, r.top, 18);
+	_hoverLine = line;
+}
+
 int Notebook::pointedLine(const Common::Point &point) const {
 	int line = _polygons->lineHit(point);
+	if (line < 0 && _assist)
+		line = assistedLine(point);
 	// PC43258C gives each entry on the unnamed sketch page four rows.
 	if (line >= 0 && _currentPage < _numPages && _pages[_currentPage].getTitle() == 0)
 		line /= 4;
@@ -322,6 +391,7 @@ void Notebook::pageFlip(bool up) {
 }
 
 void Notebook::show(bool isOpen, bool keepPage) {
+	_assist = ConfMan.hasKey("noir_notebook_assist") && ConfMan.getBool("noir_notebook_assist");
 	auto reel = (isOpen ? SysReel::NOTEPAD_OPEN : SysReel::NOTEPAD_OPENING);
 	InitNotebookAnim(&_object, _anim, reel, Z_INV_MFRAME);
 
@@ -399,8 +469,15 @@ bool Notebook::handlePointer(const Common::Point &point) {
 		auto hit = pointedLine(point);
 		if (_currentPage < _numPages)
 			_pages[_currentPage].handlePointAtLine(hit);
+		if (_assist) {
+			const bool hasClue = _state == BOOKSTATE::OPENED && _currentPage != 0 && _currentPage < _numPages &&
+				_pages[_currentPage].getClueForLine(hit) != 0;
+			setHover(hasClue ? hit : -1);
+		}
 		return true; // We handled the pointer
 	}
+	if (_assist)
+		setHover(-1);
 	return false;
 }
 
@@ -435,6 +512,8 @@ bool Notebook::handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 	case PLR_WALKTO: {
 		// Handle clue-clicks
 		auto poly = _polygons->mostSpecificHit(coOrds);
+		if (_assist && poly == NoteBookPoly::NONE && GetPointedClue(coOrds, true))
+			poly = NoteBookPoly::MAIN; // a click in the widened margin of an entry
 		switch (poly) {
 		case NoteBookPoly::NEXT:
 			handleEvent(PLR_PGUP, coOrds);
@@ -451,8 +530,11 @@ bool Notebook::handleEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 				// An index entry (or a page title): go to its page.
 				followClue(clue);
 			} else if (clue) {
+				const int held = _vm->_dialogs->whichItemHeld();
 				if (_vm->_dialogs->isConvWindow())
 					_vm->_dialogs->convAction(NOOBJECT, clue);
+				else if (_assist && held && held != clue)
+					_vm->_dialogs->invClueEvent(clue, ACTION); // second click combines the held clue
 				else
 					_vm->_dialogs->invClueEvent(clue, PICKUP);
 			}
