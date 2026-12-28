@@ -289,8 +289,17 @@ void Notebook::setHover(int line) {
 
 int Notebook::pointedLine(const Common::Point &point) const {
 	int line = _polygons->lineHit(point);
-	if (line < 0 && _assist)
-		line = assistedLine(point);
+	if (_assist) {
+		// Also look around when the exact hit is an empty line of the page.
+		const bool sketch = _currentPage < _numPages && _pages[_currentPage].getTitle() == 0;
+		const int entry = (line >= 0 && sketch) ? line / 4 : line;
+		const bool hasClue = line >= 0 && _currentPage < _numPages && _pages[_currentPage].getClueForLine(entry) != 0;
+		if (!hasClue) {
+			const int near = assistedLine(point);
+			if (near >= 0)
+				line = near;
+		}
+	}
 	// PC43258C gives each entry on the unnamed sketch page four rows.
 	if (line >= 0 && _currentPage < _numPages && _pages[_currentPage].getTitle() == 0)
 		line /= 4;
