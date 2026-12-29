@@ -203,7 +203,7 @@ Common::SharedPtr<Node> Handler::readV4Property(uint32 offset, int propertyType,
 	case 0x00:
 		{
 			if (propertyID <= 0x0b) { // movie property
-				Common::String propName(StandardNames::moviePropertyNames[propertyID]);
+				Common::String propName(StandardNames::getName(StandardNames::moviePropertyNames, propertyID));
 				return Common::SharedPtr<Node>(new TheExprNode(offset, propName));
 			} else { // last chunk
 				auto string = pop();
@@ -246,16 +246,16 @@ Common::SharedPtr<Node> Handler::readV4Property(uint32 offset, int propertyType,
 		}
 		break;
 	case 0x07: // animation property
-		return Common::SharedPtr<Node>(new TheExprNode(offset, StandardNames::animationPropertyNames[propertyID]));
+		return Common::SharedPtr<Node>(new TheExprNode(offset, StandardNames::getName(StandardNames::animationPropertyNames, propertyID)));
 	case 0x08: // animation 2 property
 		if (propertyID == 0x02 && script->version >= 500) { // the number of castMembers supports castLib selection from Director 5.0
 			auto castLib = pop();
 			if (!(castLib->type == kLiteralNode && castLib->getValue()->type == kDatumInt && castLib->getValue()->toInt() == 0)) {
 				auto castLibNode = Common::SharedPtr<Node>(new MemberExprNode(offset, "castLib", castLib, nullptr));
-				return Common::SharedPtr<Node>(new ThePropExprNode(offset, castLibNode, StandardNames::animation2PropertyNames[propertyID]));
+				return Common::SharedPtr<Node>(new ThePropExprNode(offset, castLibNode, StandardNames::getName(StandardNames::animation2PropertyNames, propertyID)));
 			}
 		}
-		return Common::SharedPtr<Node>(new TheExprNode(offset, StandardNames::animation2PropertyNames[propertyID]));
+		return Common::SharedPtr<Node>(new TheExprNode(offset, StandardNames::getName(StandardNames::animation2PropertyNames, propertyID)));
 	case 0x09: // generic cast member
 	case 0x0a: // chunk of cast member
 	case 0x0b: // field
@@ -270,7 +270,7 @@ Common::SharedPtr<Node> Handler::readV4Property(uint32 offset, int propertyType,
 	case 0x14: // scriptText
 	case 0x15: // chunk of scriptText
 		{
-			auto propName = StandardNames::memberPropertyNames[propertyID];
+			auto propName = StandardNames::getName(StandardNames::memberPropertyNames, propertyID);
 			Common::SharedPtr<Node> castID;
 			if (script->version >= 500) {
 				castID = pop();
@@ -382,7 +382,7 @@ bool Handler::isRepeatWithIn(uint32 startIndex, uint32 endIndex) {
 		return false;
 	if (!(bytecodeArray[startIndex - 6].opcode == kOpPushArgList && bytecodeArray[startIndex - 6].obj == 1))
 		return false;
-	if (!(bytecodeArray[startIndex - 5].opcode == kOpExtCall && getName(bytecodeArray[startIndex - 5].obj) == "count"))
+	if (!((bytecodeArray[startIndex - 5].opcode == kOpExtCall || bytecodeArray[startIndex - 5].opcode == kOpTellCall) && getName(bytecodeArray[startIndex - 5].obj) == "count"))
 		return false;
 	if (!(bytecodeArray[startIndex - 4].opcode == kOpPushInt8 && bytecodeArray[startIndex - 4].obj == 1))
 		return false;
@@ -400,7 +400,7 @@ bool Handler::isRepeatWithIn(uint32 startIndex, uint32 endIndex) {
 		return false;
 	if (!(bytecodeArray[startIndex + 3].opcode == kOpPushArgList && bytecodeArray[startIndex + 3].obj == 2))
 		return false;
-	if (!(bytecodeArray[startIndex + 4].opcode == kOpExtCall && getName(bytecodeArray[startIndex + 4].obj) == "getAt"))
+	if (!((bytecodeArray[startIndex + 4].opcode == kOpExtCall || bytecodeArray[startIndex + 4].opcode == kOpTellCall) && getName(bytecodeArray[startIndex + 4].obj) == "getAt"))
 		return false;
 	if (!(bytecodeArray[startIndex + 5].opcode == kOpSetGlobal || bytecodeArray[startIndex + 5].opcode == kOpSetProp
 			|| bytecodeArray[startIndex + 5].opcode == kOpSetParam || bytecodeArray[startIndex + 5].opcode == kOpSetLocal))
@@ -418,6 +418,17 @@ bool Handler::isRepeatWithIn(uint32 startIndex, uint32 endIndex) {
 		return false;
 
 	return true;
+}
+
+bool Handler::isExitRepeatTarget(uint32 targetIndex, const LoopNode *loop) {
+	return targetIndex >= 1
+		&& bytecodeArray[targetIndex - 1].opcode == kOpEndRepeat
+		&& bytecodeArray[targetIndex - 1].ownerLoop == loop->startIndex;
+}
+
+bool Handler::isNextRepeatTarget(uint32 targetIndex, const LoopNode *loop) {
+	return bytecodeArray[targetIndex].tag == kTagNextRepeatTarget
+		&& bytecodeArray[targetIndex].ownerLoop == loop->startIndex;
 }
 
 BytecodeTag Handler::identifyLoop(uint32 startIndex, uint32 endIndex) {
@@ -782,10 +793,10 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 			auto &targetBytecode = bytecodeArray[targetIndex];
 			auto ancestorLoop = ast.currentBlock->ancestorLoop();
 			if (ancestorLoop) {
-				if (bytecodeArray[targetIndex - 1].opcode == kOpEndRepeat && bytecodeArray[targetIndex - 1].ownerLoop == ancestorLoop->startIndex) {
+				if (isExitRepeatTarget(targetIndex, ancestorLoop)) {
 					translation = Common::SharedPtr<Node>(new ExitRepeatStmtNode(bytecode.pos));
 					break;
-				} else if (bytecodeArray[targetIndex].tag == kTagNextRepeatTarget && bytecodeArray[targetIndex].ownerLoop == ancestorLoop->startIndex) {
+				} else if (isNextRepeatTarget(targetIndex, ancestorLoop)) {
 					translation = Common::SharedPtr<Node>(new NextRepeatStmtNode(bytecode.pos));
 					break;
 				}
@@ -839,7 +850,7 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 			case kTagRepeatWhile:
 				{
 					auto condition = pop();
-					auto loop = Common::SharedPtr<RepeatWhileStmtNode>(new RepeatWhileStmtNode(bytecode.pos, Common::move(condition), bytecode.pos));
+					auto loop = Common::SharedPtr<RepeatWhileStmtNode>(new RepeatWhileStmtNode(index, Common::move(condition), bytecode.pos));
 					loop->block->endPos = endPos;
 					loop->block->_endOffset = endPos;
 					loop->_endOffset = endPos;
@@ -851,7 +862,7 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 				{
 					auto list = pop();
 					Common::String varName = getVarNameFromSet(bytecodeArray[index + 5]);
-					auto loop = Common::SharedPtr<RepeatWithInStmtNode>(new RepeatWithInStmtNode(bytecode.pos, varName, Common::move(list), bytecode.pos));
+					auto loop = Common::SharedPtr<RepeatWithInStmtNode>(new RepeatWithInStmtNode(index, varName, Common::move(list), bytecode.pos));
 					loop->block->endPos = endPos;
 					loop->block->_endOffset = endPos;
 					loop->_endOffset = endPos;
@@ -868,7 +879,7 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 					auto endRepeat = bytecodeArray[endIndex - 1];
 					uint32 conditionStartIndex = bytecodePosMap[endRepeat.pos - endRepeat.obj];
 					Common::String varName = getVarNameFromSet(bytecodeArray[conditionStartIndex - 1]);
-					auto loop = Common::SharedPtr<RepeatWithToStmtNode>(new RepeatWithToStmtNode(bytecode.pos, varName, Common::move(start), up, Common::move(end), bytecode.pos));
+					auto loop = Common::SharedPtr<RepeatWithToStmtNode>(new RepeatWithToStmtNode(index, varName, Common::move(start), up, Common::move(end), bytecode.pos));
 					loop->block->endPos = endPos;
 					loop->block->_endOffset = endPos;
 					loop->_endOffset = endPos;
@@ -1032,10 +1043,11 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 			do {
 				translateBytecode(*currBytecode, currIndex);
 				currIndex += 1;
+				if (currIndex >= bytecodeArray.size())
+					break;
 				currBytecode = &bytecodeArray[currIndex];
 			} while (
-				currIndex < bytecodeArray.size()
-				&& !(stack.size() == originalStackSize + 1 && (currBytecode->opcode == kOpEq || currBytecode->opcode == kOpNtEq))
+				!(stack.size() == originalStackSize + 1 && (currBytecode->opcode == kOpEq || currBytecode->opcode == kOpNtEq))
 			);
 			if (currIndex >= bytecodeArray.size()) {
 				bytecode.translation = Common::SharedPtr<Node>(new CommentNode(bytecode.pos, "ERROR: Expected eq or nteq!"));
@@ -1049,7 +1061,8 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 			Common::SharedPtr<Node> caseValue = pop(); // This is the value the switch expression is compared against.
 
 			currIndex += 1;
-			currBytecode = &bytecodeArray[currIndex];
+			if (currIndex < bytecodeArray.size())
+				currBytecode = &bytecodeArray[currIndex];
 			if (currIndex >= bytecodeArray.size() || currBytecode->opcode != kOpJmpIfZ) {
 				bytecode.translation = Common::SharedPtr<Node>(new CommentNode(bytecode.pos, "ERROR: Expected jmpifz!"));
 				ast.addStatement(bytecode.translation);
@@ -1061,6 +1074,14 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 			size_t targetIndex = bytecodePosMap[jmpPos];
 			auto &targetBytecode = bytecodeArray[targetIndex];
 			auto &prevFromTarget = bytecodeArray[targetIndex - 1];
+			bool prevLeavesCase = false;
+			auto ancestorLoop = ast.currentBlock->ancestorLoop();
+			if (prevFromTarget.opcode == kOpJmp && ancestorLoop) {
+				auto prevJumpTarget = bytecodePosMap.find(prevFromTarget.pos + prevFromTarget.obj);
+				if (prevJumpTarget != bytecodePosMap.end()) {
+					prevLeavesCase = isExitRepeatTarget(prevJumpTarget->second, ancestorLoop) || isNextRepeatTarget(prevJumpTarget->second, ancestorLoop);
+				}
+			}
 			CaseExpect expect;
 			if (notEq) {
 				expect = kCaseExpectOr; // Expect an equivalent case after this one.
@@ -1068,7 +1089,7 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 				expect = kCaseExpectNext; // Expect a different case after this one.
 			} else if (targetBytecode.opcode == kOpPop
 					&& targetBytecode.obj == 1
-					&& (prevFromTarget.opcode != kOpJmp || prevFromTarget.pos + prevFromTarget.obj == targetBytecode.pos)) {
+					&& (prevFromTarget.opcode != kOpJmp || prevFromTarget.pos + prevFromTarget.obj == targetBytecode.pos || prevLeavesCase)) {
 				expect = kCaseExpectEnd; // Expect the end of the switch statement.
 			} else {
 				expect = kCaseExpectOtherwise; // Expect an 'otherwise' block.
@@ -1113,7 +1134,7 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 			if (bytecode.tag == kTagEndCase) {
 				// We've already recognized this as the end of a case statement.
 				// Attach an 'end case' node for the summary only.
-				bytecode.translation = Common::SharedPtr<EndCaseNode>();
+				bytecode.translation = Common::SharedPtr<Node>(new EndCaseNode(bytecode.pos));
 				return 1;
 			}
 			if (bytecode.obj == 1 && stack.size() == 1) {
@@ -1191,8 +1212,9 @@ uint32 Handler::translateBytecode(Bytecode &bytecode, uint32 index) {
 				auto var = rawArgList[0];
 				auto val = rawArgList[1];
 				translation = Common::SharedPtr<Node>(new PutStmtNode(bytecode.pos, putType, Common::move(var), Common::move(val)));
-			} else if (method == "hilite" && nargs == 1) {
-				// chunk.hilite() => hilite chunk
+			} else if (method == "hilite" && nargs == 1 && argList->getValue()->type == kDatumArgList) {
+				// The command hilite member("f").word[1] compiles to a hilite call whose argument list is kDatumArgList.
+				// The statement member("f").word[1].hilite() compiles to one whose argument list is kDatumArgListNoRet.
 				auto chunk = rawArgList[0];
 				translation = Common::SharedPtr<Node>(new ChunkHiliteStmtNode(bytecode.pos, chunk));
 			} else if (method == "delete" && nargs == 1) {
@@ -1287,7 +1309,7 @@ void Handler::writeBytecodeText(CodeWriterVisitor &code) const {
 			break;
 		case kOpPushFloat32:
 			code.write(" ");
-			code.write(Common::String::format("%g", (*(const float *)(&bytecode.obj))));
+			code.write(floatToString(*(const float *)(&bytecode.obj)));
 			break;
 		default:
 			if (bytecode.opID > 0x40) {

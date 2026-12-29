@@ -28,6 +28,7 @@
 #include "graphics/macgui/macwindowmanager.h"
 
 #include "director/director.h"
+#include "director/alert.h"
 #include "director/cast.h"
 #include "director/channel.h"
 #include "director/debugger.h"
@@ -63,6 +64,10 @@ static const BuiltinProto builtins[] = {
 	// Math
 	{ "abs",			LB::b_abs,			1, 1, 200, FBLTIN },	// D2 function
 	{ "atan",			LB::b_atan,			1, 1, 400, FBLTIN },	//			D4 f
+	{ "bitAnd",			LB::b_bitAnd,		2, 2, 700, FBLTIN },	//					D7 f
+	{ "bitNot",			LB::b_bitNot,		1, 1, 700, FBLTIN },	//					D7 f
+	{ "bitOr",			LB::b_bitOr,		2, 2, 700, FBLTIN },	//					D7 f
+	{ "bitXor",			LB::b_bitXor,		2, 2, 700, FBLTIN },	//					D7 f
 	{ "cos",			LB::b_cos,			1, 1, 400, FBLTIN },	//			D4 f
 	{ "exp",			LB::b_exp,			1, 1, 400, FBLTIN },	//			D4 f
 	{ "float",			LB::b_float,		1, 1, 400, FBLTIN },	//			D4 f
@@ -104,7 +109,7 @@ static const BuiltinProto builtins[] = {
 	{ "deleteAt",		LB::b_deleteAt,		2, 2, 400, HBLTIN_LIST },	//			D4 h
 	{ "deleteOne",		LB::b_deleteOne,	2, 2, 400, HBLTIN_LIST },	//			D4 h, documented in D5
 	{ "deleteProp",		LB::b_deleteProp,	2, 2, 400, HBLTIN_LIST },	//			D4 h
-	{ "duplicate",		LB::b_duplicateList,1, 1, 500, FBLTIN_LIST },	//				D5 f
+	{ "duplicate",		LB::b_duplicateList,1, 2, 500, FBLTIN_LIST },	//				D5 f
 	{ "findPos",		LB::b_findPos,		2, 2, 400, FBLTIN_LIST },	//			D4 f
 	{ "findPosNear",	LB::b_findPosNear,	2, 2, 400, FBLTIN_LIST },	//			D4 f
 	{ "getaProp",		LB::b_getaProp,		2, 2, 400, FBLTIN_LIST },	//			D4 f
@@ -140,14 +145,14 @@ static const BuiltinProto builtins[] = {
 	{ "xtra",			LB::b_xtra,			1, 1, 500, FBLTIN },	//				D5 f
 	// Control
 	{ "abort",			LB::b_abort,		0, 0, 400, CBLTIN },	//			D4 c
-	{ "cancelIdleLoad",	LB::b_cancelIdleLoad,1,1, 500, CBLTIN },	//				D5 c
+	{ "cancelIdleLoad",	LB::b_cancelIdleLoad,0,1, 500, CBLTIN },	//				D5 c
 	{ "call",			LB::b_call,			-1,0, 600, HBLTIN },	// 					D6 c (also usable as function)
 	{ "callAncestor",	LB::b_callAncestor,	-1,0, 600, CBLTIN },	// 					D6 c
 	{ "continue",		LB::b_continue,		0, 0, 200, CBLTIN },	// D2 c
 	{ "dontPassEvent",	LB::b_dontPassEvent,0, 0, 200, CBLTIN },	// D2 c
 	{ "delay",	 		LB::b_delay,		1, 1, 200, CBLTIN },	// D2 c
 	{ "do",		 		LB::b_do,			1, 1, 200, CBLTIN },	// D2 c
-	{ "finishIdleLoad",	LB::b_finishIdleLoad,1,1, 500, CBLTIN },	//				D5 c
+	{ "finishIdleLoad",	LB::b_finishIdleLoad,0,1, 500, CBLTIN },	//				D5 c
 	{ "go",		 		LB::b_go,			1, 2, 200, CBLTIN },	// D2 c
 	{ "halt",	 		LB::b_halt,			0, 0, 400, CBLTIN },	//			D4 c
 	{ "idleLoadDone",	LB::b_idleLoadDone,	1, 1, 500, FBLTIN },	//				D5 f
@@ -211,7 +216,7 @@ static const BuiltinProto builtins[] = {
 	{ "label",			LB::b_label,		1, 1, 200, FBLTIN },	// D2 f
 	{ "marker",			LB::b_marker,		1, 1, 200, FBLTIN },	// D2 f
 	{ "move",			LB::b_move,			1, 2, 400, CBLTIN },	//			D4 c
-	{ "new",			LB::b_new,			1, 2, 500, FBLTIN },	//				D5 f
+	{ "new",			LB::b_new,			1, 20, 500, FBLTIN },	//				D5 f
 	{ "moveableSprite",	LB::b_moveableSprite,0, 0, 200, CBLTIN },	// D2, FIXME: the field in D4+
 	{ "pasteClipBoardInto",LB::b_pasteClipBoardInto,1,1,400,CBLTIN },//			D4 c
 	{ "puppetPalette",	LB::b_puppetPalette, -1,0, 200, CBLTIN },	// D2 c
@@ -265,7 +270,7 @@ static const BuiltinProto builtins[] = {
 	{ "true",			LB::b_true,			0, 0, 200, KBLTIN },	// D2 k
 	{ "version",		LB::b_version,		0, 0, 300, KBLTIN },	//		D3 k
 	// References
-	{ "cast",			LB::b_member,			1, 2, 400, FBLTIN },	//			D4 f
+	{ "cast",			LB::b_member,			1, 2, 200, FBLTIN },	// D2 f, before D4 only as target of put
 	{ "castLib",		LB::b_castLib,		1, 1, 500, FBLTIN },	//				D5 f
 	{ "member",			LB::b_member,		1, 2, 500, FBLTIN },	//				D5 f
 	{ "script",			LB::b_script,		1, 2, 400, FBLTIN },	//			D4 f
@@ -468,7 +473,19 @@ static const BuiltinProto builtins[] = {
 	transition
 */
 
+static Common::String getVersionString() {
+	int major = g_director->getVersion() / 100;
+	int minor = (g_director->getVersion() / 10) % 10;
+	int patch = g_director->getVersion() % 10;
+	if (patch)
+		return Common::String::format("%d.%d.%d", major, minor, patch);
+	return Common::String::format("%d.%d", major, minor);
+}
+
 void Lingo::initBuiltIns() {
+	// Every movie has this global, scripts only declare it
+	exposeXObject("version", getVersionString());
+
 	initBuiltIns(builtins);
 }
 
@@ -596,22 +613,69 @@ void LB::b_abs(int nargs) {
 	g_lingo->push(res);
 }
 
-void LB::b_atan(int nargs) {
+// Texts are not converted to numbers here
+static double popNumber() {
 	Datum d = g_lingo->pop();
-	Datum res(atan(d.asFloat()));
+	if (d.type != INT && d.type != FLOAT)
+		g_lingo->lingoError("Number expected, not %s", d.type2str());
+	return d.asFloat();
+}
+
+// Fractions are cut. False if an argument is not a number
+static bool popBits(int nargs, uint32 *bits) {
+	bool ok = true;
+	for (int i = nargs - 1; i >= 0; i--) {
+		Datum d = g_lingo->pop();
+		if (d.type == FLOAT)
+			bits[i] = (uint32)(int64)d.u.f;
+		else if (d.type == INT)
+			bits[i] = d.u.i;
+		else
+			ok = false;
+	}
+	if (!ok) {
+		g_lingo->lingoError("Integer expected");
+		g_lingo->push(Datum());
+	}
+	return ok;
+}
+
+void LB::b_bitAnd(int nargs) {
+	uint32 bits[2];
+	if (popBits(2, bits))
+		g_lingo->push(Datum((int)(bits[0] & bits[1])));
+}
+
+void LB::b_bitNot(int nargs) {
+	uint32 bits[1];
+	if (popBits(1, bits))
+		g_lingo->push(Datum((int)~bits[0]));
+}
+
+void LB::b_bitOr(int nargs) {
+	uint32 bits[2];
+	if (popBits(2, bits))
+		g_lingo->push(Datum((int)(bits[0] | bits[1])));
+}
+
+void LB::b_bitXor(int nargs) {
+	uint32 bits[2];
+	if (popBits(2, bits))
+		g_lingo->push(Datum((int)(bits[0] ^ bits[1])));
+}
+
+void LB::b_atan(int nargs) {
+	Datum res(atan(popNumber()));
 	g_lingo->push(res);
 }
 
 void LB::b_cos(int nargs) {
-	Datum d = g_lingo->pop();
-	Datum res(cos(d.asFloat()));
+	Datum res(cos(popNumber()));
 	g_lingo->push(res);
 }
 
 void LB::b_exp(int nargs) {
-	Datum d = g_lingo->pop();
-	// Lingo uses int, so we're enforcing it
-	Datum res((double)exp((double)d.asInt()));
+	Datum res(exp(popNumber()));
 	g_lingo->push(res);
 }
 
@@ -639,13 +703,26 @@ void LB::b_float(int nargs) {
 	g_lingo->push(res);
 }
 
+// Also letters with accents and those of other scripts
+static bool isSymbolChar(Common::u32char_type_t c) {
+	if (c < 0x80)
+		return Common::isAlnum(c) || c == '_' || (c == '.' && g_director->getVersion() < 700);
+	if (c == 0x131 || c == 0x17d || c == 0x17e)	// The dotless i of the Mac, and Z with a caron, which are newer than the lists
+		return g_director->getVersion() >= 1100;
+	// shortcut: all characters of other scripts count as letters, the accents without a letter and 0x2000 to 0x3040 are symbols
+	return c >= 0xc0 && c != 0xd7 && c != 0xf7 && c != 0x192 && (c < 0x2b0 || c > 0x36f) && (c < 0x2000 || c > 0x3040);
+}
+
 void LB::b_integer(int nargs) {
 	Datum d = g_lingo->pop();
 	Datum res;
 
 	if (d.type == FLOAT) {
-		if (g_director->getVersion() < 500) {	// Note that D4 behaves differently from asInt()
-			res = (int)(d.u.f + 0.5);		// Yes, +0.5 even for negative numbers
+		if (g_director->getVersion() < 400) {
+			if (g_director->getPlatform() == Common::kPlatformWindows)
+				res = (int)(d.u.f + 0.5);	// Yes, +0.5 even for negative numbers
+			else
+				res = (int)rint(d.u.f);		// Halves go to the even number
 		} else {
 			res = (int)round(d.u.f);
 		}
@@ -653,18 +730,14 @@ void LB::b_integer(int nargs) {
 		Common::String src = d.asString();
 		char *endPtr = nullptr;
 		int result = (int)strtol(src.c_str(), &endPtr, 10);
-		// Stop conditions found by probing D4 for windows:
-		// repeat with i = 0 to 255
-		//   put i & " = " & integer("12345" & numToChar(i))
-		// end repeat
-		if (endPtr && endPtr != src.c_str() && (
-			(*endPtr < 45) ||
-			(*endPtr == 47) ||
-			(*endPtr >= 58 && *endPtr < 65) ||
-			(*endPtr >= 91 && *endPtr < 95) ||
-			(*endPtr == 96) ||
-			(*endPtr >= 123))
-		) {
+		// The number can end before every character which is not a letter, a digit, an underscore or a full stop.
+		// D4 does not know the letters with accents, and D4 for Windows does not take a hyphen
+		const Common::U32String rest(endPtr, Common::kUtf8);
+		const Common::u32char_type_t next = rest.empty() ? 0 : rest[0];
+		const int version = g_director->getVersion();
+		const bool isLetter = next < 0x80 || version >= 500 ? isSymbolChar(next) : false;
+		const bool isHyphen = next == '-' && version < 500 && g_director->getPlatform() == Common::kPlatformWindows;
+		if (endPtr != src.c_str() && !isLetter && !isHyphen && next != '.') {
 			res = result;
 		}
 	} else {
@@ -675,8 +748,7 @@ void LB::b_integer(int nargs) {
 }
 
 void LB::b_log(int nargs) {
-	Datum d = g_lingo->pop();
-	Datum res(log(d.asFloat()));
+	Datum res(log(popNumber()));
 	g_lingo->push(res);
 }
 
@@ -686,9 +758,9 @@ void LB::b_pi(int nargs) {
 }
 
 void LB::b_power(int nargs) {
-	Datum d1 = g_lingo->pop();
-	Datum d2 = g_lingo->pop();
-	Datum res(pow(d2.asFloat(), d1.asFloat()));
+	double exponent = popNumber();
+	double base = popNumber();
+	Datum res(pow(base, exponent));
 	g_lingo->push(res);
 }
 
@@ -706,8 +778,7 @@ void LB::b_random(int nargs) {
 }
 
 void LB::b_sin(int nargs) {
-	Datum d = g_lingo->pop();
-	Datum res(sin(d.asFloat()));
+	Datum res(sin(popNumber()));
 	g_lingo->push(res);
 }
 
@@ -740,8 +811,7 @@ void LB::b_sqrt(int nargs) {
 }
 
 void LB::b_tan(int nargs) {
-	Datum d = g_lingo->pop();
-	Datum res(tan(d.asFloat()));
+	Datum res(tan(popNumber()));
 	g_lingo->push(res);
 }
 
@@ -761,6 +831,12 @@ void LB::b_chars(int nargs) {
 	if (g_director->getVersion() < 400 && (d2.type == FLOAT || d3.type == FLOAT)) {
 		warning("LB::b_chars: Called with a float in Director 2 and 3 mode. chars' can't handle floats");
 		g_lingo->push(Datum(0));
+		return;
+	}
+
+	if (g_director->getVersion() >= 400 && (d2.type == VOID || d3.type == VOID)) {
+		g_lingo->lingoError("b_chars: Integer expected");
+		g_lingo->push(Datum(""));
 		return;
 	}
 
@@ -827,15 +903,17 @@ void LB::b_offset(int nargs) {
 		b_offsetRect(nargs);
 		return;
 	}
-	Common::String source = Common::U32String(g_lingo->pop().asString()).encode(g_director->getPlatformEncoding());
-	Common::String target = Common::U32String(g_lingo->pop().asString()).encode(g_director->getPlatformEncoding());
+	Common::String source = g_lingo->pop().asString();
+	Common::String target = g_lingo->pop().asString();
 
-	const char *str = d_strstr(source.c_str(), target.c_str());
-
-	if (str == nullptr)
+	size_t pos = target.empty() ? Common::U32String::npos : foldString(source).find(foldString(target));
+	if (pos == Common::U32String::npos) {
 		g_lingo->push(Datum(0));
-	else
-		g_lingo->push(Datum(int(str - source.c_str() + 1)));
+		return;
+	}
+	// Counts the bytes
+	Common::String before = source.decode(Common::kUtf8).substr(0, pos).encode(g_director->getPlatformEncoding());
+	g_lingo->push(Datum((int)before.size() + 1));
 }
 
 void LB::b_string(int nargs) {
@@ -868,16 +946,156 @@ void LB::b_value(int nargs) {
 			error("Uncaught Lingo error");
 		}
 
+		// Only the first value is taken
+		uint length = expr[0] == '-' ? 1 : 0;
+		while (length < expr.size() && (Common::isDigit(expr[length]) || expr[length] == '.'))
+			length++;
+		if (length + 1 < expr.size() && Common::isDigit(expr[length - 1]) && Common::isSpace(expr[length]) && Common::isAlnum(expr[length + 1])) {
+			Datum number(expr.substr(0, length));
+			g_lingo->push(expr.contains('.') && expr.findFirstOf('.') < length ? Datum(number.asFloat()) : Datum(number.asInt()));
+			return;
+		}
 		g_lingo->pushVoid();
 		return;
 	}
 	Symbol sym = sc->_eventHandlers[kEventGeneric];
 	LC::call(sym, 0, true);
+	if (g_director->getVersion() >= 600)
+		g_lingo->_state->callstack.back()->ignoreErrors = true;
 }
 
 ///////////////////
 // Lists
 ///////////////////
+// Values which can't be compared are ordered by their types
+static int getSortRank(const Datum &d) {
+	const bool isOld = g_director->getVersion() < 850;
+	switch (d.type) {
+	case STRING:
+		return isOld ? 1 : 10;
+	case VOID:
+		return 2;
+	case INT:
+		return 4;
+	case SYMBOL:
+		return 8;
+	case FLOAT:
+		return 9;
+	default: // lists and objects
+		return isOld ? 6 : 3;
+	}
+}
+
+// The order in sorted lists. Numbers are compared with strings and symbols as
+// strings. Before D7, Director hangs with some lists of mixed types.
+static int compareSortOrder(const Datum &d1, const Datum &d2) {
+	const auto isPlain = [](const Datum &d) {
+		return d.isNumeric() || d.type == STRING || d.type == SYMBOL;
+	};
+	if (isPlain(d1) && isPlain(d2)) {
+		if (!d1.isNumeric() || !d2.isNumeric())
+			return compareStringOrder(d1.asString(), d2.asString());
+		const double f1 = d1.asFloat(), f2 = d2.asFloat();
+		return f1 < f2 ? -1 : f1 > f2 ? 1 : 0;
+	}
+	const int rank1 = getSortRank(d1), rank2 = getSortRank(d2);
+	if (rank1 != rank2)
+		return rank1 < rank2 ? -1 : 1;
+	return d1.type == VOID ? 0 : LC::compareOrder(d1, d2);
+}
+
+static const Datum &sortKey(const Datum &d) { return d; }
+static const Datum &sortKey(const PCell &cell) { return cell.p; }
+
+// Where a value belongs in a sorted list: before the ones which are equal. The order of
+// mixed types isn't always consistent, so the steps have to be the same as in Director.
+template <class T>
+static uint findSortedPos(const Common::Array<T> &arr, const Datum &value) {
+	int low = 0, high = (int)arr.size() - 1;
+	while (low <= high) {
+		int middle = low + (high - low) / 2;
+		const int order = compareSortOrder(value, sortKey(arr[middle]));
+		if (order == 0) {
+			while (middle > 0 && compareSortOrder(value, sortKey(arr[middle - 1])) == 0)
+				middle--;
+			return middle;
+		}
+		if (order > 0)
+			low = middle + 1;
+		else
+			high = middle - 1;
+	}
+	return low;
+}
+
+template <class T>
+static void bubbleSort(Common::Array<T> &arr, int first, int last) {
+	for (int end = last; end > first; end--) {
+		for (int i = first; i < end; i++) {
+			if (compareSortOrder(sortKey(arr[i]), sortKey(arr[i + 1])) > 0)
+				SWAP(arr[i], arr[i + 1]);
+		}
+	}
+}
+
+// Property lists, and all lists before D8.5
+template <class T>
+static void sortListOld(Common::Array<T> &arr, int first, int last) {
+	const int size = last - first + 1;
+	if (size < 10) {
+		bubbleSort(arr, first, last);
+		return;
+	}
+
+	const Datum pivot = sortKey(arr[first + size / 2]);
+	int low = first, high = last;
+	while (low <= high) {
+		while (high >= first && compareSortOrder(sortKey(arr[high]), pivot) >= 0)
+			high--;
+		while (low <= last && compareSortOrder(sortKey(arr[low]), pivot) < 0)
+			low++;
+		if (low < high)
+			SWAP(arr[low++], arr[high--]);
+	}
+	if (low == first) {
+		// Nothing is less than the pivot, so it comes first
+		while (low < last && compareSortOrder(sortKey(arr[low]), pivot) != 0)
+			low++;
+		SWAP(arr[first], arr[low]);
+		sortListOld(arr, first + 1, last);
+		return;
+	}
+	sortListOld(arr, first, low - 1);
+	sortListOld(arr, high + 1, last);
+}
+
+// Not Common::sort(), so that equal values end up in the same order as in Director
+static void sortList(Common::Array<Datum> &arr, int first, int last) {
+	if (last - first <= 6) {
+		bubbleSort(arr, first, last);
+		return;
+	}
+
+	const int middle = (first + last) / 2;
+	const Datum pivot = arr[middle];
+	arr[middle] = arr[last];
+	arr[last] = pivot;
+
+	int low = first, high = last;
+	while (low < high) {
+		while (low < high && compareSortOrder(arr[low], pivot) <= 0)
+			low++;
+		while (low < high && compareSortOrder(pivot, arr[high]) <= 0)
+			high--;
+		if (low < high)
+			SWAP(arr[low], arr[high]);
+	}
+	arr[last] = arr[high];
+	arr[high] = pivot;
+	sortList(arr, first, low - 1);
+	sortList(arr, high + 1, last);
+}
+
 void LB::b_add(int nargs) {
 	Datum value = g_lingo->pop();
 	Datum list = g_lingo->pop();
@@ -886,19 +1104,7 @@ void LB::b_add(int nargs) {
 
 	// If the list is sorted, keep the sort
 	if (list.u.farr->_sorted) {
-		if (list.u.farr->arr.empty()) {
-			list.u.farr->arr.push_back(value);
-		} else {
-			// TODO: We'd better do a binary search here
-			uint pos = list.u.farr->arr.size();
-			for (uint i = 0; i < list.u.farr->arr.size(); i++) {
-				if (list.u.farr->arr[i] > value) { // We are using Datum::compareTo() here
-					pos = i;
-					break;
-				}
-			}
-			list.u.farr->arr.insert_at(pos, value);
-		}
+		list.u.farr->arr.insert_at(findSortedPos(list.u.farr->arr, value), value);
 	} else {
 		list.u.farr->arr.push_back(value);
 		list.u.farr->_sorted = false;		// Drop the sorted flag
@@ -932,18 +1138,7 @@ void LB::b_addProp(int nargs) {
 	PCell cell = PCell(prop, value);
 
 	if (list.u.parr->_sorted) {
-		if (list.u.parr->arr.empty())
-			list.u.parr->arr.push_back(cell);
-		else {
-			uint pos = list.u.parr->arr.size();
-			for (uint i = 0; i < list.u.parr->arr.size(); i++) {
-				if (list.u.parr->arr[i].p > cell.p) {
-					pos = i;
-					break;
-				}
-			}
-			list.u.parr->arr.insert_at(pos, cell);
-		}
+		list.u.parr->arr.insert_at(findSortedPos(list.u.parr->arr, prop), cell);
 	} else {
 		list.u.parr->arr.push_back(cell);
 	}
@@ -1057,6 +1252,11 @@ void LB::b_deleteProp(int nargs) {
 
 
 void LB::b_duplicateList(int nargs) {
+	if (g_lingo->peek(nargs - 1).type == CASTREF) {
+		b_duplicate(nargs);
+		return;
+	}
+	g_lingo->dropStack(nargs - 1);
 	Datum list = g_lingo->pop();
 	if (list.type != ARRAY && list.type != PARRAY) {
 		g_lingo->lingoError("duplicate: List expected, not %s", list.type2str());
@@ -1102,20 +1302,25 @@ void LB::b_findPosNear(int nargs) {
 	Datum res;
 	TYPECHECK2(list, PARRAY, ARRAY);
 
-	// This requires more testing, but D4-D6 test show that it does not work as described.
-	// The example:
-	//   findPosNear([#Nile:2, #Pharaoh:4, #Raja:0], #Ni)  supposed to return 1, for #Nile, but it returns 4
+	// Sorted lists give the position where the value would be inserted.
+	// Others need an exact match.
 	if (list.type == PARRAY) {
 		res = Datum((int)list.u.parr->arr.size() + 1); // Set it to the end of array by default
-		int index = LC::compareArrays(list.u.parr->_sorted ? LC::geData : LC::eqData, list, prop, true).u.i;
-		if (index != 0) {
+		int index = list.u.parr->_sorted ? findSortedPos(list.u.parr->arr, prop) + 1 : LC::compareArrays(LC::eqData, list, prop, true).u.i;
+		if (index > 0) {
 			res = index;
 		}
 	} else if (list.type == ARRAY) {
-		res = prop; // set it to the returned value
-		int index = LC::compareArrays(list.u.farr->_sorted ? LC::geData : LC::eqData, list, prop, true).u.i;
-		if (index != 0) {
-			res = index;
+		if (!list.u.farr->_sorted) {
+			if (g_director->getVersion() < 700)
+				res = prop;	// Not a position, even if there is one
+			else
+				res = MAX(LC::compareArrays(LC::eqData, list, prop, true).u.i, 0);
+		} else {
+			uint index = findSortedPos(list.u.farr->arr, prop);
+			// Director 4 gives the entry before that
+			bool isBefore = g_director->getVersion() < 500 && (index == list.u.farr->arr.size() || LC::eqData(list.u.farr->arr[index], prop).u.i == 0);
+			res = Datum((int)(isBefore ? index : index + 1));
 		}
 	}
 
@@ -1362,7 +1567,35 @@ void LB::b_listP(int nargs) {
 	g_lingo->push(d);
 }
 
+// max() is with a sign of 1, min() with -1. They use the order of sorted lists (D6+).
+static void pushExtreme(int nargs, int sign) {
+	Common::Array<Datum> args;
+	for (int i = 0; i < nargs; i++)
+		args.insert_at(0, g_lingo->pop());
+
+	// D8 and later ignore everything after a list
+	if (args[0].type == ARRAY && (nargs == 1 || g_director->getVersion() >= 800)) {
+		const Common::Array<Datum> values = args[0].u.farr->arr;
+		args = values;
+	}
+	if (args.empty()) {
+		g_lingo->push(Datum(0));
+		return;
+	}
+	Datum result = args[0];
+	for (auto &it : args) {
+		if (compareSortOrder(it, result) * sign > 0)
+			result = it;
+	}
+	g_lingo->push(result);
+}
+
 void LB::b_max(int nargs) {
+	if (nargs > 0 && g_director->getVersion() >= 600) {
+		pushExtreme(nargs, 1);
+		return;
+	}
+
 	Datum max;
 	max.type = INT;
 	max.u.i = 0;
@@ -1422,6 +1655,11 @@ void LB::b_max(int nargs) {
 }
 
 void LB::b_min(int nargs) {
+	if (nargs > 0 && g_director->getVersion() >= 600) {
+		pushExtreme(nargs, -1);
+		return;
+	}
+
 	Datum min;
 	min.type = INT;
 	min.u.i = 0;
@@ -1570,7 +1808,7 @@ void LB::b_setProp(int nargs) {
 			if (index > 0) {
 				list.u.parr->arr[index - 1].v = value;
 			} else {
-				warning("b_setProp: Property not found");
+				g_lingo->lingoError("b_setProp: Property not found");
 			}
 		}
 		break;
@@ -1591,22 +1829,6 @@ void LB::b_setProp(int nargs) {
 	}
 }
 
-static bool sortArrayHelper(const Datum &lhs, const Datum &rhs) {
-	return lhs < rhs;
-}
-
-static bool sortNumericArrayHelper(const Datum &lhs, const Datum &rhs) {
-	return lhs.asFloat() < rhs.asFloat();
-}
-
-static bool sortPArrayHelper(const PCell &lhs, const PCell &rhs) {
-	return lhs.p < rhs.p;
-}
-
-static bool sortNumericPArrayHelper(const PCell &lhs, const PCell &rhs) {
-	return lhs.p.asFloat() < rhs.p.asFloat();
-}
-
 void LB::b_sort(int nargs) {
 	// in D4 manual, p266. linear list is sorted by values
 	// property list is sorted alphabetically by properties
@@ -1617,38 +1839,16 @@ void LB::b_sort(int nargs) {
 	if (list.type == ARRAY) {
 		if (list.u.farr->_sorted)
 			return;
-
-		// Check to see if the array is full of numbers
-		bool isNumeric = true;
-		for (const auto &it : list.u.farr->arr) {
-			isNumeric &= it.isNumeric();
-		}
-		if (isNumeric) {
-			// Sorting an array of numbers will use numeric sort order.
-			Common::sort(list.u.farr->arr.begin(), list.u.farr->arr.end(), sortNumericArrayHelper);
-		} else {
-			// Sorting an array of strings will use the string sort order.
-			// Sorting an array of mixed types is undefined behaviour; sometimes the interpreter
-			// will give an answer nearly the same as the string sort order, other times
-			// the interpreter will softlock.
-			Common::sort(list.u.farr->arr.begin(), list.u.farr->arr.end(), sortArrayHelper);
-		}
+		if (g_director->getVersion() >= 850)
+			sortList(list.u.farr->arr, 0, (int)list.u.farr->arr.size() - 1);
+		else
+			sortListOld(list.u.farr->arr, 0, (int)list.u.farr->arr.size() - 1);
 		list.u.farr->_sorted = true;
 
 	} else if (list.type == PARRAY) {
 		if (list.u.parr->_sorted)
 			return;
-
-		// Check to see if the array is full of numbers
-		bool isNumeric = true;
-		for (const auto &it : list.u.parr->arr) {
-			isNumeric &= it.p.isNumeric();
-		}
-		if (isNumeric) {
-			Common::sort(list.u.parr->arr.begin(), list.u.parr->arr.end(), sortNumericPArrayHelper);
-		} else {
-			Common::sort(list.u.parr->arr.begin(), list.u.parr->arr.end(), sortPArrayHelper);
-		}
+		sortListOld(list.u.parr->arr, 0, (int)list.u.parr->arr.size() - 1);
 		list.u.parr->_sorted = true;
 
 	} else {
@@ -1707,69 +1907,8 @@ void LB::b_getNthFileNameInFolder(int nargs) {
 
 	// getNthFileNameInFolder requires an absolute path as an input.
 	// relative paths will not match anything.
-	Common::Path path = findAbsolutePath(pathRaw, true);
-	// for directory, we either return the correct path, which we can access recursively.
-	// or we get a wrong path, which will lead us to a non-exist file node
-
-	Common::StringArray directory_list = path.splitComponents();
-	Common::FSNode d = Common::FSNode(*g_director->getGameDataDir());
-	for (auto &it : directory_list) {
-		d = d.getChild(it);
-		if (!d.exists())
-			break;
-	}
-
+	const Common::StringArray fileNameList = listFolder(pathRaw, Common::FSNode::kListAll);
 	Datum r("");
-	Common::Array<Common::String> fileNameList;
-
-	// Update the game quirks archive in case our save state has changed.
-	// This is necessary because we may save a game and then try to open a game in the same session.
-	g_director->gameQuirks(g_director->getGameId(), g_director->getPlatform());
-
-	// First, mix in any files injected from the quirks
-	Common::Archive *cache = SearchMan.getArchive(kQuirksCacheArchive);
-	if (cache) {
-		Common::ArchiveMemberList files;
-
-		cache->listMatchingMembers(files, path.append(path.empty() ? "*" : "/*", '/'), true);
-
-		for (auto &fi : files) {
-			fileNameList.push_back(Common::lastPathComponent(fi->getName(), '/'));
-		}
-	}
-
-	Common::Archive *saved = SearchMan.getArchive(kSavedFilesArchive);
-	if (saved) {
-		Common::ArchiveMemberList files;
-
-		saved->listMatchingMembers(files, path.append(path.empty() ? "*" : "/*", '/'), true);
-
-		for (auto &fi : files) {
-			fileNameList.push_back(Common::lastPathComponent(fi->getName(), '/'));
-		}
-	}
-
-	// Next, mix in files from the game filesystem (if they exist)
-	if (d.exists()) {
-		Common::FSList f;
-		if (!d.getChildren(f, Common::FSNode::kListAll)) {
-			warning("Cannot access directory %s", path.toString(Common::Path::kNativeSeparator).c_str());
-		} else {
-			for (uint i = 0; i < f.size(); i++)
-				fileNameList.push_back(f[i].getName());
-		}
-	}
-
-	// Sort files alphabetically
-	Common::sort(fileNameList.begin(), fileNameList.end());
-
-	for (uint i = 1; i < fileNameList.size();) {
-		if (fileNameList[i].equalsIgnoreCase(fileNameList[i - 1]))
-			fileNameList.remove_at(i);
-		else
-			i++;
-	}
-
 	if ((uint)fileNum < fileNameList.size())
 		r = Datum(fileNameList[fileNum]);
 
@@ -1927,6 +2066,12 @@ void LB::b_xtra(int nargs) {
 		}
 	} else {
 		Common::String name = d.asString();
+		// A movie can use every installed xtra, not only the ones it lists
+		const Common::String libName = g_lingo->normalizeXLibName(name);
+		if (g_lingo->_openXLibs.getValOrDefault(libName, kNoneObj) != kXtraObj && (g_lingo->_xlibTypes.getValOrDefault(libName, 0) & kXtraObj)) {
+			g_lingo->_openXLibs.erase(libName);	// An XObject can have the same name
+			g_lingo->openXLib(libName, kXtraObj, Common::Path());
+		}
 		for (uint i = 0; i < g_lingo->_openXtras.size(); i++) {
 			if (name.equalsIgnoreCase(g_lingo->_openXtras[i])) {
 				Datum var = g_lingo->_openXtraObjects[i];
@@ -1954,6 +2099,23 @@ static Datum callAndWait(const Symbol &sym, int nargs) {
 	// There is no result after an error
 	return g_lingo->_state->stack.size() > stackSize ? g_lingo->pop() : Datum();
 }
+
+// Remembers where a builtin starts to call handlers. If one of them changes the frame, this script
+// is frozen together with the handler. It goes on without the builtin, which then cannot take
+// the return value of the handler from the stack.
+class MessageCall {
+public:
+	MessageCall(bool allowRetVal) : _state(g_lingo->_state), _frame(_state->callstack.size()), _allowRetVal(allowRetVal) {}
+	~MessageCall() {
+		if (_state != g_lingo->_state && _frame < _state->callstack.size())
+			_state->callstack[_frame]->allowRetVal = _allowRetVal;
+	}
+
+private:
+	LingoState *_state;
+	uint _frame;
+	bool _allowRetVal;
+};
 
 // Helper: call a handler with "me" as its first argument, and extra args.
 static Datum callMessageHandler(const Symbol &sym, const Datum &me, const Common::Array<Datum> &extraArgs) {
@@ -2017,6 +2179,7 @@ void LB::b_call(int nargs) {
 	Datum message = g_lingo->pop();
 	Common::String msgName = message.asString();
 
+	MessageCall messageCall(allowRetVal);
 	Datum result;
 	if (script.type == OBJECT) {
 		result = callBehaviorHandler(script, msgName, extraArgs);
@@ -2040,8 +2203,9 @@ void LB::b_callAncestor(int nargs) {
 }
 
 void LB::b_cancelIdleLoad(int nargs) {
-	g_lingo->printSTUBWithArglist("b_cancelIdleLoad", nargs);
+	// Nothing is loaded later
 	g_lingo->dropStack(nargs);
+	g_lingo->_theResult = Datum(0);
 }
 
 void LB::b_continue(int nargs) {
@@ -2072,6 +2236,10 @@ void LB::b_do(int nargs) {
 
 	ScriptContext *sc = g_lingo->_compiler->compileAnonymous(code, flags);
 	if (!sc) {
+		if (g_lingo->_alertHook.type == OBJECT) {
+			g_lingo->lingoError("Syntax error: %s", code.c_str());
+			return;
+		}
 		warning("b_do(): compilation failed, ignoring");
 
 		if (debugChannelSet(-1, kDebugLingoStrict)) {
@@ -2093,8 +2261,9 @@ void LB::b_do(int nargs) {
 }
 
 void LB::b_finishIdleLoad(int nargs) {
-	g_lingo->printSTUBWithArglist("b_finishIdleLoad", nargs);
+	// Nothing is loaded later
 	g_lingo->dropStack(nargs);
+	g_lingo->_theResult = Datum(0);
 }
 
 void LB::b_go(int nargs) {
@@ -2172,7 +2341,6 @@ void LB::b_halt(int nargs) {
 }
 
 void LB::b_idleLoadDone(int nargs) {
-	g_lingo->printSTUBWithArglist("b_idleLoadDone", nargs);
 	g_lingo->dropStack(nargs);
 	Datum res(1);
 	g_lingo->push(res);
@@ -2579,7 +2747,10 @@ void LB::b_shutDown(int nargs) {
 }
 
 void LB::b_startTimer(int nargs) {
-	g_director->getCurrentMovie()->_lastTimerReset = g_director->getMacTicks();
+	// Also resets the lastClick, lastEvent, lastKey and lastRoll
+	Movie *movie = g_director->getCurrentMovie();
+	movie->_lastTimerReset = g_director->getMacTicks();
+	movie->_lastClickReset = movie->_lastEventTime = movie->_lastKeyTime = movie->_lastRollTime = movie->_lastTimerReset;
 }
 
 void LB::b_stopEvent(int nargs) {
@@ -2695,23 +2866,18 @@ void LB::b_symbol(int nargs) {
 		break;
 	case STRING:
 		{
-			Common::String payload = d.asString();
-			if ((payload.size() == 0) || ((payload.size() == 1) && (payload[0] == ' '))) {
-				payload = "";
-			} else if (payload.size() == 1) {
-				// if the string is one character, allow it
-				// unless it's space, in which case return a zero-length symbol
-			} else {
-				// if the string is more than one character, cut it at the first non [a-zA-Z0-9_] character
-				for (unsigned int i = 0; i < payload.size(); i++) {
-					if (!Common::isAlnum(payload[i]) && (payload[i] != '_')) {
-						payload = payload.substr(0, i);
-						break;
-					}
-				}
+			Common::U32String payload(d.asString(), Common::kUtf8);
+			if (payload.size() == 1 && payload[0] == ' ') {
+				payload.clear();
+			} else if (payload.size() > 1) {
+				// Cut at the first character which is not a letter, a digit or an underscore. One character alone is always allowed
+				uint end = 0;
+				while (end < payload.size() && isSymbolChar(payload[end]))
+					end++;
+				payload = payload.substr(0, end);
 			}
 
-			Datum result(payload);
+			Datum result(payload.encode(Common::kUtf8));
 			result.type = SYMBOL;
 			g_lingo->push(result);
 		}
@@ -2740,12 +2906,6 @@ void LB::b_voidP(int nargs) {
 // Misc
 ///////////////////
 void LB::b_alert(int nargs) {
-	// Let the movie know not to record mouse and key events
-	// While there is an GUI alert box being shown
-	// It may happen the user clicks on the button on the GUI message and
-	// due to it getting recorded as a movie event, causes unpredictable changes
-	g_director->getCurrentMovie()->_inGuiMessageBox = true;
-
 	Datum d = g_lingo->pop();
 
 	Common::String alert = d.asString();
@@ -2757,14 +2917,20 @@ void LB::b_alert(int nargs) {
 		return;
 	}
 
-	if (!debugChannelSet(-1, kDebugFewFramesOnly)) {
-		g_director->_wm->clearHandlingWidgets();
-		GUI::MessageDialog dialog(alert.c_str());
-		dialog.runModal();
-	}
+	if (g_lingo->callAlertHook("Script runtime error", alert, "alert"))
+		return;
 
-	// Movie can process events as normal now
-	g_director->getCurrentMovie()->_inGuiMessageBox = false;
+	g_lingo->func_beep(1);
+
+	if (!debugChannelSet(-1, kDebugFewFramesOnly)) {
+		// Let the movie know not to record mouse and key events while the alert is shown.
+		// The click on its button would cause unpredictable changes
+		Movie *movie = g_director->getCurrentMovie();
+		movie->_inGuiMessageBox = true;
+		g_director->_wm->clearHandlingWidgets();
+		showAlert(alert.decode());
+		movie->_inGuiMessageBox = false;
+	}
 }
 
 void LB::b_clearGlobals(int nargs) {
@@ -2891,8 +3057,11 @@ void LB::b_duplicate(int nargs) {
 			error("b_duplicate(): expected CASTREF for from, got %s", from.type2str());
 		if (to.type == INT)
 			to = Datum(CastMemberID(to.asInt(), DEFAULT_CAST_LIB));
-		else if (to.type != CASTREF)
-			error("b_duplicate(): expected CASTREF or INT for to, got %s", to.type2str());
+		else if (to.type != CASTREF) {
+			g_lingo->lingoError("duplicate: Cast member expected, not %s", to.type2str());
+			g_lingo->pushVoid();
+			return;
+		}
 	} else if (nargs == 1) {
 		// use next available slot in the same cast library
 		from = g_lingo->pop();
@@ -3246,20 +3415,14 @@ void LB::b_move(int nargs) {
 		return;
 	}
 
-	Movie *movie = g_director->getCurrentMovie();
-	CastMember *toMove = movie->getCastMember(src.asMemberID());
-
-	if (!toMove) {
-		warning("b_move: Source CastMember doesn't exist");
-		return;
-	}
-
 	g_lingo->push(dest);
+	Movie *movie = g_director->getCurrentMovie();
 	Score *score = movie->getScore();
 	uint16 frame = score->getCurrentFrameNum();
 
 	score->renderFrame(frame, kRenderForceUpdate);
 
+	// Moving an empty member empties the destination
 	movie->duplicateCastMember(src.asMemberID(), dest.asMemberID());
 	movie->eraseCastMember(src.asMemberID());
 
@@ -3270,10 +3433,22 @@ void LB::b_move(int nargs) {
 }
 
 // new(#type), new(#type, member(5)) or new(#type, castLib(2))
+enum {
+	kMaxMemberNum = 32000,
+	kNewErrorMember = -2147219496,
+	kNewErrorType = -2147221502,
+	kNewErrorTypeD5 = -2147219501
+};
+
 void LB::b_new(int nargs) {
+	if (nargs > 2)
+		g_lingo->dropStack(nargs - 2);
 	const Datum target = nargs > 1 ? g_lingo->pop() : Datum();
 	const Datum type = g_lingo->pop();
-	if (type.type != SYMBOL) {
+	if (type.type != SYMBOL && type.type != STRING) {
+		// VOID is most likely the result of an unknown xtra
+		if (type.type != VOID)
+			g_lingo->lingoError("Symbol expected");
 		g_lingo->pushVoid();
 		return;
 	}
@@ -3290,9 +3465,15 @@ void LB::b_new(int nargs) {
 	Cast *cast = movie->getCast(id);
 	if (cast && target.type != CASTREF)
 		id.member = cast->getNextUnusedID();
-	if (!cast || !cast->createCastMember(id.member, *type.u.s)) {
+	// Errors are numbers
+	if (!cast || id.member < 1 || id.member > kMaxMemberNum) {
+		warning("LB::b_new(): No place for a member at %s", id.asString().c_str());
+		g_lingo->push(Datum(kNewErrorMember));
+		return;
+	}
+	if (!cast->createCastMember(id.member, *type.u.s)) {
 		warning("LB::b_new(): Could not create a member of type %s", type.asString(true).c_str());
-		g_lingo->pushVoid();
+		g_lingo->push(Datum(g_director->getVersion() < 700 ? kNewErrorTypeD5 : kNewErrorType));
 		return;
 	}
 	movie->getScore()->refreshPointersForCastMemberID(id);
@@ -3631,12 +3812,28 @@ void LB::b_puppetTransition(int nargs) {
 }
 
 void LB::b_ramNeeded(int nargs) {
-	Datum d = g_lingo->pop();
-	Datum d2 = g_lingo->pop();
+	const int lastFrame = g_lingo->pop().asInt();
+	const int firstFrame = g_lingo->pop().asInt();
 
-	// We do not need RAM, we have it all
-
-	g_lingo->push(Datum(0));
+	// The sizes of all members in the score, each counts once
+	Movie *movie = g_director->getCurrentMovie();
+	Common::HashMap<CastMemberID, bool> members;
+	int size = 0;
+	for (int i = MAX(firstFrame, 1); i <= MIN<int>(lastFrame, movie->getScore()->getFramesNum()); i++) {
+		Frame *frame = movie->getScore()->getFrameData(i);
+		if (!frame)
+			break;
+		for (auto &sprite : frame->_sprites) {
+			CastMember *member = sprite->_castId.isNull() || members.contains(sprite->_castId) ? nullptr : movie->getCastMember(sprite->_castId);
+			if (member) {
+				members[sprite->_castId] = true;
+				member->load();
+				size += member->_size;
+			}
+		}
+		delete frame;
+	}
+	g_lingo->push(Datum(size));
 }
 
 void LB::b_rollOver(int nargs) {
@@ -3701,6 +3898,7 @@ void LB::b_sendAllSprites(int nargs) {
 	Datum message = g_lingo->pop();
 	Common::String msgName = message.asString();
 
+	MessageCall messageCall(allowRetVal);
 	Datum result;
 	Movie *movie = g_director->getCurrentMovie();
 	Score *score = movie ? movie->getScore() : nullptr;
@@ -3758,6 +3956,7 @@ void LB::b_sendSprite(int nargs) {
 	int spriteNum = g_lingo->pop().asInt();
 	Common::String msgName = message.asString();
 
+	MessageCall messageCall(allowRetVal);
 	Datum result;
 	Movie *movie = g_director->getCurrentMovie();
 	Score *score = movie ? movie->getScore() : nullptr;
@@ -3896,13 +4095,15 @@ void LB::b_zoomBox(int nargs) {
 			return;
 	}
 
+	Common::Point stageOffset;
 	if (Director::g_director->desktopEnabled()) {
 		Director::Datum stageRect = Director::g_director->getStage()->getStageRect();
-		Common::Point stageOffset(stageRect.u.farr->arr[0].asInt(), stageRect.u.farr->arr[1].asInt());
+		stageOffset = Common::Point(stageRect.u.farr->arr[0].asInt(), stageRect.u.farr->arr[1].asInt());
 		startRect.translate(stageOffset.x, stageOffset.y);
 		endRect.translate(stageOffset.x, stageOffset.y);
 	}
 
+	const bool isGray = g_director->getVersion() < 700;
 	// Up to four boxes are visible, drawing one a second time removes it. The script waits for the end.
 	static const byte steps[] = { 1, 2, 3, 4, 1, 5, 2, 6, 3, 7, 4, 8, 5, 6, 7, 8 };
 	for (uint i = 0; i < ARRAYSIZE(steps); i++) {
@@ -3913,7 +4114,7 @@ void LB::b_zoomBox(int nargs) {
 			box.top    = startRect.top    + (endRect.top    - startRect.top)    / 8 * steps[i];
 			box.right  = startRect.right  + (endRect.right  - startRect.right)  / 8 * steps[i];
 			box.bottom = startRect.bottom + (endRect.bottom - startRect.bottom) / 8 * steps[i];
-			g_director->_wm->invertOutline(box);
+			g_director->_wm->invertOutline(box, isGray, stageOffset);
 			g_system->updateScreen();
 		}
 		g_director->delayMillis(delayTicks * 1000 / 60);
@@ -4011,9 +4212,15 @@ void LB::b_updateFrame(int nargs) {
 ///////////////////
 // Point
 ///////////////////
+// Points and rects keep the fractions of their arguments in D7+
+static Datum popCoordinate() {
+	const Datum d = g_lingo->pop();
+	return g_director->getVersion() >= 700 && d.type == FLOAT ? d : Datum(d.asInt());
+}
+
 void LB::b_point(int nargs) {
-	Datum y(g_lingo->pop().asInt());
-	Datum x(g_lingo->pop().asInt());
+	Datum y = popCoordinate();
+	Datum x = popCoordinate();
 	Datum d;
 
 	d.u.farr = new FArray;
@@ -4029,10 +4236,10 @@ void LB::b_rect(int nargs) {
 	Datum d(0);
 
 	if (nargs == 4) {
-		Datum bottom(g_lingo->pop().asInt());
-		Datum right(g_lingo->pop().asInt());
-		Datum top(g_lingo->pop().asInt());
-		Datum left(g_lingo->pop().asInt());
+		Datum bottom = popCoordinate();
+		Datum right = popCoordinate();
+		Datum top = popCoordinate();
+		Datum left = popCoordinate();
 
 		d.u.farr = new FArray;
 		d.u.farr->arr.push_back(left);
@@ -4046,10 +4253,10 @@ void LB::b_rect(int nargs) {
 
 		if (p2.type == POINT && p1.type == POINT) {
 			d.u.farr = new FArray;
-			d.u.farr->arr.push_back(p1.u.farr->arr[0]);
-			d.u.farr->arr.push_back(p1.u.farr->arr[1]);
-			d.u.farr->arr.push_back(p2.u.farr->arr[0]);
-			d.u.farr->arr.push_back(p2.u.farr->arr[1]);
+			d.u.farr->arr.push_back(p1.u.farr->arr[0].asInt());
+			d.u.farr->arr.push_back(p1.u.farr->arr[1].asInt());
+			d.u.farr->arr.push_back(p2.u.farr->arr[0].asInt());
+			d.u.farr->arr.push_back(p2.u.farr->arr[1].asInt());
 			d.type = RECT;
 		} else
 			warning("LB::b_rect: Rect need 2 Point variable as argument");
@@ -4147,11 +4354,6 @@ void LB::b_map(int nargs) {
 		return;
 	}
 
-	int toWidth = toRect.u.farr->arr[2].u.i - toRect.u.farr->arr[0].u.i;
-	int toHeight = toRect.u.farr->arr[3].u.i - toRect.u.farr->arr[1].u.i;
-	int fromWidth = fromRect.u.farr->arr[2].u.i - fromRect.u.farr->arr[0].u.i;
-	int fromHeight = fromRect.u.farr->arr[3].u.i - fromRect.u.farr->arr[1].u.i;
-
 	if (!(srcArr.type == POINT ||
 		srcArr.type == RECT ||
 		(srcArr.type == ARRAY && (srcArr.u.farr->arr.size() == 2 || srcArr.u.farr->arr.size() == 4)))) {
@@ -4159,17 +4361,19 @@ void LB::b_map(int nargs) {
 		return;
 	}
 
+	const Common::Array<Datum> &src = srcArr.u.farr->arr, &from = fromRect.u.farr->arr, &to = toRect.u.farr->arr;
 	Datum d;
-	d.type = POINT;
+	d.type = src.size() == 4 ? RECT : POINT;
 	d.u.farr = new FArray();
-	d.u.farr->arr.push_back((srcArr.u.farr->arr[0].u.i - fromRect.u.farr->arr[0].u.i) * (toWidth / fromWidth) + toRect.u.farr->arr[0].u.i);
-	d.u.farr->arr.push_back((srcArr.u.farr->arr[1].u.i - fromRect.u.farr->arr[1].u.i) * (toHeight / fromHeight) + toRect.u.farr->arr[1].u.i);
-
-	if (srcArr.type == RECT ||
-		(srcArr.type == ARRAY && srcArr.u.farr->arr.size() == 4)) {
-		d.type = RECT;
-		d.u.farr->arr.push_back((srcArr.u.farr->arr[2].u.i - srcArr.u.farr->arr[0].u.i) * (toWidth / fromWidth) + d.u.farr->arr[0].u.i);
-		d.u.farr->arr.push_back((srcArr.u.farr->arr[3].u.i - srcArr.u.farr->arr[1].u.i) * (toWidth / fromWidth) + d.u.farr->arr[1].u.i);
+	for (uint i = 0; i < src.size(); i++) {
+		const int axis = i % 2; // x or y
+		const int fromSize = from[axis + 2].asInt() - from[axis].asInt();
+		const int toSize = to[axis + 2].asInt() - to[axis].asInt();
+		const int scaled = (src[i].asInt() - from[axis].asInt()) * toSize;
+		int res = 0;
+		if (fromSize) // Up to D6 this is rounded, D7+ cuts the fraction
+			res = to[axis].asInt() + (g_director->getVersion() < 700 ? (int)round((double)scaled / fromSize) : scaled / fromSize);
+		d.u.farr->arr.push_back(res);
 	}
 
 	g_lingo->push(d);
@@ -4180,23 +4384,21 @@ void LB::b_offsetRect(int nargs) {
 	Datum hori = g_lingo->pop();
 	Datum rect = g_lingo->pop();
 
-	if (vert.type != INT ||
-		hori.type != INT ||
+	if (!vert.isNumeric() || !hori.isNumeric() ||
 		!(rect.type == RECT || (rect.type == ARRAY && rect.u.farr->arr.size() >= 4))) {
 		warning(" LB::b_offsetRect(): Invalid DatumType of inputs");
 		g_lingo->push(rect);
+		return;
 	}
 
-	//When vert is positive, rect moves higher
-	//When hori is positive, rect moves towards right
+	// Positive values move to the right and down. The original does not change.
+	Datum res;
+	res.type = RECT;
+	res.u.farr = new FArray();
+	for (uint i = 0; i < 4; i++)
+		res.u.farr->arr.push_back(rect.u.farr->arr[i].asInt() + (i % 2 ? vert : hori).asInt());
 
-	rect.u.farr->arr[0].u.i += hori.u.i;
-	rect.u.farr->arr[2].u.i += hori.u.i;
-	rect.u.farr->arr[1].u.i -= vert.u.i;
-	rect.u.farr->arr[3].u.i -= vert.u.i;
-
-
-	g_lingo->push(rect);
+	g_lingo->push(res);
 }
 
 void LB::b_union(int nargs) {
@@ -4220,10 +4422,10 @@ void LB::b_union(int nargs) {
 	res.type = RECT;
 
 	res.u.farr = new FArray();
-	res.u.farr->arr.push_back(Datum(MIN(rect1.u.farr->arr[0].u.i, rect2.u.farr->arr[0].u.i)));
-	res.u.farr->arr.push_back(Datum(MIN(rect1.u.farr->arr[1].u.i, rect2.u.farr->arr[1].u.i)));
-	res.u.farr->arr.push_back(Datum(MAX(rect1.u.farr->arr[2].u.i, rect2.u.farr->arr[2].u.i)));
-	res.u.farr->arr.push_back(Datum(MAX(rect1.u.farr->arr[3].u.i, rect2.u.farr->arr[3].u.i)));
+	res.u.farr->arr.push_back(Datum(MIN(rect1.u.farr->arr[0].asInt(), rect2.u.farr->arr[0].asInt())));
+	res.u.farr->arr.push_back(Datum(MIN(rect1.u.farr->arr[1].asInt(), rect2.u.farr->arr[1].asInt())));
+	res.u.farr->arr.push_back(Datum(MAX(rect1.u.farr->arr[2].asInt(), rect2.u.farr->arr[2].asInt())));
+	res.u.farr->arr.push_back(Datum(MAX(rect1.u.farr->arr[3].asInt(), rect2.u.farr->arr[3].asInt())));
 
 	g_lingo->push(res);
 }
@@ -4393,16 +4595,7 @@ void LB::b_true(int nargs) {
 }
 
 void LB::b_version(int nargs) {
-	int major = g_director->getVersion() / 100;
-	int minor = (g_director->getVersion() / 10) % 10;
-	int patch = g_director->getVersion() % 10;
-	Common::String res;
-	if (patch) {
-		res = Common::String::format("%d.%d.%d", major, minor, patch);
-	} else {
-		res = Common::String::format("%d.%d", major, minor);
-	}
-	g_lingo->push(res);
+	g_lingo->push(getVersionString());
 }
 
 ///////////////////
@@ -4448,7 +4641,18 @@ void LB::b_script(int nargs) {
 	CastMemberID memberID;
 	if (nargs == 1) {
 		Datum member = g_lingo->pop();
-		memberID = member.asMemberID();
+		if (member.type == OBJECT) {
+			// Also written "the script of instance"
+			ScriptContext *instance = member.u.obj->getObjType() == kScriptObj && member.u.obj->getInheritanceLevel() > 1 ? static_cast<ScriptContext *>(member.u.obj) : nullptr;
+			if (!instance || !instance->getCast()) {
+				g_lingo->lingoError("Script cast member not found");
+				g_lingo->push(Datum());
+				return;
+			}
+			memberID = CastMemberID(instance->_id, instance->getCast()->_castLibID);
+		} else {
+			memberID = member.asMemberID();
+		}
 	} else if (nargs == 2) {
 		Datum library = g_lingo->pop();
 		Datum member = g_lingo->pop();
@@ -4503,7 +4707,10 @@ void LB::b_window(int nargs) {
 				return;
 			}
 		} else {
-			warning("LB::b_window: Window referenced by index %d, out of bounds.", windowIndex);
+			// Only names create a window
+			g_lingo->lingoError("Window not found: %d", windowIndex + 1);
+			g_lingo->push(Datum());
+			return;
 		}
 	}
 
@@ -4523,9 +4730,13 @@ void LB::b_window(int nargs) {
 }
 
 void LB::b_windowPresent(int nargs) {
-	g_lingo->printSTUBWithArglist("b_windowPresent", nargs);
-	g_lingo->dropStack(nargs);
-	g_lingo->push(Datum(1));
+	const Common::String name = g_lingo->pop().asString();
+	bool present = false;
+	for (auto &it : g_lingo->_windowList.u.farr->arr) {
+		if (it.type == OBJECT && it.u.obj->getObjType() == kWindowObj)
+			present |= static_cast<Window *>(it.u.obj)->getName().equalsIgnoreCase(name);
+	}
+	g_lingo->push(Datum(present));
 }
 
 // "put value into member x" and its variants are compiled to these since D7
@@ -4625,7 +4836,7 @@ void LB::b_lineHeight(int nargs) {
 
 	CastMember *member = g_director->getCurrentMovie()->getCastMember(*castRef.u.cast);
 
-	if (member->_type != kCastText) {
+	if (!member->isField()) {
 		g_lingo->lingoError("Incorrect member type for lineHeight");
 		g_lingo->push(1);
 		return;
@@ -4816,9 +5027,9 @@ void LB::b_externalParamValue(int nargs) {
 }
 
 void LB::b_frameReady(int nargs) {
-	g_lingo->printSTUBWithArglist("b_frameReady", nargs);
+	// Movies are never streamed, so everything is there
 	g_lingo->dropStack(nargs);
-	g_lingo->push(Datum());
+	g_lingo->push(Datum(1));
 }
 
 void LB::b_getPref(int nargs) {

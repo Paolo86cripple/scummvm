@@ -128,7 +128,7 @@ bool RunawayEngine::loadGraphics() {
 	static const Bank tower[] = {{4, patch}, {5, mask}, {7, mask}, {8, mask}, {15, anim},
 		{17, anim}, {19, anim}, {21, anim}, {23, anim}, {25, anim}, {27, packed}, {28, packed},
 		{29, packed}, {30, packed}, {31, packed}};
-	static const Bank roof[] = {{4, mask}, {5, mask}, {6, anim}, {12, mask}, {13, patch}, {16, patch},
+	static const Bank roof[] = {{4, mask}, {5, mask}, {6, anim}, {8, anim}, {12, mask}, {13, patch}, {16, patch},
 		{17, patch}, {18, patch}, {19, mask}, {20, patch}, {21, patch}};
 	static const Bank towerCabin[] = {{6, anim}, {15, mask}, {16, patch}, {17, patch},
 		{18, patch}, {19, mask}, {20, anim}, {24, patch}, {25, patch}, {26, mask}, {29, anim}, {31, patch}};
@@ -592,6 +592,8 @@ bool RunawayEngine::loadRoom(uint entry, bool restore) {
 		_audio.roomSound();
 	if (_room->id == kBeach)
 		initBeach();
+	if (_room->id == kTowerRoof)
+		updateTowerRoofBackground();
 	if (_room->id == kBronco && (flag(kKnifeRiding) || flag(kJoshuaHelping)))
 		_audio.playMusic(flag(kKnifeRiding) ? 13 : 20);
 	if (!restore)
@@ -612,6 +614,7 @@ void RunawayEngine::enter(uint entry) {
 	else if (entry == 7031)
 		frame = 6;
 	else if (entry == 3030 || entry == 7021 || entry == 7051 || entry == 7052 || entry == 7061 ||
+			(_room->id == kLookout && entry != 2080) ||
 			(_room->id == kBeach && (entry != 3150 || !flag(kVisitedBeach))))
 		frame = 4;
 	if (chapterTwo())
@@ -626,7 +629,8 @@ void RunawayEngine::enter(uint entry) {
 		enterChapterFour(entry);
 	else
 		enterChapterOne(entry);
-	_walk.reset(_position, frame);
+	if (!_walk.active())
+		_walk.reset(_position, frame);
 	updateCamera();
 }
 
@@ -901,6 +905,19 @@ static byte templeWalkFacing(byte zone, int fromY, int targetY) {
 	}
 }
 
+static byte lookoutWalkFacing(byte fromZone, byte toZone) {
+	// On both slopes Brian approaches the camera as screen Y decreases.
+	if (fromZone == 13 && toZone == 12)
+		return 4;
+	if (fromZone == 15 && toZone == 14)
+		return 5;
+	if (fromZone == 13 && toZone == 13)
+		return 0;
+	if (fromZone == 15 && toZone == 15)
+		return 1;
+	return 0xff;
+}
+
 void RunawayEngine::walk(Common::Point target, byte facing, bool scripted, bool stop) {
 	// Restrict clicks to the accessible floor. Scripted entrances and exits also
 	// use the zones behind the scenery, which determine the actor's draw order.
@@ -945,6 +962,8 @@ void RunawayEngine::walk(Common::Point target, byte facing, bool scripted, bool 
 	for (auto &point : _walk.waypoints()) {
 		if (_room->id == kTemple)
 			point.facing = templeWalkFacing(point.fromZone, from.y, target.y);
+		else if (_room->id == kLookout)
+			point.facing = lookoutWalkFacing(point.fromZone, point.toZone);
 		if (_room->id == kBeach && point.fromZone) {
 			// The road and the sand use different perspective at the same boundary.
 			point.fromScale = beachHeight(from.y, point.fromZone) / 455.0f;

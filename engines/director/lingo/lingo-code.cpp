@@ -898,32 +898,25 @@ Datum LC::divData(Datum &d1, Datum &d2) {
 	if (objectBinaryOp('/', d1, d2, objectRes))
 		return objectRes;
 
-	if ((d2.type == INT && d2.u.i == 0) ||
-			(d2.type == FLOAT && d2.u.f == 0.0)) {
-		g_lingo->lingoError("LC::divData(): division by zero");
-		d2 = Datum(1);
-	}
-
 	int alignedType = g_lingo->getAlignedType(d1, d2, false);
 
 	if (g_director->getVersion() < 400)	// pre-D4 is INT-only
 		alignedType = INT;
 
-	Datum res;
-	if (alignedType == FLOAT) {
-		res = Datum(d1.asFloat() / d2.asFloat());
-	} else if (alignedType == INT) {
-		res = Datum(d1.asInt() / d2.asInt());
-	} else {
-		int denom = d2.asInt();
-		if (denom == 0) {
-			g_lingo->lingoError("LC::divData(): division by zero");
-		}
-		res = Datum(d1.asInt() / d2.asInt());
-		warning("LC::divData(): not supported between types %s and %s", d1.type2str(), d2.type2str());
+	if (alignedType == FLOAT ? d2.asFloat() == 0.0 : d2.asInt() == 0) {
+		// From D7 on, a text without a number is no error, the result is accidental
+		if (d2.type == STRING && alignedType != FLOAT && g_director->getVersion() >= 700)
+			return Datum(0);
+		g_lingo->lingoError("LC::divData(): division by zero");
+		return d1;
 	}
 
-	return res;
+	if (alignedType == FLOAT)
+		return Datum(d1.asFloat() / d2.asFloat());
+
+	if (alignedType != INT)
+		warning("LC::divData(): not supported between types %s and %s", d1.type2str(), d2.type2str());
+	return Datum(d1.asInt() / d2.asInt());
 }
 
 void LC::c_div() {
@@ -1042,8 +1035,8 @@ void LC::c_contains() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
 
-	Common::String s1 = g_lingo->normalizeString(d1.asString());
-	Common::String s2 = g_lingo->normalizeString(d2.asString());
+	Common::U32String s1 = foldString(d1.asString());
+	Common::U32String s2 = foldString(d2.asString());
 
 	int res = s1.contains(s2) ? 1 : 0;
 
@@ -1054,10 +1047,10 @@ void LC::c_starts() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
 
-	Common::String s1 = g_lingo->normalizeString(d1.asString());
-	Common::String s2 = g_lingo->normalizeString(d2.asString());
+	Common::U32String s1 = foldString(d1.asString());
+	Common::U32String s2 = foldString(d2.asString());
 
-	int res = s1.hasPrefix(s2) ? 1 : 0;
+	int res = s1.substr(0, s2.size()) == s2 ? 1 : 0;
 
 	g_lingo->push(Datum(res));
 }
@@ -1417,14 +1410,43 @@ void LC::c_not() {
 	g_lingo->push(res);
 }
 
+// Returns -1, 0 or 1 for less, equal or greater, at least one is a list (D7+). Lists of
+// the same kind are compared by their sizes, then by the first values which differ.
+// Anything else is compared with each value of the list.
+static int compareListOrder(const Datum &d1, const Datum &d2) {
+	const bool isProp1 = d1.type == PARRAY, isProp2 = d2.type == PARRAY;
+	const bool isPair = isProp1 == isProp2 && (isProp1 || (d1.isArray() && d2.isArray()));
+	const bool isList2 = isPair || isProp2 || d2.isArray();
+	const bool isList1 = isPair || !isList2;
+
+	const int size1 = !isList1 ? 0 : isProp1 ? d1.u.parr->arr.size() : d1.u.farr->arr.size();
+	const int size2 = !isList2 ? 0 : isProp2 ? d2.u.parr->arr.size() : d2.u.farr->arr.size();
+	if (isPair && size1 != size2)
+		return size1 < size2 ? -1 : 1;
+
+	for (int i = 0; i < MAX(size1, size2); i++) {
+		const Datum a = !isList1 ? d1 : isProp1 ? d1.u.parr->arr[i].v : d1.u.farr->arr[i];
+		const Datum b = !isList2 ? d2 : isProp2 ? d2.u.parr->arr[i].v : d2.u.farr->arr[i];
+		const int order = LC::compareOrder(a, b);
+		if (order)
+			return order;
+	}
+	return 0;
+}
+
+int LC::compareOrder(const Datum &d1, const Datum &d2) {
+	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY)
+		return compareListOrder(d1, d2);
+	return d1 < d2 ? -1 : d1 > d2 ? 1 : 0;
+}
+
 Datum LC::compareArrays(Datum (*compareFunc)(Datum, Datum), Datum d1, Datum d2, bool location, bool value) {
 	// At least one of d1 and d2 must be an array
 	bool d1isArr = d1.isArray() || d1.type == PARRAY;
 	bool d2isArr = d2.isArray() || d2.type == PARRAY;
-	// In D6 and higher, direct relational comparison no longer does partial array or
-	// element-to-array coercion. However, location mode still needs
-	// scalar-to-element checks while scanning array entries.
-	if ((g_director->getVersion() >= 600) && !location && (!(d1isArr && d2isArr))) {
+	// From D6 on, a list is never equal to anything else. The location mode still
+	// needs to compare the entries with a value.
+	if ((g_director->getVersion() >= 600) && compareFunc == LC::eqData && !location && (!(d1isArr && d2isArr))) {
 		return Datum(0);
 	}
 
@@ -1505,7 +1527,7 @@ Datum LC::eqData(Datum d1, Datum d2) {
 		return LC::compareArrays(LC::eqData, d1, d2, false, true);
 	}
 	Datum check;
-	check = d1.equalTo(d2, true);
+	check = d1.equalTo(d2);
 	return check;
 }
 
@@ -1547,6 +1569,8 @@ void LC::c_neq() {
 
 Datum LC::gtData(Datum d1, Datum d2) {
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
+		if (g_director->getVersion() >= 700)
+			return Datum(LC::compareOrder(d1, d2) > 0 ? 1 : 0);
 		return LC::compareArrays(LC::gtData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1562,6 +1586,8 @@ void LC::c_gt() {
 
 Datum LC::ltData(Datum d1, Datum d2) {
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
+		if (g_director->getVersion() >= 700)
+			return Datum(LC::compareOrder(d1, d2) < 0 ? 1 : 0);
 		return LC::compareArrays(LC::ltData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1577,6 +1603,8 @@ void LC::c_lt() {
 
 Datum LC::geData(Datum d1, Datum d2) {
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
+		if (g_director->getVersion() >= 700)
+			return Datum(LC::compareOrder(d1, d2) >= 0 ? 1 : 0);
 		return LC::compareArrays(LC::geData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1592,6 +1620,8 @@ void LC::c_ge() {
 
 Datum LC::leData(Datum d1, Datum d2) {
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
+		if (g_director->getVersion() >= 700)
+			return Datum(LC::compareOrder(d1, d2) <= 0 ? 1 : 0);
 		return LC::compareArrays(LC::leData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1712,6 +1742,16 @@ static bool callChunk(const Common::String &name, int nargs, bool allowRetVal) {
 		type = kChunkItem;
 	else if (prop.u.s->equalsIgnoreCase("line") || prop.u.s->equalsIgnoreCase("paragraph"))
 		type = kChunkLine;
+	else if (!name.equalsIgnoreCase("count"))
+		return false;
+	else if (prop.u.s->equalsIgnoreCase("chars"))	// These can only be counted
+		type = kChunkChar;
+	else if (prop.u.s->equalsIgnoreCase("words"))
+		type = kChunkWord;
+	else if (prop.u.s->equalsIgnoreCase("items"))
+		type = kChunkItem;
+	else if (prop.u.s->equalsIgnoreCase("lines") || prop.u.s->equalsIgnoreCase("paragraphs"))
+		type = kChunkLine;
 	else
 		return false;
 
@@ -1726,7 +1766,7 @@ static bool callChunk(const Common::String &name, int nargs, bool allowRetVal) {
 		source = text;
 	if (source.isCastRef()) {
 		const CastMember *member = g_director->getCurrentMovie()->getCastMember(*source.u.cast);
-		if (!member || !(member->_type == kCastText || g_lingo->isTextXtraRef(source)))
+		if (!member || !(member->isField() || g_lingo->isTextXtraRef(source)))
 			return false;
 	} else if (text.isVoid() || text.isNumeric() || text.type == SYMBOL) {
 		g_lingo->dropStack(nargs);
@@ -1793,8 +1833,33 @@ static bool callListProp(const Common::String &name, int nargs, bool allowRetVal
 
 	Datum source = g_lingo->peek(nargs - 1);
 	const Datum prop = g_lingo->peek(nargs - 2);
-	if (prop.type != SYMBOL || (source.type != PARRAY && source.type != POINT && source.type != RECT && source.type != OBJECT))
+	if (source.type == CASTLIBREF && prop.type == SYMBOL && prop.u.s->equalsIgnoreCase("member") && nargs < 4 && g_director->getVersion() >= 1000) {
+		const Datum index = nargs == 3 ? g_lingo->pop() : Datum();
+		g_lingo->dropStack(2);
+		if (nargs == 2) {
+			g_lingo->push(Datum(g_lingo->getMembersNum(source.u.i)));
+		} else {
+			g_lingo->push(index);
+			g_lingo->push(source);
+			LB::b_member(2);
+		}
+		if (!allowRetVal)
+			g_lingo->pop();
+		return true;
+	}
+	if (prop.type != SYMBOL)
 		return false;
+	if (source.type == CASTREF) {
+		// Only for lists, the rest are chunks and methods
+		CastMember *member = g_director->getCurrentMovie()->getCastMember(*source.u.cast);
+		if (!member || member->_erase || !member->hasProp(*prop.u.s))
+			return false;
+		const DatumType type = member->getProp(*prop.u.s).type;
+		if (type != ARRAY && type != PARRAY && type != POINT && type != RECT)
+			return false;
+	} else if (source.type != PARRAY && source.type != POINT && source.type != RECT && source.type != OBJECT) {
+		return false;
+	}
 
 	Common::Array<Datum> args;
 	for (int i = 2; i < nargs; i++)
@@ -2240,7 +2305,7 @@ void LC::c_hilite() {
 			src = src.u.cref->source;
 		}
 		if (src.isCastRef()) {
-			fieldId = *d.u.cast;
+			fieldId = *src.u.cast;
 		} else {
 			warning("BUILDBOT: c_hilite: bad chunk ref field type: %s", src.type2str());
 			return;

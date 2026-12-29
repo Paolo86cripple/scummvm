@@ -164,6 +164,7 @@ private:
 	void loadFontMapV4(Common::SeekableReadStreamEndian &stream);
 	void loadFXmp(Common::SeekableReadStreamEndian &stream);
 	bool readFXmpLine(Common::SeekableReadStreamEndian &stream);
+	uint32 getFileLibResourceId() const;
 	void loadVWTL(Common::SeekableReadStreamEndian &stream);
 
 	uint32 computeChecksum();
@@ -173,6 +174,7 @@ public:
 	Common::Platform _platform;
 	uint16 _castLibID;
 	uint32 _libResourceId;
+	int _preLoadMode; // no-op, everything is always preloaded
 	bool _isExternal;
 
 	CharMap _macCharsToWin;

@@ -47,7 +47,9 @@ enum {
 
 enum MovieFlag {
 	kMovieFlagRemapPalettesWhenNeeded =  (1 << 6),
-	kMovieFlagAllowOutdatedLingo	= (1 << 8)
+	kMovieFlagAllowOutdatedLingo	= (1 << 8),
+	kMovieFlagUpdateMovieEnabled	= (1 << 9),
+	kMovieFlagPreLoadEventAbort		= (1 << 10)
 };
 
 enum CastType {
@@ -105,7 +107,7 @@ enum ScriptFlag {
 	kScriptFlagUnkB			= (1 << 0xb),
 	kScriptFlagUnkC			= (1 << 0xc),
 	kScriptFlagUnkD			= (1 << 0xd),
-	kScriptFlagUnkE			= (1 << 0xe),
+	kScriptFlagJavaScript	= (1 << 0xe),
 	kScriptFlagUnkF			= (1 << 0xf)
 };
 
@@ -200,7 +202,9 @@ enum InkType {
 	kInkTypeBackgndTrans,
 	kInkTypeLight,
 	kInkTypeSub,
-	kInkTypeDark
+	kInkTypeDark,
+	kInkTypeLighten,
+	kInkTypeDarken
 };
 
 // ID matches up to the fake cast member ID used by EventScript

@@ -268,6 +268,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 			_lastEventTime = g_director->getMacTicks();
 			_lastClickTime2 = _lastClickTime;
 			_lastClickTime = _lastEventTime;
+			_lastClickReset = _lastEventTime;
 			_lastClickPos = pos;
 			if (_timeOutMouse)
 				_lastTimeOut = _lastEventTime;
@@ -337,7 +338,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 
 	case Common::EVENT_KEYDOWN:
 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
-		_vm->_key = event.kbd.ascii;
+		_vm->_key = event.kbd.keycode == Common::KEYCODE_KP_ENTER ? 3 : event.kbd.ascii;
 		// While most non-letter keys don't affect "the keyPress", there
 		// are some that do and (sadly) we have to account for that.
 		switch (event.kbd.keycode) {
@@ -365,6 +366,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 			// modifier keys don't trigger a KEYDOWN event
 			return true;
 		}
+		_vm->_heldKey = event.kbd.keycode;
 
 		debugC(1, kDebugEvents, "Movie::processEvent(): movie '%s', keycode: %d", _macName.c_str(), _vm->_keyCode);
 
@@ -378,6 +380,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 		return result;
 
 	case Common::EVENT_KEYUP:
+		if (_vm->_heldKey == event.kbd.keycode)
+			_vm->_heldKey = Common::KEYCODE_INVALID;
 		result = processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
 		_vm->_keyFlags = event.kbd.flags;
 		return result;

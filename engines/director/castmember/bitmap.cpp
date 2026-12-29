@@ -111,10 +111,13 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 				_pitch += 16 - (_initialRect.width() % 16);
 		}
 
-		_pitch *= _bitsPerPixel;
-		_pitch >>= 3;
+		_pitch = (_pitch * _bitsPerPixel + 7) >> 3;
 		if (_pitch % 2)
 			_pitch += 2 - (_pitch % 2);
+
+		// The rows of VideoWorks bitmaps may have an odd size
+		if (version < kFileVer100)
+			_pitch = _bytes & 0x3fff;
 
 	} else if (version >= kFileVer400 && version < kFileVer600) {
 		_flags1 = flags1;
@@ -245,6 +248,31 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 	_tag = castTag;
 }
 
+BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId)
+	: CastMember(cast, castId) {
+	_type = kCastBitmap;
+	_picture = new Picture();
+	_ditheredImg = nullptr;
+	_matte = nullptr;
+	_noMatte = false;
+	_bytes = 0;
+	_pitch = 0;
+	_flags1 = 0;
+	_flags2 = 0;
+	_regX = _regY = 0;
+	_clut = g_director->getCurrentMovie()->_defaultPalette;
+	_ditheredTargetClut = CastMemberID(0, 0);
+	_bitsPerPixel = 32;
+	_tag = 0;
+	_external = false;
+	_alphaThreshold = 1;
+	_editVersion = 0;
+	_updateFlags = kFlagCenterRegPoint | kFlagNoAutoCrop;
+	_loaded = true;
+
+	_version = g_director->getVersion();
+}
+
 BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Image::ImageDecoder *img, uint8 flags1)
 	: CastMember(cast, castId) {
 	_type = kCastBitmap;
@@ -291,7 +319,7 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, BitmapCastMember &
 	_pitch = source._pitch;
 	_regX = source._regX;
 	_regY = source._regY;
-	_flags2 = source._regY;
+	_flags2 = source._flags2;
 	_bytes = source._bytes;
 	_clut = source._clut;
 	_ditheredTargetClut = source._ditheredTargetClut;
@@ -325,6 +353,84 @@ BitmapCastMember::~BitmapCastMember() {
 		delete _matte;
 		_matte = nullptr;
 	}
+}
+
+// Copies a bitmap, stretched to the size of the sprite. The indexes are those of the member before any conversion
+static void copyStretchBitmap(const Graphics::Surface *src, const Graphics::Surface &indexes, Graphics::Surface *target, const Common::Rect &srcRect, const Common::Rect &bbox, const byte *pal = nullptr) {
+	const int w = bbox.width(), h = bbox.height();
+	const int srcW = indexes.w, srcH = indexes.h;
+
+	if (g_director->getPlatform() != Common::kPlatformMacintosh || g_director->getVersion() >= 700 ||
+			(g_director->getVersion() < 500 && src == &indexes) ||	// copyStretchImg() does it
+			indexes.format.bytesPerPixel != 1 || src->w != srcW || src->h != srcH ||
+			w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0 || (w >= srcW && h >= srcH)) {
+		copyStretchImg(src, target, srcRect, bbox, pal);
+		return;
+	}
+
+	// If several pixels become one, QuickDraw takes the one with the highest index, so thin lines stay
+	Graphics::Surface shrunk;
+	shrunk.create(w, h, src->format);
+	const int bpp = src->format.bytesPerPixel;
+	Common::Array<int> highest(w);
+
+	const int steps = MAX(h, srcH);
+	int lastY = -1;
+	for (int i = 0; i < steps; i++) {
+		const int srcY = h < srcH ? i : i * srcH / h;
+		const int y = h < srcH ? MIN((2 * i * h + srcH) / (2 * srcH), h - 1) : i;
+		if (y != lastY)
+			Common::fill(highest.begin(), highest.end(), -1);
+		lastY = y;
+
+		for (int x = 0; x < w; x++) {
+			const int start = w < srcW ? (2 * x * srcW + w) / (2 * w) : x * srcW / w;
+			const int end = w < srcW ? (2 * (x + 1) * srcW + w) / (2 * w) : start + 1;
+			for (int srcX = start; srcX < MIN(end, srcW); srcX++) {
+				const int index = *(const byte *)indexes.getBasePtr(srcX, srcY);
+				if (index > highest[x]) {
+					highest[x] = index;
+					memcpy(shrunk.getBasePtr(x, y), src->getBasePtr(srcX, srcY), bpp);
+				}
+			}
+		}
+	}
+
+	copyStretchImg(&shrunk, target, Common::Rect(w, h), bbox, pal);
+	shrunk.free();
+}
+
+// From D7 on, a smaller picture gets the average color of the pixels that become one
+static void copyAveraged(const Graphics::Surface *src, Graphics::Surface *target, const Common::Rect &bbox) {
+	const int w = bbox.width(), h = bbox.height();
+	const Graphics::PixelFormat &format = g_director->_wm->_pixelformat;
+	Graphics::Surface *source = src->convertTo(format, g_director->_wm->getPalette(), g_director->_wm->getPaletteSize());
+	Graphics::Surface shrunk;
+	shrunk.create(w, h, format);
+
+	for (int y = 0; y < h; y++) {
+		const int top = y * src->h / h, bottom = MAX(top + 1, (y + 1) * src->h / h);
+		for (int x = 0; x < w; x++) {
+			const int left = x * src->w / w, right = MAX(left + 1, (x + 1) * src->w / w);
+			const uint count = (right - left) * (bottom - top);
+			uint sumR = 0, sumG = 0, sumB = 0;
+			for (int srcY = top; srcY < bottom; srcY++) {
+				for (int srcX = left; srcX < right; srcX++) {
+					byte r, g, b;
+					format.colorToRGB(source->getPixel(srcX, srcY), r, g, b);
+					sumR += r;
+					sumG += g;
+					sumB += b;
+				}
+			}
+			shrunk.setPixel(x, y, format.RGBToColor(sumR / count, sumG / count, sumB / count));
+		}
+	}
+
+	target->copyFrom(shrunk);
+	shrunk.free();
+	source->free();
+	delete source;
 }
 
 Graphics::MacWidget *BitmapCastMember::createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) {
@@ -399,10 +505,15 @@ Graphics::MacWidget *BitmapCastMember::createWidget(Common::Rect &bbox, Channel 
 		// We're copying from a zero-sized surface; fill widget with white so transparent ink works
 		Common::Rect dims = widget->getDimensions();
 		widget->getSurface()->fillRect(Common::Rect(dims.width(), dims.height()), g_director->_wm->_colorWhite);
+	} else if (g_director->getVersion() >= 700 && dstBpp > 1 && _bitsPerPixel >= 8 && channel && channel->_sprite->_ink == kInkTypeCopy &&
+			(bbox.width() < srcSurface->w || bbox.height() < srcSurface->h)) {
+		// The other inks take single pixels
+		copyAveraged(srcSurface, widget->getSurface()->surfacePtr(), bbox);
 	} else {
 		// scale for drawing a different size sprite
-		copyStretchImg(
+		copyStretchBitmap(
 			srcSurface,
+			_picture->_surface,
 			widget->getSurface()->surfacePtr(),
 			_initialRect,
 			bbox,
@@ -558,7 +669,7 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
 	Graphics::Surface tmp;
 	tmp.create(bbox.width(), bbox.height(), g_director->_pixelformat);
 
-	copyStretchImg(&_picture->_surface, &tmp, _initialRect, bbox);
+	copyStretchBitmap(&_picture->_surface, _picture->_surface, &tmp, _initialRect, bbox);
 
 	_noMatte = true;
 
@@ -884,9 +995,41 @@ PictureReference *BitmapCastMember::getPicture() const {
 	return picture;
 }
 
+// The part of a picture without its white border, empty if all of it is white
+static Common::Rect getNonWhiteRect(const Graphics::Surface &surface) {
+	int left = surface.w, top = surface.h, right = 0, bottom = 0;
+	for (int y = 0; y < surface.h; y++) {
+		for (int x = 0; x < surface.w; x++) {
+			const uint32 color = surface.getPixel(x, y);
+			bool isWhite = color == 0;
+			if (surface.format.bytesPerPixel > 1) {
+				byte r, g, b;
+				surface.format.colorToRGB(color, r, g, b);
+				isWhite = r == 0xff && g == 0xff && b == 0xff;
+			}
+			if (!isWhite) {
+				left = MIN(left, x);
+				top = MIN(top, y);
+				right = MAX(right, x + 1);
+				bottom = y + 1;
+			}
+		}
+	}
+	return right ? Common::Rect(left, top, right, bottom) : Common::Rect();
+}
+
 void BitmapCastMember::setPicture(PictureReference &picture) {
 	delete _picture;
 	_picture = new Picture(*picture._picture);
+
+	// Director cuts off the white border
+	const Common::Rect rect = getNonWhiteRect(_picture->_surface);
+	if (rect != Common::Rect(_picture->_surface.w, _picture->_surface.h)) {
+		Graphics::Surface trimmed;
+		trimmed.copyFrom(_picture->_surface.getSubArea(rect));
+		_picture->_surface.free();
+		_picture->_surface = trimmed;
+	}
 
 	// Force redither
 	if (_ditheredImg) {
@@ -897,7 +1040,6 @@ void BitmapCastMember::setPicture(PictureReference &picture) {
 
 	// Make sure we get redrawn
 	setModified(true);
-	// TODO: Should size be adjusted?
 }
 
 void BitmapCastMember::setPicture(Image::ImageDecoder &image, bool adjustSize) {
@@ -916,8 +1058,7 @@ Common::Point BitmapCastMember::getRegistrationOffset() {
 }
 
 Common::Point BitmapCastMember::getRegistrationOffset(int16 width, int16 height) {
-	Common::Point offset = getRegistrationOffset();
-	return Common::Point(offset.x * width / MAX((int16)1, _initialRect.width()), offset.y * height / MAX((int16)1, _initialRect.height()));
+	return scaleRegistrationOffset(width, height);
 }
 
 
@@ -951,14 +1092,7 @@ Graphics::Surface *BitmapCastMember::getRGBImage() {
 	return _picture->_surface.convertTo(Graphics::PixelFormat::createFormatRGBA32(), colors, count);
 }
 
-bool BitmapCastMember::hasProp(const Common::String &propName) {
-	return (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image")) || CastMember::hasProp(propName);
-}
-
-Datum BitmapCastMember::getProp(const Common::String &propName) {
-	if (g_director->getVersion() < 800 || !propName.equalsIgnoreCase("image"))
-		return CastMember::getProp(propName);
-
+Datum BitmapCastMember::getImage() {
 	load();
 	if (!_picture || !_picture->_surface.getPixels()) {
 		g_lingo->lingoError("Member %s has no image", _name.c_str());
@@ -974,6 +1108,65 @@ Datum BitmapCastMember::getProp(const Common::String &propName) {
 	image->free();
 	delete image;
 	return result;
+}
+
+// Properties which are bits of _updateFlags, D7+
+static const struct {
+	const char *name;
+	byte flag;
+	bool isReversed;
+} bitmapFlags[] = {
+	{ "centerRegPoint",	BitmapCastMember::kFlagCenterRegPoint,	false },
+	{ "dither",			BitmapCastMember::kFlagDither,			false },
+	{ "trimWhiteSpace",	BitmapCastMember::kFlagNoAutoCrop,		true },
+	{ "useAlpha",		BitmapCastMember::kFlagFollowAlpha,		false },
+};
+
+bool BitmapCastMember::hasProp(const Common::String &propName) {
+	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image"))
+		return true;
+	if (g_director->getVersion() >= 700) {
+		if (propName.equalsIgnoreCase("alphaThreshold"))
+			return true;
+		for (auto &it : bitmapFlags)
+			if (propName.equalsIgnoreCase(it.name))
+				return true;
+	}
+	return CastMember::hasProp(propName);
+}
+
+Datum BitmapCastMember::getProp(const Common::String &propName) {
+	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image"))
+		return getImage();
+	if (g_director->getVersion() >= 700) {
+		if (propName.equalsIgnoreCase("alphaThreshold"))
+			return Datum((int)_alphaThreshold);
+		for (auto &it : bitmapFlags)
+			if (propName.equalsIgnoreCase(it.name))
+				return Datum((int)(((_updateFlags & it.flag) != 0) != it.isReversed));
+	}
+	return CastMember::getProp(propName);
+}
+
+void BitmapCastMember::setProp(const Common::String &propName, const Datum &value, bool force) {
+	if (g_director->getVersion() >= 700) {
+		if (propName.equalsIgnoreCase("alphaThreshold")) {
+			_alphaThreshold = value.asInt();
+			setModified(true);
+			return;
+		}
+		for (auto &it : bitmapFlags) {
+			if (propName.equalsIgnoreCase(it.name)) {
+				if ((value.asInt() != 0) != it.isReversed)
+					_updateFlags |= it.flag;
+				else
+					_updateFlags &= ~it.flag;
+				setModified(true);
+				return;
+			}
+		}
+	}
+	CastMember::setProp(propName, value, force);
 }
 
 bool BitmapCastMember::hasField(int field) {
@@ -1087,6 +1280,7 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 			score->invalidateRectsForMember(this);
 			_regX = d.u.farr->arr[0].asInt();
 			_regY = d.u.farr->arr[1].asInt();
+			_updateFlags &= ~kFlagCenterRegPoint;
 			_modified = true;
 		} else {
 			warning("BitmapCastMember::setField(): Wrong Datum type %d for kTheRegPoint", d.type);
@@ -1137,10 +1331,10 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 			// This is a random PICT from somewhere,
 			// set the external flag so we remap the palette.
 			_external = true;
-			// Recenter the registration point on the new image, rounded to nearest.
+			// Recenter the registration point on the new image, rounded down.
 			_initialRect = Common::Rect(_picture->_surface.w, _picture->_surface.h);
-			_regX = (_picture->_surface.w + 1) / 2;
-			_regY = (_picture->_surface.h + 1) / 2;
+			_regX = _picture->_surface.w / 2;
+			_regY = _picture->_surface.h / 2;
 
 			// The castId is unchanged, so resize the sprites showing this cast.
 			Movie *movie = g_director->getCurrentMovie();

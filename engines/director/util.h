@@ -22,10 +22,10 @@
 #ifndef DIRECTOR_UTIL_H
 #define DIRECTOR_UTIL_H
 
-namespace Common {
-class String;
-class FSNode;
-class Path;
+#include "common/fs.h"
+
+namespace Graphics {
+struct MacMenuItem;
 }
 
 namespace Director {
@@ -49,6 +49,8 @@ Common::Path resolvePartialPath(const Common::String &path, const Common::Path &
 Common::Path resolvePathWithFuzz(const Common::String &path, const Common::Path &base, bool directory, const char **exts);
 Common::Path resolvePartialPathWithFuzz(const Common::String &path, const Common::Path &base, bool directory, const char **exts);
 Common::Path findAbsolutePath(const Common::String &path, bool directory = false, const char **exts = nullptr);
+// The sorted names in a folder with an absolute path, including saved files
+Common::StringArray listFolder(const Common::String &folder, Common::FSNode::ListMode mode);
 Common::Path findPath(const Common::Path &path, bool currentFolder = true, bool searchPaths = true, bool directory = false, const char **exts = nullptr);
 Common::Path findPath(const Common::String &path, bool currentFolder = true, bool searchPaths = true, bool directory = false, const char **exts = nullptr, Common::String currentPath_ = "");
 Common::Path findMoviePath(const Common::String &path, bool currentFolder = true, bool searchPaths = true, Common::String currentPath = "");
@@ -70,6 +72,9 @@ Common::Path dumpScriptName(const char *prefix, int type, int id, const char *ex
 Common::Path dumpFactoryName(const char *prefix, const char *name, const char *ext);
 
 bool isButtonSprite(SpriteType spriteType);
+
+/** Takes the icon of the item from the open resource files */
+void loadMenuIcon(Graphics::MacMenuItem *item);
 
 uint32 macTimeSeed();
 
@@ -110,10 +115,11 @@ Common::CodePage detectFontEncoding(Common::Platform platform, uint16 fontId);
 int charToNum(Common::u32char_type_t ch);
 Common::u32char_type_t numToChar(int num);
 int compareStringOrder(const Common::String &s1, const Common::String &s2);
+// Characters which are equal in Lingo become the same one
+Common::U32String foldString(const Common::String &str);
 bool compareStringEquality(const Common::String &s1, const Common::String &s2);
 
 // Our implementation of strstr() with Director character order
-const char *d_strstr(const char *str, const char *substr);
 
 Common::String encodePathForDump(const Common::String &path);
 

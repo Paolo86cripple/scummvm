@@ -45,6 +45,9 @@ using namespace Director;
 static const char *inputbuffer;
 static uint inputlen;
 
+// See yylex() for the tokens of the dot syntax
+#define YY_DECL static int readToken()
+
 }
 
 %option noyywrap
@@ -56,6 +59,19 @@ static uint inputlen;
 %option outfile="engines/director/lingo/lingo-lex.cpp"
 
 %{
+
+static int readToken();
+
+static bool hasDotSyntax() {
+	return g_director->getVersion() >= 700;
+}
+
+// Names can have dots before D7
+#define CUT_AT_DOT() { \
+		const char *dot = hasDotSyntax() ? strchr(yytext, '.') : nullptr; \
+		if (dot) \
+			yyless(dot - yytext); \
+	}
 
 // Push lines in stack
 static void pushLine(uint num) {
@@ -170,7 +186,7 @@ unparsedstmt [^\r\n]*
 
 {spc}+		{ count(); }
 
-[#]{identifier}	{ count(); yylval.s = new Common::String(yytext + 1); return tSYMBOL; }	// D3, skip '#'
+[#]{identifier}	{ CUT_AT_DOT(); count(); yylval.s = new Common::String(yytext + 1); return tSYMBOL; }	// D3, skip '#'
 
 abbreviated	{ count(); return tABBREVIATED; }
 abbrev		{ count(); return tABBREV; }
@@ -290,11 +306,32 @@ xtras		{ count(); return tXTRAS; } // D5
 [=]				{ count(); return tEQ; }
 
 {identifier}		{
+		CUT_AT_DOT();
 		count();
 		yylval.s = new Common::String(yytext);
 
 		return tVARID;
 	}
+[[:digit:]]+\.\.	{	// D7, 1..2
+		if (hasDotSyntax()) {
+			yyless(yyleng - 2);
+			count();
+			yylval.i = strtol(yytext, NULL, 10);
+			return tINT;
+		}
+		yyless(yyleng - 1);
+		count();
+		yylval.f = atof(yytext);
+		return tFLOAT;
+	}
+\.\.			{	// D7
+		if (!hasDotSyntax())
+			yyless(1);
+		count();
+		yylval.f = 0;
+		return hasDotSyntax() ? tRANGE : tFLOAT;
+	}
+\.				{ count(); yylval.f = 0; return hasDotSyntax() ? tDOT : tFLOAT; }
 {constfloat}	{ count(); yylval.f = atof(yytext); return tFLOAT; }
 {constinteger}	{ count(); yylval.i = strtol(yytext, NULL, 10); return tINT; }
 {operator}		{ count(); return *yytext; }
@@ -304,6 +341,132 @@ xtras		{ count(); return tXTRAS; } // D5
 
 %%
 
+// The last two tokens, and how many parentheses and cases are open
+static int lastToken, tokenBefore;
+static int parenDepth, caseDepth;
+
+static bool isStatementStart(int token) {
+	return token == 0 || token == '\n' || token == tTHEN || token == tELSE || token == tOTHERWISE || (token == ':' && !parenDepth);
+}
+
+// Whether a dot or an index follows the parentheses which start before ptr
+static bool isParenFollowed(const char *ptr) {
+	int depth = 1;
+	for (; *ptr && *ptr != '\n' && *ptr != '\r'; ptr++) {
+		if (*ptr == '"') {
+			ptr = strpbrk(ptr + 1, "\"\n\r");
+			if (!ptr || *ptr != '"')
+				return false;
+		} else if (*ptr == '(') {
+			depth++;
+		} else if (*ptr == ')' && !--depth) {
+			ptr++;
+			skipWhitespace(&ptr);
+			return *ptr == '.' || *ptr == '[';
+		}
+	}
+	return false;
+}
+
+// Whether the line has the values of a branch of a case statement
+static bool isCaseLabel(const char *ptr) {
+	skipWhitespace(&ptr);
+	if (!scumm_strnicmp(ptr, "otherwise", 9))
+		return false;
+	int depth = 0;
+	bool inString = false;
+	for (; *ptr && *ptr != '\n' && *ptr != '\r'; ptr++) {
+		if (*ptr == '"')
+			inString = !inString;
+		else if (inString)
+			continue;
+		else if (*ptr == '(' || *ptr == '[')
+			depth++;
+		else if (*ptr == ')' || *ptr == ']')
+			depth--;
+		else if (*ptr == ':' && !depth)
+			return true;
+	}
+	return false;
+}
+
+static int setLastToken(int token) {
+	tokenBefore = lastToken;
+	lastToken = token;
+	return token;
+}
+
+int yylex() {
+	const uint start = g_lingo->_compiler->_bytenumber;
+	if (caseDepth && lastToken == '\n' && isCaseLabel(inputbuffer + start))
+		return setLastToken(tCASELABEL);
+
+	int token = readToken();
+	if (token == '(' || token == '[')
+		parenDepth++;
+	else if (token == ')' || token == ']')
+		parenDepth--;
+
+	if (g_director->getVersion() >= 500) {
+		if (token == tVARID && isStatementStart(lastToken)) {
+			const bool isCase = !scumm_stricmp(yytext, "case");
+			if (isCase || (caseDepth && !scumm_stricmp(yytext, "otherwise"))) {
+				delete yylval.s;
+				caseDepth += isCase;
+				return setLastToken(isCase ? tCASE : tOTHERWISE);
+			}
+		} else if (token == tOF && caseDepth) {
+			const char *ptr = inputbuffer + g_lingo->_compiler->_bytenumber;
+			skipWhitespace(&ptr);
+			if (*ptr == '\n' || *ptr == '\r')
+				return setLastToken(tCASEOF);
+		} else if (token == tENDCLAUSE && caseDepth && yylval.s->equalsIgnoreCase("case")) {
+			delete yylval.s;
+			caseDepth--;
+			return setLastToken(tENDCASE);
+		}
+	}
+	if (!hasDotSyntax())
+		return setLastToken(token);
+
+	const bool isMember = tokenBefore == tDOT;
+	const bool isName = lastToken == tVARID;
+	if (lastToken == tDOT && token > 255 && token != tVARID && token != tSTRING && token != tSYMBOL && Common::isAlpha(yytext[0])) {
+		// Keywords are normal names there
+		if (token == tENDCLAUSE)
+			delete yylval.s;
+		yylval.s = new Common::String(yytext);
+		token = tVARID;
+	} else if (token == tTHE && isStatementStart(lastToken)) {
+		token = tCMDTHE;
+	} else if (token == '[') {
+		// `cmd [1]` has a list as argument, but `x = a [1]` an index
+		const bool isSpaced = g_lingo->_compiler->_bytenumber - start > 1;
+		const bool isCmd = isName && isSpaced && isStatementStart(tokenBefore);
+		if ((isName && !isCmd) || lastToken == ')' || lastToken == ']' || lastToken == tSTRING)
+			token = tINDEX;
+	} else if (token == '(') {
+		switch (lastToken) {
+		case tVARID:
+		case tCAST:
+		case tCASTLIB:
+		case tFIELD:
+		case tMEMBER:
+		case tSCRIPT:
+		case tSOUND:
+		case tSPRITE:
+		case tWINDOW:
+			if (isMember || isParenFollowed(inputbuffer + g_lingo->_compiler->_bytenumber))
+				token = tREFPAREN;
+			break;
+		default:
+			break;
+		}
+	}
+
+	return setLastToken(token);
+}
+
 extern int yydebug;
 
 namespace Director {
@@ -311,6 +474,7 @@ namespace Director {
 int LingoCompiler::parse(const char *code) {
 	inputbuffer = code;
 	_bytenumber = 0;
+	lastToken = tokenBefore = parenDepth = caseDepth = 0;
 	inputlen = strlen(code);
 
 	_lines[0] = _lines[1] = _lines[2] = code;

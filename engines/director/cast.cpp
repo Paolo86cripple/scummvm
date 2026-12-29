@@ -71,6 +71,7 @@ Cast::Cast(Movie *movie, uint16 castLibID, bool isShared, bool isExternal, uint3
 
 	_castLibID = castLibID;
 	_libResourceId = libResourceId;
+	_preLoadMode = 0;
 	_isShared = isShared;
 	_isExternal = isExternal;
 	_loadMutex = true;
@@ -267,14 +268,46 @@ CastMember *Cast::setCastMember(int castId, CastMember *cast) {
 
 CastMember *Cast::createCastMember(int castId, const Common::String &type) {
 	CastMember *member;
-	if (type.equalsIgnoreCase("field")) {
-		// White, left aligned, 200 x 16
-		byte data[28] = {};
+	const bool isButton = type.equalsIgnoreCase("button");
+	if (isButton || type.equalsIgnoreCase("field")) {
+		// White, left aligned. Before D7 without a height until there is some text
+		byte data[30] = {};
 		memset(&data[6], 0xff, 6);
-		WRITE_BE_UINT16(&data[18], 16);
-		WRITE_BE_UINT16(&data[20], 200);
+		WRITE_BE_UINT16(&data[18], _version < kFileVer700 ? 0 : 16);
+		WRITE_BE_UINT16(&data[20], _version < kFileVer700 ? 328 : 200);
 		Common::MemoryReadStreamEndian stream(data, sizeof(data), true);
-		member = new TextCastMember(this, castId, stream, _version);
+		data[29] = 1;	// Only read for buttons, a push button
+		TextCastMember *text = new TextCastMember(this, castId, stream, _version, 0, isButton);
+		if (g_director->getPlatform() == Common::kPlatformWindows)
+			text->setTextFont("Arial");
+		member = text;
+	} else if (type.equalsIgnoreCase("bitmap")) {
+		member = new BitmapCastMember(this, castId);
+	} else if (type.equalsIgnoreCase("script")) {
+		member = new ScriptCastMember(this, castId);
+	} else if (type.equalsIgnoreCase("sound")) {
+		member = new SoundCastMember(this, castId);
+	} else if (type.equalsIgnoreCase("digitalVideo")) {
+		DigitalVideoCastMember *video = new DigitalVideoCastMember(this, castId);
+		video->_initialRect = Common::Rect(160, 120);
+		video->_crop = true;
+		member = video;
+	} else if (type.equalsIgnoreCase("shape")) {
+		// A rectangle without size and lines
+		byte data[17] = {};
+		data[1] = kShapeRectangle;
+		data[12] = 0xff;	// Black
+		Common::MemoryReadStreamEndian stream(data, sizeof(data), true);
+		member = new ShapeCastMember(this, castId, stream, _version);
+	} else if (type.equalsIgnoreCase("movie")) {
+		byte data[14] = {};
+		if (_version >= kFileVer700) {
+			WRITE_BE_UINT16(&data[4], 480);
+			WRITE_BE_UINT16(&data[6], 640);
+		}
+		data[11] = 8 | 2;	// Sound, no crop
+		Common::MemoryReadStreamEndian stream(data, sizeof(data), true);
+		member = new MovieCastMember(this, castId, stream, _version);
 	} else {
 		member = XtraCastMember::create(this, castId, type);
 	}
@@ -311,6 +344,7 @@ bool Cast::duplicateCastMember(CastMember *source, CastMemberInfo *info, int tar
 		CastMemberInfo *newInfo = new CastMemberInfo(*info);
 		_castsInfo[targetId] = newInfo;
 	}
+	target->setModified(true);
 	setCastMember(targetId, target);
 
 	debugCN(7, kDebugSaving, "loaded cast: [");
@@ -426,6 +460,8 @@ bool Cast::loadConfig() {
 
 	if (stream->size() <= 36)
 		_version = _fileVersion;				// Checking if we have already read the version
+	if (_version < kFileVer100)					// Early movies of Director 1, VideoWorks has no config
+		_version = kFileVer100;
 
 	configLenSanityCheck(_len, _version);
 
@@ -787,6 +823,19 @@ uint32 Cast::getConfigSize() {
 	return 0;
 }
 
+uint32 Cast::getFileLibResourceId() const {
+	if (!_isExternal)
+		return _libResourceId;
+
+	// External casts have a single library. Its resource id lives in the
+	// cast file's own KEY* table (1024 in D5/D6, e.g. 0x00010400 in D7+),
+	// so resolve it from the archive's CAS* resource instead of assuming 1024.
+	Common::Array<uint16> casStar = _castArchive->getResourceIDList(MKTAG('C', 'A', 'S', '*'));
+	if (casStar.empty())
+		return 1024;
+	return _castArchive->getResourceDetail(MKTAG('C', 'A', 'S', '*'), casStar[0]).libResourceId;
+}
+
 void Cast::loadCast() {
 	Common::SeekableReadStreamEndian *r = nullptr;
 
@@ -815,7 +864,9 @@ void Cast::loadCast() {
 	}
 
 	// Font Mapping D4
-	if ((r = _castArchive->getMovieResourceIfPresent(MKTAG('F', 'm', 'a', 'p'))) != nullptr) {
+	// Every cast library in a file has a table of its own
+	if (_vm->getVersion() >= 400 && _castArchive->hasResource(MKTAG('F', 'm', 'a', 'p'), -1)
+			&& (r = _castArchive->getFirstResource(MKTAG('F', 'm', 'a', 'p'), getFileLibResourceId())) != nullptr) {
 		loadFontMapV4(*r);
 		delete r;
 	}
@@ -866,16 +917,7 @@ void Cast::loadCast() {
 	if (!_loadedCast)
 		_loadedCast = new Common::HashMap<int, CastMember *>();
 
-	// External casts have a single library. Its resource id lives in the
-	// cast file's own KEY* table (1024 in D5/D6, e.g. 0x00010400 in D7+),
-	// so resolve it from the archive's CAS* resource instead of assuming 1024.
-	uint32 libResourceId = _libResourceId;
-	if (_isExternal) {
-		libResourceId = 1024;
-		Common::Array<uint16> casStar = _castArchive->getResourceIDList(MKTAG('C', 'A', 'S', '*'));
-		if (!casStar.empty())
-			libResourceId = _castArchive->getResourceDetail(MKTAG('C', 'A', 'S', '*'), casStar[0]).libResourceId;
-	}
+	const uint32 libResourceId = getFileLibResourceId();
 
 	if (cast.size() > 0) {
 		debugC(2, kDebugLoading, "****** Loading CASt resources for libId %d (%s), resourceId %d", _castLibID, _castName.c_str(), libResourceId);
@@ -1214,7 +1256,7 @@ void Cast::writeCastInfo(Common::SeekableWriteStream *writeStream, uint32 castId
 			break;
 
 		case 16:
-			castInfo.strings[16].writeString(ci->mediaFormatName);
+			castInfo.strings[16].writeString(ci->mediaFormatName, _version < kFileVer700);
 			break;
 
 		case 17:
@@ -1400,7 +1442,7 @@ uint32 Cast::getCastInfoStringLength(uint32 stringIndex, CastMemberInfo *ci) {
 		return sizeof(ci->guid);
 
 	case 16:
-		return ci->mediaFormatName.size();
+		return ci->mediaFormatName.empty() ? 0 : ci->mediaFormatName.size() + (_version < kFileVer700 ? 1 : 0);
 
 	case 17:
 		return 4;
@@ -2070,7 +2112,9 @@ void Cast::loadCastInfo(Common::SeekableReadStreamEndian &stream, uint16 id) {
 		dumpS = Common::String::format("modifiedBy: '%s', ", ci->modifiedBy.c_str()) + dumpS;
 		// fallthrough
 	case 18:
-		if (castInfo.strings[18].len != 4) {
+		if (!castInfo.strings[18].len) {
+			// Not set
+		} else if (castInfo.strings[18].len != 4) {
 			warning("Cast::loadCastInfo(): BUILDBOT: INCORRECT modifiedTime for castid %d", id);
 			Common::hexdump(castInfo.strings[18].data, castInfo.strings[18].len);
 		} else {
@@ -2079,7 +2123,9 @@ void Cast::loadCastInfo(Common::SeekableReadStreamEndian &stream, uint16 id) {
 		}
 		// fallthrough
 	case 17:
-		if (castInfo.strings[17].len != 4) {
+		if (!castInfo.strings[17].len) {
+			// Not set
+		} else if (castInfo.strings[17].len != 4) {
 			warning("Cast::loadCastInfo(): BUILDBOT: INCORRECT creationTime for castid %d", id);
 			Common::hexdump(castInfo.strings[17].data, castInfo.strings[17].len);
 		} else {
@@ -2088,7 +2134,8 @@ void Cast::loadCastInfo(Common::SeekableReadStreamEndian &stream, uint16 id) {
 		}
 		// fallthrough
 	case 16:
-		ci->mediaFormatName = castInfo.strings[16].readString();
+		// Since D7 without a length
+		ci->mediaFormatName = castInfo.strings[16].readString(_version < kFileVer700);
 		dumpS = Common::String::format("mediaFormatName: '%s', ", ci->mediaFormatName.c_str()) + dumpS;
 		// fallthrough
 	case 15:
