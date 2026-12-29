@@ -30,7 +30,7 @@ namespace Hollywood {
 namespace Runaway3 {
 
 RunawayEngine::RunawayEngine(OSystem *system, bool demo) : RunawayMenuEngine(system, "runaway3", 0),
-		_demo(demo), _restoredContent(!demo && ConfMan.getBool("restored_content")),
+		_demo(demo), _restoredContent(ConfMan.getBool("restored_content")),
 		_random("runaway3"), _audio(_mixer, _random), _menu(_mixer, _strings, _audio) {
 }
 
@@ -115,12 +115,13 @@ void RunawayEngine::clearChapterState() {
 void RunawayEngine::take(byte item, uint32 speech) {
 	if (!hasItem(item))
 		_state.items.push_back(item);
+	const bool wasOpen = _inventory;
 	_inventory = true;
 	_spot = item;
 	_audio.play("RESOURCE.S00", 1, Audio::Mixer::kSFXSoundType, _effect, 190);
 	if (speech)
 		speak(speech);
-	_inventory = false;
+	_inventory = wasOpen;
 	_spot = 0;
 }
 
@@ -163,11 +164,14 @@ bool RunawayEngine::poll(bool interactive) {
 			case kSkip:
 				if (!interactive) {
 					advance = true;
+				} else if (_walk.active()) {
+					_walk.finish(_state.position, _state.facing);
+					updateCamera();
 				} else if (event.customType == kCancelAction) {
-					if (_held)
-						_held = 0;
-					else if (_inventory)
+					if (_inventory)
 						toggleMenuInventory();
+					else if (_held)
+						_held = 0;
 					else if (_state.room == kPhotos)
 						enter(kCorridor, Common::Point(1081, 546), 1);
 					else if (_state.room == kEnd)
@@ -245,7 +249,8 @@ void RunawayEngine::advanceScene(uint elapsed) {
 	}
 	if (!_inventory) {
 		updateTimedCommands();
-		if (_busy && _choices.empty()) {
+		const bool idle = !_walk.active() && (!_busy || !_choices.empty());
+		if (!idle) {
 			_idleFrame = _idleWait = 0;
 			_idleReverse = false;
 		}
@@ -255,11 +260,24 @@ void RunawayEngine::advanceScene(uint elapsed) {
 			_actorTime -= frameTime;
 			if (_state.room == kSheriff)
 				advanceSheriff();
-			else if ((!_busy || !_choices.empty()) && (_state.room == kCorridor || _state.room == kBedroom || (!_demo && _state.room != kSession)))
+			else if (_state.room == kPalmer)
+				advancePalmerDialogue();
+			else if (idle && (_state.room == kCorridor || _state.room == kBedroom || (!_demo && _state.room != kSession)))
 				advancePlayerIdle();
-			if (_state.room == kAwning)
+			if (_state.room == kSession)
+				advanceSession();
+			else if (_state.room == kCamp)
+				advanceOConnor();
+			else if (_state.room == kAwning)
 				advanceBull();
-			else if (_state.room == kGoldenChicken) {
+			else if (_state.room == kScaffold && _camera.y && _animation < 0)
+				advanceJonah();
+			else if (_state.room == kLadder && _animation == 8 && !_choices.empty()) {
+				if (_frame >= 51)
+					_frame = _frame == 95 ? 0 : _frame + 1;
+				else if (!_frame && !_random.getRandomNumber(399))
+					_frame = 51;
+			} else if (_state.room == kGoldenChicken) {
 				_npcFrame = (_npcFrame + 1) % 55;
 				if (_state.flags[kTestedRubble] != 2 && (_animation != 4 || _frame < 55 || _frame > 172)) {
 					if (_npcFrame == 0 || _npcFrame == 27)

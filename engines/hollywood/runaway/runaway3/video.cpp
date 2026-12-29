@@ -118,7 +118,6 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 		{5, 767, 5, 32}, {5, 882, 5, 31}, {5, 908, -1, 0}, {5, 983, 5, 33}, {5, 1024, -1, 0},
 		{5, 1104, 56, 34}, {5, 1258, 56, 35}, {5, 1342, 56, 36}, {5, 1431, 56, 37}, {5, 1466, -1, 0},
 		{5, 1528, 56, 38}, {5, 1570, 56, 39}, {5, 1644, 56, 40}, {5, 1696, 56, 41}, {5, 1848, -1, 0},
-		{7, 20, 7, 1},
 		{9, 29, 0, 30}, {9, 80, 0, 31}, {9, 159, 0, 32}, {9, 168, -1, 0}, {9, 201, 0, 33},
 		{9, 331, 0, 34}, {9, 384, 0, 35}, {9, 448, 0, 36}, {9, 520, -1, 0}, {9, 536, 0, 37},
 		{9, 635, 0, 38}, {9, 758, 0, 39}, {9, 800, -1, 0},
@@ -259,6 +258,11 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 		{91, 4373, 91, 27}, {91, 4470, -1, 0}, {91, 4482, 91, 28}, {91, 4589, 91, 29},
 		{91, 4691, 91, 30}, {91, 4740, -1, 0}
 	};
+	static const MovieLine laundryReplay[] = {
+		{31, 12, 0, 80}, {31, 64, 0, 89}, {31, 183, 0, 81}, {31, 250, 0, 82}, {31, 316, 0, 83},
+		{31, 400, 0, 84}, {31, 431, 0, 85}, {31, 479, 0, 86}, {31, 503, 0, 87}, {31, 570, 0, 88},
+		{31, 620, -1, 0}
+	};
 	if (!strcmp(file, "DATAVH00.000")) {
 		if (frame == 75)
 			_audio.play("RESOURCE.S00", 17, Audio::Mixer::kSFXSoundType, _effect, 128, true);
@@ -291,10 +295,32 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 			playEffect(60);
 	} else if (cemetery && movie == 8 && frame == 380) {
 		_audio.play(soundBank(), 40, Audio::Mixer::kSFXSoundType, _ambientVoice, 75, true);
+	} else if (cemetery && movie == 12 && frame == 893) {
+		_audio.play(soundBank(), 125, Audio::Mixer::kSFXSoundType, _effect, 153);
 	} else if (cemetery && movie == 20) {
 		openingCue(frame);
 	} else if (cemetery && movie == 21 && frame == 1) {
 		_audio.play(soundBank(), 15, Audio::Mixer::kMusicSoundType, _music, 179);
+	} else if (hospital && movie == 20) {
+		if (frame == 17 || frame == 35 || frame == 118 || frame == 129 || frame == 136 || frame == 151)
+			playEffect(178 + _random.getRandomNumber(2));
+		else if (frame == 50)
+			playEffect(101);
+		else if (frame == 104)
+			playEffect(100);
+		else if (frame == 520)
+			playEffect(77);
+		else if (frame == 580)
+			playEffect(182);
+		if (_speaking && _system->getMillis() - _speechStart >= _audio.lineDuration())
+			finishSpeech();
+	} else if (hospital && movie == 23) {
+		if (frame == 740)
+			_audio.play(soundBank(), 200, Audio::Mixer::kMusicSoundType, _music, 179);
+		if (frame == 1100)
+			_audio.play(soundBank(), 4, Audio::Mixer::kSFXSoundType, _ambience[0], 0, true);
+		if (frame > 1100 && frame <= 1124)
+			_ambience[0].setVolume(kTreatmentVolume * (frame - 1100) / 24);
 	} else if (cabin && movie == 5) {
 		if (frame == 51 || frame == 74 || frame == 116)
 			playEffect(frame == 51 ? 60 : frame == 74 ? 61 : 59);
@@ -312,17 +338,34 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 		playMusicCue(19);
 	} else if (cabin && movie == 7 && frame == 1) {
 		playMusicCue(18);
+	} else if (ending && movie == 0 && frame == 3267) {
+		playEffect(115);
+	} else if (ending && movie == 4 && frame <= 48) {
+		_music.setVolume(100 * (48 - frame) / 48);
 	} else if (ending && movie == 16 && frame == 1) {
 		playEffect(4);
 	} else if (ending && movie == 19 && (frame == 4 || frame == 10)) {
 		playEffect(frame == 4 ? 68 : 69);
+	} else if (ending && movie == 27 && frame == 80) {
+		playEffect(40);
+	} else if (ending && movie == 28 && (frame == 1 || frame % 40 == 0)) {
+		playEffect(41);
+	} else if (ending && movie == 32 && frame <= 24) {
+		_music.setVolume(153 * (24 - frame) / 24);
+		_musicCue.setVolume(179 * (24 - frame) / 24);
+		for (SoundChannel &channel : _ambience)
+			channel.setVolume(204 * (24 - frame) / 24);
 	} else if (ending && movie >= 91) {
 		endingCue(movie, frame);
 	}
 
 	const MovieLine *cues = cemetery ? chapter1 : hospital ? chapter2 : cabin ? chapter3 : chapterD;
-	const uint count = cemetery ? ARRAYSIZE(chapter1) : hospital ? ARRAYSIZE(chapter2) :
+	uint count = cemetery ? ARRAYSIZE(chapter1) : hospital ? ARRAYSIZE(chapter2) :
 		cabin ? ARRAYSIZE(chapter3) : ARRAYSIZE(chapterD);
+	if (ending && movie == 31 && _state.flags[kTalkedToGina]) {
+		cues = laundryReplay;
+		count = ARRAYSIZE(laundryReplay);
+	}
 	for (uint i = 0; i < count; ++i) {
 		const MovieLine &cue = cues[i];
 		if (cue.movie != movie || cue.frame != frame)
@@ -342,7 +385,7 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 			// These lines continue past the last frame of their movies.
 			// The voices are in the speech archive.
 			if ((cemetery && ((movie == 1 && frame == 730) || (movie == 3 && frame == 600))) ||
-					(hospital && (movie == 7 || (movie == 16 && frame == 334)))) {
+					(hospital && movie == 16 && frame == 334)) {
 				_npc = movie == 1;
 				_speaking = _audio.playLine(index, _subtitle);
 				_speechStart = _system->getMillis();
@@ -356,6 +399,15 @@ void RunawayEngine::movieCue(const char *file, uint frame) {
 
 bool RunawayEngine::playMovieRange(const char *file, uint first, uint last) {
 	return playMovie(file, first, 0, 0, last - first);
+}
+
+void RunawayEngine::playNarratedMovie(const char *file, uint frame, uint row, uint variant) {
+	// Both restored voice-overs consist of two consecutive lines.
+	const uint32 speech = lineId(row, variant);
+	if (hasRestoredLines(speech, 2))
+		playMovie(file, 0, speech, 0, 0, frame, {lineId(row, variant + 1)});
+	else
+		playMovie(file);
 }
 
 bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint hold, uint last,
@@ -382,11 +434,19 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 	int voice = speech ? _audio.findLine(speech) : -1;
 	uint32 voiceStart = 0;
 	uint nextLine = 0;
-	if (!first && voice >= 0 && _audio.playLine(voice, _subtitle))
+	// Delayed speech over a full movie leaves the picture and its own cues running.
+	const bool narration = speech && !first && speechDelay;
+	// The tent close-ups loop for the duration of a spoken line. Brian's
+	// five close-ups occupy separate ranges of the same movie.
+	const bool loopVoice = speech && !narration && (!first || !strcmp(file, "DATAVD28.000"));
+	uint loopEnd = first ? first + last : decoder.getFrameCount();
+	const bool inventoryCues = !strcmp(file, "DATAVD00.000");
+	if (loopVoice && voice >= 0 && _audio.playLine(voice, _subtitle))
 		voiceStart = _system->getMillis();
 	// The password sequence advances by one frame per typed character.
 	const bool typing = first == 1268 && !strcmp(file, "DATAVC06.000");
-	const bool canSkipFrames = !speech && !typing && decoder.getAudioTrackCount() > 0;
+	const bool hasAudio = decoder.getAudioTrackCount() > 0;
+	const bool canSkipFrames = (!speech || narration) && !typing && hasAudio;
 	bool skippedFrame = false;
 	bool skipped = false;
 	const Graphics::Surface *still = nullptr;
@@ -399,8 +459,9 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 			}
 			break;
 		}
-		if ((still || (!first && voiceStart)) && _system->getMillis() - voiceStart >= _audio.lineDuration()) {
-			// Finish all records of one line before advancing to the next part of a description.
+		if ((still || ((loopVoice || narration) && voiceStart)) &&
+				_system->getMillis() - voiceStart >= _audio.lineDuration()) {
+			// Finish all fragments of the current line before starting the next one.
 			int next = -1;
 			if (voice >= 0 && _audio.lineId(voice + 1) / 10 == speech / 10) {
 				next = voice + 1;
@@ -416,7 +477,10 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 					drawSubtitle();
 					present(_screen);
 				}
-			} else if (still && last) {
+			} else if (narration) {
+				voiceStart = 0;
+				_subtitle.clear();
+			} else if (still && hold < last) {
 				decoder.pauseVideo(false);
 				still = nullptr;
 				_subtitle.clear();
@@ -431,14 +495,24 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 				decoder.start();
 			const uint frame = decoder.getCurFrame() + 1;
 			if (image) {
-				if (!first || !speech) {
+				// Tarantula occasionally restarts her close-up before the sound on frame 80.
+				if (frame == 1 && !strcmp(file, "DATAVD27.000"))
+					loopEnd = _random.getRandomNumber(7) ? 100 : 76;
+				if (loopVoice || !first || !speech || inventoryCues)
 					movieCue(file, frame);
-				} else if (frame == first + speechDelay) {
+				if (speech && !loopVoice && frame == first + speechDelay) {
 					if (voice >= 0)
 						_audio.playLine(voice, _subtitle);
 					voiceStart = _system->getMillis();
 				}
-				if (first && speech && frame == first + hold) {
+				if (narration && hasAudio) {
+					// Ease the soundtrack down under the narration and back up over six frames.
+					const int volume = decoder.getVolume();
+					const int target = voiceStart ? 153 : 255;
+					if (volume != target)
+						decoder.setVolume(volume + CLIP(target - volume, -17, 17));
+				}
+				if (first && speech && !loopVoice && frame == first + hold) {
 					// The decoder owns the current image until the next decode.
 					decoder.pauseVideo(true);
 					still = image;
@@ -458,11 +532,12 @@ bool RunawayEngine::playMovie(const char *file, uint first, uint32 speech, uint 
 						break;
 					}
 				}
-				if (first && frame >= first + last && !still)
+				if (loopVoice && voiceStart && frame == loopEnd) {
+					if (!decoder.seekToFrame(first ? first - 1 : 0))
+						break;
+				} else if (first && frame >= first + last && !still) {
 					break;
-				// The close-ups in the tent loop under a separate voice.
-				if (!first && voiceStart && frame == decoder.getFrameCount() && !decoder.seekToFrame(0))
-					break;
+				}
 			}
 		} else {
 			_system->delayMillis(5);

@@ -66,18 +66,13 @@ void RunawayEngine::drawAlley() {
 void RunawayEngine::alleyAction(byte spot, Verb verb, byte item) {
 	byte *flags = _state.flags;
 	const bool look = verb == kLook;
-	if (flags[kChapter6Phase] && (spot == 1 || spot == 3 || (spot == 5 && (item || flags[kLaundryUnlocked])) ||
-			(spot == 6 && (item || hasItem(kGasMask))))) {
+	if (flags[kChapter6Phase] && (item || spot == 1 || spot == 3 || (spot == 5 && flags[kLaundryUnlocked]) ||
+			(spot == 6 && hasItem(kGasMask)))) {
 		chapter6AlleyAction(spot, verb, item);
 		return;
 	}
 	if (item) {
-		if (item == kAlleyFunnel)
-			inventoryLine(51, _random.getRandomBit());
-		else if (spot == 7)
-			say(28, 0);
-		else
-			refuse();
+		useAlleyItem(spot, item);
 		return;
 	}
 
@@ -99,40 +94,42 @@ void RunawayEngine::alleyAction(byte spot, Verb verb, byte item) {
 		break;
 	case 4:
 		if (look) {
-			say(11, _random.getRandomNumber(2));
+			say(11, MIN<uint>(2, _random.getRandomNumber(3)));
 		} else if (flags[kChapter6Phase] == 3) {
 			walkTo(826, 379, 0);
 			enterAwning();
 		} else {
-			say(10, flags[kTriedAvenue] ? _random.getRandomNumber(2) : 0);
+			say(10, _random.getRandomNumber(2));
 			flags[kTriedAvenue] = 1;
 		}
 		break;
 	case 5:
-		if (look || !flags[kTriedDoors]) {
-			if (!look)
-				walkTo(1481, 492, 7);
-			if (!flags[kSeenDoors] || look) {
-				say(15, flags[kSeenDoors] ? _random.getRandomBit() : 0);
-				flags[kSeenDoors] = 1;
-			}
-			if (!look) {
-				animate(9, 0, 23);
-				say(13, 0);
-				flags[kTriedDoors] = 1;
-			}
-		} else {
+		if (look || !flags[kSeenDoors]) {
+			say(15, _random.getRandomBit());
+			flags[kSeenDoors] = 1;
+		}
+		if (look)
+			break;
+		if (flags[kTriedDoors] && _random.getRandomNumber(3)) {
 			say(13, 1 + _random.getRandomBit());
+		} else {
+			walkTo(1481, 492, 7);
+			animate(9, 0, 23);
+			say(13, 0);
+			flags[kTriedDoors] = 1;
 		}
 		break;
 	case 6:
 		if (look) {
-			say(20, 0);
-		} else if (flags[kSewer]) {
+			say(20, flags[kSewer]);
+			if (flags[kSewer] && !_random.getRandomNumber(3))
+				say(20, 2);
+		} else if (flags[kSewer] && _random.getRandomNumber(3)) {
 			say(21, 1);
 		} else {
 			walkTo(1725, 579, 3);
-			say(21, 0);
+			if (!flags[kSewer])
+				say(21, 0);
 			animate(11, 0, 36, 10);
 			say(20, 1);
 			say(20, 2);
@@ -141,9 +138,13 @@ void RunawayEngine::alleyAction(byte spot, Verb verb, byte item) {
 		break;
 	case 7:
 		if (look) {
-			say(26, flags[kDumpster] ? 1 + _random.getRandomBit() : 0);
+			const uint roll = flags[kDumpster] ? _random.getRandomNumber(9) : 9;
+			say(26, roll < 4 ? 1 : (roll < 7 ? 2 : 0));
 		} else if (flags[kDumpster]) {
-			say(27, 2);
+			if (_random.getRandomBit())
+				say(27, 2);
+			else
+				speak(1014000 + 10 * _random.getRandomBit());
 		} else {
 			walkTo(941, 424, 1);
 			animate(13, 0, 14, 12);
@@ -158,26 +159,33 @@ void RunawayEngine::alleyAction(byte spot, Verb verb, byte item) {
 		}
 		break;
 	case 8:
-		if (look) {
-			say(29, 0);
-			if (!flags[kPosters]) {
-				say(29, 1);
-				say(29, 2);
-				flags[kPosters] = 1;
-			}
+		if (!look) {
+			speak(1011000 + 10 * _random.getRandomNumber(3));
+		} else if (flags[kPosters]) {
+			say(29, 1 + _random.getRandomBit());
 		} else {
-			refuse();
+			say(29, 0);
+			say(29, 1);
+			say(29, 2);
+			flags[kPosters] = 1;
 		}
 		break;
 	case 9:
-		if (look && flags[kTestedRubble] == 2) {
-			say(41, 4);
+		if (look && flags[kAlleyWindow] && flags[kTestedRubble] == 2) {
+			if (_random.getRandomBit()) {
+				say(8, 3);
+				if (flags[kTakenBills])
+					say(8, 4);
+			} else {
+				say(41, 4);
+			}
 		} else if (look) {
-			say(41, 0);
+			if (!flags[kAlleyWindow] || !flags[kKnowsWinner])
+				say(41, 0);
 			if (!flags[kAlleyWindow])
 				say(41, 1);
 			say(41, 2);
-			if (!flags[kAlleyWindow])
+			if (flags[kKnowsWinner] && flags[kTestedRubble] != 2)
 				say(41, 3);
 			flags[kAlleyWindow] = 1;
 		} else {
@@ -191,8 +199,21 @@ void RunawayEngine::alleyAction(byte spot, Verb verb, byte item) {
 void RunawayEngine::chapter6AlleyAction(byte spot, Verb verb, byte item) {
 	byte *flags = _state.flags;
 	const bool look = verb == kLook;
+	if (item == kPlan || item == kTray || item == kAlleyFunnel) {
+		rejectChapter6Item(item);
+		return;
+	}
 	if (item && spot != 5 && spot != 6) {
-		refuse();
+		if (spot == 8) {
+			rejectChapter6Item(item);
+		} else if (spot == 9) {
+			if (item == kBlowtorch || item == kBriefcase || item == kTrophy || item == kGasMask || item == kRubble || item == kHammer)
+				say(42, 1);
+			else
+				rejectThrow();
+		} else {
+			useAlleyItem(spot, item);
+		}
 		return;
 	}
 
@@ -210,10 +231,11 @@ void RunawayEngine::chapter6AlleyAction(byte spot, Verb verb, byte item) {
 		break;
 	case 3:
 		if (!flags[kMetJonah] || !flags[kKnowsWinner]) {
-			say(look ? 8 : 7, flags[kMetJonah] ? 1 : 0);
+			say(look ? 8 : 7, flags[kMetJonah] ? _random.getRandomBit() : 0);
 		} else if (look) {
-			say(8, flags[kVisitedBar] ? 3 : 2);
-			if (flags[kTakenBills])
+			const uint variant = flags[kVisitedBar] ? 1 + 2 * _random.getRandomBit() : 2;
+			say(8, variant);
+			if (variant == 3 && flags[kTakenBills])
 				say(8, 4);
 		} else if (flags[kTakenBills]) {
 			say(7, 3 + _random.getRandomBit());
@@ -226,29 +248,38 @@ void RunawayEngine::chapter6AlleyAction(byte spot, Verb verb, byte item) {
 		}
 		break;
 	case 5:
-		if (item && flags[kLaundryUnlocked]) {
+		if (item && item != kIronHook && item != kBlowtorch && item != kHammer && item != kRubble) {
+			rejectThrow();
+		} else if (item && flags[kChapter6Phase] >= 2) {
 			say(16, 2);
 		} else if (item == kIronHook) {
-			say(16, 0);
-			walkTo(1481, 492, 7);
-			animate(9, 24, 64);
+			if (!flags[kTriedHookOnDoors]) {
+				say(16, 0);
+				walkTo(1481, 492, 7);
+				animate(9, 24, 64);
+				_state.facing = 4;
+				flags[kTriedHookOnDoors] = 1;
+			}
 			say(16, 1);
 		} else if (item) {
 			say(item == kBlowtorch ? 17 : 18, 0);
 		} else if (look) {
-			say(15, 2);
-			say(15, 3);
+			say(15, 1 + _random.getRandomNumber(2));
 		} else {
 			walkTo(1481, 492, 7);
-			say(14, 0);
+			if (!flags[kEnteredLaundry])
+				say(14, 0);
 			animate(9, 65, 99);
 			enterLaundry(false);
 		}
 		break;
 	case 6:
-		if (hasItem(kGasMask)) {
-			say(look ? 20 : 21, look ? 3 : 2);
+		if (item == kBlowtorch || item == kSpray || item == kRubble || item == kBills || item == kTenMillion) {
+			rejectChapter6Item(item);
+		} else if (hasItem(kGasMask) && (!item || item == kIronHook)) {
+			say(look ? 20 : 21, look ? 3 * _random.getRandomBit() : 2);
 		} else if (item == kIronHook) {
+			speak(1007000 + 10 * _random.getRandomBit());
 			walkTo(1725, 579, 3);
 			animate(11, 39, 117, 10);
 			say(22, 0);
@@ -256,7 +287,12 @@ void RunawayEngine::chapter6AlleyAction(byte spot, Verb verb, byte item) {
 			take(kGasMask, lineId(22, 1));
 			animate(11, 130, 147, 10);
 		} else {
-			say(item == kHammer ? 24 : 25, 0);
+			if (item == kHammer) {
+				say(24, 0);
+			} else {
+				say(25, flags[kTriedSewerItem] ? _random.getRandomBit() : 0);
+				flags[kTriedSewerItem] = 1;
+			}
 		}
 		break;
 	}

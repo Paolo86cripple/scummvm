@@ -95,7 +95,9 @@ void RunawayEngine::advanceMarcelo() {
 	// which Marcelo can start another gesture or return to the poster.
 	switch (_npcFrame) {
 	case 0:
-		if (!_choices.empty())
+		if (_state.flags[kMarceloState] == kOffendedMarcelo)
+			_npcFrame = 178;
+		else if (!_choices.empty())
 			_npcFrame = 155;
 		else if (!_busy)
 			_npcFrame = 1;
@@ -192,14 +194,27 @@ void RunawayEngine::advanceMarcelo() {
 		}
 		break;
 	case 176:
-		if (!_choices.empty()) {
+		if (_state.flags[kMarceloState] == kOffendedMarcelo) {
+			_npcFrame = 178;
+		} else if (!_choices.empty()) {
 			_npcFrame = 162;
 		} else {
 			_npcReverse = true;
 			_npcFrame = 161;
 		}
 		break;
+	case 185:
+		if (_state.flags[kMarceloState] != kOffendedMarcelo)
+			_npcFrame = 233;
+		else
+			_npcFrame = _speaking && _npc ? 186 : 205;
+		break;
+	case 203:
+	case 224:
+		_npcFrame = 185;
+		break;
 	case 137:
+	case 240:
 	case 284:
 		_npcFrame = 0;
 		break;
@@ -215,7 +230,7 @@ void RunawayEngine::drawBedroom() {
 	if (_camera.y)
 		drawAnimation(6, _animation == 7 ? MIN<uint>(_frame, 22) : _animation == 8 ? 23 + MIN<uint>(_frame, 20) : 43);
 	uint frame = _npcFrame;
-	if (_speaking && _npc) {
+	if (_speaking && _npc && _state.flags[kMarceloState] != kOffendedMarcelo) {
 		const uint mouth = mouthFrame();
 		frame = mouth == 0 ? 0 : mouth == 1 ? 286 : 136 + mouth;
 	}
@@ -274,10 +289,11 @@ void RunawayEngine::useInBedroom(byte spot, byte item) {
 			refuse();
 		break;
 	case 1:
-		useOnMarcelo(item);
-		break;
 	case 22:
-		if (item == kBox || item == kElastics)
+		if (_restoredContent && item == kClips && !_state.flags[kMadeBraces] &&
+				_state.flags[kMarceloState] != kOffendedMarcelo)
+			say(57, 0);
+		else if (spot == 1 || item == kBox || item == kElastics)
 			useOnMarcelo(item);
 		else
 			refuse();
@@ -341,6 +357,12 @@ void RunawayEngine::useInBedroom(byte spot, byte item) {
 		} else {
 			say(40, 1);
 		}
+		break;
+	case 26:
+		if (_restoredContent)
+			say(10, _random.getRandomNumber(2));
+		else
+			refuse();
 		break;
 	case 27:
 		if (item == kMachete)
@@ -446,8 +468,15 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 		break;
 	case 26:
 		if (look) {
-			say(8, !flags[kSeenMime] || roll < 35 ? 0 : roll < 65 ? 1 : 3);
-			flags[kSeenMime] = 1;
+			if (!flags[kSeenMime]) {
+				say(8, 0);
+				flags[kSeenMime] = 1;
+			} else if (_restoredContent && flags[kOfferedBox]) {
+				static const byte variants[] = {0, 1, 3, 4};
+				say(8, variants[roll / 25]);
+			} else {
+				say(8, roll < 35 ? 0 : roll < 65 ? 1 : 3);
+			}
 		} else {
 			say(79, !flags[kGuessedMovie] || roll < 35 ? 0 : roll < 65 ? 1 : 2);
 			flags[kGuessedMovie] = 1;
@@ -464,7 +493,9 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 	case 1:
 	case 22:
 		if (look) {
-			if (flags[kOfferedBox] || flags[kOfferedBraces])
+			if (flags[kMarceloState] == kOffendedMarcelo)
+				say(3, 4);
+			else if (flags[kOfferedBox] || flags[kOfferedBraces])
 				say(3, flags[kOfferedBox] ? 2 : 3);
 			else if (flags[kSeenMarcelo] < 2)
 				say(3, flags[kSeenMarcelo]++);
@@ -479,10 +510,10 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 		if (look) {
 			if (_demo) {
 				say(13, hasItem(kMachete) ? 11 : 10);
-			} else if (!hasItem(kMachete) || !flags[kSeenRecreation]) {
+			} else if (!hasItem(kMachete) || !flags[kRecreationState]) {
 				say(13, hasItem(kMachete));
 			} else if (flags[kAskedMickey]) {
-				say(13, 3);
+				say(13, _restoredContent && flags[kKnowsPill] ? 5 : 3);
 			} else {
 				say(13, flags[kSeenMachetePillow] && roll >= 60 ? 2 : 1);
 				flags[kSeenMachetePillow] = 1;
@@ -492,7 +523,7 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 			if (!_demo) {
 				if (!flags[kCheckedPillow])
 					say(13, 0);
-				say(14, flags[kCheckedPillow] ? 1 : flags[kSeenRecreation] ? 5 : 0);
+				say(14, flags[kCheckedPillow] ? 1 : flags[kRecreationState] ? 5 : 0);
 			}
 			walkTo(963, 410, 1);
 			_music.pause(true);
@@ -504,11 +535,11 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 				playMusicCue(12);
 				animate(13, 41, -1, -1, lineId(14, 2));
 			}
-			take(kMachete, _demo ? lineId(13, 11) : lineId(14, flags[kSeenRecreation] ? 6 : 3));
+			take(kMachete, _demo ? lineId(13, 11) : lineId(14, flags[kRecreationState] ? 6 : 3));
 			_musicCue.stop();
 			_music.pause(false);
 			if (!_demo)
-				take(kMints, lineId(14, flags[kSeenRecreation] ? 7 : 4));
+				take(kMints, lineId(14, flags[kRecreationState] ? 7 : 4));
 		} else {
 			say(14, _demo ? 11 + _random.getRandomBit() : roll < 40 ? 10 : roll < 80 ? 11 : 12);
 		}
@@ -555,20 +586,22 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 		break;
 	case 7:
 		if (look) {
-			if (_demo || flags[kHospitalPhase])
+			if (_demo && _restoredContent)
+				say(21, _random.getRandomNumber(2));
+			else if (_demo || flags[kHospitalPhase])
 				say(21, 1 + _random.getRandomBit());
 			else
 				say(21, flags[kSeenBedroomShelves] && roll >= 50);
 			flags[kSeenBedroomShelves] = 1;
-		} else if (!_demo) {
-			// The original never sets the flag that enables the reply about real boxes.
-			say(22, _restoredContent || flags[kHospitalPhase] ? roll / 25 : roll < 40 ? 1 : roll < 70 ? 2 : 3);
-		} else if (!hasItem(kClips)) {
+		} else if (_demo && !hasItem(kClips)) {
 			say(22, 20);
 			walkTo(963, 410, 1);
 			reachForItem(false);
 			take(kClips, lineId(22, 21));
 			reachForItem(true);
+		} else if (useFullHospitalActions()) {
+			// The original never sets the flag that enables the reply about real boxes.
+			say(22, _restoredContent || flags[kHospitalPhase] ? roll / 25 : roll < 40 ? 1 : roll < 70 ? 2 : 3);
 		} else {
 			say(22, 3);
 		}
@@ -637,6 +670,8 @@ void RunawayEngine::bedroomAction(byte spot, Verb verb, byte item) {
 		if (look) {
 			if (!flags[kTriedHatch])
 				say(11, flags[kSeenHatch]);
+			else if (_demo && _restoredContent && !flags[kAskedGabboHatch])
+				say(11, 2);
 			else if (!flags[kCasinoUnlocked])
 				say(11, 2 + _random.getRandomBit());
 			else
@@ -722,8 +757,11 @@ void RunawayEngine::tryHatch() {
 
 void RunawayEngine::talkToMarcelo() {
 	byte *flags = _state.flags;
-	say(90, flags[kMetMarcelo] ? 20 + _random.getRandomNumber(1) : 20);
-	flags[kMetMarcelo] = 1;
+	say(90, flags[kMarceloState] == kNotMetMarcelo ? 20 : 20 + _random.getRandomBit());
+	if (flags[kMarceloState] == kOffendedMarcelo)
+		say(91, 20, true);
+	else
+		flags[kMarceloState] = kMetMarcelo;
 	Common::Array<Choice> options;
 	if (flags[kTriedHatch])
 		options.push_back({92, !flags[kAskedHatch] ? 0u : flags[kOfferedBox] ? 3u : 1u});
@@ -732,9 +770,13 @@ void RunawayEngine::talkToMarcelo() {
 		options.push_back({92, flags[kAskedRope] ? 25u : 20u});
 	else
 		options.push_back({92, 26});
+	// Keep the apology available if a restored demo save is loaded
+	// with the option disabled. Otherwise Marcelo refuses both gifts.
+	if (useFullHospitalActions() || flags[kMarceloState] == kOffendedMarcelo)
+		options.push_back({92, flags[kMarceloState] == kOffendedMarcelo ? 33u : 30 + _random.getRandomNumber(2)});
 	options.push_back({92, 34});
 	while (running()) {
-		const int choice = choose(options);
+		const int choice = chooseMarcelo(options);
 		if (choice < 0)
 			return;
 		const uint variant = options.remove_at(choice).variant;
@@ -751,7 +793,8 @@ void RunawayEngine::talkToMarcelo() {
 		case 10:
 		case 11:
 			flags[kAskedAct] = 1;
-			askAboutAct();
+			if (!askAboutAct())
+				return;
 			break;
 		case 20:
 			for (uint i = 21; i <= 23; ++i) {
@@ -762,7 +805,8 @@ void RunawayEngine::talkToMarcelo() {
 			flags[kAskedRope] = 1;
 			break;
 		case 26:
-			askAboutFlower();
+			if (!askAboutFlower())
+				return;
 			break;
 		case 34:
 			return;
@@ -770,33 +814,66 @@ void RunawayEngine::talkToMarcelo() {
 	}
 }
 
-void RunawayEngine::askAboutAct() {
-	bool explain = true;
-	const bool retirement = hasItem(kBox);
-	uint next = 0;
+int RunawayEngine::chooseMarcelo(Common::Array<Choice> &options) {
+	byte &state = _state.flags[kMarceloState];
 	while (running()) {
-		Common::Array<Choice> options;
-		if (explain)
-			options.push_back({94, 0});
-		if (_state.flags[kTriedHatch] && !hasItem(kBox) && !_state.flags[kCasinoUnlocked])
-			options.push_back({94, 2});
-		if (!next && retirement)
-			options.push_back({94, _state.flags[kAskedRetirement] ? 11u : 10u});
-		else if (next && next <= 17)
-			options.push_back({96, next});
-		options.push_back({94, 22});
 		const int choice = choose(options);
+		if (choice < 0) {
+			if (useFullHospitalActions()) {
+				const bool offended = state == kOffendedMarcelo;
+				say(98, offended ? 1 : 0);
+				if (offended)
+					say(91, 20, true);
+				else
+					say(99, 0, true);
+			}
+			return -1;
+		}
+		const Choice &topic = options[choice];
+		if (topic.row == 92 && topic.variant == 33) {
+			state = kMetMarcelo;
+			options.remove_at(choice);
+		} else if (state == kOffendedMarcelo) {
+			say(91, 20, true);
+			if (topic.row == 92 && topic.variant == 34)
+				return -1;
+			if (topic.row != 94 || (topic.variant != 22 && topic.variant != 36))
+				options.remove_at(choice);
+		} else if ((topic.row == 92 && topic.variant >= 30 && topic.variant <= 32) ||
+				(topic.row == 94 && (topic.variant == 20 || topic.variant == 35))) {
+			state = kOffendedMarcelo;
+			options[choice] = {92, 33};
+		} else {
+			return choice;
+		}
+	}
+	return -1;
+}
+
+bool RunawayEngine::askAboutAct() {
+	Common::Array<Choice> options = {{94, 0}};
+	if (_state.flags[kTriedHatch] && !hasItem(kBox) && !_state.flags[kCasinoUnlocked])
+		options.push_back({94, 2});
+	if (hasItem(kBox))
+		options.push_back({94, _state.flags[kAskedRetirement] ? 11u : 10u});
+	if (useFullHospitalActions())
+		options.push_back({94, 20});
+	options.push_back({94, 22});
+	while (running()) {
+		const int choice = chooseMarcelo(options);
 		if (choice < 0)
-			return;
-		const uint variant = options[choice].variant;
+			return false;
+		const Choice topic = options.remove_at(choice);
+		const uint variant = topic.variant;
 		if (variant == 22)
-			return;
-		if (options[choice].row == 96) {
-			say(97, next++, true);
+			return true;
+		if (topic.row == 96) {
+			say(97, variant, true);
+			if (variant < 17)
+				options.insert_at(choice, {96, variant + 1});
 		} else if (variant == 0) {
 			say(95, _state.flags[kAskedBox] || !_random.getRandomNumber(3) ? 1 : 0, true);
 			_state.flags[kAskedBox] = 1;
-			explain = false;
 		} else if (variant == 2) {
 			say(95, 2, true);
 			say(94, 3);
@@ -805,39 +882,37 @@ void RunawayEngine::askAboutAct() {
 		} else {
 			say(95, 10, true);
 			_state.flags[kAskedRetirement] = 1;
-			next = 12;
+			options.insert_at(choice, {96, 12});
 		}
 	}
+	return false;
 }
 
-void RunawayEngine::askAboutFlower() {
-	bool real = true;
-	uint next = 31;
+bool RunawayEngine::askAboutFlower() {
+	Common::Array<Choice> options = {{94, 30}, {94, 31}};
+	if (useFullHospitalActions())
+		options.push_back({94, 35});
+	options.push_back({94, 36});
 	while (running()) {
-		Common::Array<Choice> options;
-		if (real)
-			options.push_back({94, 30});
-		if (next <= 34)
-			options.push_back({94, next});
-		options.push_back({94, 36});
-		const int choice = choose(options);
+		const int choice = chooseMarcelo(options);
 		if (choice < 0)
-			return;
-		const uint variant = options[choice].variant;
+			return false;
+		const uint variant = options.remove_at(choice).variant;
 		say(95, variant, true);
 		if (variant == 36)
-			return;
-		if (variant == 30)
-			real = false;
-		else
-			++next;
+			return true;
+		if (variant >= 31 && variant < 34)
+			options.insert_at(choice, {94, variant + 1});
 	}
+	return false;
 }
 
 void RunawayEngine::useOnMarcelo(byte item) {
 	byte *flags = _state.flags;
 	if (item == kElastics && !flags[kMadeBraces]) {
 		speak(1019010);
+	} else if (flags[kMarceloState] == kOffendedMarcelo && item != kFlower) {
+		say(5, 40);
 	} else if (item == kBox || item == kElastics) {
 		walkTo(523, 535, 7);
 		const bool box = item == kBox;

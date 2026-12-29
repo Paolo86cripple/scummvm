@@ -30,9 +30,13 @@ void RunawayEngine::startChapter4() {
 		// Direct starts in chapters 3 and 4 have no hospital inventory.
 		_state.items = {kChips, kFunnel, kFlower, kMachete, kMints, kPill, kBoard, kClips,
 			kKey, kWeight, kPlans, kFlashlight};
-		flags[kMetGabbo] = flags[kEnteredBedroom] = flags[kMetMarcelo] = flags[kCheckedPillow] = 1;
+		flags[kGabboState] = kMetGabbo;
+		flags[kBedroomState] = kEnteredBedroom;
+		flags[kRecreationState] = kSeenRecreation;
+		flags[kCheckedPillow] = 1;
+		flags[kMarceloState] = kMetMarcelo;
 		flags[kTriedHatch] = flags[kCutElastics] = flags[kMadeBraces] = flags[kGaveMint] = 1;
-		flags[kSeenRecreation] = flags[kSeenHollister] = flags[kSeenScales] = flags[kSeenPhotos] = 1;
+		flags[kSeenHollister] = flags[kSeenScales] = flags[kSeenPhotos] = 1;
 		flags[kCasinoUnlocked] = flags[kCasinoHatch] = flags[kOfferedBox] = flags[kOfferedBraces] = 1;
 		flags[kBoardState] = 3;
 		flags[kPingPongAction] = 2;
@@ -64,7 +68,17 @@ void RunawayEngine::startChapter4() {
 	gabboDialogue();
 }
 
-void RunawayEngine::fanAction(Verb verb) {
+void RunawayEngine::fanAction(Verb verb, byte item) {
+	if (item) {
+		// The original flower and plans actions play unrelated inventory rows 16 and 17.
+		if (_restoredContent && item == kFlower)
+			inventoryLine(86, 0);
+		else if (_restoredContent && item == kPlans && _state.room == kKurgan)
+			inventoryLine(87, 0);
+		else
+			refuse();
+		return;
+	}
 	if (verb == kLook) {
 		const uint roll = _random.getRandomNumber(99);
 		inventoryLine(90, roll < 40 ? roll / 20 : 2 + (roll - 40) / 15);
@@ -106,11 +120,16 @@ void RunawayEngine::showKurgan(int step) {
 	// entries follow the movie's order, which differs from the voice rows.
 	static const byte variants[] = {4, 2, 3, 1, 0};
 	const bool ready = kurganReady(_state.flags);
-	if (!playMovieRange("DATAVB00.000", 3557, 3612))
+	// Only a manual examination has speech over the opening shot.
+	if (step < 0) {
+		const uint last = ready ? 56 : 55;
+		if (!playMovie("DATAVB00.000", 3557, ready ? 224100 : 1002000, last - 1, last))
+			return;
+	} else if (!playMovieRange("DATAVB00.000", 3557, 3612)) {
 		return;
+	}
 	_closeup.copyFrom(_screen);
 	if (ready && step < 0) {
-		inventoryLine(24, 10);
 		if (_state.flags[kHospitalPhase] == kPlanningEscape)
 			inventoryLine(24, 11);
 		else
