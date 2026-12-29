@@ -112,6 +112,7 @@ DirectorEngine::DirectorEngine(OSystem *syst, const DirectorGameDescription *gam
 	_vfwPaletteHack = false;
 
 	_key = 0;
+	_heldKey = Common::KEYCODE_INVALID;
 	_keyCode = 0;
 	_keyFlags = 0;
 
@@ -183,6 +184,9 @@ DirectorEngine::~DirectorEngine() {
 
 	delete _surface;
 	delete _primitives;
+
+	// The next start checks it before there is a new one
+	g_lingo = nullptr;
 }
 
 Movie *DirectorEngine::getCurrentMovie() const { return _currentWindow->getCurrentMovie(); }
@@ -213,6 +217,20 @@ Window *DirectorEngine::getOrCreateWindow(Common::String &name) {
 	_wm->addWindowInitialized(window->getMacWindow());
 	_windowList.push_back(window);
 	return window;
+}
+
+// The visible window in front, or the stage if there is none
+Window *DirectorEngine::getFrontWindow() const {
+	Window *front = _stage;
+	for (auto &it : _wm->getWindowStack()) {
+		if (it == _stage->getMacWindow())
+			front = _stage;
+		for (auto &window : _windowList) {
+			if (it == window->getMacWindow() && window->getMacWindow()->isVisible())
+				front = window;
+		}
+	}
+	return front;
 }
 
 void DirectorEngine::forgetWindow(Window *window) {
@@ -252,6 +270,7 @@ void DirectorEngine::setVersion(uint16 version) {
 
 	debug("Switching to Director v%d", version);
 	_version = version;
+	_wm->setBackgroundWindow(_stage->getMacWindow(), _version >= 500);
 	_lingo->reloadBuiltIns();
 }
 
@@ -319,7 +338,8 @@ Common::Error DirectorEngine::run() {
 	_stage->incRefCount();
 
 	// Set this as background so it doesn't come to foreground when multiple windows present
-	_wm->setBackgroundWindow(_stage->getMacWindow());
+	// Before D5 a click on it leaves the other windows active
+	_wm->setBackgroundWindow(_stage->getMacWindow(), _version >= 500);
 
 	if (!desktopEnabled())
 		_stage->disableBorder();
@@ -371,8 +391,13 @@ Common::Error DirectorEngine::run() {
 	bool loop = true;
 
 	while (loop) {
-		if (_stage->getCurrentMovie())
+		if (_stage->getCurrentMovie()) {
 			processSysEvents();
+
+			// An alert or a video may have taken the event
+			if (shouldQuit() && _stage->getCurrentMovie()->getScore()->_playState != kPlayStopped)
+				processEventQUIT();
+		}
 
 		setCurrentWindow(_stage);
 		g_lingo->switchStateFromWindow();

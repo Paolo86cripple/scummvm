@@ -127,6 +127,125 @@ static void checkEnd(Common::String *token, Common::String *expect, bool require
 	}
 }
 
+// DOT SYNTAX (D7+)
+// Director compiles methods and indexes to calls: a.add(1) is add(a, 1),
+// a[1] is getAt(a, 1), and x.list[1] is getProp(x, #list, 1).
+
+// The base of something which follows with a dot or an index
+static Node *dotBase(Node *base) {
+	switch (base->type) {
+	case kVarNode:
+		// Functions get variables as references without this
+		return new ParensNode(base);
+	case kDotNode:
+		static_cast<DotNode *>(base)->isRef = true;
+		break;
+	case kFuncNode:
+		{
+			FuncNode *func = static_cast<FuncNode *>(base);
+			if (func->isIndex && func->name->equals("getProp"))
+				*func->name = "getPropRef";
+		}
+		break;
+	default:
+		break;
+	}
+	return base;
+}
+
+// Replaces obj.prop by a call of func(obj, #prop)
+static FuncNode *dotPropFunc(Node *node, const char *func) {
+	DotNode *dot = static_cast<DotNode *>(node);
+	NodeList *args = new NodeList;
+	args->push_back(dotBase(dot->obj));
+	args->push_back(new SymbolNode(dot->prop));
+	dot->obj = nullptr;
+	dot->prop = nullptr;
+	delete dot;
+	return new FuncNode(new Common::String(func), args);
+}
+
+static Node *dotProp(Node *obj, Common::String *prop) {
+	if (obj->type == kDotNode && prop->equalsIgnoreCase("count")) {
+		delete prop;
+		return dotPropFunc(obj, "count");
+	}
+	return new DotNode(dotBase(obj), prop);
+}
+
+static Node *dotMethod(Node *obj, Common::String *method, NodeList *args) {
+	args->insert_at(0, dotBase(obj));
+	return new FuncNode(method, args);
+}
+
+static Node *dotIndex(Node *obj, Node *start, Node *end) {
+	FuncNode *func;
+	if (obj->type == kDotNode) {
+		func = dotPropFunc(obj, "getProp");
+	} else {
+		NodeList *args = new NodeList;
+		args->push_back(dotBase(obj));
+		func = new FuncNode(new Common::String("getAt"), args);
+	}
+	func->isIndex = true;
+	func->args->push_back(start);
+	if (end)
+		func->args->push_back(end);
+	return func;
+}
+
+// The target of put and delete, which can be a chunk of a variable
+static Node *dotTarget(Node *target) {
+	target = dotBase(target);
+	Node *node = target;
+	while (node->type == kFuncNode && static_cast<FuncNode *>(node)->isIndex) {
+		Node *&base = (*static_cast<FuncNode *>(node)->args)[0];
+		if (base->type == kParensNode && static_cast<ParensNode *>(base)->expr->type == kVarNode) {
+			ParensNode *parens = static_cast<ParensNode *>(base);
+			base = parens->expr;
+			parens->expr = nullptr;
+			delete parens;
+		}
+		node = base;
+	}
+	return target;
+}
+
+// The statements obj.prop = val and obj[1] = val
+static Node *dotAssign(Node *target, Node *val) {
+	if (target->type != kFuncNode)
+		return new SetNode(target, val);
+
+	FuncNode *func = static_cast<FuncNode *>(target);
+	if (!func->isIndex) {
+		yyerror("Can't assign to the result of a method");
+		delete target;
+		delete val;
+		return nullptr;
+	}
+	NodeList *args = func->args;
+	args->push_back(val);
+	Common::String *name = new Common::String(func->name->equals("getAt") ? "setAt" : "setProp");
+	func->args = new NodeList;
+	delete func;
+	return new CmdNode(name, args, g_lingo->_compiler->_linenumber - 1);
+}
+
+// The statement obj.method()
+static Node *dotCmd(Node *node) {
+	if (node->type != kFuncNode) {
+		yyerror("Expected =");
+		delete node;
+		return nullptr;
+	}
+	FuncNode *func = static_cast<FuncNode *>(node);
+	CmdNode *cmd = new CmdNode(func->name, func->args, g_lingo->_compiler->_linenumber - 1);
+	func->name = nullptr;
+	func->args = new NodeList;
+	delete func;
+	return cmd;
+}
+
 %}
 
 %union {
@@ -142,6 +261,7 @@ static void checkEnd(Common::String *token, Common::String *expect, bool require
 	Director::IDList *idlist;
 	Director::Node *node;
 	Director::NodeList *nodelist;
+	Common::Array<Director::NodeList *> *branches;
 }
 
 %token tUNARY
@@ -162,9 +282,9 @@ static void checkEnd(Common::String *token, Common::String *expect, bool require
 %token tSOUND tSPRITE tINTERSECTS tWITHIN tTELL tPROPERTY
 %token tON tMETHOD tENDIF tENDREPEAT tENDTELL
 %token tASSERTERROR
+%token tDOT tINDEX tREFPAREN tRANGE tCMDTHE // D7+
 
-// D5
-// %token tCASE tOTHERWISE
+%token tCASE tCASEOF tCASELABEL tOTHERWISE tENDCASE // D5+
 
 %type<w> tWHEN
 
@@ -190,7 +310,9 @@ static void checkEnd(Common::String *token, Common::String *expect, bool require
 // STATEMENT
 %type<node> stmt stmt_insideif stmtoneliner
 %type<node> proc asgn definevars
-%type<node> ifstmt ifelsestmt loop tell when
+%type<node> ifstmt ifelsestmt case loop tell when
+%type<branches> caselist
+%type<nodelist> otherwise
 %type<nodelist> cmdargs frameargs stmtlist nonemptystmtlist stmtlist_insideif nonemptystmtlist_insideif
 %type<node> stmtlistline stmtlistline_insideif
 
@@ -204,6 +326,8 @@ static void checkEnd(Common::String *token, Common::String *expect, bool require
 %type<node> writablethe writabletheobj
 %type<node> list proppair
 %type<node> chunk object
+%type<node> primary dotbase dotted cmdbase cmddotted
+%type<nodelist> dotargs
 %type<nodelist> refargs proplist exprlist nonemptyexprlist
 
 %left tAND tOR
@@ -431,6 +555,7 @@ stmt: stmt_insideif
 stmt_insideif: stmtoneliner
 	| ifstmt
 	| ifelsestmt
+	| case
 	| loop
 	| tell
 	| when
@@ -475,6 +600,9 @@ proc: CMDID cmdargs '\n'				{ $$ = new CmdNode($CMDID, $cmdargs, g_lingo->_compi
 	| tHILITE chunk '\n'				{ $$ = new HiliteNode($chunk); }
 	| tHILITE chunk error '\n'				{ TRIM_GARBAGE($$, new HiliteNode($chunk)); }
 	| tASSERTERROR stmtoneliner			{ $$ = new AssertErrorNode($stmtoneliner); }
+	| cmddotted '\n'					{ $$ = dotCmd($cmddotted); if (!$$) YYABORT; }	// D7
+	| tDELETE dotted '\n'				{ $$ = new DeleteNode(dotTarget($dotted)); }	// D7
+	| tHILITE dotted '\n'				{ $$ = new HiliteNode(dotTarget($dotted)); }	// D7
 	;
 
 cmdargs: /* empty */									{
@@ -570,6 +698,21 @@ asgn: tPUT expr tINTO varorchunk '\n'	{ $$ = new PutIntoNode($expr, $varorchunk)
 	| tPUT expr tBEFORE varorchunk error '\n'	{ TRIM_GARBAGE($$, new PutBeforeNode($expr, $varorchunk)); }
 	| tSET varorthe to expr '\n'		{ $$ = new SetNode($varorthe, $expr); }
 	| tSET varorthe to expr error '\n'	{ TRIM_GARBAGE($$, new SetNode($varorthe, $expr)); }
+	| CMDID tEQ expr '\n'				{ // D7
+		if (g_director->getVersion() >= 700) {
+			$$ = new SetNode(new VarNode($CMDID), $expr);
+		} else {
+			yyerror("syntax error, unexpected tEQ");
+			delete $expr;
+			TRIM_GARBAGE($$, new CmdNode($CMDID, new NodeList, g_lingo->_compiler->_linenumber - 1));
+		} }
+	| cmddotted tEQ expr '\n'			{ $$ = dotAssign($cmddotted, $expr); if (!$$) YYABORT; }	// D7
+	| tCMDTHE ID tEQ expr '\n'			{ $$ = new SetNode(new TheNode($ID), $expr); }	// D7
+	| tCMDTHE ID tOF writabletheobj tEQ expr '\n'	{ $$ = new SetNode(new TheOfNode($ID, $writabletheobj), $expr); }	// D7
+	| tSET dotted to expr '\n'			{ $$ = dotAssign($dotted, $expr); if (!$$) YYABORT; }	// D7
+	| tPUT expr tINTO dotted '\n'		{ $$ = new PutIntoNode($expr, dotTarget($dotted)); }	// D7
+	| tPUT expr tAFTER dotted '\n'		{ $$ = new PutAfterNode($expr, dotTarget($dotted)); }	// D7
+	| tPUT expr tBEFORE dotted '\n'		{ $$ = new PutBeforeNode($expr, dotTarget($dotted)); }	// D7
 	;
 
 to: tTO | tEQ ;
@@ -618,6 +761,23 @@ endif: /* empty */	{
 
 		}
 	| tENDIF '\n' ;
+
+// The lexer returns tCASEOF for the `of` at the end of the line, and tCASELABEL
+// at the start of lines with the values of a branch.
+case: tCASE expr tCASEOF '\n' caselist otherwise tENDCASE '\n'	{ $$ = new CaseNode($expr, $caselist, $otherwise); } ;
+
+caselist: /* empty */				{ $$ = new Common::Array<NodeList *>; }
+	| caselist[prev] '\n'			{ $$ = $prev; }
+	| caselist[prev] tCASELABEL nonemptyexprlist[values] ':' stmtlist	{
+		$prev->push_back($values);
+		$prev->push_back($stmtlist);
+		$$ = $prev; }
+	;
+
+otherwise: /* empty */				{ $$ = new NodeList; }
+	| tOTHERWISE ':' stmtlist		{ $$ = $stmtlist; }
+	| tOTHERWISE stmtlist			{ $$ = $stmtlist; }
+	;
 
 loop: tREPEAT tWHILE expr '\n' stmtlist tENDREPEAT '\n' {
 		$$ = new RepeatWhileNode($expr, $stmtlist); }
@@ -695,12 +855,20 @@ stmtlistline_insideif: '\n'			{ $$ = nullptr; }
 
 // EXPRESSION
 
-simpleexpr_nounarymath:
+simpleexpr_nounarymath: primary
+	| dotted
+	| tNOT simpleexpr[arg]  %prec tUNARY	{ $$ = new UnaryOpNode(LC::c_not, $arg); }
+	| chunk
+	| object
+	| the
+	;
+
+// What a dot or an index can follow
+primary:
 	  tINT							{ $$ = new IntNode($tINT); }
 	| tFLOAT						{ $$ = new FloatNode($tFLOAT); }
 	| tSYMBOL						{ $$ = new SymbolNode($tSYMBOL); }	// D3
 	| tSTRING						{ $$ = new StringNode($tSTRING); }
-	| tNOT simpleexpr[arg]  %prec tUNARY	{ $$ = new UnaryOpNode(LC::c_not, $arg); }
 	| ID '(' ')'					{ $$ = new FuncNode($ID, new NodeList); }
 	| ID '(' nonemptyexprlist[args] trailingcomma ')'	{ $$ = new FuncNode($ID, $args); }
 	| ID '(' var[method] expr_nounarymath trailingcomma ')'	{
@@ -714,12 +882,42 @@ simpleexpr_nounarymath:
 		$args->insert_at(0, $expr_nounarymath);
 		$args->insert_at(0, $method);
 		$$ = new FuncNode($ID, $args); }
-	| '(' expr ')'					{ $$ = $expr; } ;
+	| ID tREFPAREN dotargs			{ $$ = new FuncNode($ID, $dotargs); }
+	| '(' expr ')'					{ $$ = $expr; }
+	| tTHE ID						{ $$ = new TheNode($ID); }
 	| var
-	| chunk
-	| object
-	| the
 	| list
+	;
+
+dotbase: primary
+	| dotted
+	;
+
+// The lexer returns these tokens only in D7 and later. tREFPAREN is the parenthesis
+// of a function or a method which something follows, so that `member("x").text` is
+// not taken for `member (("x").text)`.
+dotted: dotbase tDOT tVARID			{ $$ = dotProp($dotbase, $tVARID); }
+	| dotbase tDOT tVARID tREFPAREN dotargs	{ $$ = dotMethod($dotbase, $tVARID, $dotargs); }
+	| dotbase tINDEX expr ']'		{ $$ = dotIndex($dotbase, $expr, nullptr); }
+	| dotbase tINDEX expr[start] tRANGE expr[end] ']'	{ $$ = dotIndex($dotbase, $start, $end); }
+	;
+
+dotargs: ')'						{ $$ = new NodeList; }
+	| nonemptyexprlist[args] trailingcomma ')'	{ $$ = $args; }
+	;
+
+// The same at the start of a statement, which can't be a keyword like `else`
+cmdbase: CMDID						{ $$ = new VarNode($CMDID); }
+	| CMDID tREFPAREN dotargs		{ $$ = new FuncNode($CMDID, $dotargs); }
+	| tCMDTHE ID					{ $$ = new TheNode($ID); }
+	| '(' expr ')'					{ $$ = $expr; }
+	| cmddotted
+	;
+
+cmddotted: cmdbase tDOT tVARID			{ $$ = dotProp($cmdbase, $tVARID); }
+	| cmdbase tDOT tVARID tREFPAREN dotargs	{ $$ = dotMethod($cmdbase, $tVARID, $dotargs); }
+	| cmdbase tINDEX expr ']'		{ $$ = dotIndex($cmdbase, $expr, nullptr); }
+	| cmdbase tINDEX expr[start] tRANGE expr[end] ']'	{ $$ = dotIndex($cmdbase, $start, $end); }
 	;
 
 var: ID							{ $$ = new VarNode($ID); } ;
@@ -732,7 +930,12 @@ varorthe: var
 	| writablethe
 	;
 
-chunk: tFIELD refargs		{ $$ = new FuncNode(new Common::String("field"), $refargs); }
+chunk: tFIELD simpleexpr[m] tOF tCASTLIB simpleexpr[l] {
+		NodeList *args = new NodeList;
+		args->push_back($m);
+		args->push_back($l);
+		$$ = new FuncNode(new Common::String("field"), args);	}
+	| tFIELD refargs		{ $$ = new FuncNode(new Common::String("field"), $refargs); }
 	| tCAST simpleexpr[m] tOF tCASTLIB simpleexpr[l] {
 		NodeList *args = new NodeList;
 		args->push_back($m);
@@ -794,8 +997,7 @@ refargs: simpleexpr								{
 		$$ = $args; }
 	;
 
-the: tTHE ID							{ $$ = new TheNode($ID); }
-	| tTHE ID tOF theobj				{ $$ = new TheOfNode($ID, $theobj); }
+the: tTHE ID tOF theobj				{ $$ = new TheOfNode($ID, $theobj); }
 	| tTHE tNUMBER tOF theobj			{ $$ = new TheOfNode(new Common::String("number"), $theobj); }
 	| thedatetime
 	| thenumberof

@@ -310,6 +310,8 @@ void MacFontManager::loadFonts() {
 void MacFontManager::loadJapaneseFonts() {
 	if (_japaneseFontsLoaded)
 		return;
+	// Also when they or FreeType are missing, not to look for them with each text
+	_japaneseFontsLoaded = true;
 
 #ifdef USE_FREETYPE2
 	Common::Archive *dat;
@@ -345,9 +347,6 @@ void MacFontManager::loadJapaneseFonts() {
 #else
 	warning("Japanese fonts require FreeType");
 #endif
-
-	// Set this to true even if we don't have FreeType so we don't spam warnings.
-	_japaneseFontsLoaded = true;
 }
 
 void MacFontManager::loadFonts(Common::SeekableReadStream *stream) {
@@ -500,6 +499,12 @@ const Font *MacFontManager::getFont(MacFont *macFont) {
 
 	int aliasForId = getFontAliasForId(macFont->getId());
 	if (aliasForId > -1) {
+		const FontInfo *info = _fontInfo[macFont->getId()];
+		if (info->keepsName) {
+			// The text keeps its font
+			MacFont replacement(aliasForId, macFont->getSize(), macFont->getSlant());
+			return getFont(&replacement);
+		}
 		macFont->setId(aliasForId);
 	}
 
@@ -542,7 +547,7 @@ const Font *MacFontManager::getFont(MacFont *macFont) {
 			const Graphics::WinFont *winfont = (const Graphics::WinFont *)font;
 
 			if (winfont->getFontSizeInPointsAtDPI(72) != macFont->getSize()) {
-				Common::String fullFontName = Common::String::format("%s-%d-%d", winfont->getName().c_str(), winfont->getStyle(), winfont->getFontSizeInPointsAtDPI(72));
+				Common::String fullFontName = Common::String::format("%s-%d-%d", winfont->getName().c_str(), winfont->getStyle(), macFont->getSize());
 
 				if (_winFontRegistry.contains(fullFontName)) {
 					font = _winFontRegistry.getVal(fullFontName);
@@ -736,7 +741,8 @@ int MacFontManager::registerFontName(Common::String name, int preferredId) {
 		info->lang = Common::JA_JPN;
 		info->encoding = Common::kWindows932; // default to Shift JIS
 	} else {
-		info->encoding = Common::kMacRoman;
+		// A Windows font of the game has its own characters above 127
+		info->encoding = _winFontRegistry.contains(name) ? Common::kWindows1252 : Common::kMacRoman;
 	}
 	_fontInfo[id] = info;
 	_fontIds[name] = id;
@@ -813,7 +819,7 @@ bool MacFontManager::hasFont(const Common::String &name, bool windows) {
 	return false;
 }
 
-int MacFontManager::registerMissingFont(const Common::String &name, int replacementId) {
+int MacFontManager::registerMissingFont(const Common::String &name, int replacementId, bool keepName) {
 	const Common::String key = Common::String::format("%s\n%d", name.c_str(), replacementId);
 	if (_fontIds.contains(key))
 		return _fontIds[key];
@@ -826,6 +832,7 @@ int MacFontManager::registerMissingFont(const Common::String &name, int replacem
 	info->encoding = Common::kMacRoman;
 	info->aliasForId = replacementId;
 	info->isMissing = true;
+	info->keepsName = keepName || name.empty();
 	_fontInfo[id] = info;
 	_fontIds[key] = id;
 	return id;
@@ -1141,6 +1148,8 @@ Common::String MacFontManager::getFontName(uint16 id) {
 		warning("MacFontManager::getFontName: No _fontInfo entry for font ID %d", id);
 		return "";
 	}
+	if (_fontInfo[id]->keepsName)
+		return _fontInfo[id]->name;
 	const int aliasForId = getFontAliasForId(id);
 	if (aliasForId > -1) {
 		return getFontName(aliasForId);

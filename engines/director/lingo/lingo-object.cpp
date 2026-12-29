@@ -222,9 +222,13 @@ static const struct PredefinedProto {
 	{ "instanceRespondsTo",		LM::m_instanceRespondsTo,	 1, 1,	kXObj,					300 },	// D3
 	{ "messageList",			LM::m_messageList,			 0, 0,	kXObj,					300 },	// D3
 	{ "name",					LM::m_name,					 0, 0,	kXObj,					300 },	// D3
-	{ "perform",				LM::m_perform,				-1, 0,	kFactoryObj | kXObj,	300 },	// D3
+	{ "perform",				LM::m_perform,				-1, 0,	kFactoryObj | kXObj,	200 },	// D2
 	{ "put",					LM::m_put,					 2, 2,	kFactoryObj,			200 },	// D2
 	{ "respondsTo",				LM::m_respondsTo,			 1, 1,	kXObj,					200 },	// D2
+
+	// script object
+	{ "handler",				LM::m_handler,				 1, 1,	kScriptObj,				700 },	// D7
+	{ "handlers",				LM::m_handlers,				 0, 0,	kScriptObj,				700 },	// D7
 
 	// script object and Xtra
 	{ "birth",					LM::m_new,					-1, 0,	kScriptObj | kXtraObj,	400 },	// D4
@@ -612,6 +616,7 @@ ScriptContext::ScriptContext(Common::String name, ScriptType type, int id, uint1
 ScriptContext::ScriptContext(const ScriptContext &sc) : Object<ScriptContext>(sc) {
 	_scriptType = sc._scriptType;
 	_functionNames = sc._functionNames;
+	_definedNames = sc._definedNames;
 	for (auto &it : sc._functionHandlers) {
 		_functionHandlers[it._key] = it._value;
 		_functionHandlers[it._key].ctx = this;
@@ -670,12 +675,27 @@ Symbol ScriptContext::define(const Common::String &name, ScriptData *code, Commo
 		debugC(1, kDebugCompile, "<end define code>");
 	}
 
+	if (!_functionHandlers.contains(name))
+		_definedNames.push_back(name);
 	_functionHandlers[name] = sym;
 	if (g_lingo->_eventHandlerTypeIds.contains(name)) {
 		_eventHandlers[g_lingo->_eventHandlerTypeIds[name]] = sym;
 	}
 
 	return sym;
+}
+
+// D6+ calls the statements outside of the handlers of a score script like handlers of these events
+void ScriptContext::defineGenericHandlers() {
+	if (!_eventHandlers.contains(kEventGeneric))
+		return;
+	const Symbol sym = _eventHandlers[kEventGeneric];
+	for (LEvent event : { kEventExitFrame, kEventMouseUp }) {
+		if (!_eventHandlers.contains(event)) {
+			_eventHandlers[event] = sym;
+			_functionHandlers[g_lingo->_eventHandlerTypes[event]] = sym;
+		}
+	}
 }
 
 Symbol ScriptContext::getMethod(const Common::String &methodName) {
@@ -881,10 +901,37 @@ void LM::m_respondsTo(int nargs) {
 	}
 }
 
+static Datum makeSymbol(const char *name) {
+	Datum d = Common::String(name);
+	d.type = SYMBOL;
+	return d;
+}
+
+// Both without the ancestor
+void LM::m_handler(int nargs) {
+	const ScriptContext *me = static_cast<ScriptContext *>(g_lingo->_state->me.u.obj);
+	const Datum name = g_lingo->pop();
+	if (name.type != SYMBOL && name.type != STRING) {
+		g_lingo->lingoError("Symbol expected");
+		return;
+	}
+	g_lingo->push(Datum(me->_functionHandlers.contains(name.asString()) ? 1 : 0));
+}
+
+void LM::m_handlers(int nargs) {
+	const ScriptContext *me = static_cast<ScriptContext *>(g_lingo->_state->me.u.obj);
+	Datum list;
+	list.type = ARRAY;
+	list.u.farr = new FArray;
+	for (auto &it : me->_definedNames)
+		list.u.farr->arr.push_back(makeSymbol(it.c_str()));
+	g_lingo->push(list);
+}
+
 // Window
 
 Common::String Window::asString() {
-	return "window \"" + getName() + "\"";
+	return g_director->getStage() == this ? Common::String("(the stage)") : "(window \"" + getName() + "\")";
 }
 
 bool Window::hasProp(const Common::String &propName) {
@@ -1045,18 +1092,20 @@ void LM::m_open(int nargs) {
 }
 
 void LM::m_moveToBack(int nargs) {
-	g_lingo->printSTUBWithArglist("m_moveToBack", nargs);
+	Window *me = static_cast<Window *>(g_lingo->_state->me.u.obj);
 	g_lingo->dropStack(nargs);
+	// Behind the stage as well
+	g_director->_wm->moveWindowToBack(me->getId());
 }
 
 void LM::m_moveToFront(int nargs) {
 	Window *me = static_cast<Window *>(g_lingo->_state->me.u.obj);
 	me->ensureMovieIsLoaded();
 
-	bool wasActive = (g_director->_wm->getActiveWindow() == me->getId());
-	g_director->_wm->setActiveWindow(me->getId());
+	bool wasVisible = me->_window->isVisible();
+	me->setVisible(true);
 
-	if (!wasActive)
+	if (!wasVisible)
 		me->sendWindowEvent(kEventOpenWindow);
 }
 

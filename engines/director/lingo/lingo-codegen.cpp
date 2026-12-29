@@ -94,7 +94,7 @@ namespace Director {
 class NodeStore {
 public:
 	explicit NodeStore(Node *node) : _node(node) {
-		_node->startOffset = g_lingo->_compiler->_currentAssembly->size() - 1;
+		_node->startOffset = g_lingo->_compiler->_currentAssembly->size();
 	}
 	~NodeStore() { _node->endOffset = g_lingo->_compiler->_currentAssembly->size() - 1; }
 
@@ -117,6 +117,7 @@ LingoCompiler::LingoCompiler() {
 
 	_inFactory = false;
 	_currentLoop = nullptr;
+	_openCases = 0;
 	_refMode = false;
 
 	_hadError = false;
@@ -250,13 +251,10 @@ ScriptContext *LingoCompiler::compileLingo(const Common::U32String &code, LingoA
 	}
 
 	// Register this context's functions with the containing archive.
-	if (_assemblyArchive) {
-		for (auto &it : _assemblyContext->_functionHandlers) {
-			if (!_assemblyArchive->functionHandlers.contains(it._key)) {
-				_assemblyArchive->functionHandlers[it._key] = it._value;
-			}
-		}
-	}
+	if (_assemblyArchive)
+		_assemblyArchive->addFunctionHandlers(_assemblyContext);
+	if (_assemblyContext->_scriptType == kScoreScript && g_director->getVersion() >= 600)
+		_assemblyContext->defineGenericHandlers();
 
 	delete _methodVars;
 	_methodVars = nullptr;
@@ -430,6 +428,13 @@ void LingoCompiler::registerFactory(Common::String &name) {
 			(*_assemblyArchive->factoryContexts[_assemblyId])[name] = _assemblyContext;
 		}
 	}
+}
+
+// Lets the jump at pos go to the end of the code so far
+void LingoCompiler::patchJump(uint pos) {
+	inst offset = nullptr;
+	WRITE_UINT32(&offset, _currentAssembly->size() - pos);
+	(*_currentAssembly)[pos + 1] = offset;
 }
 
 void LingoCompiler::updateLoopJumps(uint nextTargetPos, uint exitTargetPos) {
@@ -705,7 +710,7 @@ bool LingoCompiler::visitSetNode(SetNode *node) {
 		case kFuncNode:
 			{
 				FuncNode *func = static_cast<FuncNode *>(the->obj);
-				if (func->args->size() == 1) {
+				if (func->args->size() == 1 || func->name->equalsIgnoreCase("field")) {
 					if (func->name->equalsIgnoreCase("cast")) {
 						int fieldId = getTheFieldID(kTheCast, *the->prop, true);
 						if (fieldId >= 0) {
@@ -722,7 +727,11 @@ bool LingoCompiler::visitSetNode(SetNode *node) {
 						int fieldId = getTheFieldID(kTheField, *the->prop, true);
 						if (fieldId >= 0) {
 							COMPILE(node->val);
-							COMPILE((*func->args)[0]);
+							if (func->args->size() == 1) {
+								COMPILE((*func->args)[0]);
+							} else {
+								COMPILE_REF(func); // with a castLib
+							}
 							code1(LC::c_theentityassign);
 							codeInt(kTheField);
 							codeInt(fieldId);
@@ -821,6 +830,15 @@ bool LingoCompiler::visitSetNode(SetNode *node) {
 		return false;
 	}
 
+	if (node->var->type == kDotNode) {
+		DotNode *dot = static_cast<DotNode *>(node->var);
+		COMPILE(dot->obj);
+		COMPILE(node->val);
+		code1(LC::cb_objectfieldassign);
+		codeString(dot->prop->c_str());
+		return true;
+	}
+
 	if (node->var->type == kVarNode) {
 		registerMethodVar(*static_cast<VarNode *>(node->var)->name);
 	}
@@ -910,11 +928,62 @@ bool LingoCompiler::visitIfElseStmtNode(IfElseStmtNode *node) {
 	return true;
 }
 
+/* CaseNode */
+
+// The values of the case statements are on the stack
+void LingoCompiler::dropCases(uint count) {
+	if (count) {
+		code1(LC::c_stackdrop);
+		codeInt(count);
+	}
+}
+
+bool LingoCompiler::visitCaseNode(CaseNode *node) {
+	NodeStore store(node);
+	COMPILE(node->expr);
+	_openCases++;
+
+	Common::Array<uint> endJumps;
+	for (uint n = 0; n + 1 < node->branches->size(); n += 2) {
+		NodeList *values = (*node->branches)[n];
+		NodeList *stmts = (*node->branches)[n + 1];
+		Common::Array<uint> matchJumps;
+		uint nextPos = 0;
+		for (uint j = 0; j < values->size(); j++) {
+			code1(LC::c_stackpeek);
+			codeInt(0);
+			COMPILE((*values)[j]);
+			code1(LC::c_eq);
+			nextPos = _currentAssembly->size();
+			code2(LC::c_jumpifz, nullptr);
+			if (j + 1 < values->size()) {
+				matchJumps.push_back(_currentAssembly->size());
+				code2(LC::c_jump, nullptr);
+				patchJump(nextPos);
+			}
+		}
+		for (auto &it : matchJumps)
+			patchJump(it);
+		COMPILE_LIST(stmts);
+		endJumps.push_back(_currentAssembly->size());
+		code2(LC::c_jump, nullptr);
+		patchJump(nextPos);
+	}
+	COMPILE_LIST(node->otherwise);
+	for (auto &it : endJumps)
+		patchJump(it);
+
+	_openCases--;
+	dropCases(1);
+	return true;
+}
+
 /* RepeatWhileNode */
 
 bool LingoCompiler::visitRepeatWhileNode(RepeatWhileNode *node) {
 	NodeStore store(node);
 	LoopNode *prevLoop = _currentLoop;
+	node->openCases = _openCases;
 	_currentLoop = node;
 
 	uint startPos = _currentAssembly->size();
@@ -945,6 +1014,7 @@ bool LingoCompiler::visitRepeatWhileNode(RepeatWhileNode *node) {
 bool LingoCompiler::visitRepeatWithToNode(RepeatWithToNode *node) {
 	NodeStore store(node);
 	LoopNode *prevLoop = _currentLoop;
+	node->openCases = _openCases;
 	_currentLoop = node;
 
 	COMPILE(node->start);
@@ -997,6 +1067,7 @@ bool LingoCompiler::visitRepeatWithToNode(RepeatWithToNode *node) {
 bool LingoCompiler::visitRepeatWithInNode(RepeatWithInNode *node) {
 	NodeStore store(node);
 	LoopNode *prevLoop = _currentLoop;
+	node->openCases = _openCases;
 	_currentLoop = node;
 
 	COMPILE(node->list);
@@ -1056,6 +1127,7 @@ bool LingoCompiler::visitNextRepeatNode(NextRepeatNode *node) {
 		warning("BUILDBOT: LingoCompiler::visitNextRepeatNode: next repeat not inside repeat loop");
 		return false;
 	}
+	dropCases(_openCases - _currentLoop->openCases);
 	_currentLoop->nextRepeats.push_back(_currentAssembly->size());
 	code2(LC::c_jump, nullptr);
 	return true;
@@ -1069,6 +1141,7 @@ bool LingoCompiler::visitExitRepeatNode(ExitRepeatNode *node) {
 		warning("BUILDBOT: LingoCompiler::visitExitRepeatLoop: exit repeat not inside repeat loop");
 		return false;
 	}
+	dropCases(_openCases - _currentLoop->openCases);
 	_currentLoop->exitRepeats.push_back(_currentAssembly->size());
 	code2(LC::c_jump, nullptr);
 	return true;
@@ -1235,6 +1308,14 @@ bool LingoCompiler::visitFuncNode(FuncNode *node) {
 	NodeStore store(node);
 	if (node->name->equalsIgnoreCase("field") && node->args->size() >= 1) {
 		COMPILE((*node->args)[0]);
+		if (g_director->getVersion() >= 500) {
+			if (node->args->size() >= 2) {
+				COMPILE((*node->args)[1]);
+			} else {
+				code1(LC::c_intpush);
+				codeInt(0); // any castLib
+			}
+		}
 		if (_refMode) {
 			code1(LC::c_fieldref);
 		} else {
@@ -1278,6 +1359,16 @@ bool LingoCompiler::visitVarNode(VarNode *node) {
 		return true;
 	}
 	codeVarGet(*node->name);
+	return true;
+}
+
+/* DotNode */
+
+bool LingoCompiler::visitDotNode(DotNode *node) {
+	NodeStore store(node);
+	COMPILE(node->obj);
+	code1(node->isRef ? LC::cb_objectfieldrefpush : LC::cb_objectfieldpush);
+	codeString(node->prop->c_str());
 	return true;
 }
 
@@ -1382,7 +1473,7 @@ bool LingoCompiler::visitTheOfNode(TheOfNode *node) {
 	case kFuncNode:
 		{
 			FuncNode *func = static_cast<FuncNode *>(node->obj);
-			if (func->args->size() == 1) {
+			if (func->args->size() == 1 || func->name->equalsIgnoreCase("field")) {
 				if (func->name->equalsIgnoreCase("cast")) {
 					int fieldId = getTheFieldID(kTheCast, *node->prop, true);
 					if (fieldId >= 0) {
@@ -1397,7 +1488,11 @@ bool LingoCompiler::visitTheOfNode(TheOfNode *node) {
 				if (func->name->equalsIgnoreCase("field")) {
 					int fieldId = getTheFieldID(kTheField, *node->prop, true);
 					if (fieldId >= 0) {
-						COMPILE((*func->args)[0]);
+						if (func->args->size() == 1) {
+							COMPILE((*func->args)[0]);
+						} else {
+							COMPILE_REF(func); // with a castLib
+						}
 						code1(LC::c_theentitypush);
 						codeInt(kTheField);
 						codeInt(fieldId);

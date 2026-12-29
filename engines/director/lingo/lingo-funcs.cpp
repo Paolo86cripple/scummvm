@@ -68,15 +68,17 @@ void Lingo::func_goto(Datum &frame, Datum &movie, bool calledfromgo) {
 	if (movie.type != VOID) {
 		Common::String movieFilenameRaw = movie.asString();
 
-		if (!stage->setNextMovie(movieFilenameRaw))
+		if (!stage->setNextMovie(movieFilenameRaw)) {
+			callAlertHook("File error", movieFilenameRaw, "movie");
 			return;
+		}
 
 		// If we reached here from b_go, and the movie is getting swapped out,
 		// reset all of the custom event handlers.
 		if (calledfromgo)
 			resetLingoGo();
 
-		if (_updateMovieEnabled) {
+		if (g_director->getCurrentMovie()->_updateMovieEnabled) {
 			// Save the movie when branching to another movie.
 			LB::b_saveMovie(0);
 		}
@@ -235,7 +237,7 @@ void Lingo::func_play(Datum &frame, Datum &movie) {
 void Lingo::func_cursor(Datum cursorDatum) {
 	Window *stage = _vm->getCurrentWindow();
 	Score *score = stage->getCurrentMovie()->getScore();
-	if (cursorDatum.type == ARRAY){
+	if (cursorDatum.type == ARRAY || cursorDatum.type == CASTREF) {
 		score->_defaultCursor.readFromCast(cursorDatum);
 	} else {
 		score->_defaultCursor.readFromResource(cursorDatum);

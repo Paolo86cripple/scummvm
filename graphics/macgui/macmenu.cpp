@@ -48,7 +48,6 @@ enum {
 	kMenuRightDropdownPadding = 15,
 	kMenuDropdownItemHeight = 16,
 	kMenuItemHeight = 20,
-	kMenuAcceleratorWidth = 24,	// The same for all letters
 	kMenuWin95LeftDropdownPadding = 34,
 	kMenuWin95RightDropdownPadding = 57,
 	kMenuWin95DropdownItemHeight = 20
@@ -703,103 +702,85 @@ void MacMenu::clearSubMenu(int id) {
 	menu->submenu->highlight = -1;
 }
 
+void MacMenu::appendMarkedItems(MacMenuSubMenu *submenu, const Common::String &items, int commandId) {
+	Common::String text;
+	int style = 0;
+	char shortcut = 0;
+	byte mark = 0;
+	byte icon = 0;
+	bool enabled = true;
+
+	for (uint i = 0; i <= items.size(); i++) {
+		const char next = i + 1 < items.size() ? items[i + 1] : 0;
+		switch (i < items.size() ? items[i] : ';') {
+		case ';':
+		case '\r': {
+			// Without a text there is no item, its marks belong to the next one
+			if (text.empty())
+				break;
+			if (text[0] == '-') {	// A line
+				text.clear();
+				enabled = false;
+			}
+			const int id = addMenuItem(submenu, text, commandId, style, shortcut, enabled, mark != 0);
+			submenu->items[id]->checkSymbol = mark;
+			submenu->items[id]->iconId = icon ? 256 + icon : 0;
+			text.clear();
+			style = shortcut = mark = icon = 0;
+			enabled = true;
+			break;
+		}
+		case '(':
+			enabled = false;
+			break;
+		case '/':
+			shortcut = next;
+			i += next != 0;
+			break;
+		case '!':
+			mark = next;
+			i += next != 0;
+			break;
+		case '^':
+			icon = next ? next - '0' : 0;
+			i += next != 0;
+			break;
+		case '<':
+			switch (next) {
+			case 'B':
+				style |= kMacFontBold;
+				break;
+			case 'I':
+				style |= kMacFontItalic;
+				break;
+			case 'U':
+				style |= kMacFontUnderline;
+				break;
+			case 'O':
+				style |= kMacFontOutline;
+				break;
+			case 'S':
+				style |= kMacFontShadow;
+				break;
+			default:
+				break;
+			}
+			i += next != 0;
+			break;
+		default:
+			text += items[i];
+		}
+	}
+}
+
 void MacMenu::createSubMenuFromString(int id, const char *str, int commandId) {
 	clearSubMenu(id);
 
-	Common::String string(str);
 	MacMenuSubMenu *submenu = getSubmenu(nullptr, id);
 
 	if (submenu == nullptr)
 		submenu = addSubMenu(nullptr, id);
-	appendMenu(submenu, string, commandId);
-}
-
-void MacMenu::appendMenu(MacMenuSubMenu *submenu, const Common::String &string, int commandId) {
-	Common::String item;
-
-	for (uint i = 0; i < string.size(); i++) {
-		while (i < string.size() && (string[i] != ';' && string[i] != '\r')) // Read token, consume \r for popup menu (MacPopUp)
-			item += string[i++];
-
-		if (item.lastChar() == ']') { // we have command id
-			item.deleteLastChar();
-
-			const char *p = strrchr(item.c_str(), '[');
-
-			p++;
-
-			if (p == NULL) {
-				error("MacMenu::createSubMenuFromString(): Malformed menu item: '%s', bad format for actionId", item.c_str());
-			}
-
-			commandId = atoi(p);
-
-			item = Common::String(item.c_str(), p - 1);
-		}
-
-		if ((item == "(-") || (item.hasPrefix("-"))) {
-			addMenuItem(submenu, NULL, 0);
-		} else {
-			bool enabled = true;
-			bool checked = false;
-			int style = 0;
-			char shortcut = 0;
-			const char *shortPtr = strrchr(item.c_str(), '/');
-			if (shortPtr != NULL) {
-				if (strlen(shortPtr) >= 2) {
-					shortcut = shortPtr[1];
-					item.deleteChar(shortPtr - item.c_str());
-					item.deleteChar(shortPtr - item.c_str());
-				} else {
-					// if we only have one / without shortcut key, we skip it.
-					item.deleteChar(shortPtr - item.c_str());
-					// error("MacMenu::createSubMenuFromString(): Unexpected shortcut: '%s', item '%s' in menu '%s'", shortPtr, item.c_str(), string.c_str());
-				}
-			}
-
-			while (item.size() >= 2 && item[item.size() - 2] == '<') {
-				char c = item.lastChar();
-				if (c == 'B') {
-					style |= kMacFontBold;
-				} else if (c == 'I') {
-					style |= kMacFontItalic;
-				} else if (c == 'U') {
-					style |= kMacFontUnderline;
-				} else if (c == 'O') {
-					style |= kMacFontOutline;
-				} else if (c == 'S') {
-					style |= kMacFontShadow;
-				} else if (c == 'C') {
-					style |= kMacFontCondense;
-				} else if (c == 'E') {
-					style |= kMacFontExtend;
-				}
-				item.deleteLastChar();
-				item.deleteLastChar();
-			}
-
-			Common::String tmpitem(item);
-			tmpitem.trim();
-			// is that any places locate a parenthese will disable the item, or only the first char and last char counts.
-			if (tmpitem.size() > 0 && (tmpitem[0] == '(' || tmpitem.lastChar() == '(')) {
-				enabled = false;
-
-				for (uint j = 0; j < item.size(); j++)
-					if (item[j] == '(') {
-						item.deleteChar(j);
-						break;
-					}
-			} else if (tmpitem.size() >= 2 && tmpitem[0] == '!' && (uint8)tmpitem[1] == 195) {
-				// this is the !√ situation, we need to set item checked, 195 represent √ in director
-				checked = true;
-				item = item.substr(2, Common::String::npos);
-			}
-
-			addMenuItem(submenu, item, commandId, style, shortcut, enabled, checked);
-		}
-
-		item.clear();
-	}
+	appendMarkedItems(submenu, str, commandId);
 }
 
 const Font *MacMenu::getMenuFont(int slant) {
@@ -934,7 +915,32 @@ int MacMenu::getItemHeight(const MacMenuItem *item) const {
 		return _menuDropdownItemHeight;
 	// Shadows and outlines make a Mac font higher
 	const bool isShadow = item->style & kMacFontShadow, isOutline = item->style & kMacFontOutline;
-	return _menuDropdownItemHeight + (isShadow && isOutline ? 4 : isShadow ? 3 : isOutline ? 2 : 0);
+	const int height = _menuDropdownItemHeight + (isShadow && isOutline ? 4 : isShadow ? 3 : isOutline ? 2 : 0);
+	return item->iconId ? MAX<int>(kMenuIconHeight, height) : height;
+}
+
+void MacMenu::drawIcon(ManagedSurface *g, const MacMenuItem *item, int x, int y, uint32 color) {
+	// Only the part which is drawn counts, it is in the middle of the place
+	Common::Rect part;
+	for (int pass = 0; pass < 2; pass++) {
+		for (uint row = 0; row < item->icon.size(); row++) {
+			for (int column = 0; column < kMenuIconSize; column++) {
+				if (!(item->icon[row] & (0x80000000 >> column)))
+					continue;
+				const Common::Rect pixel(column, row, column + 1, row + 1);
+				if (pass)
+					g->setPixel(x + column, y + row, color);
+				else if (part.isEmpty())
+					part = pixel;
+				else
+					part.extend(pixel);
+			}
+		}
+		if (!pass) {
+			x += (kMenuIconSize - part.width()) / 2 - part.left;
+			y += (kMenuIconSize - part.height()) / 2 - part.top;
+		}
+	}
 }
 
 int MacMenu::getItemsHeight(const MacMenuSubMenu *menu, uint count) const {
@@ -972,6 +978,9 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
 			if (!acceleratorText.empty()) {
 				width += _isWin95Look ? _font->getStringWidth(acceleratorText) : kMenuAcceleratorWidth;
 			}
+
+			if (item->iconId && !_isWin95Look)
+				width += kMenuIconSize;
 
 			if (item->submenu != nullptr) { // If we're drawing triangle
 				width += _font->getStringWidth("  ");
@@ -1332,8 +1341,14 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
 				underlineAccelerator(s, _font, utxt, tx + accOff, ty, shortcutPos, color);
 			} else {
 				const Font *font = getMenuFont(menu->items[i]->style);
+				int textX = tx;
+				if (menu->items[i]->iconId && !_isWin95Look) {
+					drawIcon(s, menu->items[i], tx, ty + 1, color);
+					textX += kMenuIconText;
+					ty += (getItemHeight(menu->items[i]) - _menuDropdownItemHeight) / 2;
+				}
 
-				font->drawString(s, text, tx, ty, r->width(), color, Graphics::kTextAlignLeft, 0, true);
+				font->drawString(s, text, textX, ty, r->width(), color, Graphics::kTextAlignLeft, 0, true);
 			}
 
 			if (menu->items[i]->checked) {

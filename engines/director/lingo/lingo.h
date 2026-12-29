@@ -182,7 +182,7 @@ struct Datum {	/* interpreter stack type */
 
 	const char *type2str(bool ilk = false) const;
 
-	int equalTo(const Datum &d, bool ignoreCase = false) const;
+	int equalTo(const Datum &d) const;
 	uint32 compareTo(const Datum &d) const;
 
 	bool operator==(const Datum &d) const;
@@ -264,6 +264,7 @@ struct CFrame {	/* proc/func call stack frame */
 	int				paramCount;			/* original number of arguments submitted */
 	Common::Array<Datum> paramList;		/* original argument list */
 	Window			*retWindow = nullptr;	/* window to restore on return */
+	bool			ignoreErrors = false;	/* an error only ends this frame, its value is VOID */
 };
 
 struct LingoEvent {
@@ -277,6 +278,8 @@ struct LingoEvent {
 	Common::Point mousePos;
 	int behaviorIndex;
 	AbstractObject *scriptInstance;
+	uint16 key = 0;	// Of a key event, more keys can follow before it is processed
+	int keyCode = 0;
 
 	LingoEvent(LEvent e, int ei, ScriptType st, bool pass, CastMemberID si = CastMemberID(), Common::Point mp = Common::Point(-1, -1), int bi = -1) {
 		event = e;
@@ -327,6 +330,7 @@ struct LingoArchive {
 	ScriptContext *getScriptContext(ScriptType type, uint16 id);
 	ScriptContext *findScriptContext(uint16 id);
 	Common::String getName(uint16 id);
+	void addFunctionHandlers(const ScriptContext *context);
 	Common::String formatFunctionList(const char *prefix);
 
 	void addCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr, uint32 preprocFlags = kLPPNone);
@@ -469,6 +473,9 @@ public:
 	void drop(uint num);
 
 	void lingoError(const char *s, ...);
+	int getFrameIgnoringErrors() const;
+	// Returns the answer of the handler, zero if there is none
+	int callAlertHook(const char *title, const Common::String &text, const char *source);
 
 	void func_mci(const Common::String &name);
 	void func_mciwait(const Common::String &name);
@@ -492,14 +499,20 @@ public:
 
 	// global kTheEntity
 	Datum _actorList;
+	Datum _alertHook;	// The object with the handler for errors, or 0
 	Datum _rendererServices;	// A RendererServicesObject, once it is used
 	Common::u32char_type_t _itemDelimiter;
 	bool _exitLock;
-	bool _preLoadEventAbort; // no-op, everything is always preloaded
 	Datum _searchPath;
+	bool _searchCurrentFolder = true;
+
+	// Only stored, everything is loaded at once
+	int _idleLoadMode = 0;
+	int _idleLoadPeriod = 0;
+	int _idleLoadTag = 0;
+	int _idleReadChunkSize = 32768;
 	bool _trace;	// state of movie's trace function
 	int _traceLoad; // internal Director verbosity level
-	bool _updateMovieEnabled;
 	bool _romanLingo;
 	Common::String _soundDevice;
 
@@ -535,11 +548,19 @@ public:
 	bool _freezePlay;
 	bool _playDone;
 	bool _abort;
+	bool _abortToFrame = false;	// Only up to the frame which ignores errors
 	bool _abortAll = false;	// Also the scripts which called this one, after an error
 	bool _expectError;
 	bool _caughtError;
+	bool _inAlertHook = false;
+	Common::String _errorForHook;	// Until the scripts have ended
 
 	TheEntityHash _theEntities;
+	bool _switchColorDepth = false;
+	bool _paletteMapping = false;
+	bool _safePlayer = false;
+	bool _soundKeepDevice = true;
+	bool _soundMixMedia = true;
 	TheEntityFieldHash _theEntityFields;
 
 	int _objectEntityId;
@@ -559,7 +580,6 @@ public:
 	Common::Array<Datum> _openXtraObjects;
 	OpenXLibsStateHash _openXtrasState;
 
-	Common::String _floatPrecisionFormat;
 
 public:
 	void push(Datum d);
@@ -602,15 +622,6 @@ public:
 	void executeImmediateScripts(Frame *frame);
 	void executePerFrameHook(int frame, int subframe, bool stepFrame = true);
 
-	// lingo-utils.cpp
-private:
-	Common::HashMap<uint32, Common::U32String> _charNormalizations;
-	void initCharNormalizations();
-
-public:
-	Common::String normalizeString(const Common::String &str);
-
-public:
 	void addBreakpoint(Breakpoint &bp);
 	bool delBreakpoint(int id);
 	Breakpoint *getBreakpoint(int id);

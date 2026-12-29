@@ -38,6 +38,7 @@ struct PropertyNode;
 struct InstanceNode;
 struct IfStmtNode;
 struct IfElseStmtNode;
+struct CaseNode;
 struct RepeatWhileNode;
 struct RepeatWithToNode;
 struct RepeatWithInNode;
@@ -60,6 +61,7 @@ struct PropPairNode;
 struct FuncNode;
 struct VarNode;
 struct ParensNode;
+struct DotNode;
 struct UnaryOpNode;
 struct BinaryOpNode;
 struct FrameNode;
@@ -104,6 +106,7 @@ enum NodeType {
 	kInstanceNode,
 	kIfStmtNode,
 	kIfElseStmtNode,
+	kCaseNode,
 	kRepeatWhileNode,
 	kRepeatWithToNode,
 	kRepeatWithInNode,
@@ -126,6 +129,7 @@ enum NodeType {
 	kFuncNode,
 	kVarNode,
 	kParensNode,
+	kDotNode,
 	kUnaryOpNode,
 	kBinaryOpNode,
 	kFrameNode,
@@ -175,6 +179,7 @@ public:
 	virtual bool visitInstanceNode(InstanceNode *node) = 0;
 	virtual bool visitIfStmtNode(IfStmtNode *node) = 0;
 	virtual bool visitIfElseStmtNode(IfElseStmtNode *node) = 0;
+	virtual bool visitCaseNode(CaseNode *node) = 0;
 	virtual bool visitRepeatWhileNode(RepeatWhileNode *node) = 0;
 	virtual bool visitRepeatWithToNode(RepeatWithToNode *node) = 0;
 	virtual bool visitRepeatWithInNode(RepeatWithInNode *node) = 0;
@@ -197,6 +202,7 @@ public:
 	virtual bool visitFuncNode(FuncNode *node) = 0;
 	virtual bool visitVarNode(VarNode *node) = 0;
 	virtual bool visitParensNode(ParensNode *node) = 0;
+	virtual bool visitDotNode(DotNode *node) = 0;
 	virtual bool visitUnaryOpNode(UnaryOpNode *node) = 0;
 	virtual bool visitBinaryOpNode(BinaryOpNode *node) = 0;
 	virtual bool visitFrameNode(FrameNode *node) = 0;
@@ -253,8 +259,9 @@ struct StmtNode : Node {
 struct LoopNode : StmtNode {
 	Common::Array<uint> nextRepeats;
 	Common::Array<uint> exitRepeats;
+	uint openCases; // around the loop
 
-	LoopNode(NodeType t) : StmtNode(t) {
+	LoopNode(NodeType t) : StmtNode(t), openCases(0) {
 		isLoop = true;
 	}
 	virtual ~LoopNode() {}
@@ -471,6 +478,28 @@ struct IfElseStmtNode : StmtNode {
 	}
 	virtual bool accept(NodeVisitor *visitor) {
 		return visitor->visitIfElseStmtNode(this);
+	}
+};
+
+/* CaseNode */
+
+// `case expr of` (D5+). The branches are pairs of values and statements.
+struct CaseNode : StmtNode {
+	Node *expr;
+	Common::Array<NodeList *> *branches;
+	NodeList *otherwise;
+
+	CaseNode(Node *exprIn, Common::Array<NodeList *> *branchesIn, NodeList *otherwiseIn)
+		: StmtNode(kCaseNode), expr(exprIn), branches(branchesIn), otherwise(otherwiseIn) {}
+	virtual ~CaseNode() {
+		delete expr;
+		for (auto &it : *branches)
+			deleteList(it);
+		delete branches;
+		deleteList(otherwise);
+	}
+	virtual bool accept(NodeVisitor *visitor) {
+		return visitor->visitCaseNode(this);
 	}
 };
 
@@ -755,9 +784,10 @@ struct PropPairNode : ExprNode {
 struct FuncNode : ExprNode {
 	Common::String *name;
 	NodeList *args;
+	bool isIndex; // made from obj[1] or obj.prop[1]
 
 	FuncNode(Common::String *nameIn, NodeList *argsIn)
-		: ExprNode(kFuncNode), name(nameIn), args(argsIn) {}
+		: ExprNode(kFuncNode), name(nameIn), args(argsIn), isIndex(false) {}
 	virtual ~FuncNode() {
 		delete name;
 		deleteList(args);
@@ -778,6 +808,25 @@ struct VarNode : ExprNode {
 	}
 	virtual bool accept(NodeVisitor *visitor) {
 		return visitor->visitVarNode(this);
+	}
+};
+
+/* DotNode */
+
+// The property in `obj.prop` (D7+). Methods and indexes are FuncNodes.
+struct DotNode : ExprNode {
+	Node *obj;
+	Common::String *prop;
+	bool isRef; // something follows, as in `obj.prop.word[1]`
+
+	DotNode(Node *objIn, Common::String *propIn)
+		: ExprNode(kDotNode), obj(objIn), prop(propIn), isRef(false) {}
+	virtual ~DotNode() {
+		delete obj;
+		delete prop;
+	}
+	virtual bool accept(NodeVisitor *visitor) {
+		return visitor->visitDotNode(this);
 	}
 };
 

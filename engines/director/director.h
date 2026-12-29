@@ -182,6 +182,7 @@ public:
 	Lingo *getLingo() const { return _lingo; }
 	Window *getStage() const { return _stage; }
 	Window *getCurrentWindow() const { return _currentWindow; }
+	Window *getFrontWindow() const;
 	Window *getOrCreateWindow(Common::String &name);
 	void forgetWindow(Window *window);
 	bool isWindowRegistered(Window *window) const;
@@ -314,6 +315,7 @@ public:
 
 	uint16 _key;
 	int _keyCode;
+	Common::KeyCode _heldKey; // Nothing if it is released again
 	byte _keyFlags;
 
 	LingoProfiler *_lingoProfiler = nullptr;
