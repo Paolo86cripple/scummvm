@@ -1332,6 +1332,20 @@ int Dialogs::whichItemHeld() {
 }
 
 /**
+ * Noir: a notebook clue that is held outside of the notebook is put back
+ * (deselected) by the right button. Returns true if a clue was dropped.
+ */
+bool Dialogs::dropHeldNotebookClue() {
+	if (TinselVersion != 3 || _heldItem == INV_NOICON)
+		return false;
+	const InventoryObject *invObj = getInvObject(_heldItem);
+	if (!invObj || !invObj->hasAttribute(InvObjAttr::NOTEBOOK_CLUE))
+		return false;
+	holdItem(INV_NOICON);
+	return true;
+}
+
+/**
  * Called from the cursor module when it re-initializes (at the start of
  * a new scene). For if we are holding something at scene-change time.
  */

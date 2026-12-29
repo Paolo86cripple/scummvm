@@ -35,6 +35,10 @@ int SetActorDest(MOVER *pMover, int x, int y, bool igPath, SCNHANDLE film);
 void SSetActorDest(MOVER *pActor);
 void DoMoveActor(MOVER *pMover);
 
+// Noir 3D movers step the model in 3D but let the 2D path finder pick the way
+void T3MoverSteppedTo(MOVER *pMover, int newx, int newy);
+void T3NextWaypoint(MOVER *pMover);
+
 void SetDefaultRefer(int32 defRefer);
 int GetLastLeadXdest();
 int GetLastLeadYdest();

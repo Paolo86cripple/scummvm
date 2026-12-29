@@ -1172,6 +1172,13 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 		} else if (pMover->UtargetX != -1 || pMover->UtargetY != -1) {
 			bool newLeg = false;
 
+			// Head for the path finder's current waypoint (it routes around
+			// blocking polygons and between path polygons); fall back to the
+			// final destination when it has none.
+			const bool haveWp = (pMover->targetX != -1 || pMover->targetY != -1);
+			const int wpX = haveWp ? pMover->targetX : pMover->UtargetX;
+			const int wpY = haveWp ? pMover->targetY : pMover->UtargetY;
+
 			if (!_ctx->wasMoving) {
 				debug(1, "T3MoverProcess: walk requested for actor %d, from (%d,%d) to (%d,%d)",
 					pMover->actorID, pMover->objX, pMover->objY,
@@ -1179,7 +1186,7 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 				_ctx->wasMoving = true;
 				_ctx->stuckTicks = 0;
 				newLeg = true;
-			} else if (_ctx->lastTargetX != pMover->UtargetX || _ctx->lastTargetY != pMover->UtargetY) {
+			} else if (_ctx->lastTargetX != wpX || _ctx->lastTargetY != wpY) {
 				debug(1, "T3MoverProcess: actor %d retargeted from (%d,%d) to (%d,%d) at (%d,%d)",
 					pMover->actorID, _ctx->lastTargetX, _ctx->lastTargetY,
 					pMover->UtargetX, pMover->UtargetY, pMover->objX, pMover->objY);
@@ -1187,13 +1194,13 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 			}
 
 			if (newLeg) {
-				_ctx->lastTargetX = pMover->UtargetX;
-				_ctx->lastTargetY = pMover->UtargetY;
+				_ctx->lastTargetX = wpX;
+				_ctx->lastTargetY = wpY;
 
 				if (!pMover->bPos3D)
 					T3Solve3DPosition(pMover);
 
-				_ctx->bTarget3D = NoirGroundPlaneTo3D(pMover->UtargetX, pMover->UtargetY,
+				_ctx->bTarget3D = NoirGroundPlaneTo3D(wpX, wpY,
 					_ctx->tgtX, _ctx->tgtY, _ctx->tgtZ);
 
 				int dir = pMover->bPos3D && _ctx->bTarget3D ?
@@ -1211,7 +1218,7 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 
 			// Retry a target if the view had no scale polygon at leg start.
 			if (!_ctx->bTarget3D)
-				_ctx->bTarget3D = NoirGroundPlaneTo3D(pMover->UtargetX, pMover->UtargetY,
+				_ctx->bTarget3D = NoirGroundPlaneTo3D(wpX, wpY,
 					_ctx->tgtX, _ctx->tgtY, _ctx->tgtZ);
 
 			if (pMover->bPos3D && _ctx->bTarget3D) {
@@ -1258,13 +1265,8 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 
 				// PC 4525D0 refreshes the current PATH after each committed
 				// step, keeping the previous PATH while inside an overlap.
-				const HPOLYGON path = InPolygon(sx, sy, PATH);
-				if (path != NOPOLY) {
-					if (pMover->bNoPath || pMover->hCpath == NOPOLY ||
-						!IsInPolygon(sx, sy, pMover->hCpath))
-						pMover->hCpath = path;
-					pMover->bNoPath = false;
-				}
+				// The path finder is told so it can re-plan on a new path.
+				T3MoverSteppedTo(pMover, sx, sy);
 			}
 
 			// Keep Z up to date with whichever path we're on.
@@ -1272,6 +1274,14 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 				SetMoverZ(pMover, pMover->objY, GetPolyZfactor(pMover->hCpath));
 			else
 				SetMoverZ(pMover, pMover->objY, GetPolyZfactor(FirstPathPoly()));
+
+			if (arrived && haveWp && (wpX != pMover->UtargetX || wpY != pMover->UtargetY)) {
+				// Reached an intermediate waypoint: pick the next one.
+				arrived = false;
+				T3NextWaypoint(pMover);
+				if (pMover->UtargetX == -1 && pMover->UtargetY == -1)
+					_ctx->wasMoving = false; // the path finder decided we're there
+			}
 
 			if (arrived) {
 				// Inline of GotThere() (which is static in move.cpp).

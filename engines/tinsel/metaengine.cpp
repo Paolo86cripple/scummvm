@@ -21,6 +21,7 @@
 
 #include "common/savefile.h"
 #include "common/config-manager.h"
+#include "common/tokenizer.h"
 #include "common/translation.h"
 
 #include "engines/advancedDetector.h"
@@ -237,6 +238,21 @@ bool TinselMetaEngine::removeSaveState(const char *target, int slot) const {
 }
 
 void TinselMetaEngine::registerDefaultSettings(const Common::String &target) const {
+	// ScummVM lists an engine option only if its flag is stored in the game's
+	// "guioptions", which is written when the game is added. Noir games added
+	// before the notebook option existed would never show it: add the flag.
+	if (!target.empty() && ConfMan.hasKey("gameid", target) && ConfMan.get("gameid", target) == "noir") {
+		// The config file stores the option descriptions ("gameOption2"), not the encoded bytes
+		const Common::String flag = Common::getGameGUIOptionsDescription(GAMEOPTION_NOIR_NOTEBOOK_ASSIST);
+		const Common::String guiOptions = ConfMan.get("guioptions", target);
+		bool has = false;
+		Common::StringTokenizer tok(guiOptions, " ");
+		while (!tok.empty())
+			has |= (tok.nextToken() == flag); // whole words only: gameOption2 vs gameOption20
+		if (!has)
+			ConfMan.set("guioptions", guiOptions.empty() ? flag : guiOptions + " " + flag, target);
+	}
+
 	ConfMan.registerDefault("noir_notebook_assist", false); // original behaviour by default
 	ConfMan.registerDefault("crop_black_bars", false); // show the black bars by default (original behaviour)
 }

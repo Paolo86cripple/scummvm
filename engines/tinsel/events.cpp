@@ -530,6 +530,10 @@ void PlayerEvent(PLR_EVENT pEvent, const Common::Point &coOrds) {
 	case PLR_LOOK:
 		REAL_ACTION_CHECK;
 
+		// Noir: right click with a notebook clue in hand deselects it
+		if (_vm->_dialogs->dropHeldNotebookClue())
+			break;
+
 		if ((TinselVersion >= 2) || !_vm->_dialogs->inventoryActive())
 			ProcessUserEvent(LOOK, coOrds, PLR_SRIGHT);
 		else

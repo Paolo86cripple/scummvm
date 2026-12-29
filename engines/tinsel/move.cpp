@@ -1742,6 +1742,45 @@ void MoveActor(MOVER *pMover) {
 }
 
 /**
+ * Noir: called by the 3D mover process after it committed a step to (newx, newy).
+ * Does what MoveActor() does after a step: keep track of the path polygon the
+ * actor is in and let the path finder re-plan when entering a new one.
+ */
+void T3MoverSteppedTo(MOVER *pMover, int newx, int newy) {
+	bool bNewPath = false;
+	HPOLYGON hPath = InPolygon(newx, newy, PATH);
+
+	if (hPath == NOPOLY) {
+		if (pMover->bNoPath)
+			return;
+		// May be marginally outside, or bIgPath may be set
+		hPath = pMover->hCpath;
+	} else if (pMover->bNoPath) {
+		pMover->bNoPath = false;
+		bNewPath = true;
+	} else if (hPath != pMover->hCpath && pMover->hCpath != NOPOLY &&
+			IsInPolygon(newx, newy, pMover->hCpath)) {
+		hPath = pMover->hCpath;
+	}
+
+	if (hPath != pMover->hCpath || bNewPath) {
+		// Re-planning needs a valid destination
+		if (pMover->bIgPath || (pMover->hUpath != NOPOLY && pMover->hIpath != NOPOLY))
+			EnteringNewPath(pMover, hPath, newx, newy);
+		else
+			pMover->hCpath = hPath;
+	}
+}
+
+/**
+ * Noir: the 3D mover reached its current waypoint (not the final destination):
+ * ask the path finder for the next one.
+ */
+void T3NextWaypoint(MOVER *pMover) {
+	NotMoving(pMover, pMover->objX, pMover->objY);
+}
+
+/**
  * Store the default refer type for the current scene.
  */
 void SetDefaultRefer(int32 defRefer) {

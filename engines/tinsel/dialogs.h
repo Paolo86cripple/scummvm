@@ -278,6 +278,7 @@ public:
 	void eventToInventory(PLR_EVENT pEvent, const Common::Point &coOrds);
 
 	int whichItemHeld();
+	bool dropHeldNotebookClue();
 
 	void holdItem(int item, bool bKeepFilm = false);
 	void dropItem(int item);
