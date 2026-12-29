@@ -54,6 +54,7 @@ public:
 private:
 	enum { kWidth = 1280, kHeight = 720, kFrameTime = 60, kChapter2FrameTime = 80, kSaveVersion = 1 };
 	static const byte kCemeteryVolume = 95;
+	static const byte kTreatmentVolume = 95;
 	enum { kTurnAround = 50, kHelpButton, kHotspotsButton, kInventoryButton, kAlmanacButton, kMenuButton, kSheriffButton };
 
 	struct State {
@@ -93,7 +94,8 @@ private:
 	bool poll(bool interactive);
 	// Chapter 2 advances the scene animations every eight 10 ms timer ticks.
 	uint animationFrameTime() const {
-		if ((_state.room == kGrave && _animation == 17) || (_state.room == kAlley && _animation == 18))
+		if ((_state.room == kGrave && _animation == 17) || (_state.room == kAlley && _animation == 18) ||
+				(_state.room == kScaffold && _camera.y))
 			return 80;
 		return _state.room / 1000 == 2 ? kChapter2FrameTime : kFrameTime;
 	}
@@ -125,6 +127,9 @@ private:
 	Hint chapter1Hint();
 	byte chapter1Spot(byte spot) const;
 	uint chapter1Label(byte spot) const;
+	uint chapter1Command(byte spot, Verb verb) const;
+	void updateCemeteryCommands();
+	bool lookingForSwede() const;
 	bool canAskForDonation(byte spot, byte item) const;
 	Common::U32String chapter1ItemCommand(byte spot, byte item) const;
 	byte walkZone() const;
@@ -133,9 +138,10 @@ private:
 	void turnAgatha(bool talking);
 	void drawAgatha();
 	void askAboutManual(bool usingItem);
-	void talkAboutCrypt();
-	void talkAboutCable();
-	void talkAboutGhosts();
+	bool talkAboutCrypt();
+	bool talkAboutCable();
+	bool talkAboutGhosts();
+	void sayGoodbyeToAgatha();
 	void talkOutside();
 	void endRigging();
 	void describeKilgore(bool painting);
@@ -164,7 +170,6 @@ private:
 	void enterWorkshop();
 	void advanceWorkshop();
 	void resetLuanneDelay();
-	void playLuanneRemark(uint row, uint variant);
 	void talkToLuanne();
 	void giveManual();
 	void takeManual();
@@ -187,20 +192,25 @@ private:
 	void graveAction(byte spot, Verb verb, byte item);
 
 	void startChapter2();
+	bool useFullHospitalActions() const { return !_demo || _restoredContent; }
+	Hint demoHint() const;
 	Hint chapter2Hint();
 	void openCasino(uint row);
 	void finishChapter2();
 
+	const Room *findRoom(uint id) const;
 	bool loadRoom(const Room &room);
 	bool loadWalkMap(const Room &room);
 	bool loadBackground(const Room &room, uint chunk);
-	void enter(SceneId id, Common::Point position, byte facing);
+	void enter(SceneId id, Common::Point position, byte facing, bool startAmbience = true);
 	void setCameraX(int x);
 	void updateCamera();
 	float playerScale(Common::Point position) const;
 	void walkTo(int x, int y, byte facing = 0xff);
-	void walkInView(Common::Point target, byte facing, uint32 speech = 0, bool projectToFloor = false);
-	void walkSegment(const RunawayWalkMap &map, Common::Point target, byte facing, uint32 speech);
+	void walkInView(Common::Point target, byte facing, uint32 speech = 0, bool freeWalk = false);
+	void startWalk(const RunawayWalkMap &map, Common::Point target, byte facing);
+	void stopWalk();
+	void walkSegment(const RunawayWalkMap &map, Common::Point target, byte facing, uint32 speech, bool npc = false);
 	void animate(uint chunk, uint first = 0, int last = -1, int companion = -1, uint32 speech = 0, bool npc = false);
 	void drawRoom();
 	void drawActor();
@@ -214,7 +224,9 @@ private:
 	void refuse();
 	void radiatorAction(bool look);
 	void refuseWeapon();
+	void refuseVacuum();
 	void combine(byte item);
+	Common::U32String hospitalInventoryCommand(byte item) const;
 	void combineChapter2(byte item);
 	void examineChapter2(byte item);
 	void showItem(byte item, uint32 speech);
@@ -233,6 +245,8 @@ private:
 	void askAboutPatients();
 
 	void talkToQuickle();
+	void advanceQuickle();
+	void askQuickle(uint visit);
 	void watchRepairs();
 	void advanceRepairs();
 	void talkToChuck();
@@ -252,8 +266,10 @@ private:
 	void talkToGabbo();
 
 	void gabboIntroduction();
+	void gabboReply(uint topic);
 	void gabboDialogue();
 	void enterRecreation(bool left);
+	void visitWashroom();
 	void drawRecreation();
 	void initRecreation();
 	byte recreationSpot(byte spot) const;
@@ -271,6 +287,8 @@ private:
 	void moveNice();
 	void talkToPalmer();
 	void drawPalmer();
+	void advancePalmerDialogue();
+	void palmerDismissal(bool timedOut);
 	void drawTelevision();
 	void televisionAction(byte spot, Verb verb, byte item);
 	void changeChannels();
@@ -289,8 +307,9 @@ private:
 	void playPlayerFrames(uint first, uint last);
 	void tryHatch();
 	void talkToMarcelo();
-	void askAboutAct();
-	void askAboutFlower();
+	int chooseMarcelo(Common::Array<Choice> &options);
+	bool askAboutAct();
+	bool askAboutFlower();
 	void useOnMarcelo(byte item);
 	void performAct(uint row);
 
@@ -300,10 +319,10 @@ private:
 	void endAction(byte spot);
 
 	void startChapter4();
-	void fanAction(Verb verb);
+	void fanAction(Verb verb, byte item);
 	void showHospitalHints();
 	Hint chapter4Hint(uint topic);
-	void gabboReturnDialogue();
+	bool gabboReturnDialogue();
 	void enterDucts(byte entrance);
 	void drawDucts();
 	void ductsAction(byte spot, Verb verb, byte item);
@@ -311,8 +330,10 @@ private:
 	void drawTreatment();
 	void treatmentAction(byte spot, Verb verb, byte item);
 	void poolAction(byte spot, Verb verb, byte item);
+	void jumpFromPool();
 	void enterKurgan(bool ladder);
 	void kurganAction(byte spot, Verb verb, byte item);
+	void panToLadder(int targetY);
 	void incineratorAction(byte spot, Verb verb, byte item);
 	void drawBars();
 	void barsAction(byte spot, Verb verb, byte item);
@@ -324,6 +345,7 @@ private:
 	void advanceOffice();
 	void drawOffice();
 	void officeAction(byte spot, Verb verb, byte item);
+	void officeCloseup(uint row, uint variant);
 	void takeCoffee();
 	void showKurgan(int step);
 	void checkKurgan();
@@ -341,7 +363,7 @@ private:
 	void tryCabinWindow();
 	void drawBennett();
 	void talkToBennett();
-	void askBennett(uint topic);
+	bool askBennett(uint topic, bool knowsPalmer);
 	void drawCabinHallway();
 	void cabinHallwayAction(byte spot, Verb verb, byte item);
 	void drawBackPorch();
@@ -398,6 +420,7 @@ private:
 	void enterBathroom();
 
 	bool showChapterTitle(uint chapter);
+	bool playChapter4Title(ChunkArchive &titles);
 	void openGuide(bool hints);
 	void showHelp();
 	bool playHelpIntro();
@@ -416,6 +439,7 @@ private:
 	void constructionAction(byte spot, Verb verb, byte item);
 	void operateCrane();
 	void enterRooftop();
+	void panToBennettRoof(bool up);
 	void drawRooftop();
 	void rooftopAction(byte spot, Verb verb, byte item);
 	void returnToIroningRoom();
@@ -430,17 +454,21 @@ private:
 	void scaffoldAction(byte spot, Verb verb, byte item);
 	void ringDoorbell();
 	void talkToJonah();
+	void advanceJonah();
 	void callFinnegan();
 	void visitFinnegan();
 	void drawFinnegan();
+	void showFinneganMovie(const char *file, bool intro = false);
+	void waitForScript();
 	void talkToFinnegan();
-	void pitchSequel();
+	bool pitchSequel();
 	void enterLaundry(bool intro);
 	void turnInLaundry();
 	void rideFreightLift(bool up);
 	void drawLaundry();
 	void laundryAction(byte spot, Verb verb, byte item);
 	void showLaundryChute(bool show);
+	void listenToGina(uint row, uint variant);
 	void talkThroughChute();
 	void enterBar();
 	void drawBar();
@@ -448,8 +476,15 @@ private:
 	void swapTrophy();
 	void chapter6AlleyAction(byte spot, Verb verb, byte item);
 	void chapter6LadderAction(byte spot, Verb verb, byte item);
+	void showCans(Verb verb, bool rigCase);
 	uint chapter6ItemFrame(byte item) const;
+	void showBriefcase(uint32 speech, uint delay = 0);
 	void examineChapter6(byte item);
+	Common::U32String chapter6ItemCommand(byte spot, byte item) const;
+	byte chapter6CombinationItem(byte item) const;
+	void rejectChapter6Item(byte item);
+	void rejectThrow();
+	void rejectPlacement(bool inside);
 	void combineChapter6(byte item);
 	void showPlan(bool intro);
 	Hint chapter6Hint();
@@ -465,12 +500,16 @@ private:
 	void examineChapter5(byte item);
 	uint chapter5ItemFrame(byte item) const;
 	void showChapter5Item(byte item, uint row, uint variant);
+	void useAlleyItem(byte spot, byte item);
 	void alleyAction(byte spot, Verb verb, byte item);
 	void ladderAction(byte spot, Verb verb, byte item);
 	void startSession();
 	void finishSession();
 	void drawSession();
-	void recallEvents();
+	void advanceSession();
+	void setSessionPosture(bool leaning);
+	int sessionChoice(const Common::Array<Choice> &options, bool &interrupted);
+	void recallEvents(bool &interrupted);
 	void tentAction(byte spot, Verb verb, byte item);
 	void drawTent();
 	void turnInTent();
@@ -478,9 +517,11 @@ private:
 	void useLaptop(bool grenade);
 	void enterCamp();
 	void drawCamp();
+	void advanceOConnor();
+	void startCampSound();
 	void campAction(byte spot, Verb verb, byte item);
 	void talkToOConnor();
-	void askOConnor(uint topic);
+	bool askOConnor(uint topic);
 	void giveCoconut();
 	void enterIroningRoom();
 	void takeFromShelf(byte item, uint32 speech, Flag taken = kFlagCount);
@@ -488,6 +529,7 @@ private:
 	void drawIroningRoom();
 	void ironingAction(byte spot, Verb verb, byte item);
 	void lookOutside();
+	void openLaundryChute();
 	void tryWindow(byte item);
 	void finishChapter5();
 	const char *soundBank() const;
@@ -495,7 +537,7 @@ private:
 	bool loadPlayer(SceneId id);
 	bool loadGraphic(uint index, bool patch = false);
 	bool loadPlayerFrame(uint facing, uint frame);
-	uint mouthFrame() const;
+	uint mouthFrame(bool background = false) const;
 	void drawAnimation(uint chunk, uint frame, bool patch = false, int offsetX = 0);
 	void advancePlayerIdle();
 	void drawPlayer();
@@ -520,7 +562,8 @@ private:
 	void setCursorTile(int tile);
 	void updatePointer();
 	void click(bool right);
-	int choose(const Common::Array<Choice> &options, bool npc = false, bool speakChoice = true, uint timeout = 0);
+	int choose(const Common::Array<Choice> &options, bool npc = false, bool speakChoice = true, uint timeout = 0,
+	           const Common::Array<Choice> &prompts = {});
 	void drawInventory();
 	void drawSubtitle();
 	void drawCommand(const Common::U32String &text);
@@ -534,18 +577,21 @@ private:
 	void updateAmbience();
 	void animationSound(uint chunk, uint frame, bool reverse);
 	uint32 lineId(uint row, uint variant, bool inventory = false) const;
+	bool hasRestoredLines(uint32 first, uint count = 1) const;
 	void inventoryLine(uint row, uint variant, bool npc = false);
 	void say(uint row, uint variant, bool npc = false);
+	void startAmbientSpeech(uint row, uint variant);
 	void advanceAmbientSpeech(uint elapsed);
 	void stopAmbientSpeech();
 	void speak(uint32 id, bool npc = false);
-	void finishSpeech();
+	void finishSpeech(uint32 id = 0);
 
 	bool waitMovie(uint ms);
 	bool fadeMovie(uint duration, bool fadeIn);
 	bool playMovie(const char *file, uint first = 0, uint32 speech = 0, uint hold = 48, uint last = 97,
 	               uint speechDelay = 0, const Common::Array<uint32> &following = {});
 	bool playMovieRange(const char *file, uint first, uint last);
+	void playNarratedMovie(const char *file, uint frame, uint row, uint variant);
 	void movieCue(const char *file, uint frame);
 
 	const bool _demo;
@@ -584,11 +630,22 @@ private:
 	uint32 _ambientLineTime = 0;
 	Common::U32String _ambientText;
 	uint32 _commandTime = 0, _radiatorTime = 0;
+	struct CemeteryCommands {
+		byte slab = 0, graves = 0, scaffold = 0, motorcycle = 0, coffins = 0;
+		byte angel = 0, vase = 0, statue = 0, book = 0, painting = 0;
+		bool triedBook = false;
+	} _cemeteryCommands;
 	byte _radiatorAction = 0, _photoBoardAction = 0, _scalesAction = 0, _pokerTableAction = 0;
+	byte _sinkholeAction = 0, _phoneAction = 0, _washerAction = 0;
 	uint16 _markerActions = 0;
-	uint _officeDelay = 0;
+	uint _officeCoffee = 0, _officeTurn = 0, _officeIdle = 0;
+	uint _officeSequence = 0, _officeStep = 0, _officePause = 0;
 	uint _npcFrame = 0, _actorTime = 0, _corridorDelay = 0;
+	byte _finneganTrophyFrame = 0, _jonahWait = 0;
 	byte _steamFrame = 0, _chuckFrame = 0, _gestureRepeats = 0, _fightLine = 0;
+	enum QuicklePhase { kQuiet, kComplaint, kFirstKnocks, kChant, kLastKnocks, kStriking };
+	QuicklePhase _quicklePhase = kQuiet;
+	byte _quickleFrame = 0, _quickleChant = 0;
 	bool _chuckReverse = false;
 	uint _ravenDelay = 0, _stoveFrame = 0;
 	uint _luanneDelay = 0;
@@ -597,6 +654,8 @@ private:
 	byte _hollisterWait = 0, _steeringStep = 0;
 	bool _hollisterReverse = false, _hollisterGesture = false;
 	uint _palmerDelay = 0, _palmerLookDelay = 0;
+	uint32 _palmerBackgroundTime = 0, _palmerGestureTime = 0;
+	byte _campSound = 0, _campWait = 0;
 	byte _guardAction = 0;
 	byte _palmerFrame = 0, _palmerWindow = 7, _palmerWait = 0;
 	bool _palmerTalking = false, _palmerReverse = false;

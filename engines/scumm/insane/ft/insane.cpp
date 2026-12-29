@@ -616,8 +616,8 @@ int32 Insane::processKeyboard() {
 	_keybX += dx * _velocityX;
 	_keybY += dy * _velocityY;
 
-	tmpx = _keybX / 4;
-	tmpy = _keybY / 4;
+	tmpx = _keybX >> 2;
+	tmpy = _keybY >> 2;
 
 	_keybX -= tmpx * 4;
 	_keybY -= tmpy * 4;
@@ -847,7 +847,7 @@ void Insane::switchSceneIfNeeded() {
 void Insane::prepareScenePropScene(int32 scenePropNum, bool arg_4, bool arg_8) {
 	static const int scenePropIdx[58] = {0,  12,  14,  18,  20,  22,  24,  26,  28,  30,  34,
 	 36,  38,  40,  42,  44,  46,  48,  50,  55,  57,  59,  61,  63,  65,  67,  71,
-	 73,  75,  77,  79,  81,  83,  85,  89,  93,  95,  97,  99, 101, 103, 105, 107,
+	 73,  75,  77,  79,  81,  83,  86,  89,  93,  95,  97,  99, 101, 103, 105, 107,
 	 109, 111, 113, 115, 117, 119, 121, 123, 125, 127, 129, 131, 133, 135, 137};
 
 	int tmp, idx = scenePropIdx[scenePropNum];
@@ -993,13 +993,13 @@ bool Insane::actor1StateFlags(int state) {
 	// This is compressed table. It contains indexes where state
 	// changes. I.e. 0-33: true, 34-38: false 39-72: true, etc.
 	static const int spans[] = {0, 34, 39, 73, 89, 90, 92, 93, 99, 100, 117};
-	bool retvalue = 0;
+	bool retvalue = false;
 	unsigned int i;
 
 	for (i = 0; i < ARRAYSIZE(spans); i++) {
-		retvalue = !retvalue;
-		if (spans[i] <= state)
+		if (state < spans[i])
 			break;
+		retvalue = !retvalue;
 	}
 	return retvalue;
 }
@@ -1148,13 +1148,13 @@ void Insane::escapeKeyHandler() {
 
 bool Insane::actor0StateFlags1(int state) {
 	static const int spans[] = {0, 2, 34, 35, 39, 69, 98, 100, 117};
-	bool retvalue = 1;
+	bool retvalue = false;
 	unsigned int i;
 
 	for (i = 0; i < ARRAYSIZE(spans); i++) {
-		retvalue = !retvalue;
-		if (spans[i] >= state)
+		if (state < spans[i])
 			break;
+		retvalue = !retvalue;
 	}
 	return retvalue;
 }
@@ -1168,13 +1168,13 @@ bool Insane::actor0StateFlags2(int state) {
 		 593, 601, 604, 629, 634, 680, 682, 685, 688, 689, 693, 695, 712,
 		 716, 718, 748, 753, 787, 788, 804, 807, 808, 812, 814, 831, 863,
 		 866, 867, 872, 920, 922, 923, 926, 927, 931, 933, 950};
-	bool retvalue = 1;
+	bool retvalue = false;
 	unsigned int i;
 
 	for (i = 0; i < ARRAYSIZE(spans); i++) {
-		retvalue = !retvalue;
-		if (spans[i] >= state)
+		if (state < spans[i])
 			break;
+		retvalue = !retvalue;
 	}
 	return retvalue;
 }

@@ -45,7 +45,10 @@ static bool isSaveRoom(SceneId id, bool demo) {
 }
 
 bool RunawayEngine::canSaveGameStateCurrently(Common::U32String *) {
-	return !_busy && !_inventory && !_held && !_done && isSaveRoom(_state.room, _demo);
+	// The remaining distraction time determines whether Brian can hit the radiator.
+	if (_quicklePhase != kQuiet && _state.flags[kCasinoHatch] && !_state.flags[kChuckState])
+		return false;
+	return !_busy && !_walk.active() && !_inventory && !_held && !_done && isSaveRoom(_state.room, _demo);
 }
 
 bool RunawayEngine::canLoadGameStateCurrently(Common::U32String *) {
@@ -101,18 +104,28 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kMime:
 			limit = 10;
 			break;
+		case kQuickleState:
+			limit = 9;
+			break;
 		case kRaincoatVisits:
+		case kSeenOfficeBennett:
 			limit = 5;
 			break;
 		case kAskedElvis:
-		case kSeenOfficeBennett:
 		case kSeenHallway:
 		case kSheriffTopic:
 		case kShedCrate:
 			limit = 4;
 			break;
 		case kReadNotices:
+		case kPalmerTopics:
 			limit = 255;
+			break;
+		case kPalmerRepeats:
+			limit = 127;
+			break;
+		case kJonahTopics:
+			limit = 63;
 			break;
 		case kRavenFrame:
 			limit = 237;
@@ -172,9 +185,14 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kBennettAction:
 		case kAskedShow:
 		case kDuctEntrance:
+		case kSeenCart:
+		case kSeenTreatmentBed:
+		case kTriedClimb:
 		case kSeenBrokenLadder:
 		case kTriedKurganDoor:
+		case kOfferedKurgan:
 		case kSeenOfficePainting:
+		case kSeenDiplomas:
 		case kSeenBust:
 		case kGloveState:
 		case kSeenChapel:
@@ -241,24 +259,29 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kExaminedShades:
 		case kExaminedLight:
 		case kCallsMade:
-		case kTriedAlleyEnd:
+		case kExaminedVacuum:
+		case kExaminedCopy:
+		case kRecreationState:
 		case kChapter6Phase:
 		case kCaseContents:
+		case kExaminedSpray:
 			limit = 3;
 			break;
 		case kHospitalPhase:
+		case kBedroomState:
+		case kGabboState:
+		case kExaminedPen:
+		case kExaminedForceps:
 		case kFoundTreatment:
 		case kPoolState:
 		case kPoolDrawer:
 		case kTriedPoolDrawer:
 		case kSeenPool:
 		case kSeenTreatmentVent:
-		case kSeenCart:
 		case kTriedControls:
 		case kAskedFuture:
 		case kSeenTubs:
 		case kTriedTubs:
-		case kTriedClimb:
 		case kSeenPoolExit:
 		case kHintImage:
 		case kBowlState:
@@ -269,7 +292,6 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kSeenFreightLift:
 		case kSeenCoffee:
 		case kTriedCoffeeCup:
-		case kSeenDiplomas:
 		case kSeenGallery:
 		case kSeenGalleryStairs:
 		case kSearchedStorage:
@@ -296,6 +318,14 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kSeenWreath:
 		case kSeenGraves:
 		case kFoodStandAction:
+		case kExaminedCoconut:
+		case kTriedCampGrenade:
+		case kAskedOrders:
+		case kAskedIntelligence:
+		case kSeenStreet:
+		case kSeenIroningDoor:
+		case kTriedClothes:
+		case kCheckedChute:
 		case kSeenCoconuts:
 		case kSeenCigars:
 		case kBookmanAction:
@@ -317,12 +347,14 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kSeenCasino:
 		case kErnieState:
 		case kUsedPhotoBoard:
-		case kQuickleState:
+		case kAskedAppointment:
+		case kAskedIdeas:
+		case kAskedSign:
 		case kTalkedToChuck:
 		case kChuckState:
-		case kExaminedSpray:
 		case kPhoneTopic:
 		case kAskedPresident:
+		case kMarceloState:
 		case kSeenMarcelo:
 		case kSeenSleepingMarcelo:
 		case kTalkedToSleepingMarcelo:
@@ -416,6 +448,9 @@ Common::Error RunawayEngine::loadGameStream(Common::SeekableReadStream *stream) 
 		case kTriedMakingCoffee:
 		case kTriedGinaWindow:
 		case kTriedRoofWindow:
+		case kTriedAlleyEnd:
+		case kOpenedCans:
+		case kSeenBrokenJoint:
 		case kBullRoof:
 		case kBullLaundry:
 		case kStoryProgress:

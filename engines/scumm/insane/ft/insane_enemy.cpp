@@ -104,6 +104,8 @@ int32 Insane::enemy0handler(int32 actor1, int32 actor2, int32 probability) {
 					_enHdlVar[EN_ROTT1][0] = 0;
 				else
 					_enHdlVar[EN_ROTT1][0] = 1;
+			} else {
+				_enHdlVar[EN_ROTT1][0] = 1;
 			}
 			_enHdlVar[EN_ROTT1][1] = 0;
 			_enHdlVar[EN_ROTT1][2] = _vm->_rnd.getRandomNumber(probability * 2 - 1);
@@ -319,8 +321,8 @@ int32 Insane::enemy1handler(int32 actor1, int32 actor2, int32 probability) {
 					if (_vm->_rnd.getRandomNumber(probability * 2 - 1) <= 1)
 						retval = 1;
 			}
-			_enHdlVar[EN_ROTT1][5] = 0;
-			_enHdlVar[EN_ROTT1][6] = _vm->_rnd.getRandomNumber(probability - 1) / 2;
+			_enHdlVar[EN_ROTT2][5] = 0;
+			_enHdlVar[EN_ROTT2][6] = _vm->_rnd.getRandomNumber(probability - 1) / 2;
 		}
 
 		if (_actor[actor1].weapon == -1)
@@ -355,8 +357,8 @@ int32 Insane::enemy1handler(int32 actor1, int32 actor2, int32 probability) {
 					}
 					break;
 				case 11:
-					if (!_enemyState[EN_ROTT1][7]) {
-						_enemyState[EN_ROTT1][7] = 1;
+					if (!_enemyState[EN_ROTT2][7]) {
+						_enemyState[EN_ROTT2][7] = 1;
 						prepareScenePropScene(39, 0, 0);
 					}
 					break;
@@ -464,7 +466,7 @@ int32 Insane::enemy2handler(int32 actor1, int32 actor2, int32 probability) {
 					retval = 1;
 			}
 			if (_actor[actor2].kicking) {
-				if (weaponMaxRange(actor2) <= dist)
+				if (weaponMaxRange(actor2) >= dist)
 					if (_vm->_rnd.getRandomNumber(probability * 2 - 1) <= 1)
 						retval = 1;
 			}
@@ -617,7 +619,7 @@ int32 Insane::enemy3handler(int32 actor1, int32 actor2, int32 probability) {
 					if (_vm->_rnd.getRandomNumber(probability - 1) == 1)
 						retval = 1;
 			} else {
-				if (_actor[actor1].kicking)
+				if (_actor[actor2].kicking)
 					if (weaponMaxRange(actor2) >= dist)
 						if (_vm->_rnd.getRandomNumber(probability - 1) <= 1)
 							retval = 1;
@@ -1126,8 +1128,8 @@ int32 Insane::enemy6handler(int32 actor1, int32 actor2, int32 probability) {
 				}
 				break;
 			case 7:
-				if (!_enemyState[EN_VULTF1][6]) {
-					_enemyState[EN_VULTF1][6] = 1;
+				if (!_enemyState[EN_VULTM2][6]) {
+					_enemyState[EN_VULTM2][6] = 1;
 					prepareScenePropScene(24, 0, 0);
 				}
 				break;
@@ -1244,6 +1246,7 @@ int32 Insane::enemy7handler(int32 actor1, int32 actor2, int32 probability) {
 		!_actor[0].lost && !_actor[1].lost) {
 		_beenCheated = 1;
 		_actor[1].damage = _actor[1].maxdamage + 10;
+		_actor[1].lost = true;
 		_actor[1].act[2].state = 102;
 	}
 
@@ -1334,20 +1337,16 @@ void Insane::ouchSoundEnemy() {
 }
 
 bool Insane::loadScenePropSounds(int32 scenePropNum) {
-	int32 num = 0;
-	int32 res = 1;
+	int32 num = _sceneProp[scenePropNum].index;
+	bool res = true;
 
-	if (_sceneProp[scenePropNum + num].index != 1) {
-		while (num < 12) {
-			res &= smlayer_loadSound(_sceneProp[scenePropNum + num].sound, 0, 2);
-			num = _sceneProp[scenePropNum + num].index;
-
-			if (!num)
-				break;
-		}
+	while (num && num < 12) {
+		if (!smlayer_loadSound(_sceneProp[scenePropNum + num].sound, 0, 2))
+			res = false;
+		num = _sceneProp[scenePropNum + num].index;
 	}
 
-	return res != 0;
+	return res;
 }
 
 void Insane::turnEnemy(bool battle) {
@@ -1775,7 +1774,7 @@ void Insane::actor12Reaction(int32 buttons) {
 		smlayer_setActorLayer(1, 2, 4);
 		_actor[1].weaponClass = 1;
 		_actor[1].kicking = true;
-		if (_actor[1].act[2].frame >= 1) {
+		if (_actor[0].act[2].frame >= 1) { // sic, Ben's frame
 			switch (_actor[0].weapon) {
 			case INV_CHAIN:
 			case INV_CHAINSAW:
@@ -2595,7 +2594,7 @@ void Insane::actor12Reaction(int32 buttons) {
 	tmp = _actor[1].x + _actor[1].act[2].tilt - 17;
 	tmp2 = _actor[1].y + _actor[1].y1 - 98;
 
-	if (_actor[1].lost && (_vm->_game.features & GF_DEMO))
+	if (_actor[1].lost && (_vm->_game.features & GF_DEMO) && (_vm->_game.platform == Common::kPlatformDOS))
 		tmp2 += 98;
 
 	if (_actor[1].act[2].room)
@@ -2668,7 +2667,8 @@ void Insane::actor13Reaction(int32 buttons) {
 		if (_actor[1].scenePropSubIdx) {
 			smlayer_setActorFacing(1, 3, 4, 180);
 			tmp = _currScenePropIdx + _actor[1].scenePropSubIdx;
-			if (!smlayer_startVoice(_sceneProp[tmp].sound))
+			// The 1995 release does not check for an active dialog
+			if (!_currScenePropIdx || !smlayer_startVoice(_sceneProp[tmp].sound))
 				_actor[1].runningSound = 0;
 			else
 				_actor[1].runningSound = _sceneProp[tmp].sound;
@@ -2691,7 +2691,8 @@ void Insane::actor13Reaction(int32 buttons) {
 			}
 		} else {
 			tmp = _currScenePropIdx + _actor[1].scenePropSubIdx;
-			if (_sceneProp[tmp].counter >= _sceneProp[tmp].maxCounter) {
+			// The 1995 release does not check for an active dialog
+			if (_currScenePropIdx && _sceneProp[tmp].counter >= _sceneProp[tmp].maxCounter) {
 				smlayer_setActorFacing(1, 3, 5, 180);
 				_actor[1].act[3].state = 70;
 				_actor[1].scenePropSubIdx = 0;
@@ -2713,8 +2714,6 @@ void Insane::actor13Reaction(int32 buttons) {
 	}
 }
 
-
-// FIXME: this is exact actor00Reaction. Combine
 void Insane::actor10Reaction(int32 buttons) {
 	int32 tmpx, tmpy;
 
@@ -2764,7 +2763,7 @@ void Insane::actor10Reaction(int32 buttons) {
 	default:
 		break;
 	}
-	tmpx = _actor[1].x + _actor[1].x1;
+	tmpx = _actor[1].x;
 	tmpy = _actor[1].y + _actor[1].y1;
 
 	if (_actor[1].act[0].room)
@@ -2796,7 +2795,7 @@ int32 Insane::actionEnemy() {
 	if (_actor[1].speed < -8)
 		_actor[1].speed = -8;
 
-	_actor[1].x += _actor[0].speed;
+	_actor[1].x += _actor[1].speed;
 
 	if (_actor[1].x > 250)
 		_actor[1].x--;
@@ -2819,7 +2818,6 @@ int32 Insane::actionEnemy() {
 
 	if (_actor[1].x < 0) {
 		_actor[1].x = 0;
-		_actor[1].x1 = -_actor[1].x1;
 		_actor[1].damage++;
 	} else if (_actor[1].x > 310) {
 		_actor[1].x1 = -_actor[1].x1;

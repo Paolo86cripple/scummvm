@@ -769,12 +769,10 @@ void Insane::actor02Reaction(int32 buttons) {
 				}
 				break;
 			case INV_MACE:
-				if (!_actor[1].kicking || _actor[1].field_44)
-					if (actor1StateFlags(_actor[1].act[2].state)) {
-						smlayer_setActorFacing(0, 2, 20, 180);
-						_actor[0].act[2].state = 106;
-						break;
-					}
+				if ((_actor[1].kicking || _actor[1].field_44) && actor1StateFlags(_actor[1].act[2].state))
+					_actor[1].act[2].state = 106;
+				smlayer_setActorFacing(0, 2, 20, 180);
+				_actor[0].act[2].state = 16;
 				break;
 			default:
 				smlayer_setActorFacing(0, 2, 20, 180);
@@ -1562,7 +1560,7 @@ void Insane::actor02Reaction(int32 buttons) {
 	tmp = _actor[0].x + _actor[0].act[2].tilt + 17 + _actor[0].x1;
 	tmp2 = _actor[0].y + _actor[0].y1 - 98;
 
-	if (_actor[0].lost && (_vm->_game.features & GF_DEMO))
+	if (_actor[0].lost && (_vm->_game.features & GF_DEMO) && (_vm->_game.platform == Common::kPlatformDOS))
 		tmp2 += 98;
 
 	if (_actor[0].act[2].room)
@@ -1783,7 +1781,8 @@ void Insane::actor03Reaction(int32 buttons) {
 		if (_actor[0].scenePropSubIdx) {
 			smlayer_setActorFacing(0, 3, 4, 180);
 			tmp = _currScenePropIdx + _actor[0].scenePropSubIdx;
-			if (!smlayer_startVoice(_sceneProp[tmp].sound))
+			// The 1995 release does not check for an active dialog
+			if (!_currScenePropIdx || !smlayer_startVoice(_sceneProp[tmp].sound))
 				_actor[0].runningSound = 0;
 			else
 				_actor[0].runningSound = _sceneProp[tmp].sound;
@@ -1806,7 +1805,8 @@ void Insane::actor03Reaction(int32 buttons) {
 			}
 		} else {
 			tmp = _currScenePropIdx + _actor[0].scenePropSubIdx;
-			if (_sceneProp[tmp].counter >= _sceneProp[tmp].maxCounter) {
+			// The 1995 release does not check for an active dialog
+			if (_currScenePropIdx && _sceneProp[tmp].counter >= _sceneProp[tmp].maxCounter) {
 				smlayer_setActorFacing(0, 3, 5, 180);
 				_actor[0].act[3].state = 70;
 				_actor[0].scenePropSubIdx = 0;
@@ -2019,16 +2019,16 @@ void Insane::ouchSoundBen() {
 
 	switch (_vm->_rnd.getRandomNumber(3)) {
 	case 0:
-		smlayer_startVoice(315);
+		smlayer_startSfx(315);
 		break;
 	case 1:
-		smlayer_startVoice(316);
+		smlayer_startSfx(316);
 		break;
 	case 2:
-		smlayer_startVoice(317);
+		smlayer_startSfx(317);
 		break;
 	case 3:
-		smlayer_startVoice(98);
+		smlayer_startSfx(98);
 		break;
 	default:
 		break;
