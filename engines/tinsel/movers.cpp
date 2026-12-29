@@ -1294,6 +1294,10 @@ void T3MoverProcess(CORO_PARAM, const void *param) {
 					pMover->objX, pMover->objY, pMover->posX, pMover->posY, pMover->posZ);
 				_ctx->wasMoving = false;
 			}
+		} else {
+			// No destination: the walk ended (or was stopped) elsewhere, e.g. the
+			// path finder decided we had arrived while re-planning.
+			_ctx->wasMoving = false;
 		}
 
 		// August safety stop (not the PS1 arrival rule): 60 stalled
