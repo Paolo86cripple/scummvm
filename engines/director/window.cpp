@@ -24,6 +24,7 @@
 #include "common/system.h"
 #include "common/macresman.h"
 
+#include "graphics/macgui/mactext.h"
 #include "graphics/macgui/macwindowmanager.h"
 
 #include "director/director.h"
@@ -105,8 +106,10 @@ Window::~Window() {
 void Window::invertChannel(Channel *channel, const Common::Rect &destRect) {
 	const Graphics::Surface *mask;
 
-	// in D3, we have inverted QDshape
-	if (channel->_sprite->isQDShape() && channel->_sprite->_ink == kInkTypeMatte)
+	// VideoWorks inverts the whole rectangle of a shape
+	if (channel->_sprite->isQDShape() && g_director->getVersion() < 100)
+		mask = nullptr;
+	else if (channel->_sprite->isQDShape() && channel->_sprite->_ink == kInkTypeMatte)
 		mask = channel->_sprite->getQDMatte();
 	else
 		mask = channel->getMask(true);
@@ -198,7 +201,7 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 	}
 
 	size_t startIdx = 0;
-	if (channel->isTrail() || channel->isDirectToStage()) {
+	if (channel->isTrail() || (channel->isDirectToStage() && channel->_widget && rect == channel->getBbox())) {
 		// don't redraw anything stationary below the target
 		for (size_t i = 0; i < dirtyChannels.size(); i++) {
 			if (dirtyChannels[i] == channel) {
@@ -230,7 +233,24 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 	addDirtyRect(r);
 }
 
-bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
+// Shows the changes of a member which is on the stage, while changes of sprites wait for updateStage
+// shortcut: sprites which overlap it are drawn with their changes, only matters if they were moved here
+bool Window::redrawMember(CastMember *member) {
+	if (!_currentMovie || _resetScreen || _newMovieFirstDraw || !member->isModified())
+		return false;
+
+	Score *score = _currentMovie->getScore();
+	bool isOnStage = false;
+	for (auto &chan : score->_channels)
+		isOnStage |= chan->isShowing(member);
+	if (!isOnStage)
+		return false;
+
+	score->updateWidgets(false, true);
+	return render(false, nullptr, member);
+}
+
+bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMember *onlyMember) {
 	if (!_currentMovie)
 		return false;
 
@@ -273,6 +293,23 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
 
 	for (size_t i = 0; i < score->_channels.size(); i++) {
 		Channel *chan = score->_channels[i];
+		if (onlyMember) {
+			if (!chan->isShowing(onlyMember))
+				continue;
+			// Still at its old place, even if a script has moved it
+			const Common::Point pos = chan->getPosition();
+			const Common::Rect bbox = chan->getBbox();
+			chan->setPosition(pos.x + chan->_lastRenderedBbox.left - bbox.left, pos.y + chan->_lastRenderedBbox.top - bbox.top);
+			const Common::Rect drawn = chan->getBbox();
+			if (!chan->_lastTrail)
+				renderChannel(chan, chan->_lastRenderedBbox, blitTo, chan == hiliteChannel);
+			renderChannel(chan, drawn, blitTo, chan == hiliteChannel);
+			chan->setPosition(pos.x, pos.y);
+			chan->_lastRenderedBbox = drawn;
+			chan->_needsDraw = drawn != bbox;
+			continue;
+		}
+		chan->updateDrawnBbox();
 		if (!chan->_needsDraw && !forceRedraw)
 			continue;
 		Common::Rect bbox = chan->getBbox();
@@ -285,6 +322,7 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo) {
 		renderChannel(chan, bbox, blitTo, chan == hiliteChannel);
 		chan->_needsDraw = false;
 		chan->_lastRenderedBbox = bbox;
+		chan->_lastRenderedCastId = chan->_sprite->_castId;
 		chan->_lastTrail = chan->isTrail();
 	}
 
@@ -390,6 +428,36 @@ void Window::move(int x, int y) {
 	_window->move(x, y);
 }
 
+void Window::moveInner(const Common::Point &pos) {
+	Common::Rect rect = _window->getInnerDimensions();
+	rect.moveTo(pos);
+	_window->setInnerDimensions(rect);
+}
+
+int Window::getIdleHandlerPeriod() const {
+	if (_idleHandlerPeriod != -1)
+		return _idleHandlerPeriod;
+	return g_director->getVersion() >= 700 ? 1 : 0;
+}
+
+void Window::setIdleHandlerPeriod(int period) {
+	_idleHandlerPeriod = period;
+	_idleHandlerNextTime = 0;
+}
+
+bool Window::isIdleDue() {
+	const int period = getIdleHandlerPeriod();
+	// We don't step faster than once per tick, waiting for it would lose every other one
+	if (period <= 1)
+		return true;
+
+	const uint32 now = g_system->getMillis();
+	if (now < _idleHandlerNextTime)
+		return false;
+	_idleHandlerNextTime = now + period * 16;	// Director counts 16 ms for a tick here
+	return true;
+}
+
 Datum Window::getStageRect() {
 	ensureMovieIsLoaded();
 
@@ -443,6 +511,13 @@ void Window::reset() {
 void Window::inkBlitFrom(Channel *channel, Common::Rect destRect, Graphics::ManagedSurface *blitTo) {
 	Common::Rect srcRect = channel->getBbox();
 	destRect.clip(srcRect);
+
+	// VideoWorks only draws the lines of a text, what is below them stays visible
+	if (g_director->getVersion() < 100 && channel->_widget && channel->_sprite->_spriteType == kTextSprite) {
+		destRect.bottom = MIN<int>(destRect.bottom, srcRect.top + ((Graphics::MacText *)channel->_widget)->getTextHeight());
+		if (destRect.isEmpty() || !destRect.isValidRect())
+			return;
+	}
 
 	DirectorPlotData pd = channel->getPlotData();
 	pd.destRect = destRect;
@@ -635,7 +710,10 @@ bool Window::loadNextMovie() {
 		}
 	}
 
+	MovieSettings settings;
+	settings._lastTimerReset = g_director->getMacTicks();
 	if (_currentMovie) {
+		settings = *_currentMovie;
 		debug(0, "@@@@   Unloading movie '%s' in '%s'", utf8ToPrintable(_currentMovie->getMacName()).c_str(), _currentPath.c_str());
 
 		delete _currentMovie;
@@ -677,6 +755,7 @@ bool Window::loadNextMovie() {
 	}
 
 	_currentMovie = new Movie(this);
+	static_cast<MovieSettings &>(*_currentMovie) = settings;
 	_currentMovie->setArchive(mov);
 
 	debug(0, "\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@");
@@ -772,6 +851,8 @@ bool Window::step() {
 					// We need to call this before behavior scripts are instantiated
 					// or cast loaded
 					_currentMovie->getScore()->_disableGoPlayUpdateStage = true;
+					for (auto &it : _currentMovie->getScore()->_channels)
+						it->updateDrawnBbox();
 					_currentMovie->processEvent(kEventPrepareMovie);
 					_currentMovie->getScore()->_disableGoPlayUpdateStage = false;
 				}

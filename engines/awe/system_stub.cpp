@@ -47,7 +47,7 @@ public:
 		_isAnniversaryEdition(isAnniversaryEdition) {}
 	~SystemStubScummVM() override;
 
-	void init(const DisplayMode &dm) override;
+	void init(const DisplayMode &dm, const Graphics::PixelFormat &format) override;
 	void fini() override;
 
 	void prepareScreen(int &w, int &h, float ar[4]) override;
@@ -60,6 +60,7 @@ public:
 	virtual uint32 getTimeStamp() override;
 
 	void setAspectRatio(int w, int h);
+	void setMousePosition(const Common::Point &pos);
 };
 
 const float SystemStubScummVM::kAspectRatio = 16.f / 10.f;
@@ -68,10 +69,14 @@ SystemStubScummVM::~SystemStubScummVM() {
 	delete _screen;
 }
 
-void SystemStubScummVM::init(const DisplayMode &dm) {
+void SystemStubScummVM::init(const DisplayMode &dm, const Graphics::PixelFormat &format) {
 	// Initialize backend
-	initGraphics(dm.width, dm.height, &Gfx::_format);
-	_screen = new Graphics::Screen();
+	if (dm.opengl) {
+		initGraphics3d(dm.width, dm.height);
+	} else {
+		initGraphics(dm.width, dm.height, &format);
+		_screen = new Graphics::Screen();
+	}
 
 	_screenshot = 1;
 	_dm = dm;
@@ -83,8 +88,15 @@ void SystemStubScummVM::fini() {
 }
 
 void SystemStubScummVM::prepareScreen(int &w, int &h, float ar[4]) {
-	w = _screen->w;
-	h = _screen->h;
+	if (_dm.opengl) {
+		// The window can be resized at any time
+		w = g_system->getWidth();
+		h = g_system->getHeight();
+		setAspectRatio(w, h);
+	} else {
+		w = _screen->w;
+		h = _screen->h;
+	}
 
 	ar[0] = _aspectRatio[0];
 	ar[1] = _aspectRatio[1];
@@ -93,7 +105,10 @@ void SystemStubScummVM::prepareScreen(int &w, int &h, float ar[4]) {
 }
 
 void SystemStubScummVM::updateScreen() {
-	_screen->update();
+	if (_dm.opengl)
+		g_system->updateScreen();
+	else
+		_screen->update();
 }
 
 void SystemStubScummVM::setScreenPixels(
@@ -108,6 +123,18 @@ void SystemStubScummVM::setPalette(const Color pal[16]) {
 		g_system->getPaletteManager()->setPalette(pal[i].rgb, i, 1);
 }
 
+
+void SystemStubScummVM::setMousePosition(const Common::Point &pos) {
+	int w, h;
+	float ar[4];
+	prepareScreen(w, h, ar);
+	if (!_dm.opengl) {
+		ar[0] = ar[1] = 0.f;
+		ar[2] = ar[3] = 1.f;
+	}
+	_pi.mouseX = (pos.x - ar[0] * w) / (ar[2] * w);
+	_pi.mouseY = (pos.y - ar[1] * h) / (ar[3] * h);
+}
 
 void SystemStubScummVM::processEvents() {
 	Common::Event ev;
@@ -176,9 +203,26 @@ void SystemStubScummVM::processEvents() {
 			case KEYBIND_CODE:
 				_pi.code = false;
 				break;
+			// These are handled on release, as held keys are repeated
+			case KEYBIND_MENU:
+				_pi.back = true;
+				break;
+			case KEYBIND_GRAPHICS:
+				_pi.toggleGraphics = true;
+				break;
 			default:
 				break;
 			}
+			break;
+
+		case Common::EVENT_MOUSEMOVE:
+			setMousePosition(ev.mouse);
+			_pi.mouseMoved = true;
+			break;
+
+		case Common::EVENT_LBUTTONDOWN:
+			setMousePosition(ev.mouse);
+			_pi.mouseClicked = true;
 			break;
 
 		case Common::EVENT_KEYUP:
@@ -186,7 +230,6 @@ void SystemStubScummVM::processEvents() {
 			case Common::KEYCODE_p:
 				_pi.pause = true;
 				break;
-			case Common::KEYCODE_ESCAPE:
 			case Common::KEYCODE_AC_BACK:
 				_pi.back = true;
 				break;

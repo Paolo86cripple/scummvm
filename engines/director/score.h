@@ -100,6 +100,7 @@ public:
 	void setCurrentFrame(uint16 frameId);
 	uint16 getCurrentFrameNum() { return _curFrameNumber; }
 	int getNextFrame() { return _nextFrame; }
+	// One more than the number of frames
 	uint16 getFramesNum() { return _numFrames; }
 
 	void setPuppetTempo(int16 puppetTempo);
@@ -133,6 +134,7 @@ public:
 	void runMemberEvents();
 	void incrementFilmLoops();
 	void updateSprites(RenderMode mode = kRenderModeNormal, bool withClean = false);
+	void clearAutoPuppets();
 	bool renderPrePaletteCycle(RenderMode mode = kRenderModeNormal);
 	void setLastPalette();
 	bool isPaletteColorCycling();
@@ -151,8 +153,12 @@ public:
 	// They live in lingo/lingo-events.cpp
 	void sendScriptChannelEvent(LEvent event);
 	void killScriptInstances(int frameNum);
-	void createScriptInstances(int frameNum);
-	Datum createScriptInstance(BehaviorElement *behavior);
+	void createScriptInstances(int frameNum, bool isNewFrame = false);
+	Datum createScriptInstance(BehaviorElement *behavior, int channelId);
+
+	// Inside of new, beginSprite and prepareFrame: what Lingo changes counts at once for the
+	// place where a sprite was drawn last
+	int _updatesSprites = 0;
 
 private:
 	bool isWaitingForNextFrame();

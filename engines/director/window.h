@@ -108,7 +108,8 @@ public:
 	Window(int id, bool scrollable, bool resizable, bool editable, Graphics::MacWindowManager *wm, DirectorEngine *vm, bool isStage);
 	~Window();
 
-	bool render(bool forceRedraw = false, Graphics::ManagedSurface *blitTo = nullptr);
+	bool render(bool forceRedraw = false, Graphics::ManagedSurface *blitTo = nullptr, CastMember *onlyMember = nullptr);
+	bool redrawMember(CastMember *member);
 	void renderChannel(Channel *channel, const Common::Rect &rect, Graphics::ManagedSurface *blitTo = nullptr, bool invert = false);
 	void invertChannel(Channel *channel, const Common::Rect &destRect);
 
@@ -134,6 +135,9 @@ public:
 	DirectorEngine *getVM() const { return _vm; }
 	Graphics::MacWindow *getMacWindow() const { return _window; }
 	Movie *getCurrentMovie() const { return _currentMovie; }
+	int getIdleHandlerPeriod() const;
+	void setIdleHandlerPeriod(int period);
+	bool isIdleDue();	// Starts the next period if it is
 	// Temporarily retarget the current movie when stepping an embedded movie
 	// so getCurrentMovie()-based context (go, globals, events) points at it.
 	void setCurrentMovie(Movie *movie) { _currentMovie = movie; }
@@ -165,6 +169,7 @@ public:
 	Common::Point getAbsolutePos();
 	void setTitle(const Common::String &title);
 	void move(int x, int y);
+	void moveInner(const Common::Point &pos);
 
 	Datum getStageRect();
 	void setStageRect(Datum datum);
@@ -223,6 +228,7 @@ public:
 	void loadINIStream();
 	void loadXtrasFromPath();
 	void loadStartMovieXLibs();
+	void loadBuiltInXLibs();
 
 	// lingo/lingo-object.cpp
 	Common::String asString() override;
@@ -244,6 +250,8 @@ public:
 	MovieReference _nextMovie;
 	Common::List<MovieReference> _movieStack;
 	bool _newMovieStarted;
+	int _idleHandlerPeriod = -1;	// In ticks, -1 if no script has set it
+	uint32 _idleHandlerNextTime = 0;
 	bool _newMovieFirstDraw;
 	bool _skipFrameAdvance;
 	bool _resetScreen;

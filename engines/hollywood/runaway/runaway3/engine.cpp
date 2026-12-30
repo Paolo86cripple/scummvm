@@ -108,6 +108,7 @@ void RunawayEngine::clearChapterState() {
 	const byte greeting = _state.flags[kHintGreeting];
 	const byte next = _state.flags[kNextHintGreeting];
 	_state = State();
+	_scene = &kScene2020.scene;
 	_state.flags[kHintGreeting] = greeting;
 	_state.flags[kNextHintGreeting] = next;
 }
@@ -135,45 +136,30 @@ void RunawayEngine::removeItem(byte item) {
 }
 
 bool RunawayEngine::poll(bool interactive) {
-	Common::Event event;
+	RunawayAction action;
 	bool advance = false;
-	while (_eventMan->pollEvent(event)) {
-		switch (event.type) {
-		case Common::EVENT_MOUSEMOVE:
-			_mouse = event.mouse;
-			break;
-		case Common::EVENT_LBUTTONDOWN:
-		case Common::EVENT_RBUTTONDOWN:
-			_mouse = event.mouse;
-			if (!interactive)
-				advance = true;
-			else
-				click(event.type == Common::EVENT_RBUTTONDOWN);
-			break;
-		case Common::EVENT_CUSTOM_ENGINE_ACTION_START:
-		case Common::EVENT_CUSTOM_ENGINE_ACTION_END:
-			if (event.customType == kScrollLeft || event.customType == kScrollRight) {
-				bool &scroll = event.customType == kScrollLeft ? _scrollLeft : _scrollRight;
-				scroll = event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_START;
+	while (pollGameInput(action)) {
+		if (!interactive) {
+			advance |= isSkipInput(action);
+		} else {
+			switch (action) {
+			case kLeftClick:
+			case kRightClick:
+			case kCycleAction:
+				click(action != kLeftClick);
 				break;
-			}
-			if (event.type == Common::EVENT_CUSTOM_ENGINE_ACTION_END)
-				break;
-			switch (event.customType) {
 			case kCancelAction:
 			case kSkip:
-				if (!interactive) {
-					advance = true;
-				} else if (_walk.active()) {
+				if (_walk.active()) {
 					_walk.finish(_state.position, _state.facing);
 					updateCamera();
-				} else if (event.customType == kCancelAction) {
+				} else if (action == kCancelAction) {
 					if (_inventory)
 						toggleMenuInventory();
 					else if (_held)
 						_held = 0;
 					else if (_state.room == kPhotos)
-						enter(kCorridor, Common::Point(1081, 546), 1);
+						enter(kCorridor);
 					else if (_state.room == kEnd)
 						_done = true;
 					else
@@ -181,35 +167,26 @@ bool RunawayEngine::poll(bool interactive) {
 				}
 				break;
 			case kPauseMenu:
-				if (interactive)
-					showMenu();
+				showMenu();
 				break;
 			case kShowHints:
 			case kShowAlmanac:
-				if (interactive)
-					openGuide(event.customType == kShowHints);
+				openGuide(action == kShowHints);
 				break;
 			case kToggleHotspots:
-				if (interactive)
-					showHotspotMarkers();
+				showHotspotMarkers();
 				break;
 			case kToggleInventory:
-				if (interactive)
-					toggleMenuInventory();
-				break;
-			case kCycleAction:
-				if (interactive)
-					click(true);
+				toggleMenuInventory();
 				break;
 			case kScrollStart:
 			case kScrollEnd:
-				if (interactive && _background.w > kWidth)
-					setCameraX(event.customType == kScrollStart ? 0 : _background.w - kWidth);
+				if (_background.w > kWidth)
+					setCameraX(action == kScrollStart ? 0 : _background.w - kWidth);
+				break;
+			default:
 				break;
 			}
-			break;
-		default:
-			break;
 		}
 		if (!running())
 			break;
@@ -227,6 +204,16 @@ void RunawayEngine::tick() {
 	draw();
 	present(_screen);
 	_system->delayMillis(10);
+}
+
+uint RunawayScene::frameTime(const RunawayEngine &vm) const {
+	// Chapter 2 advances the scene animations every eight 10 ms timer ticks.
+	return vm._state.room / 1000 == 2 ? RunawayEngine::kChapter2FrameTime : RunawayEngine::kFrameTime;
+}
+
+void RunawayScene::advance(RunawayEngine &vm, bool idle) const {
+	if (idle && !vm._demo)
+		vm.advancePlayerIdle();
 }
 
 void RunawayEngine::advanceScene(uint elapsed) {
@@ -258,64 +245,7 @@ void RunawayEngine::advanceScene(uint elapsed) {
 		const uint frameTime = animationFrameTime();
 		while (_actorTime >= frameTime) {
 			_actorTime -= frameTime;
-			if (_state.room == kSheriff)
-				advanceSheriff();
-			else if (_state.room == kPalmer)
-				advancePalmerDialogue();
-			else if (idle && (_state.room == kCorridor || _state.room == kBedroom || (!_demo && _state.room != kSession)))
-				advancePlayerIdle();
-			if (_state.room == kSession)
-				advanceSession();
-			else if (_state.room == kCamp)
-				advanceOConnor();
-			else if (_state.room == kAwning)
-				advanceBull();
-			else if (_state.room == kScaffold && _camera.y && _animation < 0)
-				advanceJonah();
-			else if (_state.room == kLadder && _animation == 8 && !_choices.empty()) {
-				if (_frame >= 51)
-					_frame = _frame == 95 ? 0 : _frame + 1;
-				else if (!_frame && !_random.getRandomNumber(399))
-					_frame = 51;
-			} else if (_state.room == kGoldenChicken) {
-				_npcFrame = (_npcFrame + 1) % 55;
-				if (_state.flags[kTestedRubble] != 2 && (_animation != 4 || _frame < 55 || _frame > 172)) {
-					if (_npcFrame == 0 || _npcFrame == 27)
-						playEffect((_npcFrame ? 107 : 105) + _random.getRandomBit());
-				}
-			} else if (_state.room == kGrave && (!_busy || _animation == 14))
-				advanceRaven();
-			else if (!_busy && (_state.room == kCrypt || _state.room == kCryptExterior))
-				advanceAgatha();
-			else if (_state.room == kCemeteryPath && _state.flags[kRavenFrame])
-				advanceCemeteryPath();
-			else if (_state.room == kAngel && _animation < 0 && !_speaking)
-				advanceAngel();
-			else if (_state.room == kWorkshop)
-				advanceWorkshop();
-			else if (_state.room == kCemeteryEntrance && !_state.flags[kLuanneLeft])
-				advanceBiker();
-			else if (_state.room == kCabinExterior && _npcFrame)
-				advanceBridge();
-			else if (_state.room == kCorridor)
-				advanceCorridor();
-			else if (_state.room == kCasino && _animation == 15 && _speaking && _npc && !_blackout)
-				advanceRepairs();
-			else if (_state.room == kBedroom)
-				advanceMarcelo();
-			else if (_state.room == kOffice)
-				advanceOffice();
-			else if (_state.room == kGabbo)
-				advanceGabbo();
-			else if (_state.room == kRecreation) {
-				if (_state.flags[kHospitalPhase] == kMedicated) {
-					advanceGuard();
-				} else {
-					advancePalmer();
-					advanceNice();
-					advanceHollister();
-				}
-			}
+			_scene->advance(*this, idle);
 		}
 	}
 	updateMusic();

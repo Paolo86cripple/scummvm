@@ -22,6 +22,7 @@
 #ifndef DIRECTOR_SOUND_H
 #define DIRECTOR_SOUND_H
 
+#include "audio/audiostream.h"
 #include "audio/mixer.h"
 
 #include "director/types.h"
@@ -42,6 +43,7 @@ namespace Common {
 namespace Director {
 
 class AudioDecoder;
+class SNDDecoder;
 
 struct FadeParams {
 	int startVol;
@@ -56,8 +58,8 @@ struct FadeParams {
 		startVol(sv), targetVol(tv), totalTicks(tt), startTicks(st), lapsedTicks(0), fadeIn(f), autoStop(as) {}
 };
 
-const uint16 kMinSampledMenu = 10;
-const uint16 kMaxSampledMenu = 15;
+const uint16 kMinSampledMenu = 1;
+const uint16 kMaxSampledMenu = 21; // 22 is MIDI, 23 a cast member
 const uint16 kNumSampledMenus = kMaxSampledMenu - kMinSampledMenu + 1;
 
 struct ExternalSoundID {
@@ -155,6 +157,15 @@ enum SoundStatus {
 	kSoundPaused = 4
 };
 
+// A marker in a sound or a video, D6+
+struct CuePoint {
+	int time;	// in ms
+	Common::String name;
+};
+
+Datum getCuePointNames(const Common::Array<CuePoint> &cuePoints);
+Datum getCuePointTimes(const Common::Array<CuePoint> &cuePoints);
+
 struct SoundChannel {
 	Audio::SoundHandle handle;
 	SoundID lastPlayedSound;
@@ -206,7 +217,8 @@ private:
 
 	bool _enable;
 
-	Common::Array<AudioDecoder *> _sampleSounds[kNumSampledMenus];
+	Common::Array<SNDDecoder *> _sampleSounds[kNumSampledMenus];
+	Common::Array<byte> _synthSounds[kNumSampledMenus];
 
 public:
 	DirectorSound(Window *window);
@@ -278,15 +290,55 @@ private:
 	void cancelFade(int soundChannel);
 };
 
+// The synthesizer of VideoWorks, also in Director 1 and 2: one voice, controlled at each tick
+class SynthStream : public Audio::AudioStream {
+public:
+	SynthStream(const Common::Array<byte> &menu, uint16 item);
+
+	int readBuffer(int16 *buffer, const int numSamples) override;
+	bool isStereo() const override { return false; }
+	int getRate() const override { return 22255; }
+	bool endOfData() const override { return _isOver; }
+
+private:
+	uint16 readWord(uint32 pos) const;
+	byte readByte();
+	void readNote();
+	void readNoise();
+	void step();
+
+	static const int kSamplesPerTick = 370;
+
+	Common::Array<byte> _data;
+	uint32 _pos = 0;
+	bool _isNoise = false;
+	bool _isOver = false;
+	byte _ticks = 1;
+	byte _transpose = 0;
+	uint32 _phase = 0;		// 16.16, there are 256 samples in the wave
+	uint32 _increment = 0;
+	uint32 _slope = 0;		// Added to the increment at each tick
+	byte _mask = 0xff;		// The volume is reduced by leaving out bits
+	byte _maskSlope = 0;
+	uint32 _random = 0x80000000;
+	uint32 _randomMask = 0xffffff;
+
+	byte _samples[kSamplesPerTick];
+	int _used = kSamplesPerTick;
+	byte _wave[256];
+};
+
 class AudioDecoder {
 public:
 	AudioDecoder() {};
 	virtual ~AudioDecoder() {};
 public:
 	virtual Audio::AudioStream *getAudioStream(bool looping = false, bool forPuppet = false, DisposeAfterUse::Flag disposeAfterUse = DisposeAfterUse::YES) { return nullptr; }
-	virtual int getChannelCount() { return 0; }
-	virtual int getSampleRate() { return 0; }
-	virtual int getSampleSize() { return 0; }
+	virtual int getChannelCount();
+	virtual int getSampleRate();
+	// shortcut: files with 8 bits tell 16 too, the audio streams do not know it
+	virtual int getSampleSize() { return 16; }
+	int getDuration();	// In milliseconds
 };
 
 class SNDDecoder : public AudioDecoder {
@@ -301,6 +353,7 @@ public:
 	Audio::AudioStream *getAudioStream(bool looping = false, bool forPuppet = false, DisposeAfterUse::Flag disposeAfterUse = DisposeAfterUse::YES) override;
 	bool hasLoopBounds();
 	void resetLoopBounds();
+	bool checkEarlyLoop();
 	bool hasValidLoopBounds();
 	int getChannelCount() override { return _channels; }
 	int getSampleRate() override { return _rate; }
@@ -336,9 +389,13 @@ public:
 	MoaStreamDecoder(Common::String &format, Common::SeekableReadStreamEndian *stream);
 	~MoaStreamDecoder();
 
+	static bool isSupported(const Common::String &format);
+
 	Audio::AudioStream *getAudioStream(bool looping = false, bool forPuppet = false, DisposeAfterUse::Flag disposeAfterUse = DisposeAfterUse::YES) override;
 
 private:
+	Audio::RewindableAudioStream *createStream();
+
 	Common::String _format;
 	Common::SeekableReadStreamEndian *_stream;
 };
@@ -373,6 +430,7 @@ public:
 	MoaSoundFormatDecoder();
 	~MoaSoundFormatDecoder();
 
+	int getSampleSize() override { return _format.bitsPerSample; }
 	bool loadHeaderStream(Common::SeekableReadStreamEndian &stream);
 	bool loadSampleStream(Common::SeekableReadStreamEndian &stream);
 

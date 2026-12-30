@@ -27,6 +27,10 @@
 namespace Awe {
 
 struct ResourceNth {
+	bool _useRemasteredAudio;
+
+	ResourceNth(bool useRemasteredAudio) : _useRemasteredAudio(useRemasteredAudio) {
+	}
 	virtual ~ResourceNth() {
 	}
 
@@ -35,12 +39,14 @@ struct ResourceNth {
 	virtual uint8 *loadBmp(int num) = 0;
 	virtual void preloadDat(int part, int type, int num) {}
 	virtual uint8 *loadDat(int num, uint8 *dst, uint32 *size) = 0;
-	virtual uint8 *loadWav(int num, uint8 *dst, uint32 *size) = 0;
+	virtual uint8 *loadWav(int num, uint32 *size) = 0;
 	virtual const char *getString(Language lang, int num) = 0;
+	// Returns nullptr if there is no such string
+	virtual const char *getMenuString(Language lang, const char *name) { return nullptr; }
 	virtual const char *getMusicName(int num) = 0;
 	virtual void getBitmapSize(int *w, int *h) = 0;
 
-	static ResourceNth *create(int edition);
+	static ResourceNth *create(int edition, bool useRemasteredAudio);
 };
 
 } // namespace Awe

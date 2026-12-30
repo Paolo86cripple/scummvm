@@ -681,6 +681,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 	case kTheFullColorPermit:
 		d = 1;					// We always allow it in ScummVM
 		break;
+	case kTheIdleHandlerPeriod:
+		d = g_director->getCurrentWindow()->getIdleHandlerPeriod();
+		break;
 	case kTheIdleLoadMode:
 		d = _idleLoadMode;
 		break;
@@ -750,7 +753,7 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 		d = score->_numChannelsDisplayed;
 		break;
 	case kTheLastFrame:
-		d = (int)score->getFramesNum();
+		d = (int)score->getFramesNum() - 1;
 		break;
 	case kTheLastKey:
 		d = (int)(_vm->getMacTicks() - movie->_lastKeyTime);
@@ -1374,6 +1377,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 	case kTheFullColorPermit:
 		// No op in ScummVM. We always allow it
 		break;
+	case kTheIdleHandlerPeriod:
+		g_director->getCurrentWindow()->setIdleHandlerPeriod(d.asInt());
+		break;
 	case kTheIdleLoadMode:
 		_idleLoadMode = d.asInt();
 		break;
@@ -1759,7 +1765,7 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 		d = (255 - sprite->_blendAmount) * 100 / 255;
 		break;
 	case kTheBottom:
-		d = channel->getBbox().bottom;
+		d = channel->_drawnBbox.bottom;
 		break;
 	case kTheMember:
 		d = sprite->_castId.member < 0 ? CastMemberID(sprite->_castId.member, -1) : sprite->_castId;
@@ -1808,7 +1814,7 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 		d = sprite->_ink;
 		break;
 	case kTheLeft:
-		d = channel->getBbox().left;
+		d = channel->_drawnBbox.left;
 		break;
 	case kTheLineSize:
 		// VideoWorks counts from 1, like the score
@@ -1861,7 +1867,7 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 	case kTheRect:
 		// let compiler to optimize this
 		{
-			Common::Rect bbox = channel->getBbox();
+			const Common::Rect &bbox = channel->_drawnBbox;
 			d.type = RECT;
 			d.u.farr = new FArray;
 			d.u.farr->arr.push_back(bbox.left);
@@ -1871,7 +1877,7 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 		}
 		break;
 	case kTheRight:
-		d = channel->getBbox().right;
+		d = channel->_drawnBbox.right;
 		break;
 	case kTheScoreColor:
 		//Check the last 3 bits of the _colorcode byte as value lies in 0 to 5
@@ -1919,7 +1925,7 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 		d = (sprite->_stretch ? 1 : 0);
 		break;
 	case kTheTop:
-		d = channel->getBbox().top;
+		d = channel->_drawnBbox.top;
 		break;
 	case kTheTrails:
 		d = (sprite->_trails ? 1 : 0);
@@ -2016,7 +2022,7 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		{
 			CastMemberID targetMember = d.asMemberID();
 
-			if (targetMember != sprite->_castId) {
+			if (targetMember != sprite->_castId || channel->isCleared()) {
 				channel->setCast(targetMember);
 				// Ensure the new sprite, whether larger or smaller, appears correctly on the screen
 			}
@@ -2054,7 +2060,7 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 
 			// Since Digital Video dimensions get clarified after loading,
 			// we enforce them here
-			if (castId != sprite->_castId || (castMember && castMember->_type == kCastDigitalVideo)) {
+			if (castId != sprite->_castId || channel->isCleared() || (castMember && castMember->_type == kCastDigitalVideo)) {
 				channel->setCast(castId);
 			}
 		}
@@ -2210,9 +2216,21 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 			sprite->_moveable = false;
 		}
 		break;
+	case kTheLeft:
+	case kTheTop:
+	case kTheRight:
+	case kTheBottom:
+		{
+			// The other edges are the ones drawn last, even if they have been set since then
+			Common::Rect bbox = channel->_drawnBbox;
+			(field == kTheLeft ? bbox.left : field == kTheTop ? bbox.top : field == kTheRight ? bbox.right : bbox.bottom) = d.asInt();
+			channel->setBbox(bbox.left, bbox.top, bbox.right, bbox.bottom);
+			channel->setDirty();
+			sprite->setAutoPuppet(kAPRect, true);
+		}
+		break;
 	case kTheRect:
 		if (d.type == RECT || (d.type == ARRAY && d.u.farr->arr.size() >= 4)) {
-			score->updateSprites(kRenderForceUpdate);
 			channel->setBbox(
 				d.u.farr->arr[0].asInt(), d.u.farr->arr[1].asInt(),
 				d.u.farr->arr[2].asInt(), d.u.farr->arr[3].asInt()
@@ -2293,6 +2311,9 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 	// Changed looks show up with the next updateStage, not only in the next frame
 	if (channel->_widgetDirty)
 		channel->setNeedsDraw();
+
+	if (score->_updatesSprites)
+		channel->updateDrawnBbox();
 }
 
 Datum Lingo::getTheCast(Datum &id1, int field) {
@@ -2380,6 +2401,7 @@ void Lingo::setTheCast(Datum &id1, int field, Datum &d) {
 	}
 
 	member->setField(field, d);
+	redrawField(member);
 }
 
 Datum Lingo::getTheCastLib(Datum &id1, int field) {
@@ -2537,6 +2559,7 @@ void Lingo::setTheField(Datum &id1, int field, Datum &d) {
 	}
 
 	member->setField(field, d);
+	redrawField(member);
 }
 
 Datum Lingo::getTheChunk(Datum &chunk, int field) {
@@ -2631,6 +2654,7 @@ void Lingo::setTheChunk(Datum &chunk, int field, Datum &d) {
 	}
 
 	((TextCastMember *)member)->setChunkField(field, start, end, d);
+	redrawField(member);
 }
 
 // Parts of a text, as in "member.word[2].fontSize"
@@ -2683,6 +2707,14 @@ static bool isMemberChunk(const Datum &obj) {
 
 void Lingo::getObjectProp(Datum &obj, Common::String &propName, bool asRef) {
 	Datum d;
+	// Every value has it, but it may also be a property of the object or list
+	if (propName.equalsIgnoreCase("ilk") && _builtinFuncs.contains(propName) && !isMemberChunk(obj) &&
+			!(obj.type == OBJECT && obj.u.obj->hasProp(propName)) &&
+			!(obj.type == PARRAY && LC::compareArrays(LC::eqData, obj, propName, true).u.i > 0)) {
+		push(obj);
+		LC::call(_builtinFuncs[propName], 1, true);
+		return;
+	}
 	if (isMemberChunk(obj)) {
 		push(getChunkProp(obj, propName));
 		return;
@@ -2966,6 +2998,7 @@ void Lingo::setObjectProp(Datum &obj, Common::String &propName, Datum &val) {
 
 		if (member->hasProp(propName)) {
 			member->setProp(propName, val);
+			g_lingo->redrawField(member);
 		} else {
 			g_lingo->lingoError("Lingo::setObjectProp(): %s has no property '%s'", id.asString().c_str(), propName.c_str());
 		}

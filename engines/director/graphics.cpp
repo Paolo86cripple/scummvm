@@ -30,7 +30,6 @@
 #include "director/movie.h"
 #include "director/images.h"
 #include "director/picture.h"
-#include "director/window.h"
 #include "director/castmember/bitmap.h"
 
 namespace Director {
@@ -127,7 +126,8 @@ void DirectorEngine::loadDefaultPalettes() {
 	_loadedPalettes[CastMemberID(kClutSystemWin, -1)] = PaletteV4(CastMemberID(kClutSystemWin, -1), winPalette, 256);
 	_loadedPalettes[CastMemberID(kClutSystemWinD5, -1)] = PaletteV4(CastMemberID(kClutSystemWinD5, -1), winD5Palette, 256);
 
-	_loaded16Palettes[CastMemberID(kClutSystemMac, -1)] = PaletteV4(CastMemberID(kClutSystemMac, -1), mac16Palette, 16);
+	const byte *system16Palette = getPlatform() == Common::kPlatformWindows && getVersion() < 500 ? mac16PaletteWinD4 : mac16Palette;
+	_loaded16Palettes[CastMemberID(kClutSystemMac, -1)] = PaletteV4(CastMemberID(kClutSystemMac, -1), system16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutRainbow, -1)] = PaletteV4(CastMemberID(kClutRainbow, -1), rainbow16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutGrayscale, -1)] = PaletteV4(CastMemberID(kClutGrayscale, -1), grayscale16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutPastels, -1)] = PaletteV4(CastMemberID(kClutPastels, -1), pastels16Palette, 16);
@@ -136,6 +136,8 @@ void DirectorEngine::loadDefaultPalettes() {
 	_loaded16Palettes[CastMemberID(kClutMetallic, -1)] = PaletteV4(CastMemberID(kClutMetallic, -1), metallic16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutSystemWin, -1)] = PaletteV4(CastMemberID(kClutSystemWin, -1), win16Palette, 16);
 	_loaded16Palettes[CastMemberID(kClutSystemWinD5, -1)] = PaletteV4(CastMemberID(kClutSystemWinD5, -1), winD516Palette, 16);
+	_loaded16Palettes[CastMemberID(kClutWeb216, -1)] = PaletteV4(CastMemberID(kClutWeb216, -1), web216_16Palette, 16);
+	_loaded16Palettes[CastMemberID(kClutVGA, -1)] = PaletteV4(CastMemberID(kClutVGA, -1), vga16Palette, 16);
 
 	_loaded4Palette = PaletteV4(CastMemberID(kClutGrayscale, -1), grayscale4Palette, 4);
 }
@@ -254,12 +256,20 @@ void DirectorEngine::syncPalette() {
 		memcpy(paletteBuf, _currentPalette, _currentPaletteLength*3);
 	}
 
+	_wm->passPalette(paletteBuf, _currentPaletteLength);
+
+	if (_grayscale) {
+		// Only for the screen, the colors are still matched by the original palette
+		for (int i = 0; i < _currentPaletteLength; i++) {
+			byte *color = paletteBuf + i * 3;
+			color[0] = color[1] = color[2] = (color[0] * 299 + color[1] * 587 + color[2] * 114) / 1000;
+		}
+	}
+
 	if (_pixelformat.bytesPerPixel == 1) {
 		// Pass the palette to OSystem only for 8bpp mode
 		_system->getPaletteManager()->setPalette(paletteBuf, 0, _currentPaletteLength);
 	}
-
-	_wm->passPalette(paletteBuf, _currentPaletteLength);
 }
 
 void DirectorEngine::clearPalettes() {
@@ -341,14 +351,19 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		}
 
 		if (p->ms->tile) {
-			int x1 = (p->ms->tileRect->left + p->ms->pd->fillOriginX + x) % p->ms->tileRect->width();
-			if (x1 < 0)
-				x1 += p->ms->tileRect->width();
-			int y1 = (p->ms->tileRect->top  + p->ms->pd->fillOriginY + y) % p->ms->tileRect->height();
-			if (y1 < 0)
-				y1 += p->ms->tileRect->height();
+			const Common::Rect &tileRect = *p->ms->tileRect;
+			const int x1 = tileRect.left + (x % tileRect.width() + tileRect.width()) % tileRect.width();
+			const int y1 = tileRect.top + (y % tileRect.height() + tileRect.height()) % tileRect.height();
 
-			src = p->ms->tile->_surface.getPixel(x1, y1);
+			const Graphics::Surface &surface = p->ms->tile->_surface;
+			src = surface.getPixel(x1, y1);
+			if (sizeof(T) > 1 && surface.format.bytesPerPixel == 1) {
+				src = p->d->transformColor(src);
+			} else if (sizeof(T) > 1 && surface.format != p->dst->format) {
+				byte r, g, b;
+				surface.format.colorToRGB(src, r, g, b);
+				src = p->dst->format.RGBToColor(r, g, b);
+			}
 		} else {
 			// Get the pixel that macDrawPixel will give us, but store it to apply the
 			// ink later
@@ -443,8 +458,8 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 				// OR dst palette index with the inverse of src.
 				*dst = *dst | ~src;
 			} else {
-				// In 32-bit mode, this is an AND.
-				*dst = *dst & ~(src & 0xffffff00);
+				// In high color, this is an AND. The alpha channel stays.
+				*dst = *dst & ~(src & p->dst->format.ARGBToColor(0, 0xff, 0xff, 0xff));
 			}
 		}
 		break;
@@ -454,11 +469,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			// Originally designed for 1-bit mode so that
 			// black pixels would appear white on a black
 			// background.
-			if (p->oneBitImage || p->ms || p->applyColor) {
-				*dst ^= src;
-			} else {
-				*dst = (src == p->backColor) ? *dst : src;
-			}
+			*dst ^= src;
 		} else {
 			// In 32-bit mode, this is the opposite??
 			*dst ^= ~(src);
@@ -470,7 +481,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			*dst ^= ~(src);
 		} else {
 			// In 32-bit mode, this is the opposite??
-			*dst ^= src & 0xffffff00;
+			*dst ^= src & p->dst->format.ARGBToColor(0, 0xff, 0xff, 0xff);
 		}
 		break;
 	case kInkTypeGhost:
@@ -612,10 +623,10 @@ uint32 DirectorPlotData::preprocessColor(uint32 src) {
 			src = (src == backColor ? foreColor : 0xff);
 			break;
 		case kInkTypeReverse:
-			src = (src == foreColor ? 0 : colorWhite);
+			src = (src == foreColor ? colorBlack : colorWhite);
 			break;
 		case kInkTypeNotReverse:
-			src = (src == backColor ? colorWhite : 0);
+			src = (src == backColor ? colorWhite : colorBlack);
 			break;
 			// looks like this part is wrong, maybe it's very same as reverse?
 			// check warlock/DATA/WARLOCKSHIP/ENG/ABOUT to see more detail.
@@ -648,38 +659,39 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 	case kInkTypeNotTrans:
 	case kInkTypeNotReverse:
 	case kInkTypeNotGhost:
-		return;
+		if (d->getVersion() >= 100)
+			return;
+		// VideoWorks uses the pen modes for all inks
+		// fall through
 	case kInkTypeReverse:
-		ms->foreColor = 255;
-		ms->backColor = 0;
+		ms->foreColor = colorBlack;
+		ms->backColor = colorWhite;
 		break;
 	default:
 		break;
 	}
 
-	Common::Point wpos;
-	Movie *movie = g_director->getCurrentMovie();
-
-	if (g_director->_wm->_mode & Graphics::kWMModeNoDesktop)
-		wpos = Common::Point(movie->getCast()->_movieRect.left, movie->getCast()->_movieRect.top);
-	else
-		wpos = movie->getWindow()->getAbsolutePos();
-
+	// Patterns and tiles start at the origin of the stage
 	Common::Rect fillAreaRect((int)srcRect.width(), (int)srcRect.height());
 	fillAreaRect.moveTo(srcRect.left, srcRect.top);
-	Graphics::MacPlotData plotFill(dst, nullptr, &d->getPatterns(), ms->pattern, srcRect.left + wpos.x, srcRect.top + wpos.y, {1, 1}, ms->backColor);
+	Graphics::MacPlotData plotFill(dst, nullptr, &d->getPatterns(), ms->pattern, 0, 0, {1, 1}, ms->backColor);
 
 	uint strokePattern = 1;
 
 	bool outline = (ms->spriteType == kOutlinedRectangleSprite || ms->spriteType == kOutlinedRoundedRectangleSprite
 			|| ms->spriteType == kOutlinedOvalSprite);
 
-	if (outline)
-		strokePattern = ms->pattern;
+	// Since Director 4 outlines have the foreground color, whatever the pattern is
+	if (outline) {
+		if (g_director->getVersion() < 400)
+			strokePattern = ms->pattern;
+		else
+			ms->tile = nullptr;
+	}
 
 	Common::Rect strokeRect(MAX((int)srcRect.width() - ms->lineSize, 0), MAX((int)srcRect.height() - ms->lineSize, 0));
 	strokeRect.moveTo(srcRect.left, srcRect.top);
-	Graphics::MacPlotData plotStroke(dst, nullptr, &d->getPatterns(), strokePattern, strokeRect.left + wpos.x, strokeRect.top + wpos.y, {(int16)ms->lineSize, (int16)ms->lineSize}, ms->backColor);
+	Graphics::MacPlotData plotStroke(dst, nullptr, &d->getPatterns(), strokePattern, 0, 0, {(int16)ms->lineSize, (int16)ms->lineSize}, ms->backColor);
 
 	Graphics::Primitives *primitives = g_director->getInkPrimitives();
 
@@ -763,9 +775,11 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 			destRect.height()
 		);
 		offsetRect.clip(srfClip);
+		if (offsetRect.isEmpty())	// The blitter cannot stretch nothing
+			return;
 		switch (ink) {
 		case kInkTypeCopy:
-			if (!mask) {
+			if (!mask && !srfMask) {
 				dst->blitFrom(*srf, offsetRect, destRect);
 				return;
 			}

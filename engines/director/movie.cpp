@@ -86,15 +86,7 @@ Movie::Movie(Window *window) {
 	_selEnd = -1;
 	_selStart = -1;
 
-	_checkBoxType = 0;
-	_checkBoxAccess = 0;
-
 	_lastTimeOut = _lastEventTime;
-	_timeOutLength = 10800;	// D4 dictionary p297, default value is 3minutes
-	// default value of keydown and mouse is true, for timeOutPlay is false. check D4 dictionary p297
-	_timeOutKeyDown = true;
-	_timeOutMouse = true;
-	_timeOutPlay = false;
 
 	_isBeepOn = false; // Beep is off by default in the original
 }
@@ -314,7 +306,16 @@ bool Movie::loadArchive() {
 	if (!_isEmbedded && (_window == _vm->getStage() || windowSizeIsDefault)) {
 		if (_window->getSurface()->w != _movieRect.width() || _window->getSurface()->h != _movieRect.height()) {
 			_window->resizeInner(_movieRect.width(), _movieRect.height());
-			recenter = true;
+			if (_window == _vm->getStage()) {
+				recenter = true;
+			} else {
+				// The movie file has the position on the screen. Without a desktop our screen is only the stage
+				Common::Point pos(_movieRect.left, _movieRect.top);
+				Movie *stageMovie = _vm->getStage()->getCurrentMovie();
+				if (!g_director->desktopEnabled() && stageMovie)
+					pos -= Common::Point(stageMovie->_movieRect.left, stageMovie->_movieRect.top);
+				_window->moveInner(pos);
+			}
 		}
 	}
 

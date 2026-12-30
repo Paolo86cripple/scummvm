@@ -32,10 +32,13 @@
 #include "audio/decoders/raw.h"
 #include "audio/softsynth/pcspk.h"
 #include "audio/decoders/aiff.h"
+#include "audio/decoders/mp3.h"
 
 #include "director/director.h"
+#include "director/archive.h"
 #include "director/movie.h"
 #include "director/sound.h"
+#include "director/util.h"
 #include "director/window.h"
 #include "director/castmember/sound.h"
 
@@ -115,7 +118,7 @@ uint8 DirectorSound::getChannelVolume(int soundChannel) {
 }
 
 void DirectorSound::setChannelDefaultVolume(int soundChannel) {
-	int vol = _volumes.getValOrDefault(soundChannel, g_director->_defaultVolume);
+	int vol = _volumes.getValOrDefault(soundChannel, 255);
 
 	_channels[soundChannel]->volume = vol;
 }
@@ -172,9 +175,9 @@ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool
 		//   4. maybe more?
 		if (shouldStopOnZero(soundChannel)) {
 			stopSound(soundChannel);
-			// Director 4 will stop after the current loop iteration, but
+			// Director 4, 1 and 2 will stop after the current loop iteration, but
 			// Director 3 will continue looping until the sound is replaced.
-		} else if (g_director->getVersion() >= 400 && !_channels[soundChannel]->fromLastMovie) {
+		} else if ((g_director->getVersion() >= 400 || g_director->getVersion() < 300) && !_channels[soundChannel]->fromLastMovie) {
 			// If there is a loopable stream specified, set the loop to expire by itself
 			if (_channels[soundChannel]->loopPtr) {
 				debugC(5, kDebugSound, "DirectorSound::playCastMember(): telling loop in channel %d to stop", soundChannel);
@@ -204,6 +207,8 @@ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool
 					// We don't want to stop it if this channel's cast member changes to 0.
 					stopOnZero = false;
 				}
+				if (!forPuppet && g_director->getVersion() < 300)
+					stopOnZero = !((SoundCastMember *)soundCast)->_goesOn;
 
 				AudioDecoder *ad = ((SoundCastMember *)soundCast)->_audio;
 				if (!ad) {
@@ -246,10 +251,12 @@ void SNDDecoder::loadExternalSoundStream(Common::SeekableReadStreamEndian &strea
 	_size = stream.readUint32BE();
 
 	uint16 sampleRateFlag = stream.readUint16();
-	/*uint16 unk2 = */ stream.readUint16();
+	const bool isLooping = stream.readUint16() != 0;
 
 	_data = (byte *)malloc(_size);
 	stream.read(_data, _size);
+	if (isLooping)
+		_loopEnd = _size;
 
 	switch (sampleRateFlag) {
 	case 1:
@@ -270,8 +277,6 @@ void SNDDecoder::loadExternalSoundStream(Common::SeekableReadStreamEndian &strea
 		break;
 	}
 
-	// this may related to the unk2 flag
-	// TODO: figure out how to read audio flags
 	_flags = Audio::FLAG_UNSIGNED;
 	_channels = 1;
 }
@@ -358,8 +363,8 @@ bool DirectorSound::isChannelActive(int soundChannel) {
 		return false;
 
 	// Looped sounds are considered to be inactive after the first play
-	// WORKAROUND HACK
-	if (_channels[soundChannel]->loopPtr != nullptr)
+	// WORKAROUND HACK, needed for the7colors (D3). Sounds started by Lingo stay active in D4
+	if (_channels[soundChannel]->loopPtr != nullptr && g_director->getVersion() < 500 && !isChannelPuppet(soundChannel))
 		return _channels[soundChannel]->loopPtr->getCompleteIterations() < 1;
 
 	return true;
@@ -383,7 +388,7 @@ void DirectorSound::loadSampleSounds(uint type) {
 		return;
 	}
 
-	if (!_sampleSounds[type - kMinSampledMenu].empty())
+	if (!_sampleSounds[type - kMinSampledMenu].empty() || !_synthSounds[type - kMinSampledMenu].empty())
 		return;
 
 	// trying to load external sample sounds
@@ -391,6 +396,19 @@ void DirectorSound::loadSampleSounds(uint type) {
 	uint32 tag = MKTAG('C', 'S', 'N', 'D');
 	uint id = 0xFF;
 	Archive *archive = nullptr;
+
+	if (g_director->getVersion() < 400 && g_director->getPlatform() == Common::kPlatformMacintosh) {
+		// Early versions open this file by themselves
+		const Common::Path path(g_director->getCurrentWindow()->getCurrentPath() + "Sounds", g_director->_dirSeparator);
+		if (!g_director->_allSeenResFiles.contains(path)) {
+			Common::SharedPtr<Archive> sounds(new MacArchive());
+			if (sounds->openFile(findPath(path))) {
+				g_director->_openResFiles.setVal(path, sounds);
+				g_director->_allSeenResFiles.setVal(path, sounds);
+				g_director->addArchiveToOpenList(path);
+			}
+		}
+	}
 
 	for (auto &it : g_director->_allOpenResFiles) {
 		if (!g_director->_allSeenResFiles.contains(it)) {
@@ -409,6 +427,26 @@ void DirectorSound::loadSampleSounds(uint type) {
 			break;
 	}
 
+	if (!archive && g_director->getVersion() < 100) {
+		// Later players of VideoWorks: a sound resource for each number, instead of menus
+		for (auto &it : g_director->_allOpenResFiles) {
+			Archive *file = g_director->_allSeenResFiles.contains(it) ? g_director->_allSeenResFiles[it].get() : nullptr;
+			if (!file || !file->hasResource(MKTAG('s', 'n', 'd', ' '), 1000 + type))
+				continue;
+
+			Common::SeekableReadStreamEndian *sndData = file->getResource(MKTAG('s', 'n', 'd', ' '), 1000 + type);
+			SNDDecoder *decoder = new SNDDecoder();
+			if (decoder->loadStream(*sndData)) {
+				decoder->resetLoopBounds();	// Played once
+				_sampleSounds[type - kMinSampledMenu].push_back(decoder);
+			} else {
+				delete decoder;
+			}
+			delete sndData;
+			return;
+		}
+	}
+
 	if (!archive) {
 		warning("DirectorSound::loadSampleSounds(): could not find a valid archive");
 		return;
@@ -421,10 +459,20 @@ void DirectorSound::loadSampleSounds(uint type) {
 
 	Common::SeekableReadStreamEndian *csndData = archive->getResource(tag, id);
 
-	/*uint32 flag = */ csndData->readUint32();
-
-	// the flag should be 0x604E
-	// i'm not sure what's that mean, but it occurs in those csnd files
+	// Sampled sounds begin with 0 and a 68k branch, the others are for the synthesizer of VideoWorks
+	if ((csndData->readUint32() & 0xfffff000) != 0x6000) {
+		if (g_director->getVersion() < 300) {
+			Common::Array<byte> &menu = _synthSounds[type - kMinSampledMenu];
+			menu.resize(csndData->size());
+			csndData->seek(0);
+			csndData->read(menu.data(), menu.size());
+			delete csndData;
+			return;
+		}
+		warning("DirectorSound::loadSampleSounds: The sounds of menu %d are not sampled", type);
+		delete csndData;
+		return;
+	}
 
 	// contains how many csnd data
 	uint16 num = csndData->readUint16();
@@ -451,7 +499,154 @@ void DirectorSound::unloadSampleSounds() {
 			delete _sampleSounds[i][j];
 		}
 		_sampleSounds[i].clear();
+		_synthSounds[i].clear();
 	}
+}
+
+// The menu begins with the number of its sounds and their offsets. The noises of the second one bring their own
+// player for the original, then comes the same table.
+SynthStream::SynthStream(const Common::Array<byte> &menu, uint16 item) : _data(menu) {
+	const uint32 kNoiseTable = 0x13a;
+	_isNoise = !readWord(0);
+	const uint32 table = _isNoise ? kNoiseTable : 0;
+	const uint16 count = readWord(table);
+	item = MIN<uint16>(MAX<int16>(item, 1), count);
+	_pos = table + readWord(table + 2 * item);
+	_isOver = !count;
+	if (_isNoise) {
+		_increment = 0xf00000;
+		_mask = 0;
+	}
+
+	for (int i = 0; i < 256; i++)
+		_wave[i] = CLIP<int>((int)floor(128 + 128 * sin(2 * M_PI * i / 256)), 0, 255);
+}
+
+uint16 SynthStream::readWord(uint32 pos) const {
+	return pos + 2 <= _data.size() ? READ_BE_UINT16(&_data[pos]) : 0;
+}
+
+byte SynthStream::readByte() {
+	return _pos < _data.size() ? _data[_pos++] : 0xff;	// 0xff is the end
+}
+
+void SynthStream::readNote() {
+	// The limit is for loops without notes
+	for (int i = 0; i < 1000; i++) {
+		byte op = readByte();
+		switch (op) {
+		case 0x80:
+			_pos--;
+			_slope = readWord(_pos) << 16 | readWord(_pos + 2);
+			_pos += 4;
+			continue;
+		case 0x81:		// Without a note
+			_increment = readWord(_pos);
+			_pos += 2;
+			_ticks = readByte();
+			return;
+		case 0x82:		// Depends on the place of the mouse in VideoWorks
+			_transpose = 6;
+			_pos++;
+			continue;
+		case 0x90:
+			_slope = 0;
+			_pos++;
+			continue;
+		case 0x91:
+			_mask = readByte();
+			continue;
+		case 0x92:
+			_maskSlope = readByte();
+			continue;
+		case 0xa1:		// These two as well
+			_mask = 0;
+			// fall through
+		case 0xa0:
+			op = 0x71;
+			break;
+		case 0xc0: {
+			const uint32 back = 2 * readByte() + 2;
+			if (back > _pos)
+				break;
+			_pos -= back;
+			continue;
+		}
+		default:
+			break;
+		}
+		if (op & 0x80)
+			break;
+
+		// Octave and half tone, the first one is a C with 65.4 Hz in octave 0
+		const int tone = op & 0xf;
+		_increment = 0;
+		if (tone != 12)
+			_increment = (uint32)(6310776 * pow(2.0, (tone + _transpose) / 12.0) + 0.5) >> (7 - (op >> 4));
+		_ticks = readByte();
+		return;
+	}
+	_isOver = true;
+}
+
+void SynthStream::readNoise() {
+	const byte mask = readByte();
+	if (mask & 0x80) {
+		_isOver = true;
+		return;
+	}
+	_randomMask = mask << 16 | 0xffff;
+	_ticks = readByte();
+}
+
+void SynthStream::step() {
+	if (_ticks == 0xff) {
+		_isOver = true;
+	} else if (!--_ticks) {
+		if (_isNoise)
+			readNoise();
+		else
+			readNote();
+	}
+	if (_isOver)
+		return;
+
+	if (!_isNoise) {
+		_increment += _slope;
+		_mask += _maskSlope;
+	}
+
+	for (int i = 0; i < kSamplesPerTick; i++) {
+		_phase += _increment;
+		if (!_isNoise) {
+			_samples[i] = _wave[(_phase >> 16) & 0xff] & _mask;
+			continue;
+		}
+
+		// A saw tooth, each one with another length and upside down
+		if (_phase & 0x1000000) {
+			_phase &= 0xffffff;
+			_mask ^= 0xff;
+			for (int j = 0; j < 2; j++)
+				_random = (_random << 1) ^ (_random & 0x80000000 ? 0x1d872b41 : 0);
+			_increment = (_random & _randomMask) | 0x10000;
+		}
+		_samples[i] = (_phase >> 16) ^ _mask;
+	}
+	_used = 0;
+}
+
+int SynthStream::readBuffer(int16 *buffer, const int numSamples) {
+	int i = 0;
+	for (; i < numSamples; i++) {
+		if (_used == kSamplesPerTick) {
+			step();
+			if (_isOver)
+				break;
+		}
+		buffer[i] = (_samples[_used++] - 128) * 256;
+	}
+	return i;
 }
 
 void DirectorSound::playExternalSound(uint16 menu, uint16 submenu, int soundChannel) {
@@ -468,15 +663,29 @@ void DirectorSound::playExternalSound(uint16 menu, uint16 submenu, int soundChan
 		return;
 	}
 
-	Common::Array<AudioDecoder *> &menuSounds = _sampleSounds[menu - kMinSampledMenu];
+	Common::Array<SNDDecoder *> &menuSounds = _sampleSounds[menu - kMinSampledMenu];
 	if (menuSounds.empty())
 		loadSampleSounds(menu);
 
+	const Common::Array<byte> &synthMenu = _synthSounds[menu - kMinSampledMenu];
+	if (!synthMenu.empty()) {
+		debugC(5, kDebugSound, "DirectorSound::playExternalSound(): playing menu ID %d, submenu ID %d with the synthesizer, channel %d", menu, submenu, soundChannel);
+		playStream(*new SynthStream(synthMenu, submenu), soundChannel);
+		setLastPlayedSound(soundChannel, soundId);
+		return;
+	}
+
+	if (!submenu && menuSounds.size() == 1 && g_director->getVersion() < 100)
+		submenu = 1;	// Not a menu, but a single sound resource
+
 	if (1 <= submenu && submenu <= menuSounds.size()) {
 		debugC(5, kDebugSound, "DirectorSound::playExternalSound(): playing menu ID %d, submenu ID %d, channel %d, volume %d", menu, submenu, soundChannel, _channels[soundChannel]->volume);
-		playStream(*(menuSounds[submenu - 1]->getAudioStream()), soundChannel);
+		SNDDecoder *decoder = menuSounds[submenu - 1];
+		playStream(*decoder->getAudioStream(decoder->hasLoopBounds()), soundChannel);
 		setLastPlayedSound(soundChannel, soundId);
 	} else {
+		stopSound(soundChannel);
+		setLastPlayedSound(soundChannel, soundId);	// It is not tried again in each frame
 		warning("DirectorSound::playExternalSound: Could not find sound %d %d", menu, submenu);
 	}
 }
@@ -894,6 +1103,24 @@ void DirectorSound::processPlayLists() {
 	}
 }
 
+Datum getCuePointNames(const Common::Array<CuePoint> &cuePoints) {
+	Datum result;
+	result.type = ARRAY;
+	result.u.farr = new FArray;
+	for (const auto &it : cuePoints)
+		result.u.farr->arr.push_back(Datum(it.name));
+	return result;
+}
+
+Datum getCuePointTimes(const Common::Array<CuePoint> &cuePoints) {
+	Datum result;
+	result.type = ARRAY;
+	result.u.farr = new FArray;
+	for (const auto &it : cuePoints)
+		result.u.farr->arr.push_back(Datum(it.time));
+	return result;
+}
+
 void DirectorSound::processCuePoints() {
 	for (auto &it : _channels) {
 		SoundChannel *channel = it._value;
@@ -915,7 +1142,7 @@ void DirectorSound::processCuePoints() {
 				continue;
 
 			for (uint i = channel->lastCuePointIndex + 1; i < soundCast->_cuePoints.size(); i++) {
-				int32 cuePoint = soundCast->_cuePoints[i];
+				int32 cuePoint = soundCast->_cuePoints[i].time;
 
 				if (cuePoint > (int32)elapsedTime)
 					break;
@@ -930,6 +1157,22 @@ void DirectorSound::processCuePoints() {
 	}
 }
 
+
+int AudioDecoder::getChannelCount() {
+	Common::ScopedPtr<Audio::AudioStream> stream(getAudioStream());
+	return !stream ? 0 : stream->isStereo() ? 2 : 1;
+}
+
+int AudioDecoder::getSampleRate() {
+	Common::ScopedPtr<Audio::AudioStream> stream(getAudioStream());
+	return stream ? stream->getRate() : 0;
+}
+
+int AudioDecoder::getDuration() {
+	Common::ScopedPtr<Audio::AudioStream> stream(getAudioStream());
+	const Audio::SeekableAudioStream *seekable = dynamic_cast<Audio::SeekableAudioStream *>(stream.get());
+	return seekable ? seekable->getLength().msecs() : 0;
+}
 
 SNDDecoder::SNDDecoder()
 		: AudioDecoder() {
@@ -995,6 +1238,8 @@ bool SNDDecoder::processCommands(Common::SeekableReadStreamEndian &stream) {
 		if (cmd == 0x8050 || cmd == 0x8051) {
 			if (!processBufferCommand(stream))
 				return false;
+		} else if (cmd == 0) {	// nullCmd
+			stream.skip(6);
 		} else {
 			warning("SNDDecoder: Unsupported command: %d", cmd);
 			return false;
@@ -1111,9 +1356,30 @@ bool SNDDecoder::hasValidLoopBounds() {
 	return hasLoopBounds() && _loopStart < _loopEnd && _loopEnd <= _size;
 }
 
+// Director 1 and 2 ignore the short loop at the end of many sounds.
+// Returns true if the sound plays to its end when its cell in the score is over.
+bool SNDDecoder::checkEarlyLoop() {
+	const bool loops = (int32)(_loopEnd - _loopStart) > 3;
+	const bool goesOn = g_director->getVersion() < 200 ? (int32)(_size - _loopEnd) > 2 : loops;
+	if (!loops)
+		resetLoopBounds();
+	return goesOn;
+}
+
 void SNDDecoder::resetLoopBounds() {
 	_loopStart = _loopEnd = 0;
 }
+
+#ifdef USE_MAD
+// MP3 or Shockwave Audio, which is MP3 behind a header of 320 bytes that begins with its length
+static Audio::RewindableAudioStream *makeMPEGStream(Common::SeekableReadStream *stream) {
+	const uint32 start = stream->readUint32BE();
+	stream->seek(0);
+	if (start == 0x140)
+		stream = new Common::SeekableSubReadStream(stream, start, stream->size(), DisposeAfterUse::YES);
+	return Audio::makeMP3Stream(stream, DisposeAfterUse::YES);
+}
+#endif
 
 AudioFileDecoder::AudioFileDecoder(Common::String &path)
 		: AudioDecoder() {
@@ -1146,6 +1412,10 @@ Audio::AudioStream *AudioFileDecoder::getAudioStream(bool looping, bool forPuppe
 	} else if (magic1 == MKTAG('F', 'O', 'R', 'M') &&
 				(magic2 == MKTAG('A', 'I', 'F', 'F') || magic2 == MKTAG('A', 'I', 'F', 'C'))) {
 		stream = Audio::makeAIFFStream(copiedStream, disposeAfterUse);
+#ifdef USE_MAD
+	} else if ((magic1 >> 8) == MKTAG('\0', 'I', 'D', '3') || (magic1 >> 21) == 0x7ff || magic1 == 0x140) {
+		stream = makeMPEGStream(copiedStream);
+#endif
 	} else {
 		warning("Unknown file type for %s", _path.c_str());
 		delete copiedStream;
@@ -1174,29 +1444,37 @@ MoaStreamDecoder::~MoaStreamDecoder() {
 	}
 }
 
-Audio::AudioStream *MoaStreamDecoder::getAudioStream(bool looping, bool forPuppet, DisposeAfterUse::Flag disposeAfterUse) {
+bool MoaStreamDecoder::isSupported(const Common::String &format) {
+	return format.equalsIgnoreCase("kMoaCfFormat_AIFF") || format.equalsIgnoreCase("kMoaCfFormat_WAVE")
+#ifdef USE_MAD
+		|| format.equalsIgnoreCase("kMoaCfFormat_MPEG3") || format.equalsIgnoreCase("kMoaCfFormat_SWA")
+#endif
+		;
+}
+
+// Each player gets a stream of its own
+Audio::RewindableAudioStream *MoaStreamDecoder::createStream() {
 	if (!_stream)
 		return nullptr;
 
-	// Make sure we're at the start of the stream
 	_stream->seek(0, SEEK_SET);
 
-	Audio::RewindableAudioStream *stream = nullptr;
-	if (_format.equalsIgnoreCase("kMoaCfFormat_AIFF")) {
-		stream = Audio::makeAIFFStream(_stream, DisposeAfterUse::NO);
-	} else {
-		warning("Unsupported Moa stream type '%s'", _format.c_str());
-		delete _stream;
-	}
-
-	if (stream) {
-		if (looping) {
-			return new Audio::LoopingAudioStream(stream, 0);
-		}
-		return stream;
-	}
-
+	if (_format.equalsIgnoreCase("kMoaCfFormat_AIFF"))
+		return Audio::makeAIFFStream(_stream->readStream(_stream->size()), DisposeAfterUse::YES);
+	if (_format.equalsIgnoreCase("kMoaCfFormat_WAVE"))
+		return Audio::makeWAVStream(_stream->readStream(_stream->size()), DisposeAfterUse::YES);
+#ifdef USE_MAD
+	return makeMPEGStream(_stream->readStream(_stream->size()));
+#else
 	return nullptr;
+#endif
+}
+
+Audio::AudioStream *MoaStreamDecoder::getAudioStream(bool looping, bool forPuppet, DisposeAfterUse::Flag disposeAfterUse) {
+	Audio::RewindableAudioStream *stream = createStream();
+	if (stream && looping)
+		return new Audio::LoopingAudioStream(stream, 0);
+	return stream;
 }
 
 MoaSoundFormatDecoder::MoaSoundFormatDecoder() {

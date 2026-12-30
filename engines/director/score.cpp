@@ -134,7 +134,7 @@ bool Score::processImmediateFrameScript(Common::String s, int id) {
 	s.trim();
 
 	// In D2/D3 this specifies immediately the sprite/field properties
-	if (!s.compareToIgnoreCase("moveableSprite") || !s.compareToIgnoreCase("editableText")) {
+	if (!s.compareToIgnoreCase("moveableSprite") || !s.compareToIgnoreCase("editableText") || !s.compareToIgnoreCase("editableSprite")) {
 		_immediateActions[id] = true;
 	}
 
@@ -333,7 +333,7 @@ void Score::step() {
 		if (!_movie->_inputEventQueue.empty() && !_window->frozenLingoStateCount()) {
 			_lingo->processEvents(_movie->_inputEventQueue, true);
 		}
-		if (_version >= kFileVer300 && !_window->_newMovieStarted && _playState != kPlayStopped) {
+		if (_version >= kFileVer300 && !_window->_newMovieStarted && _playState != kPlayStopped && _window->isIdleDue()) {
 			// Like input events, idle is only sent when no Lingo is mid-execution.
 			// Otherwise a handler frozen by "go" (e.g. one called from idle itself)
 			// can be overtaken by a re-entrant idle before it resumes.
@@ -498,6 +498,10 @@ void Score::updateCurrentFrame() {
 		}
 	}
 
+	// Playing on applies only the changes in the score, but these start over.
+	// Up to D6.5 any "go" does.
+	const bool startsOver = nextFrameNumberToLoad <= _curFrameNumber || (_frameHeldByJump && g_director->getVersion() < 700);
+
 	if (_curFrameNumber != nextFrameNumberToLoad) {
 		// Cache the previous bounding box for the purposes of rollOver.
 		// If the sprite is blank, D4 and below will use whatever the previous valid bounding
@@ -517,6 +521,15 @@ void Score::updateCurrentFrame() {
 		for (uint ch = 0; ch < _channels.size(); ch++)
 			_channels[ch]->_sprite->releaseAutoPuppet(_currentFrame->_sprites[ch]->_copyBackMask);
 
+		if (startsOver)
+			clearAutoPuppets();
+
+		// Also sprites which are no puppets anymore, or changed without puppetSprite before D6
+		if (startsOver && g_director->getVersion() < 700) {
+			for (auto &it : _currentFrame->_sprites)
+				it->_copyBackMask = static_cast<uint32>(kSCBNoMask);
+		}
+
 		// Finally, update the channels and buffer any dirty rectangles.
 		// This will ignore any channel data that is overridden with the puppet flag.
 		updateSprites(kRenderModeNormal, true);
@@ -526,10 +539,16 @@ void Score::updateCurrentFrame() {
 		// non-puppet sprites will be reverted.
 
 		// If playback has been paused on a frame, the sprites aren't cleaned.
+		clearAutoPuppets();
 		updateSprites(kRenderModeNormal, true);
 
 	}
 	return;
+}
+
+void Score::clearAutoPuppets() {
+	for (uint ch = 0; ch < _channels.size(); ch++)
+		_channels[ch]->clearAutoPuppet(_currentFrame->_sprites[ch]);
 }
 
 void Score::updateNextFrameTime() {
@@ -684,8 +703,8 @@ void Score::update() {
 		}
 	}
 
-	// Check for delay
-	if (g_system->getMillis() < _nextFrameDelay) {
+	// Check for delay. In VideoWorks a jump ends it
+	if (g_system->getMillis() < _nextFrameDelay && !(hasJump && _version < kFileVer100)) {
 		if (_movie->_videoPlayback) {
 			updateWidgets(true);
 			_window->render();
@@ -781,7 +800,9 @@ void Score::update() {
 			bool prevDis = _disableGoPlayUpdateStage;
 			_disableGoPlayUpdateStage = true;
 
+			_updatesSprites++;
 			_movie->broadcastEvent(kEventPrepareFrame);
+			_updatesSprites--;
 
 			if (!_window->_playbackPaused)
 				runMemberEvents();
@@ -902,10 +923,9 @@ void Score::renderFrame(uint16 frameId, RenderMode mode, bool sound1Changed, boo
 
 	playQueuedSound(); // this is currently only used in FPlayXObj
 
-	if (_cursorDirty) {
-		renderCursor(_movie->getWindow()->getMousePos(), true);
-		_cursorDirty = false;
-	}
+	// The sprites may have moved below the mouse
+	renderCursor(_movie->getWindow()->getMousePos(), _cursorDirty);
+	_cursorDirty = false;
 	uint32 end = g_system->getMillis(false);
 	debugC(5, kDebugEvents, "Score::renderFrame() finished in %d millis", end - start);
 }
@@ -986,6 +1006,36 @@ void Score::incrementFilmLoops() {
 	}
 }
 
+// Several sprites may show the same member, but the first one which is updated
+// resets the flag of the member. So it has to be set again for the others.
+class ModifiedMembers {
+public:
+	ModifiedMembers(const Common::Array<Channel *> &channels) : _channels(channels), _members(channels.size()) {
+		for (uint i = 0; i < channels.size(); i++) {
+			CastMember *member = channels[i]->_sprite->_cast;
+			_members[i] = member && member->isModified() ? member : nullptr;
+		}
+	}
+
+	bool begin(uint i) {
+		if (!isShown(i) || _members[i]->isModified())
+			return false;
+		_members[i]->setModified(true);
+		return true;
+	}
+
+	void end(uint i) {
+		if (isShown(i))
+			_members[i]->setModified(false);
+	}
+
+private:
+	bool isShown(uint i) const { return _members[i] && _channels[i]->_sprite->_cast == _members[i]; }
+
+	const Common::Array<Channel *> &_channels;
+	Common::Array<CastMember *> _members;
+};
+
 void Score::updateSprites(RenderMode mode, bool withClean) {
 	if (_window->_newMovieStarted)
 		mode = kRenderForceUpdate;
@@ -998,8 +1048,15 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 	_movie->_currentKeyDownSpriteScriptID = CastMemberID();
 	_movie->_currentKeyDownSpriteImmediate = false;
 
+	Graphics::MacWidget *focus = _vm->_wm->getActiveWidget();
+	const bool wasEdited = focus && focus->isEditable();
+	const uint16 editedId = wasEdited ? getSpriteIDOfActiveWidget() : 0;
+	const CastMemberID editedMember = editedId ? _channels[editedId]->_sprite->_castId : CastMemberID();
+
+	ModifiedMembers modified(_channels);
 	for (uint16 i = 0; i < _channels.size(); i++) {
 		Channel *channel = _channels[i];
+		const bool isShared = modified.begin(i);
 		Sprite *currentSprite = channel->_sprite;
 		Sprite *nextSprite = _currentFrame->_sprites[i];
 
@@ -1012,16 +1069,17 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 			_movie->_videoPlayback = true;
 		}
 
+		// Not every version redraws the sprite then, but nothing may draw the member again
+		if (currentSprite && currentSprite->_cast && currentSprite->_cast->_erase) {
+			currentSprite->_cast->_erase = false;
+			_movie->eraseCastMember(currentSprite->_castId);
+
+			currentSprite->setCast(currentSprite->_castId);
+			nextSprite->setCast(nextSprite->_castId);
+			channel->replaceWidget(CastMemberID(), true);
+		}
+
 		if (channel->isDirty(nextSprite) || widgetRedrawn || mode == kRenderForceUpdate) {
-
-			if (currentSprite && currentSprite->_cast && currentSprite->_cast->_erase) {
-				currentSprite->_cast->_erase = false;
-				_movie->eraseCastMember(currentSprite->_castId);
-
-				currentSprite->setCast(currentSprite->_castId);
-				nextSprite->setCast(nextSprite->_castId);
-			}
-
 			// Only clean out the channel if we're moving to a different frame
 			if (withClean)
 				channel->setClean(nextSprite);
@@ -1048,6 +1106,10 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 		} else {
 			channel->setClean(nextSprite, true);
 		}
+		if (isShared)
+			modified.end(i);
+		if (withClean && _version < kFileVer700)	// Later versions do it after the frame script
+			channel->updateDrawnBbox();
 
 		// update editable text channel after we render the sprites. because for the current frame, we may get those sprites only when we finished rendering
 		// (because we are creating widgets and setting active state when we rendering sprites)
@@ -1055,7 +1117,21 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 			_movie->_currentEditableTextChannel = i;
 	}
 
-	createScriptInstances(_curFrameNumber);
+	// Before D5, another member in the same sprite is not the field which was edited
+	if (editedId && g_director->getVersion() < 500 && editedId < _channels.size() && !_channels[editedId]->_sprite->_puppet &&
+			_channels[editedId]->_sprite->_castId != editedMember)
+		_vm->_wm->setActiveWidget(nullptr);
+
+	// The field which was edited is gone, go on with the first one of this frame
+	for (uint i = 0; wasEdited && !_vm->_wm->getActiveWidget() && i < _channels.size(); i++) {
+		Channel *channel = _channels[i];
+		if (channel->_widget && channel->_sprite->_cast && channel->_sprite->_cast->_type == kCastText && channel->_sprite->getEditable()) {
+			_vm->_wm->setActiveWidget(channel->_widget);
+			_movie->_currentEditableTextChannel = i;
+		}
+	}
+
+	createScriptInstances(_curFrameNumber, withClean);
 
 	// We've updated the channels from the frame, reset the copyback mask so that e.g.
 	// disabling the puppet flag copies all the data as expected.
@@ -1520,6 +1596,7 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
 }
 
 void Score::updateWidgets(bool hasVideoPlayback, bool isScriptRunning) {
+	ModifiedMembers modified(_channels);
 	for (uint16 i = 0; i < _channels.size(); i++) {
 		Channel *channel = _channels[i];
 		CastMember *cast = channel->_sprite->_cast;
@@ -1528,9 +1605,14 @@ void Score::updateWidgets(bool hasVideoPlayback, bool isScriptRunning) {
 		// Asset Xtras are drawn once per frame, or by updateStage
 		if (isScriptRunning && cast && cast->_type == kCastXtra)
 			continue;
-		if (cast && (cast->_type != kCastDigitalVideo || hasVideoPlayback) && cast->isModified()) {
-			channel->replaceWidget();
-			channel->setNeedsDraw();
+		if (cast && (cast->_type != kCastDigitalVideo || hasVideoPlayback)) {
+			const bool isShared = modified.begin(i);
+			if (cast->isModified()) {
+				channel->replaceWidget();
+				channel->setNeedsDraw();
+			}
+			if (isShared)
+				modified.end(i);
 		}
 	}
 }
@@ -1540,6 +1622,7 @@ void Score::invalidateRectsForMember(CastMember *member) {
 		Channel *channel = _channels[i];
 		if (channel->_sprite->_cast == member) {
 			channel->setDirty();
+			channel->updateDrawnBbox();
 		}
 	}
 }
@@ -1794,11 +1877,16 @@ Common::Rect Score::getChannelDirtyRectBounds() {
 	}
 
 	Common::Rect result;
-	if (dirtyRects.size() == 0)
-		return result;
-	result = Common::Rect(dirtyRects.front());
+	const Common::Rect dims = _window->_window->getInnerDimensions();
+	const Common::Rect stage(dims.width(), dims.height());
 	for (auto &r : dirtyRects) {
-		result.extend(r);
+		// In D2 a place outside of the stage does not count
+		if (g_director->getVersion() < 300 && !r.intersects(stage))
+			continue;
+		if (result.isEmpty())
+			result = r;
+		else
+			result.extend(r);
 	}
 	return result;
 }
@@ -1809,8 +1897,12 @@ bool Score::refreshPointersForCastMemberID(CastMemberID id) {
 	bool hit = false;
 	for (auto &it : _channels) {
 		if (it->_sprite->_castId == id) {
+			const bool needsDraw = it->_needsDraw;
 			it->_sprite->_cast = nullptr;
 			it->setCast(id);
+			// Director 5 and 6 leave the picture of an erased member on the stage until something else is drawn there
+			if (!it->_sprite->_cast && g_director->getVersion() >= 500 && g_director->getVersion() < 700)
+				it->_needsDraw = needsDraw;
 			hit = true;
 		}
 	}
@@ -1818,7 +1910,7 @@ bool Score::refreshPointersForCastMemberID(CastMemberID id) {
 	for (auto &it : _currentFrame->_sprites) {
 		if (it->_castId == id) {
 			it->_cast = nullptr;
-			it->setCast(id);
+			it->setCast(id, !it->_stretch);
 			hit = true;
 		}
 	}
@@ -1845,7 +1937,7 @@ bool Score::refreshPointersForCastLib(uint16 castLib) {
 	for (auto &it : _currentFrame->_sprites) {
 		if (it->_castId.castLib == castLib) {
 			it->_cast = nullptr;
-			it->setCast(it->_castId);
+			it->setCast(it->_castId, !it->_stretch);
 			hit = true;
 		}
 	}
@@ -1883,6 +1975,13 @@ void Score::playSoundChannel(bool puppetOnly, bool sound1Changed, bool sound2Cha
 	DirectorSound *sound = _window->getSoundManager();
 	CastMemberID sound1 = _currentFrame->_mainChannels.sound1;
 	CastMemberID sound2 = _currentFrame->_mainChannels.sound2;
+	if (_version < kFileVer400) {
+		// Without a type the cell is empty, whatever the number is
+		if (!_currentFrame->_mainChannels.soundType1)
+			sound1 = CastMemberID();
+		if (!_currentFrame->_mainChannels.soundType2)
+			sound2 = CastMemberID();
+	}
 	for (int i = (int)_channels.size() - 1; i >= 0; i--) {
 		if (_channels[i]->hasSubChannels()) {
 			if (sound1.isNull())
@@ -2022,8 +2121,8 @@ void Score::loadFrames(Common::SeekableReadStreamEndian &stream, uint16 version,
 		_spriteRecordSize = _framesStream->readUint16();
 		_numChannels = _framesStream->readUint16();
 
-		if (_framesVersion > 13) {
-			_numChannelsDisplayed = _framesStream->readUint16(); // Up to 500
+		if (_framesVersion >= 13) {	// Director 7
+			_numChannelsDisplayed = _framesStream->readUint16(); // Up to 1000
 		} else {
 			if (_framesVersion <= 7)    // Director5
 				_numChannelsDisplayed = 48;
@@ -2353,21 +2452,25 @@ Frame *Score::getFrameData(int frameNum){
 	// Be sure to delete this frame after use
 
 	// Backup variables
-	int tempFrameNumber = _curFrameNumber;
-
-	bool isFrameRead = loadFrame(frameNum, false);
+	const int tempFrameNumber = _curFrameNumber;
+	const int64 tempPos = _framesStream ? _framesStream->pos() : 0;
 	Frame *tempFrame = _currentFrame;
 
+	// The frames are differences to the one before, a new one needs all from the start
+	_curFrameNumber = frameNum;
 	_currentFrame = new Frame(this, _numChannelsDisplayed);
-	loadFrame(frameNum, true);
+	const bool isFrameRead = loadFrame(frameNum, true);
 	Frame *frame = _currentFrame;
 
 	_currentFrame = tempFrame;
 	_curFrameNumber = tempFrameNumber;
+	if (_framesStream)
+		_framesStream->seek(tempPos);
 
-	if (isFrameRead) {
+	if (isFrameRead)
 		return frame;
-	}
+
+	delete frame;
 	return nullptr;
 }
 
@@ -2725,7 +2828,7 @@ void Score::writeVWSCResource(Common::SeekableWriteStream *writeStream, uint32 o
 	writeStream->writeUint16BE(_spriteRecordSize);
 	writeStream->writeUint16BE(_numChannels);
 
-	writeStream->writeUint16BE(_numChannelsDisplayed);		// In case _framesVersion > 13, we ignore this while loading
+	writeStream->writeUint16BE(_numChannelsDisplayed);		// Ignored while loading before version 13
 
 	// until there are no more frames
 		// size of the frame ->

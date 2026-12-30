@@ -267,7 +267,6 @@ public:
 	Graphics::PixelFormat _pixelformat;
 
 	uint32 _debugDraw = 0;
-	int _defaultVolume = 255;
 
 public:
 	int _colorDepth;
@@ -324,6 +323,7 @@ private:
 	byte _currentPalette[768];
 	uint16 _currentPaletteLength;
 	bool _gammaCorrection;
+	bool _grayscale;	// A monitor without colors, for the versions before D2
 	Lingo *_lingo;
 	uint16 _version;
 

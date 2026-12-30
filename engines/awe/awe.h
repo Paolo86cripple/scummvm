@@ -29,18 +29,25 @@
 
 namespace Awe {
 
+class Sound;
+
 class AweEngine : public ::Engine {
 private:
 	const AweGameDescription *_gameDescription;
 	Common::RandomSource _random;
+	Sound *_sound = nullptr;
+
+protected:
+	void pauseEngineIntern(bool pause) override;
 
 public:
 	AweEngine(OSystem *syst, const AweGameDescription *gameDesc);
 	~AweEngine() override;
 
 	Common::Error run() override;
-#ifdef TODO
 	bool hasFeature(EngineFeature f) const override;
+	void syncSoundSettings() override;
+#ifdef TODO
 	bool isDemo() const;
 
 	Common::Error saveGameStream(Common::WriteStream *stream, bool isAutosave = false) override;

@@ -61,15 +61,18 @@ struct SystemStub;
 
 struct Gfx {
 	static const uint8 FONT[];
-	static bool _is1991; // draw graphics as in the original 1991 game release
-	static Graphics::PixelFormat _format;
 	static const uint16 SHAPES_MASK_OFFSET[];
 	static const int SHAPES_MASK_COUNT;
 	static const uint8 SHAPES_MASK_DATA[];
 
+	bool _is1991 = false; // draw graphics as in the original 1991 game release
+	Graphics::PixelFormat _format = Graphics::PixelFormat::createFormatCLUT8();
 	int _fixUpPalette = 0;
 
 	virtual ~Gfx() {};
+
+	// Only valid after the screen has been set up
+	virtual bool isSupported() const { return true; }
 
 	virtual void init(int targetW, int targetH) {}
 	virtual void fini() {}
@@ -85,11 +88,15 @@ struct Gfx {
 	virtual void clearBuffer(int num, uint8 color) = 0;
 	virtual void copyBuffer(int dst, int src, int vscroll = 0) = 0;
 	virtual void drawBuffer(int num, SystemStub *) = 0;
+	// Get a page in RGBA32 format. Only supported by the software renderer
+	virtual void getBuffer(int num, Graphics::Surface &dst) const {}
 	virtual void drawRect(int num, uint8 color, const Point *pt, int w, int h) = 0;
 	virtual void drawBitmapOverlay(const Graphics::Surface &src, int fmt, SystemStub *stub) = 0;
 };
 
 Gfx *GraphicsSoft_create();
+// Returns nullptr if OpenGL isn't available
+Gfx *GraphicsGL_create();
 
 } // namespace Awe
 

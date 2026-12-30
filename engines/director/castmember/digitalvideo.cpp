@@ -476,9 +476,12 @@ bool DigitalVideoCastMember::endOfVideo() {
 		return false;
 	// A stopTime of 0 means it was never initialised (e.g. the video was
 	// started via Lingo's movieRate rather than via startVideo()), so only
-	// honour the decoder's own end-of-stream in that case.
-	return (_video->endOfVideo() ||
-			(_channel->_stopTime > 0 &&
+	// honour the decoder's own end-of-stream in that case. The same goes for
+	// the duration, which is rounded down and would skip the last frame.
+	// The decoder has shown its last frame and played all sound a bit earlier than
+	// the duration, but scripts wait until movieTime reaches it.
+	return ((_video->endOfVideo() && (!_video->isPlaying() || getMovieCurrentTimeMillis() >= getMovieTotalTimeMillis())) ||
+			(_channel->_stopTime > 0 && _channel->_stopTime < (int)getMovieTotalTime() &&
 			 getMovieCurrentTimeMillis() >= (uint)(_channel->_stopTime*1000/getTimeScale())));
 }
 
@@ -493,9 +496,9 @@ Graphics::MacWidget *DigitalVideoCastMember::createWidget(Common::Rect &bbox, Ch
 		}
 	}
 
-	// Zero-sized bbox: nothing to render. Still pump the decoder so an
-	// invisible video used only as a timing/audio clock keeps advancing.
-	if (bbox.width() <= 0 || bbox.height() <= 0) {
+	// Zero-sized bbox or the picture is switched off: nothing to render. Still pump
+	// the decoder so an invisible video used only as a timing/audio clock keeps advancing.
+	if (bbox.width() <= 0 || bbox.height() <= 0 || !_enableVideo) {
 		if (_channel && _channel->_movieRate != 0.0 && _video->needsUpdate())
 			_video->decodeNextFrame();
 		return nullptr;
@@ -507,7 +510,7 @@ Graphics::MacWidget *DigitalVideoCastMember::createWidget(Common::Rect &bbox, Ch
 
 	// Do not render stopped videos
 	if (_channel->_movieRate == 0.0 && !_getFirstFrame && _lastFrame) {
-		widget->getSurface()->blitFrom(*_lastFrame);
+		drawLastFrame(widget->getSurface(), bbox);
 
 		return widget;
 	}
@@ -540,12 +543,7 @@ Graphics::MacWidget *DigitalVideoCastMember::createWidget(Common::Rect &bbox, Ch
 		}
 	}
 	if (_lastFrame)
-		copyStretchImg(
-			_lastFrame,
-			widget->getSurface()->surfacePtr(),
-			Common::Rect((int16)_video->getWidth(), (int16)_video->getHeight()),
-			bbox
-		);
+		drawLastFrame(widget->getSurface(), bbox);
 
 	if (_getFirstFrame) {
 		_video->stop();
@@ -553,6 +551,20 @@ Graphics::MacWidget *DigitalVideoCastMember::createWidget(Common::Rect &bbox, Ch
 	}
 
 	return widget;
+}
+
+void DigitalVideoCastMember::drawLastFrame(Graphics::ManagedSurface *surface, const Common::Rect &bbox) {
+	const int width = _video->getWidth(), height = _video->getHeight();
+	if (!_crop || (width == bbox.width() && height == bbox.height())) {
+		copyStretchImg(_lastFrame, surface->surfacePtr(), Common::Rect(width, height), bbox);
+		return;
+	}
+
+	Common::Point pos;
+	if (_center)
+		pos = Common::Point((bbox.width() - width) / 2, (bbox.height() - height) / 2);
+	surface->clear(g_director->_wm->_colorWhite);
+	surface->blitFrom(*_lastFrame, pos);
 }
 
 uint DigitalVideoCastMember::getDuration() {
@@ -585,10 +597,7 @@ uint DigitalVideoCastMember::getMovieCurrentTime() {
 uint DigitalVideoCastMember::getMovieCurrentTimeMillis() {
 	if (!_video)
 		return 0;
-	int ticks = _video->getTime();
-	int stamp = MIN<int>(ticks, getMovieTotalTimeMillis());
-
-	return stamp;
+	return MIN<uint>(_video->getTime(), getMovieTotalTimeMillis());
 }
 
 
@@ -596,8 +605,9 @@ uint DigitalVideoCastMember::getMovieTotalTime() {
 	if (!_video)
 		return 0;
 
-	int ticks = (_video->getDuration().msecs() * getTimeScale() + 999) / 1000;
-	return ticks;
+	// Milliseconds are not exact enough, and Director rounds down
+	const Audio::Timestamp duration = _video->getDuration();
+	return (uint64)duration.totalNumberOfFrames() * getTimeScale() / duration.framerate();
 }
 
 uint DigitalVideoCastMember::getMovieTotalTimeMillis() {
@@ -801,7 +811,14 @@ Datum DigitalVideoCastMember::getField(int field) {
 	case kTheCrop:
 		d = _crop;
 		break;
+	case kTheLoaded:
+		d = isWithoutFile() ? Datum(0) : CastMember::getField(field);
+		break;
 	case kTheDigitalVideoType:
+		if (isWithoutFile()) {
+			d = Datum(0);
+			break;
+		}
 		if (_videoType == kDVVideoForWindows) {
 			d = Datum("videoForWindows");
 		} else {
@@ -819,7 +836,8 @@ Datum DigitalVideoCastMember::getField(int field) {
 		d = (int)getDuration();
 		break;
 	case kTheFrameRate:
-		d = _frameRate;
+		// 0 if frames may be dropped, -1 for all frames at the normal speed, -2 for as fast as possible
+		d = _frameRateType == kFrameRateDefault ? 0 : _frameRateType == kFrameRateNormal ? -1 : _frameRateType == kFrameRateFastest ? -2 : _frameRate;
 		break;
 	case kTheLoop:
 		d = _looping;
@@ -842,7 +860,7 @@ Datum DigitalVideoCastMember::getField(int field) {
 	case kTheTimeScale:
 		// quicktime defaults to 600
 		// happens irrespective of what the digitalVideoTimeScale is set to
-		d = Datum(600);
+		d = Datum(isWithoutFile() ? 0 : 600);
 		break;
 	case kTheVideo:
 		d = _enableVideo;
@@ -858,12 +876,14 @@ void DigitalVideoCastMember::setField(int field, const Datum &d) {
 	switch (field) {
 	case kTheCenter:
 		_center = (bool)d.asInt();
+		_dirty = true;
 		return;
 	case kTheController:
 		_showControls = (bool)d.asInt();
 		return;
 	case kTheCrop:
 		_crop = (bool)d.asInt();
+		_dirty = true;
 		return;
 	case kTheDigitalVideoType:
 		warning("DigitalVideoCastMember::setField(): Attempt to set read-only field %s of cast %d", g_lingo->entity2str(field), _castId);
@@ -890,7 +910,20 @@ void DigitalVideoCastMember::setField(int field, const Datum &d) {
 		}
 		return;
 	case kTheFrameRate:
-		_frameRate = d.asInt();
+		switch (d.asInt()) {
+		case 0:
+			_frameRateType = kFrameRateDefault;
+			break;
+		case -1:
+			_frameRateType = kFrameRateNormal;
+			break;
+		case -2:
+			_frameRateType = kFrameRateFastest;
+			break;
+		default:
+			_frameRateType = kFrameRateFixed;
+			_frameRate = d.asInt() & 0xff;
+		}
 		setFrameRate(d.asInt());
 		return;
 	case kTheLoop:
@@ -926,6 +959,7 @@ void DigitalVideoCastMember::setField(int field, const Datum &d) {
 		return;
 	case kTheVideo:
 		_enableVideo = (bool)d.asInt();
+		_dirty = true;
 		return;
 	default:
 		break;

@@ -180,6 +180,11 @@ DirectorPlotData Channel::getPlotData() {
 		}
 	}
 
+	// The corners of push buttons are never drawn. These two inks have their own way to leave out pixels
+	Graphics::MacButton *button = dynamic_cast<Graphics::MacButton *>(_widget);
+	if (button && !pd.srfMask && _sprite->_ink != kInkTypeBackgndTrans && _sprite->_ink != kInkTypeMask)
+		pd.srfMask = button->getOutlineMask();
+
 	return pd;
 }
 
@@ -234,7 +239,9 @@ const Graphics::Surface *Channel::getMask(bool forceMatte) {
 		}
 	} else if (_sprite->_ink == kInkTypeMask) {
 		CastMemberID maskID(_sprite->_castId.member + 1, _sprite->_castId.castLib);
-		CastMember *member = g_director->getCurrentMovie()->getCastMember(maskID);
+		// Several movies may play on the stage at the same time
+		Movie *movie = _sprite->_movie ? _sprite->_movie : g_director->getCurrentMovie();
+		CastMember *member = movie->getCastMember(maskID);
 
 		if (member) {
 			if (member->_type != kCastBitmap) {
@@ -315,7 +322,7 @@ bool Channel::isDirty(Sprite *nextSprite) {
 			(_sprite->_thickness & kTThickness) != (nextSprite->_thickness & kTThickness);
 		if (!_sprite->_moveable)
 			isDirtyFlag |= _sprite->getPosition() != nextSprite->getPosition();
-		if (isStretched() && !hasTextCastMember(_sprite))
+		if ((isStretched() && !hasTextCastMember(_sprite)) || _sprite->isQDShape())
 			isDirtyFlag |= _sprite->_width != nextSprite->_width || _sprite->_height != nextSprite->_height;
 	}
 
@@ -364,9 +371,14 @@ CollisionTest Channel::isMouseIn(const Common::Point &pos) {
 	return kCollisionYes;
 }
 
+void Channel::updateDrawnBbox() {
+	if (_sprite->_cast || _sprite->isQDShape())
+		_drawnBbox = getBbox();
+}
+
 bool Channel::isMatteIntersect(Channel *channel) {
-	Common::Rect myBbox = getBbox();
-	Common::Rect yourBbox = channel->getBbox();
+	Common::Rect myBbox = _drawnBbox;
+	Common::Rect yourBbox = channel->_drawnBbox;
 	Common::Rect intersectRect = myBbox.findIntersectingRect(yourBbox);
 
 	if (intersectRect.isEmpty())
@@ -394,8 +406,8 @@ bool Channel::isMatteIntersect(Channel *channel) {
 }
 
 bool Channel::isMatteBoxIntersect(Channel *channel) {
-	Common::Rect myBbox = getBbox();
-	Common::Rect yourBbox = channel->getBbox();
+	Common::Rect myBbox = _drawnBbox;
+	Common::Rect yourBbox = channel->_drawnBbox;
 	Common::Rect intersectRect = myBbox.findIntersectingRect(yourBbox);
 
 	if (intersectRect.isEmpty())
@@ -421,8 +433,8 @@ bool Channel::isMatteBoxIntersect(Channel *channel) {
 
 // this contains channel. i.e. myBox contain yourBox
 bool Channel::isMatteWithin(Channel *channel) {
-	Common::Rect myBbox = getBbox();
-	Common::Rect yourBbox = channel->getBbox();
+	Common::Rect myBbox = _drawnBbox;
+	Common::Rect yourBbox = channel->_drawnBbox;
 	Common::Rect intersectRect = myBbox.findIntersectingRect(yourBbox);
 
 	if (!myBbox.contains(yourBbox))
@@ -474,6 +486,13 @@ void Channel::setCast(CastMemberID memberID) {
 
 	bool hasChanged = _sprite->_castId != memberID;
 
+	// Since D7, a sprite made in an empty channel is black on white, unless
+	// a color has been set before. Until then both colors are white.
+	const uint32 white = g_director->_wm->_colorWhite;
+	if (g_director->getVersion() >= 700 && !_sprite->_castId.member && _sprite->_spriteType == kInactiveSprite &&
+			_sprite->_foreColor == white && _sprite->_backColor == white && g_director->getCurrentMovie()->getCastMember(memberID))
+		_sprite->_foreColor = g_director->_wm->_colorBlack;
+
 	// Replace the cast member in the sprite.
 	// Only change the dimensions if the "stretch" flag is set,
 	// indicating that the sprite has already been warped away from cast
@@ -489,6 +508,9 @@ void Channel::setCast(CastMemberID memberID) {
 			DigitalVideoCastMember *dv = (DigitalVideoCastMember *)_sprite->_cast;
 			if (dv->loadVideoFromCast()) {
 				_movieTime = 0;
+				// The times of the video before do not apply to this one
+				_startTime = 0;
+				_stopTime = 0;
 				dv->setChannel(this);
 				dv->startVideo();
 			}
@@ -500,10 +522,33 @@ void Channel::setCast(CastMemberID memberID) {
 	}
 
 	replaceWidget();
+	updateTextCast();	// The size of a text comes from the member
 
 	// Based on Director in a Nutshell, page 15
 	_sprite->setAutoPuppet(kAPCast, true);
 	setNeedsDraw();
+}
+
+// The type of a sprite is never auto-puppeted. If the score has nothing in this
+// channel, a sprite made by Lingo is gone as soon as the score starts over,
+// unless it is a real puppet.
+void Channel::clearAutoPuppet(Sprite *nextSprite) {
+	if (!_sprite->_autoPuppet || _sprite->_puppet || !nextSprite ||
+			nextSprite->_spriteType != kInactiveSprite || nextSprite->_castId.member)
+		return;
+
+	// D7+ keeps the properties which have been set
+	if (g_director->getVersion() < 700)
+		_sprite->_autoPuppet = 0;
+	else if (isEmpty())
+		return;
+
+	// The score did not change here, so take all of it
+	const uint32 copyBackMask = nextSprite->_copyBackMask;
+	nextSprite->_copyBackMask = static_cast<uint32>(kSCBNoMask);
+	replaceSprite(nextSprite);
+	nextSprite->_copyBackMask = copyBackMask;
+	setDirty();
 }
 
 void Channel::setClean(Sprite *nextSprite, bool partial) {
@@ -539,6 +584,13 @@ void Channel::setClean(Sprite *nextSprite, bool partial) {
 	// e.g. we won't want a puppet editable text sprite changing because that will cause the loss of text.
 	if (replace) {
 		replaceWidget(previousCastId, dimsChanged || spriteTypeChanged);
+	}
+
+	// The first widget of a video has the size of the score, the real one is known since the file was opened
+	if (_widget && _sprite->_cast && _sprite->_cast->_type == kCastDigitalVideo) {
+		const Common::Rect bbox = getBbox(true);
+		if (_widget->_dims.width() != bbox.width() || _widget->_dims.height() != bbox.height())
+			replaceWidget(CastMemberID(), true);
 	}
 
 	updateTextCast();
@@ -815,8 +867,17 @@ bool Channel::updateWidget() {
 	return false;
 }
 
+bool Channel::isShowing(const CastMember *member) const {
+	return _visible && _sprite->_cast == member && _lastRenderedCastId == _sprite->_castId && !_lastRenderedBbox.isEmpty();
+}
+
 bool Channel::isTrail() {
 	return _sprite->_trails;
+}
+
+// The characters begin one pixel further left for the mouse before Director 7
+static int getMouseTextX(int x) {
+	return g_director->getVersion() < 700 ? x + 1 : x;
 }
 
 int Channel::getMouseChar(int x, int y) {
@@ -828,7 +889,7 @@ int Channel::getMouseChar(int x, int y) {
 		return -1;
 	}
 
-	return ((Graphics::MacText *)_widget)->getMouseChar(x, y);
+	return ((Graphics::MacText *)_widget)->getMouseChar(getMouseTextX(x), y);
 }
 
 int Channel::getMouseWord(int x, int y) {
@@ -840,7 +901,7 @@ int Channel::getMouseWord(int x, int y) {
 		return -1;
 	}
 
-	return ((Graphics::MacText *)_widget)->getMouseWord(x, y);
+	return ((Graphics::MacText *)_widget)->getMouseWord(getMouseTextX(x), y);
 }
 
 int Channel::getMouseItem(int x, int y) {
@@ -852,7 +913,7 @@ int Channel::getMouseItem(int x, int y) {
 		return -1;
 	}
 
-	return ((Graphics::MacText *)_widget)->getMouseItem(x, y);
+	return ((Graphics::MacText *)_widget)->getMouseItem(getMouseTextX(x), y, g_lingo->_itemDelimiter);
 }
 
 int Channel::getMouseLine(int x, int y) {

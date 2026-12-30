@@ -207,6 +207,7 @@ static const BuiltinProto builtins[] = {
 	{ "constrainV",		LB::b_constrainV,	2, 2, 200, FBLTIN },	// D2 f
 	{ "copyToClipBoard",LB::b_copyToClipBoard,1,1,400, CBLTIN }, 	//			D4 c
 	{ "duplicate",		LB::b_duplicate,	1, 2, 400, CBLTIN },	//			D4 c
+	{ "editableSprite",	LB::b_editableText,	0, 0, 200, CBLTIN },	// D2, undocumented
 	{ "editableText",	LB::b_editableText,	0, 0, 200, CBLTIN },	// D2
 	{ "erase",			LB::b_erase,		1, 1, 400, CBLTIN },	//			D4 c
 	{ "findEmpty",		LB::b_findEmpty,	1, 1, 400, FBLTIN },	//			D4 f
@@ -2419,7 +2420,7 @@ void LB::b_preLoad(int nargs) {
 	// We always pretend we preloaded all frames
 	// Returning the number of the last frame successfully "loaded"
 	if (nargs == 0) {
-		g_lingo->_theResult = Datum((int)g_director->getCurrentMovie()->getScore()->getFramesNum());
+		g_lingo->_theResult = Datum((int)g_director->getCurrentMovie()->getScore()->getFramesNum() - 1);
 		return;
 	}
 
@@ -2782,9 +2783,54 @@ void LB::b_floatP(int nargs) {
 }
 
 static Common::String getIlk(const Datum &d) {
-	if (d.type == OBJECT && d.u.obj->getObjType() == kValueObj)
-		return d.u.obj->getName();
-	return d.type2str(true);
+	switch (d.type) {
+	case OBJECT:
+		switch (d.u.obj->getObjType()) {
+		case kValueObj:
+			return d.u.obj->getName();
+		case kWindowObj:
+			return g_director->getVersion() < 500 ? "object" : "window";
+		case kScriptObj:
+			return d.u.obj->getInheritanceLevel() > 1 ? "instance" : "script";
+		case kXtraObj:
+			return d.u.obj->getInheritanceLevel() > 1 ? "instance" : "xtra";
+		default:
+			return "object";
+		}
+	case ARRAY:
+		return g_director->getVersion() < 500 ? "linearList" : "list";
+	case PARRAY:
+		return "propList";
+	case CASTREF:
+		return "member";
+	case CASTLIBREF:
+		return "castLib";
+	case SPRITEREF:
+		return "sprite";
+	default:
+		return d.type2str(true);
+	}
+}
+
+// The types which ilk() accepts for a value besides its own
+static bool isIlk(const Datum &d, const Common::String &type) {
+	if (type.equalsIgnoreCase(getIlk(d)))
+		return true;
+	if (type.equalsIgnoreCase("list"))
+		return d.isArray() || d.type == PARRAY;
+	if (type.equalsIgnoreCase("linearList"))
+		return d.type == ARRAY;
+	if (type.equalsIgnoreCase("number"))
+		return d.type == INT || d.type == FLOAT;
+	if (type.equalsIgnoreCase("instance"))
+		return getIlk(d).equalsIgnoreCase("sound");
+	if (type.equalsIgnoreCase("object")) {
+		const Common::String ilk = getIlk(d);
+		if (g_director->getVersion() < 1100 && (ilk == "vector" || ilk == "color" || ilk == "date" || ilk == "transform"))
+			return false;
+		return d.type == OBJECT || d.type == CASTREF || d.type == CASTLIBREF || d.type == SPRITEREF;
+	}
+	return false;
 }
 
 void LB::b_ilk(int nargs) {
@@ -2811,18 +2857,7 @@ void LB::b_ilk(int nargs) {
 	if (type.type != SYMBOL) {
 		warning("b_ilk: expected a symbol for second arg");
 	} else {
-		Common::String typeCopy = type.asString();
-
-		// A special case is #list, which is the equivalent of checking the item type is one of #linearlist,
-		// #proplist, #point and #rect.
-		if (typeCopy.equalsIgnoreCase("list")) {
-			res.u.i = item.type == ARRAY ? 1 : 0;
-			res.u.i |= item.type == PARRAY ? 1 : 0;
-			res.u.i |= item.type == POINT ? 1 : 0;
-			res.u.i |= item.type == RECT ? 1 : 0;
-		} else {
-			res.u.i = typeCopy.equalsIgnoreCase(getIlk(item)) ? 1 : 0;
-		}
+		res.u.i = isIlk(item, type.asString());
 	}
 	g_lingo->push(res);
 }
@@ -3128,8 +3163,12 @@ void LB::b_erase(int nargs) {
 
 	if (eraseCast) {
 		eraseCast->_erase = true;
-		Common::Array<Channel *> channels = movie->getScore()->_channels;
 
+		// Director 5 and 6 do not redraw the sprites
+		if (g_director->getVersion() >= 500 && g_director->getVersion() < 700)
+			return;
+
+		Common::Array<Channel *> channels = movie->getScore()->_channels;
 		for (uint i = 0; i < channels.size(); i++) {
 			if (channels[i]->_sprite->_castId == d.asMemberID()) {
 				channels[i]->setDirty();
@@ -4168,6 +4207,7 @@ void LB::b_updateStage(int nargs) {
 	}
 
 	g_director->draw();
+	g_lingo->_isStageUpdated = true;
 
 	if (debugChannelSet(-1, kDebugFewFramesOnly)) {
 		g_director->_framesRan++;

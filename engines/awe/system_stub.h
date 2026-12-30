@@ -22,6 +22,7 @@
 #ifndef AWE_SYSTEM_STUB_H
 #define AWE_SYSTEM_STUB_H
 
+#include "graphics/pixelformat.h"
 #include "awe/intern.h"
 
 namespace Awe {
@@ -43,6 +44,19 @@ struct PlayerInput {
 	bool back = false;
 	char lastChar = '\0';
 	bool fastMode = false;
+	bool toggleGraphics = false;
+	// Position in the picture, from 0 to 1
+	float mouseX = 0.f, mouseY = 0.f;
+	bool mouseMoved = false;
+	bool mouseClicked = false;
+
+	// Forget about any input that hasn't been handled yet
+	void clear() {
+		dirMask = 0;
+		action = jump = code = pause = back = fastMode = false;
+		toggleGraphics = mouseMoved = mouseClicked = false;
+		lastChar = '\0';
+	}
 };
 
 struct DisplayMode {
@@ -64,7 +78,7 @@ struct SystemStub {
 	SystemStub() {}
 	virtual ~SystemStub() {}
 
-	virtual void init(const DisplayMode &dm) = 0;
+	virtual void init(const DisplayMode &dm, const Graphics::PixelFormat &format) = 0;
 	virtual void fini() = 0;
 
 	// GL rendering

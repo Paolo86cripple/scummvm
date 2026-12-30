@@ -34,6 +34,7 @@
 namespace Awe {
 
 struct Gfx;
+class Menu;
 struct SystemStub;
 
 struct Engine {
@@ -41,8 +42,16 @@ struct Engine {
 		kStateLogo3DO,
 		kStateTitle3DO,
 		kStateEnd3DO,
-		kStateGame
+		kStateGame,
+		kStateMenu
 	};
+
+	enum {
+		NUM_CHECKPOINTS = 35
+	};
+
+	// Part and position of the password screen, followed by the ones of each checkpoint
+	static const uint16 RESTART_POS[(NUM_CHECKPOINTS + 1) * 2];
 
 	int _state = 0;
 	Gfx *_graphics = nullptr;
@@ -53,8 +62,11 @@ struct Engine {
 	SfxPlayer _ply;
 	Video _vid;
 	int _partNum = 0;
+	Gfx *_dosGraphics = nullptr;
+	Menu *_menu = nullptr; // only used by the 20th anniversary edition
 
 	Engine(Sound *sound, DataType dataType, int partNum);
+	~Engine();
 
 	void setSystemStub(SystemStub *, Gfx *);
 
@@ -66,6 +78,13 @@ struct Engine {
 	void setup(Language lang, int graphicsType);
 	void finish();
 	void processInput();
+
+	// 20th anniversary edition
+	void applySettings();
+	void runMenu();
+	void runPauseMenu();
+	void startFromCheckpoint(int checkpoint);
+	void updateProgress();
 
 	// 3DO
 	void doThreeScreens();

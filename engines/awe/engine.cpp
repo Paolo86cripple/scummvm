@@ -19,14 +19,16 @@
  *
  */
 
+#include "common/config-manager.h"
 #include "awe/engine.h"
 #include "awe/gfx.h"
+#include "awe/menu.h"
 #include "awe/resource_nth.h"
 #include "awe/system_stub.h"
 
 namespace Awe {
 
-static const uint16 RESTART_POS[36 * 2] = {
+const uint16 Engine::RESTART_POS[(NUM_CHECKPOINTS + 1) * 2] = {
 	16008,  0, 16001,  0, 16002, 10, 16002, 12, 16002, 14,
 	16003, 20, 16003, 24, 16003, 26, 16004, 30, 16004, 31,
 	16004, 32, 16004, 33, 16004, 34, 16004, 35, 16004, 36,
@@ -42,6 +44,11 @@ Engine::Engine(Sound *sound, DataType dataType, int partNum) :
 		_res(&_vid, dataType), _ply(&_res), _vid(&_res),
 		_partNum(partNum) {
 	sound->setPlayer(&_ply);
+}
+
+Engine::~Engine() {
+	delete _menu;
+	delete _dosGraphics;
 }
 
 void Engine::setSystemStub(SystemStub *stub, Gfx *graphics) {
@@ -68,10 +75,13 @@ void Engine::run() {
 		_script.setupTasks();
 		_script.updateInput();
 		processInput();
+		if (_state != kStateGame) {
+			break;
+		}
 		_script.runTasks();
-#if 0
-		_mix.update();
-#endif
+		if (_menu) {
+			updateProgress();
+		}
 		if (_res.getDataType() == DT_3DO) {
 			switch (_res._nextPart) {
 			case 16009:
@@ -84,6 +94,9 @@ void Engine::run() {
 				break;
 			}
 		}
+		break;
+	case kStateMenu:
+		runMenu();
 		break;
 	default:
 		break;
@@ -104,7 +117,7 @@ void Engine::setup(Language lang, int graphicsType) {
 	_res.allocMemBlock();
 	_res.readEntries();
 	_res.dumpEntries();
-	const bool isNth = !Gfx::_is1991 && (_res.getDataType() == DT_15TH_EDITION || _res.getDataType() == DT_20TH_EDITION);
+	const bool isNth = !_graphics->_is1991 && (_res.getDataType() == DT_15TH_EDITION || _res.getDataType() == DT_20TH_EDITION);
 	if (isNth) {
 		// get HD background bitmaps resolution
 		_res._nth->getBitmapSize(&w, &h);
@@ -117,6 +130,17 @@ void Engine::setup(Language lang, int graphicsType) {
 		_vid.setDefaultFont();
 	}
 	_script.init();
+
+	if (isNth && _res.getDataType() == DT_20TH_EDITION) {
+		_dosGraphics = GraphicsSoft_create();
+		_dosGraphics->_is1991 = true;
+		_dosGraphics->init(GFX_W, GFX_H);
+		_vid._dosGraphics = _dosGraphics;
+
+		if (Menu::isAvailable()) {
+			_menu = new Menu(this);
+		}
+	}
 
 	switch (_res.getDataType()) {
 	case DT_DOS:
@@ -162,6 +186,8 @@ void Engine::setup(Language lang, int graphicsType) {
 
 	if (_res.getDataType() == DT_3DO && _partNum == kPartIntro) {
 		_state = kStateLogo3DO;
+	} else if (_menu) {
+		_state = kStateMenu;
 	} else {
 		_state = kStateGame;
 		const int num = _partNum;
@@ -184,6 +210,80 @@ void Engine::processInput() {
 	if (_stub->_pi.fastMode) {
 		_script._fastMode = !_script._fastMode;
 		_stub->_pi.fastMode = false;
+	}
+	if (_stub->_pi.toggleGraphics) {
+		_stub->_pi.toggleGraphics = false;
+		if (_dosGraphics) {
+			ConfMan.setBool("dos_graphics", !ConfMan.getBool("dos_graphics"));
+			applySettings();
+		}
+	}
+	if (_menu && (_stub->_pi.back || _stub->_pi.pause)) {
+		runPauseMenu();
+	}
+}
+
+void Engine::applySettings() {
+	// The scripts get the new difficulty the next time a part of the game starts
+	_script._difficulty = (Difficulty)CLIP<int>(ConfMan.getInt("difficulty"), DIFFICULTY_EASY, DIFFICULTY_HARD);
+	_res.setRemasteredAudio(ConfMan.getBool("remastered_audio"));
+	_vid._showDosGraphics = ConfMan.getBool("dos_graphics");
+}
+
+void Engine::runMenu() {
+	const int checkpoint = _menu->runMainMenu();
+	if (checkpoint >= 0) {
+		startFromCheckpoint(checkpoint);
+	}
+}
+
+void Engine::runPauseMenu() {
+	_sound->pauseGameSounds(true);
+	const bool resume = _menu->runPauseMenu();
+	_sound->pauseGameSounds(false);
+
+	if (!resume) {
+		_ply.stop();
+		_sound->stopAll();
+		_state = kStateMenu;
+	}
+}
+
+void Engine::startFromCheckpoint(int checkpoint) {
+	assert(checkpoint >= 0 && checkpoint < NUM_CHECKPOINTS);
+	const uint16 *restartPos = &RESTART_POS[(checkpoint + 1) * 2];
+
+	// Don't keep anything from the previous game
+	_script.init();
+	_vid.init();
+	for (int i = 0; i < 4; ++i) {
+		_vid.fillPage(i, 0);
+	}
+	_res._nextPart = 0;
+	_script.restartAt(restartPos[0], restartPos[1]);
+	_state = kStateGame;
+}
+
+void Engine::updateProgress() {
+	// The scripts may use positions between two checkpoints, or still have
+	// one of the previous part when a new one starts
+	int first = -1;
+	int reached = -1;
+	for (int i = 0; i < NUM_CHECKPOINTS; ++i) {
+		const uint16 *restartPos = &RESTART_POS[(i + 1) * 2];
+		if (restartPos[0] != _res._currentPart) {
+			continue;
+		}
+		const int pos = restartPos[1];
+		if (first < 0 || pos < RESTART_POS[(first + 1) * 2 + 1]) {
+			first = i;
+		}
+		if (pos <= _script._scriptVars[0] && (reached < 0 || pos > RESTART_POS[(reached + 1) * 2 + 1])) {
+			reached = i;
+		}
+	}
+	if (first >= 0) {
+		_menu->setReachedCheckpoint(reached >= 0 ? reached : first);
 	}
 }
 

@@ -156,7 +156,12 @@ Common::StringArray *MacMenu::readMenuFromResource(Common::SeekableReadStream *r
 		if ((enableFlags & (1 << menuItemNumber)) == 0) {
 			menu += '(';
 		}
-		menu += menuItem;
+		// Only texts for appendMarkedItems() have marks, "About ^3..." has no icon
+		for (uint i = 0; i < menuItem.size(); i++) {
+			if (strchr(";\r(/!^<", menuItem[i]))
+				menu += kMenuLiteral;
+			menu += menuItem[i];
+		}
 		res->read(itemData, 4);
 		static const char styles[] = {'B', 'I', 'U', 'O', 'S', 'C', 'E', 0};
 		for (int i = 0; styles[i] != 0; i++) {
@@ -767,6 +772,10 @@ void MacMenu::appendMarkedItems(MacMenuSubMenu *submenu, const Common::String &i
 			}
 			i += next != 0;
 			break;
+		case kMenuLiteral:
+			text += next;
+			i++;
+			break;
 		default:
 			text += items[i];
 		}
@@ -1168,7 +1177,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
 				}
 
 				_composeSurface->fillRect(hbox, _wm->_colorBlack);
-				color = _wm->_colorWhite;
+				color = (_hasGrayItems && !it->enabled) ? _wm->_colorGray80 : _wm->_colorWhite;
 			}
 
 			int y = it->bbox.top + (_wm->_fontMan->hasBuiltInFonts() ? 2 : 1);
@@ -1205,18 +1214,19 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
 					font = getMenuFont(it->style);
 				}
 
-				const bool isColorApple = _hasGrayItems && it->enabled && it->text == "\xf0" && drawColorApple(x - 1, it->bbox.top + 1);
+				const bool isColorApple = _hasGrayItems && it->enabled && (it->text == "\xf0" || it->text == "\x14") && drawColorApple(x - 1, it->bbox.top + 1);
 				if (!isColorApple)
 					font->drawString(s, text, tx, ty, it->bbox.width(), color, Graphics::kTextAlignLeft, 0, true);
 			}
 
 			if (!it->enabled) {
+				const int pattern = ((uint)_activeItem == i && _hasGrayItems) ? kPatternSolid : kPatternCheckers2;
 				if (_wm->_pixelformat.bytesPerPixel == 1) {
-					drawMenuPattern<byte>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, it->bbox.width(), _wm->_colorGreen);
+					drawMenuPattern<byte>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[pattern - 1], x, y, it->bbox.width(), _wm->_colorGreen);
 				} else if (_wm->_pixelformat.bytesPerPixel == 2) {
-					drawMenuPattern<uint16>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, it->bbox.width(), _wm->_colorGreen);
+					drawMenuPattern<uint16>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[pattern - 1], x, y, it->bbox.width(), _wm->_colorGreen);
 				} else {
-					drawMenuPattern<uint32>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[kPatternCheckers2 - 1], x, y, it->bbox.width(), _wm->_colorGreen);
+					drawMenuPattern<uint32>(_tempSurface, *_composeSurface, _wm->getBuiltinPatterns()[pattern - 1], x, y, it->bbox.width(), _wm->_colorGreen);
 				}
 			}
 		}

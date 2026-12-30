@@ -209,6 +209,10 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 
 		clipRect = score->getChannelDirtyRectBounds();
 
+		// Without any change the transition covers the entire stage
+		if (clipRect.isEmpty())
+			clipRect = Common::Rect(innerDims.width(), innerDims.height());
+
 		// Some transitions depend upon an even clipRect size
 		if (clipRect.width() % 2 == 1)
 			clipRect.right += 1;
@@ -218,7 +222,11 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 
 		clipRect.clip(Common::Rect(innerDims.width(), innerDims.height()));
 
-		render(true, &nextFrame);
+		// Up to D6 trails inside of the area are wiped, later versions paint only what has changed
+		const bool keepTrails = g_director->getVersion() >= 700;
+		if (keepTrails)
+			nextFrame.copyFrom(currentFrame);
+		render(!keepTrails, &nextFrame);
 	} else {
 		// Full stage transition
 		score->updateSprites(mode);
@@ -568,6 +576,10 @@ void Window::playTransition(uint frame, RenderMode mode, uint16 transDuration, u
 
 		composeSurface->blitFrom(*blitFrom, rfrom, Common::Point(rto.left, rto.top));
 
+		// The step sizes are rounded down, so the last step may not reach the end
+		if (i == t.steps)
+			composeSurface->blitFrom(nextFrame, clipRect, Common::Point(clipRect.left, clipRect.top));
+
 		if (_vm->processSysEvents(true)) {
 			exitTransition(t, &nextFrame, clipRect);
 			break;
@@ -629,7 +641,11 @@ void Window::dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::Man
 	switch (t.type) {
 	case kTransDissolveBitsFast:
 	case kTransDissolveBits:
-		if (t.chunkSize >= 32) {
+		// The chunk size is in bits, but in high color at least whole pixels are copied
+		if (g_director->_pixelformat.bytesPerPixel > 1) {
+			t.xStepSize = MAX<int>(1, t.chunkSize / (8 * g_director->_pixelformat.bytesPerPixel));
+			w = (w + t.xStepSize - 1) / t.xStepSize;
+		} else if (t.chunkSize >= 32) {
 			w = (w + 3) >> 2;
 			t.xStepSize = 4;
 		} else if (t.chunkSize >= 16) {
@@ -755,23 +771,10 @@ void Window::dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::Man
 						x += clipRect.left;
 						y += clipRect.top;
 
-						if (g_director->_pixelformat.bytesPerPixel == 1) {
-							byte *dst = (byte *)composeSurface->getBasePtr(x, y);
-							byte *src = (byte *)nextFrame->getBasePtr(x, y);
+						byte *dst = (byte *)composeSurface->getBasePtr(x, y);
+						const byte *src = (const byte *)nextFrame->getBasePtr(x, y);
 
-							*dst = ((*dst & ~mask) | (*src & mask)) & 0xff;
-						} else if (g_director->_pixelformat.bytesPerPixel == 2) {
-							uint16 *dst = (uint16 *)composeSurface->getBasePtr(x, y);
-							uint16 *src = (uint16 *)nextFrame->getBasePtr(x, y);
-
-							*dst = ((*dst & ~mask) | (*src & mask)) & 0xff;
-						} else {
-							uint32 *dst = (uint32 *)composeSurface->getBasePtr(x, y);
-							uint32 *src = (uint32 *)nextFrame->getBasePtr(x, y);
-
-							*dst = ((*dst & ~mask) | (*src & mask)) & 0xff;
-
-						}
+						*dst = (*dst & ~mask) | (*src & mask);
 					}
 				}
 
