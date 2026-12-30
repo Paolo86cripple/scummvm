@@ -714,7 +714,10 @@ void SetNoirMoverTalking(MOVER *pMover) {
 		if (pMover->actorObj)
 			AnimateObjectFlags(pMover->actorObj, pMover->actorObj->flags | DMA_CHANGED, pMover->actorObj->hImg);
 		_vm->_spriter->SetSequence(3, 4);
-		pMover->animSpeed = 0x1000;
+		// 0x10000 is normal speed (as for stand/walk and the 0x8000/0x4000 the
+		// scripts pass to PLAYSEQUENCE); 0x1000 is the PS1 12-bit scale and made
+		// the talk animation 16 times too slow.
+		pMover->animSpeed = 0x10000;
 		pMover->nextIdleAnim = 0;
 	}
 }
