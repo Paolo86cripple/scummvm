@@ -28,6 +28,7 @@
 #include "director/director.h"
 #include "director/archive.h"
 #include "director/movie.h"
+#include "director/overview.h"
 #include "director/window.h"
 
 namespace Director {
@@ -338,7 +339,8 @@ bool MacArchive::openFile(const Common::Path &path) {
 
 	_resFork = new Common::MacResManager();
 
-	if (path.empty() || !_resFork->open(path) || !_resFork->hasResFork()) {
+	// VideoWorks keeps the score in the data fork, a movie with shapes only has no resources
+	if (path.empty() || !_resFork->open(path) || (!_resFork->hasResFork() && g_director->getVersion() >= 100 && !Overview::isOverview(path))) {
 		close();
 		return false;
 	}
@@ -434,6 +436,13 @@ Common::SeekableReadStreamEndian *MacArchive::getResource(uint32 tag, uint16 id)
 	_types[tag][id].accessed = true; // Mark it as accessed
 
 	return new Common::SeekableReadStreamEndianWrapper(stream, true, DisposeAfterUse::YES);
+}
+
+Common::SeekableReadStream *MacArchive::getDataFork() {
+	assert(_resFork);
+	if (Overview::isOverview(_resFork->getBaseFileName()))	// An overview is loaded as an empty movie
+		return nullptr;
+	return Common::MacResManager::openFileOrDataFork(_resFork->getBaseFileName());
 }
 
 Common::String MacArchive::formatArchiveInfo() {
@@ -1172,9 +1181,10 @@ Common::SeekableReadStreamEndian *RIFXArchive::getResource(uint32 tag, uint16 id
 		} else {
 			// Only inflate resources whose Fcdr compression type is zlib; fontmap,
 			// null-compressed and SWA resources are stored verbatim.
+			// The compressed data may have the same size by chance.
 			bool zlib = res.size != res.uncompSize;
-			if (res.compressionType < _fcdrZlibTypes.size())
-				zlib = zlib && _fcdrZlibTypes[res.compressionType];
+			if (res.uncompSize && res.compressionType < _fcdrZlibTypes.size())
+				zlib = _fcdrZlibTypes[res.compressionType];
 
 			if (!zlib) {
 				auto rawStream = new Common::SeekableSubReadStream(_stream, _ilsBodyOffset + res.offset, _ilsBodyOffset + res.offset + res.size, DisposeAfterUse::NO);

@@ -42,7 +42,9 @@
 #include "director/lingo/lingo-builtins.h"
 #include "director/lingo/lingo-code.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/lingo-values.h"
 #include "director/lingo/xtras-cast/shockwave3dservices.h"
+#include "director/lingo/xtras-cast/textxtra.h"
 #include "director/debugger/debugtools.h"
 
 namespace Director {
@@ -77,6 +79,7 @@ TheEntity entities[] = {					//	hasId  ver.	isFunction
 	{ kTheDigitalVideoTimeScale,"digitalVideoTimeScale",false, 500, false },//		D5 p
 	{ kTheDoubleClick,		"doubleClick",		false, 200, true },	// D2 f
 	{ kTheEmulateMultiButtonMouse,"emulateMultiButtonMouse",false, 500, false },//	D5 p
+	{ kTheEnableInkmodeLimitations,"enableInkmodeLimitations",false, 800, false },//		D8 p
 	{ kTheExitLock,			"exitLock",			false, 200, false },// D2 p
 	{ kTheField,			"field",			true,  300, false },//		D3
 	{ kTheFixStageSize,		"fixStageSize",		false, 200, false },// D2 p
@@ -101,6 +104,7 @@ TheEntity entities[] = {					//	hasId  ver.	isFunction
 	{ kTheImageDirect,		"imageDirect",		false, 200, false },// D2 p
 	{ kTheItemDelimiter,	"itemDelimiter",	false, 400, false },//			D4 p
 	{ kTheKey,				"key",				false, 200, true },	// D2 f
+	{ kTheKeyboardFocusSprite,"keyboardFocusSprite",false,700, false },//						D7 p
 	{ kTheKeyCode,			"keyCode",			false, 200, true },	// D2 f
 	{ kTheKeyDownScript,	"keyDownScript",	false, 200, false },// D2 p
 	{ kTheKeyPressed,		"keyPressed",		false, 500, false },//				D5 p
@@ -204,26 +208,34 @@ TheEntity entities[] = {					//	hasId  ver.	isFunction
 	{ kTheTraceLogFile,		"traceLogFile",		false, 400, false },//			D4 p
 	{ kTheUpdateMovieEnabled,"updateMovieEnabled",false,400, false },//			D4 p
 	{ kTheUpdateLock,			"updateLock",			false, 500, false },//				D5 p
+	{ kTheUseFastQuads,		"useFastQuads",			false, 700, false },//						D7 p
 	{ kTheUserName,			"userName",			false, 500, false },//				D5 p, documented in D7
 	{ kTheVideoForWindowsPresent,"videoForWindowsPresent",false, 400, true },//	D4 f
 	{ kTheWindow,			"window",			true,  400, false },//			D4
 	{ kTheWindowList,		"windowList",		false, 400, false },//			D4 p
+	{ kTheXtraList,			"xtraList",			false, 700, false },//						D7 p
 	{ kTheXtras,			"xtras",			false, 500, false },//				D5 p
 	{ kTheNOEntity, nullptr, false, 0, false }
 };
 
 const TheEntityField fields[] = {
 	{ kTheSprite,	"backColor",	kTheBackColor,	200 },// D2 p
+	{ kTheSprite,	"bgColor",		kTheBgColor,	700 },//						D7 p
 	{ kTheSprite,	"blend",		kTheBlend,		400 },//				D4 p
 	{ kTheSprite,	"bottom",		kTheBottom,		200 },// D2 p
 	{ kTheSprite,	"castNum",		kTheCastNum,	200 },// D2 p
 	{ kTheSprite,	"castLibNum",	kTheCastLibNum,	500 },//					D5 p
+	{ kTheSprite,	"color",		kTheColor,		700 },//						D7 p
 	{ kTheSprite,	"constraint",	kTheConstraint, 200 },// D2 p
 	{ kTheSprite,	"currentTime",	kTheCurrentTime,600 },//						D6 p
 	{ kTheSprite,	"cursor",		kTheCursor,		200 },// D2 p
 	{ kTheSprite,	"editableText", kTheEditableText,400 },//				D4 p
+	{ kTheSprite,	"editable",		kTheEditableText,700 },//						D7 p
 	{ kTheSprite,	"flipH",		kTheFlipH,		700 },// 							D7 p
 	{ kTheSprite,	"flipV",		kTheFlipV,		700 },// 							D7 p
+	{ kTheSprite,	"quad",			kTheQuad,		700 },// 							D7 p
+	{ kTheSprite,	"rotation",		kTheRotation,	700 },// 							D7 p
+	{ kTheSprite,	"skew",			kTheSkew,		700 },// 							D7 p
 	{ kTheSprite,	"foreColor",	kTheForeColor,	200 },// D2 p
 	{ kTheSprite,	"height",		kTheHeight,		200 },// D2 p
 	{ kTheSprite,	"immediate",	kTheImmediate,	200 },// D2 p
@@ -408,6 +420,8 @@ const TheEntityField fields[] = {
 	{ kTheWindow,	"drawRect",		kTheDrawRect,	400 },//				D4 p
 	{ kTheWindow,	"fileName",		kTheFileName,	400 },//				D4 p
 	{ kTheWindow,	"modal",		kTheModal,		400 },//				D4 p
+	{ kTheWindow,	"name",			kTheName,		400 },//				D4 p
+	{ kTheWindow,	"picture",		kThePicture,	700 },//							D7 p
 	{ kTheWindow,	"rect",			kTheRect,		400 },//				D4 p
 	{ kTheWindow,	"title",		kTheTitle,		400 },//				D4 p
 	{ kTheWindow,	"titleVisible",	kTheTitleVisible,400 },//				D4 p
@@ -444,13 +458,15 @@ const TheEntityField fields[] = {
 };
 
 void Lingo::initTheEntities() {
+	// The actions of older movies are run with the commands of Director 2
+	const uint16 version = MAX<uint16>(_vm->getVersion(), 200);
 	_objectEntityId = kTheObject;
 
 	const TheEntity *e = entities;
 	_entityNames.resize(kTheMaxTheEntityType);
 
 	while (e->entity != kTheNOEntity) {
-		if (e->version <= _vm->getVersion()) {
+		if (e->version <= version) {
 			_theEntities[e->name] = e;
 
 			_entityNames[e->entity] = e->name;
@@ -463,7 +479,7 @@ void Lingo::initTheEntities() {
 	_fieldNames.resize(kTheMaxTheFieldType);
 
 	while (f->entity != kTheNOEntity) {
-		if (f->version <= _vm->getVersion()) {
+		if (f->version <= version) {
 			_theEntityFields[Common::String::format("%d%s", f->entity, f->name)] = f;
 
 			_fieldNames[f->field] = f->name;
@@ -633,6 +649,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 	case kTheEmulateMultiButtonMouse:
 		d = g_director->_emulateMultiButtonMouse ? 1 : 0;
 		break;
+	case kTheEnableInkmodeLimitations:
+		d = movie->hasInkLimitations() ? 1 : 0;
+		break;
 	case kTheExitLock:
 		d = g_lingo->_exitLock;
 		break;
@@ -712,6 +731,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 		} else {
 			d = Common::String();
 		}
+		break;
+	case kTheKeyboardFocusSprite:
+		d = TextXtra::getKeyboardFocus();
 		break;
 	case kTheKeyCode:
 		d = _vm->_keyCode;
@@ -1180,8 +1202,7 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 		d = _vm->getStage()->_window->getInnerDimensions().bottom;
 		break;
 	case kTheStageColor:
-		// TODO: Provide proper reverse transform for non-indexed color
-		d = (int)g_director->transformColor(g_director->getCurrentWindow()->getStageColor());
+		d = g_director->getColorIndex(g_director->getCurrentWindow()->getStageColor());
 		break;
 	case kTheStageLeft:
 		d = _vm->getStage()->_window->getInnerDimensions().left;
@@ -1246,6 +1267,12 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 	case kTheUpdateMovieEnabled:
 		d = (int)movie->_updateMovieEnabled;
 		break;
+	case kTheUseFastQuads:
+		d = (int)movie->_useFastQuads;
+		break;
+	case kTheUpdateLock:
+		d = (int)movie->_updateLock;
+		break;
 	case kTheUserName:
 		d = Common::String("ScummVM");
 		break;
@@ -1259,6 +1286,9 @@ Datum Lingo::getTheEntity(int entity, Datum &id, int field) {
 		break;
 	case kTheWindowList:
 		d = g_lingo->_windowList;
+		break;
+	case kTheXtraList: // D7
+		d = getXtraList();
 		break;
 	case kTheXtras: // D5
 		d = getXtrasNum();
@@ -1340,6 +1370,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 	case kTheEmulateMultiButtonMouse:
 		g_director->_emulateMultiButtonMouse = (bool)d.asInt();
 		break;
+	case kTheEnableInkmodeLimitations:
+		movie->setInkLimitations(d.asInt() != 0);
+		break;
 	case kTheFixStageSize:
 		g_director->_fixStageSize = (bool)d.u.i;
 		if (d.u.i) {
@@ -1357,22 +1390,42 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 		setTheEntityReadOnly(kTheFrameLabel);
 		break;
 	case kTheFramePalette:
-		setTheEntityReadOnly(kTheFramePalette);
+		if (score->isRecording())
+			score->_currentFrame->_mainChannels.palette.paletteId = d.asMemberID();
+		else
+			setTheEntityReadOnly(kTheFramePalette);
 		break;
 	case kTheFrameScript:
-		setTheEntityReadOnly(kTheFrameScript);
+		if (score->isRecording())
+			score->setFrameScript(d.asMemberID());
+		else
+			setTheEntityReadOnly(kTheFrameScript);
 		break;
 	case kTheFrameSound1:
-		setTheEntityReadOnly(kTheFrameSound1);
-		break;
 	case kTheFrameSound2:
-		setTheEntityReadOnly(kTheFrameSound2);
+		if (score->isRecording()) {
+			const CastMemberID sound = d.asMemberID();
+			if (entity == kTheFrameSound1)
+				score->_currentFrame->_mainChannels.sound1 = sound;
+			else
+				score->_currentFrame->_mainChannels.sound2 = sound;
+			// The channel becomes a puppet, so it plays now and ignores the score later
+			movie->getWindow()->getSoundManager()->setPuppetSound(sound, entity == kTheFrameSound1 ? 1 : 2);
+		} else {
+			setTheEntityReadOnly(entity);
+		}
 		break;
 	case kTheFrameTempo:
-		setTheEntityReadOnly(kTheFrameTempo);
+		if (score->isRecording())
+			score->_currentFrame->_mainChannels.tempo = CLIP(d.asInt(), 0, 255);
+		else
+			setTheEntityReadOnly(kTheFrameTempo);
 		break;
 	case kTheFrameTransition:
-		setTheEntityReadOnly(kTheFrameTransition);
+		if (score->isRecording())
+			score->_currentFrame->_mainChannels.trans = d.asMemberID();
+		else
+			setTheEntityReadOnly(kTheFrameTransition);
 		break;
 	case kTheFullColorPermit:
 		// No op in ScummVM. We always allow it
@@ -1394,6 +1447,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 		break;
 	case kTheImageDirect:
 		// No op in ScummVM. We always allow it
+		break;
+	case kTheKeyboardFocusSprite:
+		TextXtra::setKeyboardFocus(d.asInt(), true);
 		break;
 	case kTheItemDelimiter:
 		if (d.asString().size() == 0)
@@ -1549,6 +1605,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 	case kTheSoundEnabled:
 		_vm->getCurrentWindow()->getSoundManager()->setSoundEnabled((bool)d.asInt());
 		break;
+	case kTheUpdateLock:
+		movie->_updateLock = d.asInt() != 0;
+		break;
 	case kTheSoundEntity:
 		{
 			switch (field) {
@@ -1658,6 +1717,9 @@ void Lingo::setTheEntity(int entity, Datum &id, int field, Datum &d) {
 		}
 	}
 		break;
+	case kTheUseFastQuads:
+		movie->_useFastQuads = d.asInt() != 0;
+		break;
 	case kTheUpdateMovieEnabled:
 		movie->_updateMovieEnabled = bool(d.asInt());
 		break;
@@ -1699,6 +1761,26 @@ int Lingo::getMembersNum(uint16 castLibID) {
 		return MAX(cast->getCastMaxID(), (movie->_sharedCast ? movie->_sharedCast->getCastMaxID() : 0));
 	}
 	return 0;
+}
+
+// The files of the xtras and their versions, for which the one of Director stands
+Datum Lingo::getXtraList() {
+	const int version = g_director->getVersion();
+	const Common::String versionString = Common::String::format("%d.%d", version / 100, version / 10 % 10);
+	Datum list;
+	list.type = ARRAY;
+	list.u.farr = new FArray;
+	for (auto &it : _openXtras) {
+		Datum entry;
+		entry.type = PARRAY;
+		entry.u.parr = new PArray;
+		entry.u.parr->arr.push_back(PCell(Common::String("name"), g_director->getPlatform() == Common::kPlatformWindows ? it + ".x32" : it));
+		entry.u.parr->arr[0].p.type = SYMBOL;
+		entry.u.parr->arr.push_back(PCell(Common::String("version"), versionString));
+		entry.u.parr->arr[1].p.type = SYMBOL;
+		list.u.farr->arr.push_back(entry);
+	}
+	return list;
 }
 
 int Lingo::getXtrasNum() {
@@ -1758,8 +1840,17 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 
 	switch (field) {
 	case kTheBackColor:
-		// TODO: Provide proper reverse transform for non-indexed color
-		d = (int)g_director->transformColor(sprite->_backColor);
+		d = sprite->getColorIndex(true);
+		break;
+	case kTheBgColor: // D7
+		// 3D members have their own one
+		if (sprite->_cast && sprite->_cast->hasSpriteProp("bgColor"))
+			d = sprite->_cast->getSpriteProp(id, "bgColor");
+		else
+			d = sprite->getColor(true);
+		break;
+	case kTheColor: // D7
+		d = sprite->getColor(false);
 		break;
 	case kTheBlend:
 		d = (255 - sprite->_blendAmount) * 100 / 255;
@@ -1800,12 +1891,46 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 	case kTheFlipV: // D7
 		d = (sprite->_thickness & kTFlipV) ? 1 : 0;
 		break;
+	case kTheQuad: // D7
+		{
+			// The one set by a script counts at once, otherwise it is the last drawn one
+			double quad[8];
+			if (sprite->_hasQuad || channel->_drawnEmpty)
+				sprite->getQuad(quad);
+			else
+				memcpy(quad, channel->_drawnQuad, sizeof(quad));
+			d.type = ARRAY;
+			d.u.farr = new FArray;
+			for (int i = 0; i < 8; i += 2) {
+				Datum point;
+				point.type = POINT;
+				point.u.farr = new FArray;
+				point.u.farr->arr.push_back(quad[i]);
+				point.u.farr->arr.push_back(quad[i + 1]);
+				d.u.farr->arr.push_back(point);
+			}
+		}
+		break;
+	case kTheRotation: // D7
+		d = sprite->_angleRot / 100.0;
+		break;
+	case kTheSkew: // D7
+		d = sprite->_angleSkew / 100.0;
+		break;
 	case kTheForeColor:
-		// TODO: Provide proper reverse transform for non-indexed color
-		d = (int)g_director->transformColor(sprite->_foreColor);
+		d = sprite->getColorIndex(false);
 		break;
 	case kTheHeight:
 		d = channel->getHeight();
+		// Until D7 the size that was set, even without the stretch
+		if (g_director->getVersion() < 800 && !sprite->_setDims.isEmpty())
+			d = sprite->_setDims.height();
+		// Fields and buttons whose size was not set: the text without its frame
+		if (g_director->getVersion() >= 800 && !sprite->_stretch && !sprite->_textDims.isEmpty() && sprite->_cast)
+			d = sprite->_cast->getInitialRect().height();
+		// Fields with a fixed height never return the set one
+		if (g_director->getVersion() >= 700 && !sprite->_textDims.isEmpty() && sprite->_cast && sprite->_cast->_type == kCastText && ((TextCastMember *)sprite->_cast)->_textType != kTextTypeAdjustToFit)
+			d = channel->getBbox().height();
 		break;
 	case kTheImmediate:
 		d = sprite->_immediate;
@@ -1941,10 +2066,19 @@ Datum Lingo::getTheSprite(Datum &id1, int field) {
 		d = (channel->_visible ? 1 : 0);
 		break;
 	case kTheVolume:
-		d = sprite->_volume;
+		if (sprite->_cast && sprite->_cast->_type == kCastDigitalVideo)
+			d = ((DigitalVideoCastMember *)sprite->_cast)->getVolume();
+		else
+			d = sprite->_volume;
 		break;
 	case kTheWidth:
 		d = channel->getWidth();
+		// Until D7 the size that was set, even without the stretch
+		if (g_director->getVersion() < 800 && !sprite->_setDims.isEmpty())
+			d = sprite->_setDims.width();
+		// Fields and buttons whose size was not set: the text without its frame
+		if (g_director->getVersion() >= 800 && !sprite->_stretch && !sprite->_textDims.isEmpty() && sprite->_cast)
+			d = sprite->_cast->getInitialRect().width();
 		break;
 	default:
 		warning("Lingo::getTheSprite(): Unprocessed getting field \"%s\" of sprite", field2str(field));
@@ -1988,13 +2122,34 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		break;
 	case kTheBackColor:
 		{
-			uint32 newColor = g_director->transformColor(d.asInt());
-			if (newColor != sprite->_backColor) {
-				sprite->_backColor = newColor;
+			const uint32 oldColor = sprite->_backColor;
+			if (g_director->getVersion() >= 700)
+				sprite->setColor(true, ColorObject(d.asInt()));
+			else
+				sprite->_backColor = g_director->transformColor(d.asInt());
+			if (oldColor != sprite->_backColor) {
 				channel->setDirty();
 
 				// Based on Director in a Nutshell, page 15
 				sprite->setAutoPuppet(kAPBackColor, true);
+			}
+		}
+		break;
+	case kTheBgColor: // D7
+	case kTheColor: // D7
+		{
+			const bool isBack = field == kTheBgColor;
+			// 3D members have their own one
+			if (isBack && sprite->_cast && sprite->_cast->hasSpriteProp("bgColor")) {
+				sprite->_cast->setSpriteProp(id, "bgColor", d);
+				break;
+			}
+			if (const ColorObject *color = LingoValues::toColor(d)) {
+				sprite->setColor(isBack, *color);
+				channel->setDirty();
+				sprite->setAutoPuppet(isBack ? kAPBackColor : kAPForeColor, true);
+			} else {
+				g_lingo->lingoError("Color expected");
 			}
 		}
 		break;
@@ -2100,25 +2255,53 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		break;
 	case kTheFlipH: // D7
 		sprite->_thickness = (sprite->_thickness & ~kTFlipH) | ((d.asInt() ? kTFlipH : 0));
-		channel->setDirty();
+		channel->replaceWidget();
+		channel->setNeedsDraw();
 
 		sprite->setAutoPuppet(kAPThickness, true);
-
-		warning("STUB: Sprite flipH was set to %d", d.asInt());
 		break;
 	case kTheFlipV: // D7
 		sprite->_thickness = (sprite->_thickness & ~kTFlipV) | ((d.asInt() ? kTFlipV : 0));
-		channel->setDirty();
+		channel->replaceWidget();
+		channel->setNeedsDraw();
 
 		sprite->setAutoPuppet(kAPThickness, true);
-
-		warning("STUB: Sprite flipV was set to %d", d.asInt());
+		break;
+	case kTheQuad: // D7
+		{
+			double quad[8];
+			if (!sprite->_cast || sprite->_cast->_type != kCastBitmap || !d.asQuad(quad))
+				break;
+			sprite->setQuad(quad);
+			channel->replaceWidget();
+			channel->setNeedsDraw();
+			sprite->setAutoPuppet(kAPLoc, true);
+			sprite->setAutoPuppet(kAPWidth, true);
+			sprite->setAutoPuppet(kAPHeight, true);
+			sprite->setAutoPuppet(kAPRotation, true);
+			sprite->setAutoPuppet(kAPSkew, true);
+		}
+		break;
+	case kTheRotation: // D7
+		sprite->_angleRot = (int)(d.asFloat() * 100);
+		channel->replaceWidget();
+		channel->setNeedsDraw();
+		sprite->setAutoPuppet(kAPRotation, true);
+		break;
+	case kTheSkew: // D7
+		sprite->_angleSkew = (int)(d.asFloat() * 100);
+		channel->replaceWidget();
+		channel->setNeedsDraw();
+		sprite->setAutoPuppet(kAPSkew, true);
 		break;
 	case kTheForeColor:
 		{
-			uint32 newColor = g_director->transformColor(d.asInt());
-			if (newColor != sprite->_foreColor) {
-				sprite->_foreColor = newColor;
+			const uint32 oldColor = sprite->_foreColor;
+			if (g_director->getVersion() >= 700)
+				sprite->setColor(false, ColorObject(d.asInt()));
+			else
+				sprite->_foreColor = g_director->transformColor(d.asInt());
+			if (oldColor != sprite->_foreColor) {
 				channel->setDirty();
 			}
 
@@ -2127,7 +2310,8 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		}
 		break;
 	case kTheHeight:
-		if (d.asInt() != channel->getHeight()) {
+		// Even the same height switches the stretching on
+		if (!sprite->_stretch || d.asInt() != channel->getHeight()) {
 			channel->setHeight(d.asInt());
 		}
 
@@ -2155,15 +2339,22 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		sprite->setAutoPuppet(kAPThickness, true);
 		break;
 	case kTheLoc:
-		if (channel->getPosition() != d.asPoint()) {
-			channel->setNeedsDraw();
+		{
+			const Common::Point pos = channel->constrainPosition(d.asPoint());
+			if (channel->getPosition() != pos)
+				channel->setNeedsDraw();
+			channel->setPosition(pos.x, pos.y);
 		}
-		channel->setPosition(d.asPoint().x, d.asPoint().y);
 		break;
 	case kTheLocH:
-		if (d.asInt() != channel->getPosition().x) {
-			channel->setPosition(d.asInt(), channel->getPosition().y);
-			channel->setNeedsDraw();
+		{
+			Common::Point pos = channel->constrainPosition(Common::Point(d.asInt(), channel->getPosition().y));
+			if (g_director->getVersion() >= 700)	// Before, a constraint limits the other direction too
+				pos.y = channel->getPosition().y;
+			if (pos != channel->getPosition()) {
+				channel->setPosition(pos.x, pos.y);
+				channel->setNeedsDraw();
+			}
 		}
 
 		// Based on Director in a Nutshell, page 15
@@ -2171,9 +2362,14 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 
 		break;
 	case kTheLocV:
-		if (d.asInt() != channel->getPosition().y) {
-			channel->setPosition(channel->getPosition().x, d.asInt());
-			channel->setNeedsDraw();
+		{
+			Common::Point pos = channel->constrainPosition(Common::Point(channel->getPosition().x, d.asInt()));
+			if (g_director->getVersion() >= 700)
+				pos.x = channel->getPosition().x;
+			if (pos != channel->getPosition()) {
+				channel->setPosition(pos.x, pos.y);
+				channel->setNeedsDraw();
+			}
 		}
 
 		// Based on Director in a Nutshell, page 15
@@ -2214,6 +2410,7 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		if (!d.asInt()) {
 			// TODO: Properly reset sprite properties after puppet disabled.
 			sprite->_moveable = false;
+			channel->clearQuad();
 		}
 		break;
 	case kTheLeft:
@@ -2244,6 +2441,12 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		break;
 	case kTheScriptInstanceList:
 		warning("STUB: Setting the scriptInstanceList");
+		break;
+	case kTheScriptNum:
+		if (score->isRecording())
+			sprite->_scriptId = d.asInt() ? d.asMemberID() : CastMemberID();
+		else
+			warning("Setting the scriptNum of a sprite works only during recording");
 		break;
 	case kTheStartTime:
 		channel->_startTime = d.asInt();
@@ -2292,11 +2495,14 @@ void Lingo::setTheSprite(Datum &id1, int field, Datum &d) {
 		}
 		break;
 	case kTheVolume:
-		// TODO: Should changing digital video flags mark as dirty?
-		sprite->_volume = d.asInt();
+		if (sprite->_cast && sprite->_cast->_type == kCastDigitalVideo)
+			((DigitalVideoCastMember *)sprite->_cast)->setVolume(d.asInt());
+		else
+			sprite->_volume = d.asInt();
 		break;
 	case kTheWidth:
-		if (d.asInt() != channel->getWidth()) {
+		// Even the same width switches the stretching on
+		if (!sprite->_stretch || d.asInt() != channel->getWidth()) {
 			channel->setWidth(d.asInt());
 		}
 
@@ -2657,6 +2863,13 @@ void Lingo::setTheChunk(Datum &chunk, int field, Datum &d) {
 	redrawField(member);
 }
 
+static const Datum &getChunkMember(const Datum &chunk) {
+	const Datum *source = &chunk;
+	while (source->type == CHUNKREF)
+		source = &source->u.cref->source;
+	return *source;
+}
+
 // Parts of a text, as in "member.word[2].fontSize"
 Datum Lingo::getChunkProp(Datum &chunk, const Common::String &propName) {
 	int start = chunk.u.cref->start, end = chunk.u.cref->end;
@@ -2670,6 +2883,9 @@ Datum Lingo::getChunkProp(Datum &chunk, const Common::String &propName) {
 	if (propName.equalsIgnoreCase("length"))
 		return 0;	// really, only parts of strings have a length
 	if (propName.equalsIgnoreCase("range")) {
+		// A missing part is an empty one behind the text
+		if (chunk.u.cref->start < 0 && isTextXtraRef(chunk))
+			start = end;
 		Datum range;
 		range.type = ARRAY;
 		range.u.farr = new FArray;
@@ -2678,31 +2894,43 @@ Datum Lingo::getChunkProp(Datum &chunk, const Common::String &propName) {
 		return range;
 	}
 
+	if (isTextXtraRef(chunk)) {
+		if (propName.equalsIgnoreCase("ref"))
+			return chunk;
+
+		// Beyond the end it is the last character
+		int first = -1, last;
+		const TextXtraCastMember *member = getTextXtraRange(chunk, first, last);
+		if (!member)
+			member = getTextXtraRange(getChunkMember(chunk), last, first);
+		return member->getStyleProp(first, MAX(first, last), propName);
+	}
+
 	const Common::String key = Common::String::format("%d%s", kTheChunk, propName.c_str());
 	if (!_theEntityFields.contains(key))
 		lingoError("Property not found");
-	else if (isTextXtraRef(chunk))
-		warning("STUB: Lingo::getChunkProp(): '%s' of a text cast member", propName.c_str());
 	else
 		return getTheChunk(chunk, _theEntityFields[key]->field);
 	return Datum();
 }
 
 void Lingo::setChunkProp(Datum &chunk, const Common::String &propName, Datum &val) {
+	int start, end;
+	if (isTextXtraRef(chunk)) {
+		if (TextXtraCastMember *member = getTextXtraRange(chunk, start, end))
+			member->setStyleProp(start, end, propName, val);
+		return;
+	}
+
 	const Common::String key = Common::String::format("%d%s", kTheChunk, propName.c_str());
 	if (!_theEntityFields.contains(key))
 		lingoError("Property not found");
-	else if (isTextXtraRef(chunk))
-		warning("STUB: Lingo::setChunkProp(): '%s' of a text cast member", propName.c_str());
 	else
 		setTheChunk(chunk, _theEntityFields[key]->field, val);
 }
 
 static bool isMemberChunk(const Datum &obj) {
-	const Datum *src = &obj;
-	while (src->type == CHUNKREF)
-		src = &src->u.cref->source;
-	return obj.type == CHUNKREF && src->isCastRef();
+	return obj.type == CHUNKREF && getChunkMember(obj).isCastRef();
 }
 
 void Lingo::getObjectProp(Datum &obj, Common::String &propName, bool asRef) {

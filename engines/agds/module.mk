@@ -9,6 +9,7 @@ MODULE_OBJS := \
 	dialog.o \
 	font.o \
 	inventory.o \
+	light.o \
 	metaengine.o \
 	mjpgPlayer.o \
 	mouseMap.o \
@@ -16,6 +17,7 @@ MODULE_OBJS := \
 	patch.o \
 	process.o \
 	process_opcodes.o \
+	rain.o \
 	region.o \
 	resourceManager.o \
 	screen.o \

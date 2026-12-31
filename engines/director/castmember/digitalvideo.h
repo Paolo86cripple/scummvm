@@ -25,6 +25,7 @@
 #include "director/castmember/castmember.h"
 
 namespace Video {
+class QuickTimeDecoder;
 class VideoDecoder;
 }
 
@@ -50,7 +51,8 @@ public:
 	static CastMember *createFromXtra(Cast *cast, uint16 castId, XtraCastMember *xtra);
 
 	bool isModified() override;
-	bool isDirectToStage() override { return _directToStage; }
+	bool isDirectToStage() override;
+	bool hasOwnWindow();
 	Graphics::MacWidget *createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) override;
 
 	bool loadVideoFromCast();
@@ -59,7 +61,17 @@ public:
 	void startVideo();
 	void stopVideo();
 	void rewindVideo();
+
+	// The control bar of QuickTime, which is only shown direct to stage
+	bool hasControlBar() { return _showControls && isDirectToStage(); }
+	Common::Rect getControlBarRect(const Common::Rect &spriteRect) const;
+	void drawControlBar(Graphics::ManagedSurface *surface, const Common::Rect &bar);
+	// Both take the position in the bar. Returns whether the slider is dragged now.
+	bool clickControlBar(int x, int width);
+	void dragControlBar(int x, int width);
 	bool endOfVideo();
+	int getVolume() const { return _volume; }
+	void setVolume(int volume);
 	void reloadVideo();
 
 	uint getTimeScale();
@@ -75,6 +87,12 @@ public:
 	void setMovieTime(int units);
 	void setMovieRate(double rate);
 	void setFrameRate(int rate);
+	// The numbers of the tracks begin with 1. Times are in the time scale of the movie.
+	int getTrackCount();
+	const char *getTrackType(int track);	// nullptr for unknown ones
+	int getTrackTime(int track, bool isEnd);
+	int findTrackSample(int track, bool isForward, bool onlyKeyFrames);
+	Common::String getTrackText(int track);
 	bool getTrackEnabled(int track);
 	void setTrackEnabled(int track, bool value);
 
@@ -105,7 +123,9 @@ public:
 	int _scaleX, _scaleY;	// D7+: playback size percentages [x, y]; [100, 100] = original size
 	bool _showControls;
 	bool _directToStage;
+	int _volume;	// Of the sprite, not heard when the sound of the member is off
 	bool _avimovie, _qtmovie;
+	bool _isXtra = false;
 	bool _dirty;
 	bool _emptyFile;
 	bool _useLinkedPath;
@@ -120,6 +140,20 @@ public:
 	Video::VideoDecoder *_video;
 	Graphics::Surface *_lastFrame;
 
+	void updateControlBar(bool hadControlBar);
+
+private:
+	Video::QuickTimeDecoder *getQuickTime();
+	int getTrackIndex(int track);
+	void updateMovieRect();
+	void drawTextTracks(Graphics::ManagedSurface *surface);
+	bool playBackwards();
+
+	Common::Rect _movieRect;	// All pictures and texts together
+	Common::Rect _pictureRect;	// The place of the picture in it
+	uint32 _lastBackwardStep;	// When the video was moved for a negative movieRate
+
+public:
 	Channel *_channel;
 };
 

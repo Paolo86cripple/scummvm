@@ -35,6 +35,7 @@
 #include "director/window.h"
 #include "director/castmember/castmember.h"
 #include "director/castmember/text.h"
+#include "director/lingo/xtras-cast/textxtra.h"
 
 #include "director/lingo/lingo-ast.h"
 #include "director/lingo/lingo-code.h"
@@ -691,8 +692,8 @@ bool Lingo::execute(int targetFrame) {
 
 			if (g_system->getMillis() - lastUpdate > 20) {
 				lastUpdate = g_system->getMillis();
-				if (_isFieldRedrawn) {
-					_isFieldRedrawn = false;
+				if (_needsWindowDraw) {
+					_needsWindowDraw = false;
 					_vm->_wm->draw();
 				}
 				g_system->updateScreen();
@@ -1512,6 +1513,20 @@ Common::Point Datum::asPoint() const {
 	return Common::Point(u.farr->arr[0].asInt(), u.farr->arr[1].asInt());
 }
 
+bool Datum::asQuad(double *quad) const {
+	if (type != ARRAY || u.farr->arr.size() != 4)
+		return false;
+
+	for (uint i = 0; i < 4; i++) {
+		const Datum &point = u.farr->arr[i];
+		if (point.type != POINT)
+			return false;
+		for (uint j = 0; j < 2; j++)
+			quad[i * 2 + j] = point.u.farr->arr[j].asFloat();
+	}
+	return true;
+}
+
 Datum Datum::clone() const {
 	Datum result;
 	switch (type) {
@@ -1925,8 +1940,8 @@ int Lingo::getInt(uint pc) {
 
 // Up to D10, everything a script changes in a field shows at once
 void Lingo::redrawField(CastMember *member) {
-	if (_vm->getVersion() < 1100 && member->isField() && _vm->getCurrentMovie()->getWindow()->redrawMember(member))
-		_isFieldRedrawn = true;
+	if (_vm->getVersion() < 1100 && member->isField())
+		_vm->getCurrentMovie()->getWindow()->redrawMember(member);
 }
 
 void Lingo::varAssign(const Datum &var, const Datum &value) {
@@ -2020,6 +2035,13 @@ void Lingo::varAssign(const Datum &var, const Datum &value) {
 		break;
 	case CHUNKREF:
 		{
+			// The rest of the text keeps its styles
+			int start, end;
+			if (TextXtraCastMember *member = getTextXtraRange(var, start, end)) {
+				member->replaceText(start, end, value.asString().decode(Common::kUtf8));
+				break;
+			}
+
 			Common::U32String src = evalChunkRef(var.u.cref->source);
 			Common::U32String res;
 			if (var.u.cref->start >= 0) {
@@ -2058,6 +2080,10 @@ void Lingo::varAssign(const Datum &var, const Datum &value) {
 					break;
 				}
 				res += value.asString();
+				if (TextXtraCastMember *member = getTextXtraRange(var.u.cref->source, start, end)) {
+					member->replaceText(end, end, res.substr(src.size()));
+					break;
+				}
 			}
 			varAssign(var.u.cref->source, res.encode(Common::kUtf8));
 		}
@@ -2149,6 +2175,25 @@ bool Lingo::isTextXtraRef(const Datum &var) {
 		return false;
 	CastMember *member = g_director->getCurrentMovie()->getCastMember(*var.u.cast);
 	return member && member->_type == kCastXtra && member->hasField(kTheText);
+}
+
+TextXtraCastMember *Lingo::getTextXtraRange(const Datum &var, int &start, int &end) {
+	if (!isTextXtraRef(var))
+		return nullptr;
+	const Datum *source = &var;
+	start = 0;
+	end = -1;
+	for (; source->type == CHUNKREF; source = &source->u.cref->source) {
+		if (source->u.cref->start < 0)
+			return nullptr;
+		if (end < 0)
+			end = source->u.cref->end - source->u.cref->start;
+		start += source->u.cref->start;
+	}
+	TextXtraCastMember *member = static_cast<TextXtraCastMember *>(g_director->getCurrentMovie()->getCastMember(*source->u.cast));
+	member->load();
+	end = end < 0 ? member->_text.size() : start + end;
+	return member;
 }
 
 Common::U32String Lingo::evalChunkRef(const Datum &var) {

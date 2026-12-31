@@ -104,7 +104,6 @@ bool Animation::load(Common::SeekableReadStream *stream, const Common::String &f
 
 void Animation::scale(float scale) {
 	if (scale != _scale) {
-		debug("changing scale to %g", scale);
 		_scale = scale;
 		rescaleCurrentFrame();
 	}
@@ -146,6 +145,20 @@ void Animation::rescaleCurrentFrame() {
 	}
 }
 
+int Animation::frameDelay() const {
+	if (!_flic)
+		return 0;
+
+	const int delay = _flic->getCurFrameDelay();
+	// no process set in animation: 25 fps.
+	if (_process.empty())
+		return delay * _speed / 4000; // 40 == 1000 / 25, 25 fps
+
+	// scripted animations: 35 fps.
+	const int ticks = delay * 35 / 1000;
+	return ticks ? ticks * _speed / 100 : MAX(_speed / 100 - 1, 0);
+}
+
 void Animation::decodeNextFrame() {
 	if (ended()) {
 		_phase = 0;
@@ -160,7 +173,7 @@ void Animation::decodeNextFrame() {
 	}
 
 	freeFrame();
-	_delay = _flic->getCurFrameDelay() * _speed / 4000; // 40 == 1000 / 25, 25 fps
+	_delay = frameDelay();
 	_frame.reset(_engine->convertToTransparent(frame->convertTo(_engine->pixelFormat(), _flic->getPalette())));
 	rescaleCurrentFrame();
 	++_phase;
@@ -225,7 +238,6 @@ bool Animation::tick() {
 			_engine->setGlobal(_phaseVar, _phase - 1);
 		} else {
 			_engine->reactivate(_process, "animation end", true);
-			_engine->runPendingReactivatedProcesses();
 		}
 
 		return false;
@@ -236,9 +248,13 @@ bool Animation::tick() {
 	return true;
 }
 
-void Animation::paint(Graphics::Surface &backbuffer, Common::Point dst, Graphics::ManagedSurface *mask, int maskAlpha) const {
+Graphics::ManagedSurface *Animation::currentFrame() const {
+	return _scaledFrame ? _scaledFrame.get() : _frame.get();
+}
+
+void Animation::paint(Graphics::Surface &backbuffer, Common::Point dst, Graphics::ManagedSurface *replacement) const {
 	dst += _position;
-	auto *frame = _scaledFrame ? _scaledFrame.get() : _frame.get();
+	auto *frame = replacement ? replacement : currentFrame();
 	if (!frame || !_onScreen)
 		return;
 
@@ -246,38 +262,7 @@ void Animation::paint(Graphics::Surface &backbuffer, Common::Point dst, Graphics
 	if (!Common::Rect::getBlitRect(dst, srcRect, backbuffer.getRect()))
 		return;
 
-	if (mask) {
-		int invMaskAlpha = 255 - maskAlpha;
-		auto subFrame = frame->getSubArea(srcRect);
-		auto subMask = mask->getSubArea(srcRect);
-		byte *dstPixels = static_cast<byte *>(backbuffer.getBasePtr(dst.x, dst.y));
-		const byte *srcPixels = static_cast<byte *>(subFrame.getPixels());
-		const byte *maskPixels = static_cast<byte *>(subMask.getPixels());
-		for (int y = 0; y != srcRect.height(); ++y) {
-			byte *dstRow = dstPixels;
-			const byte *srcRow = srcPixels;
-			const byte *maskRow = maskPixels;
-			for (int x = 0; x != srcRect.width(); ++x) {
-				uint8 srcA = *srcRow++;
-				++dstRow;
-				++maskRow;
-				uint8 invSrcA = 255 - srcA;
-				if (srcA != 0) {
-					for (int n = 3; n--; ++dstRow) {
-						*dstRow = ((*dstRow * invSrcA + *srcRow++ * srcA) * invMaskAlpha + *maskRow++ * maskAlpha * srcA) / 65025;
-					}
-				} else {
-					srcRow += 3;
-					dstRow += 3;
-					maskRow += 3;
-				}
-			}
-			dstPixels += backbuffer.pitch;
-			srcPixels += subFrame.pitch;
-			maskPixels += subMask.pitch;
-		}
-	} else
-		frame->blendBlitTo(backbuffer, dst.x, dst.y, Graphics::FLIP_NONE, &srcRect);
+	frame->blendBlitTo(backbuffer, dst.x, dst.y, Graphics::FLIP_NONE, &srcRect);
 }
 
 uint Animation::width() const {

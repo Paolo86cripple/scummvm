@@ -31,11 +31,13 @@
 #include "video/qt_data.h"
 
 #include "director/director.h"
+#include "director/frame.h"
 #include "director/cast.h"
 #include "director/images.h"
 #include "director/channel.h"
 #include "director/movie.h"
 #include "director/picture.h"
+#include "director/quad.h"
 #include "director/score.h"
 #include "director/util.h"
 #include "director/sprite.h"
@@ -356,7 +358,7 @@ BitmapCastMember::~BitmapCastMember() {
 }
 
 // Copies a bitmap, stretched to the size of the sprite. The indexes are those of the member before any conversion
-static void copyStretchBitmap(const Graphics::Surface *src, const Graphics::Surface &indexes, Graphics::Surface *target, const Common::Rect &srcRect, const Common::Rect &bbox, const byte *pal = nullptr) {
+static void copyStretchBitmap(const Graphics::Surface *src, const Graphics::Surface &indexes, Graphics::Surface *target, const Common::Rect &srcRect, const Common::Rect &bbox, const byte *pal = nullptr, bool is1Bit = false) {
 	const int w = bbox.width(), h = bbox.height();
 	const int srcW = indexes.w, srcH = indexes.h;
 
@@ -364,7 +366,7 @@ static void copyStretchBitmap(const Graphics::Surface *src, const Graphics::Surf
 			(g_director->getVersion() < 500 && src == &indexes) ||	// copyStretchImg() does it
 			indexes.format.bytesPerPixel != 1 || src->w != srcW || src->h != srcH ||
 			w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0 || (w >= srcW && h >= srcH)) {
-		copyStretchImg(src, target, srcRect, bbox, pal);
+		copyStretchImg(src, target, srcRect, bbox, pal, is1Bit);
 		return;
 	}
 
@@ -501,14 +503,33 @@ Graphics::MacWidget *BitmapCastMember::createWidget(Common::Rect &bbox, Channel 
 	Graphics::MacWidget *widget = new Graphics::MacWidget(g_director->getCurrentWindow()->getMacWindow(), bbox.left, bbox.top, bbox.width(), bbox.height(), g_director->_wm, false);
 
 	Graphics::Surface *srcSurface = _ditheredImg ? _ditheredImg : &_picture->_surface;
+	Common::Rect place, maskedPart, mask;
 	if ((srcSurface->w <= 0) || (srcSurface->h <= 0)) {
 		// We're copying from a zero-sized surface; fill widget with white so transparent ink works
 		Common::Rect dims = widget->getDimensions();
 		widget->getSurface()->fillRect(Common::Rect(dims.width(), dims.height()), g_director->_wm->_colorWhite);
+	} else if (channel && channel->_sprite->isDistorted()) {
+		// The mask of the channel leaves out what is beside the quad
+		double quad[8];
+		channel->_sprite->getQuad(quad);
+		Graphics::Surface picture;
+		picture.create(_initialRect.width(), _initialRect.height(), dstFmt);
+		copyStretchBitmap(srcSurface, _picture->_surface, &picture, _initialRect, _initialRect, pal);
+		drawSurfaceQuad(&picture, *widget->getSurface()->surfacePtr(), quad, Common::Point(bbox.left, bbox.top), g_director->getCurrentMovie()->_useFastQuads);
+		picture.free();
 	} else if (g_director->getVersion() >= 700 && dstBpp > 1 && _bitsPerPixel >= 8 && channel && channel->_sprite->_ink == kInkTypeCopy &&
 			(bbox.width() < srcSurface->w || bbox.height() < srcSurface->h)) {
 		// The other inks take single pixels
 		copyAveraged(srcSurface, widget->getSurface()->surfacePtr(), bbox);
+	} else if (channel && channel->_sprite->_cast == this && channel->_sprite->placeMask(place, maskedPart, mask)) {
+		// The picture only fills a part of the sprite
+		widget->getSurface()->clear(g_director->_wm->_colorWhite);
+		if (!maskedPart.isEmpty()) {
+			Graphics::Surface scaled;
+			copyStretchBitmap(srcSurface, _picture->_surface, &scaled, _initialRect, maskedPart, pal, _bitsPerPixel == 1);
+			widget->getSurface()->copyRectToSurface(scaled, maskedPart.left, maskedPart.top, Common::Rect(maskedPart.width(), maskedPart.height()));
+			scaled.free();
+		}
 	} else {
 		// scale for drawing a different size sprite
 		copyStretchBitmap(
@@ -517,7 +538,8 @@ Graphics::MacWidget *BitmapCastMember::createWidget(Common::Rect &bbox, Channel 
 			widget->getSurface()->surfacePtr(),
 			_initialRect,
 			bbox,
-			pal
+			pal,
+			_bitsPerPixel == 1
 		);
 	}
 
@@ -669,7 +691,7 @@ void BitmapCastMember::createMatte(const Common::Rect &bbox) {
 	Graphics::Surface tmp;
 	tmp.create(bbox.width(), bbox.height(), g_director->_pixelformat);
 
-	copyStretchBitmap(&_picture->_surface, _picture->_surface, &tmp, _initialRect, bbox);
+	copyStretchBitmap(&_picture->_surface, _picture->_surface, &tmp, _initialRect, bbox, nullptr, _bitsPerPixel == 1);
 
 	_noMatte = true;
 
@@ -842,7 +864,9 @@ void BitmapCastMember::load() {
 					decoder = new Image::JPEGDecoder();
 				} else {
 					// Well... Director allowed someone to add it, so it must be a PICT. No further questions!
-					decoder = new Image::PICTDecoder();
+					Image::PICTDecoder *pict = new Image::PICTDecoder();
+					pict->setFontManager(g_director->_wm->_fontMan);
+					decoder = pict;
 				}
 
 				bool res = decoder->loadStream(*file);
@@ -851,6 +875,11 @@ void BitmapCastMember::load() {
 				if (res) {
 					setPicture(*decoder, decoder->hasPalette());
 					_external = true;
+
+					// The size of the member may be without the white border
+					const Common::Rect trimmed = getNonWhiteRect(_picture->_surface);
+					if (trimmed.width() == _initialRect.width() && trimmed.height() == _initialRect.height())
+						trimPicture();
 
 					const Graphics::Surface *surf = decoder->getSurface();
 					if (decoder->hasPalette()) {
@@ -984,19 +1013,25 @@ void BitmapCastMember::unload() {
 	_loaded = false;
 }
 
-PictureReference *BitmapCastMember::getPicture() const {
+PictureReference *BitmapCastMember::getPicture() {
+	load();
 	auto picture = new PictureReference;
 
 	// Not sure if we can make the assumption that the owning
 	// BitmapCastMember will live as long as any reference,
 	// so we'll make a copy of the Picture.
 	picture->_picture = new Picture(*_picture);
+	if (!_external && _picture->_surface.format.bytesPerPixel == 1) {
+		const byte *colors;
+		uint count;
+		getPaletteColors(colors, count);
+		picture->_picture->copyPalette(colors, count);
+	}
 
 	return picture;
 }
 
-// The part of a picture without its white border, empty if all of it is white
-static Common::Rect getNonWhiteRect(const Graphics::Surface &surface) {
+Common::Rect BitmapCastMember::getNonWhiteRect(const Graphics::Surface &surface) {
 	int left = surface.w, top = surface.h, right = 0, bottom = 0;
 	for (int y = 0; y < surface.h; y++) {
 		for (int x = 0; x < surface.w; x++) {
@@ -1018,11 +1053,43 @@ static Common::Rect getNonWhiteRect(const Graphics::Surface &surface) {
 	return right ? Common::Rect(left, top, right, bottom) : Common::Rect();
 }
 
-void BitmapCastMember::setPicture(PictureReference &picture) {
-	delete _picture;
-	_picture = new Picture(*picture._picture);
+// Assigned pictures get the depth and the palette of the stage
+void BitmapCastMember::convertToStage() {
+	Movie *movie = g_director->getCurrentMovie();
+	const bool isIndexed = g_director->_pixelformat.bytesPerPixel == 1;
+	_bitsPerPixel = isIndexed ? 8 : 32;
+	_clut = isIndexed ? movie->getScore()->getCurrentPalette() : movie->_defaultPalette;
+	if (_clut.isNull())
+		_clut = movie->_defaultPalette;
+	_external = false;
 
-	// Director cuts off the white border
+	Graphics::Surface &surface = _picture->_surface;
+	if (!surface.getPixels())
+		return;
+
+	const Graphics::PixelFormat format = isIndexed ? Graphics::PixelFormat::createFormatCLUT8() : Graphics::PixelFormat::createFormatRGBA32();
+	const byte *palette = g_director->getPalette();
+	const int count = g_director->getPaletteColorCount();
+	const bool hasPalette = _picture->getPaletteCount() > 0;
+	Graphics::Surface *converted = surface.convertTo(format, hasPalette ? _picture->_palette : palette, hasPalette ? _picture->getPaletteCount() : count,
+		isIndexed ? palette : nullptr, isIndexed ? count : 0, Graphics::kDitherNaive);
+	if (isIndexed && surface.format.bytesPerPixel == 1) {
+		// White and black stay the first and the last color
+		for (int y = 0; y < surface.h; y++) {
+			for (int x = 0; x < surface.w; x++) {
+				const uint32 color = surface.getPixel(x, y);
+				if (color == 0 || color == 255)
+					converted->setPixel(x, y, color);
+			}
+		}
+	}
+	surface.free();
+	surface = *converted;	// Takes the pixels
+	delete converted;
+}
+
+// Director cuts off the white border of assigned and imported pictures
+void BitmapCastMember::trimPicture() {
 	const Common::Rect rect = getNonWhiteRect(_picture->_surface);
 	if (rect != Common::Rect(_picture->_surface.w, _picture->_surface.h)) {
 		Graphics::Surface trimmed;
@@ -1030,6 +1097,14 @@ void BitmapCastMember::setPicture(PictureReference &picture) {
 		_picture->_surface.free();
 		_picture->_surface = trimmed;
 	}
+}
+
+void BitmapCastMember::setPicture(PictureReference &picture) {
+	delete _picture;
+	_picture = new Picture(*picture._picture);
+	convertToStage();
+
+	trimPicture();
 
 	// Force redither
 	if (_ditheredImg) {
@@ -1073,10 +1148,91 @@ CollisionTest BitmapCastMember::isWithin(const Common::Rect &bbox, const Common:
 	return kCollisionYes;
 }
 
+void BitmapCastMember::fitToPicture() {
+	// Recenter the registration point on the new image, rounded down.
+	_initialRect = Common::Rect(_picture->_surface.w, _picture->_surface.h);
+	_regX = _picture->_surface.w / 2;
+	_regY = _picture->_surface.h / 2;
+
+	// The castId is unchanged, so resize the sprites showing this cast.
+	Movie *movie = g_director->getCurrentMovie();
+	Score *score = movie ? movie->getScore() : nullptr;
+	if (score) {
+		for (uint i = 0; i < score->_channels.size(); i++) {
+			Channel *ch = score->_channels[i];
+			if (ch && ch->_sprite && ch->_sprite->_cast == this && !ch->_sprite->_stretch) {
+				ch->_sprite->_width = _initialRect.width();
+				ch->_sprite->_height = _initialRect.height();
+				ch->setDirty();
+			}
+		}
+		// The channels are refreshed from the frame
+		for (auto &sprite : score->_currentFrame->_sprites) {
+			if (sprite->_cast == this && !sprite->_stretch) {
+				sprite->_width = _initialRect.width();
+				sprite->_height = _initialRect.height();
+			}
+		}
+	}
+}
+
+Graphics::Surface *BitmapCastMember::getImageSurface() {
+	load();
+	if (!_picture || !_picture->_surface.format.bytesPerPixel)
+		return nullptr;
+
+	Graphics::Surface &surface = _picture->_surface;
+	if (surface.format.bytesPerPixel > 1 && surface.format != Graphics::PixelFormat::createFormatRGBA32())
+		surface.convertToInPlace(Graphics::PixelFormat::createFormatRGBA32());
+	return &surface;
+}
+
+void BitmapCastMember::setImage(const ImageObject &image) {
+	// It can be the one of this member
+	Picture *picture = new Picture();
+	picture->_surface.copyFrom(image.getSurface());
+	delete _picture;
+	_picture = picture;
+
+	_loaded = true;
+	_external = false;
+	_clut = image.getClut();
+	_bitsPerPixel = image.getDepth();
+	_pitch = _picture->_surface.pitch;
+	setProp("useAlpha", Datum((int)image.getUseAlpha()));
+	fitToPicture();
+	setImageModified();
+}
+
+void BitmapCastMember::setImageModified() {
+	// These were made from the old pixels
+	if (_ditheredImg) {
+		_ditheredImg->free();
+		delete _ditheredImg;
+		_ditheredImg = nullptr;
+	}
+	if (_matte) {
+		_matte->free();
+		delete _matte;
+		_matte = nullptr;
+	}
+	_noMatte = false;
+
+	// The first sprite which is drawn resets the modified flag
+	setModified(true);
+	if (Movie *movie = g_director->getCurrentMovie())
+		movie->getScore()->invalidateRectsForMember(this);
+}
+
 void BitmapCastMember::getPaletteColors(const byte *&colors, uint &count) {
 	const PaletteV4 *palette = _clut.isNull() ? nullptr : g_director->getPalette(_clut);
 	if (_bitsPerPixel == 2)
 		palette = &g_director->getLoaded4Palette();
+	if (_bitsPerPixel == 4) {
+		// The same ones as for drawing
+		const auto &palettes = g_director->getLoaded16Palettes();
+		palette = &palettes.getVal(palettes.contains(_clut) ? _clut : CastMemberID(kClutSystemMac, -1));
+	}
 	colors = palette ? palette->palette : g_director->_wm->getPalette();
 	count = palette ? palette->length : g_director->_wm->getPaletteSize();
 }
@@ -1090,24 +1246,6 @@ Graphics::Surface *BitmapCastMember::getRGBImage() {
 	uint count;
 	getPaletteColors(colors, count);
 	return _picture->_surface.convertTo(Graphics::PixelFormat::createFormatRGBA32(), colors, count);
-}
-
-Datum BitmapCastMember::getImage() {
-	load();
-	if (!_picture || !_picture->_surface.getPixels()) {
-		g_lingo->lingoError("Member %s has no image", _name.c_str());
-		return Datum();
-	}
-	const byte *colors;
-	uint count;
-	getPaletteColors(colors, count);
-	if (_picture->_surface.format.bytesPerPixel == 1)
-		return Datum(new ImageObject(_picture->_surface, MIN<int>(_bitsPerPixel, 8), colors, count));
-	Graphics::Surface *image = getRGBImage();
-	Datum result(new ImageObject(*image, MAX<int>(_bitsPerPixel, 16), colors, count));
-	image->free();
-	delete image;
-	return result;
 }
 
 // Properties which are bits of _updateFlags, D7+
@@ -1137,7 +1275,7 @@ bool BitmapCastMember::hasProp(const Common::String &propName) {
 
 Datum BitmapCastMember::getProp(const Common::String &propName) {
 	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image"))
-		return getImage();
+		return Datum(new ImageObject(CastMemberID(_castId, _cast->_castLibID)));
 	if (g_director->getVersion() >= 700) {
 		if (propName.equalsIgnoreCase("alphaThreshold"))
 			return Datum((int)_alphaThreshold);
@@ -1149,6 +1287,13 @@ Datum BitmapCastMember::getProp(const Common::String &propName) {
 }
 
 void BitmapCastMember::setProp(const Common::String &propName, const Datum &value, bool force) {
+	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image")) {
+		if (const ImageObject *image = LingoValues::toImage(value))
+			setImage(*image);
+		else
+			g_lingo->lingoError("Image expected");
+		return;
+	}
 	if (g_director->getVersion() >= 700) {
 		if (propName.equalsIgnoreCase("alphaThreshold")) {
 			_alphaThreshold = value.asInt();
@@ -1183,6 +1328,11 @@ bool BitmapCastMember::hasField(int field) {
 	return CastMember::hasField(field);
 }
 
+// The file has the places in the paint window. Since D5 Lingo counts from the corner of the picture.
+Common::Point BitmapCastMember::getLingoOrigin() const {
+	return g_director->getVersion() >= 500 ? Common::Point(_initialRect.left, _initialRect.top) : Common::Point();
+}
+
 Datum BitmapCastMember::getField(int field) {
 	Datum d;
 
@@ -1193,9 +1343,15 @@ Datum BitmapCastMember::getField(int field) {
 	case kTheRegPoint:
 		d.type = POINT;
 		d.u.farr = new FArray;
-		d.u.farr->arr.push_back(_regX);
-		d.u.farr->arr.push_back(_regY);
+		d.u.farr->arr.push_back(_regX - getLingoOrigin().x);
+		d.u.farr->arr.push_back(_regY - getLingoOrigin().y);
 		break;
+	case kTheRect: {
+		Common::Rect rect = _initialRect;
+		rect.translate(-getLingoOrigin().x, -getLingoOrigin().y);
+		d = Datum(rect);
+		break;
+	}
 	case kThePalette:
 		// D5 and below return an integer for this field
 		if (_clut.castLib > 0) {
@@ -1205,58 +1361,7 @@ Datum BitmapCastMember::getField(int field) {
 		}
 		break;
 	case kThePaletteRef:
-		if (_clut.castLib > 0) {
-			d = _clut;
-		} else if (_clut.castLib == -1) {
-			switch (_clut.member) {
-			case kClutSystemMac:
-				d = Datum("systemMac");
-				d.type = SYMBOL;
-				break;
-			case kClutSystemWin:
-				d = Datum("systemWinDir4");
-				d.type = SYMBOL;
-				break;
-			case kClutSystemWinD5:
-				d = Datum("systemWin");
-				d.type = SYMBOL;
-				break;
-			case kClutGrayscale:
-				d = Datum("grayscale");
-				d.type = SYMBOL;
-				break;
-			case kClutMetallic:
-				d = Datum("metallic");
-				d.type = SYMBOL;
-				break;
-			case kClutNTSC:
-				d = Datum("NTSC");
-				d.type = SYMBOL;
-				break;
-			case kClutPastels:
-				d = Datum("pastels");
-				d.type = SYMBOL;
-				break;
-			case kClutRainbow:
-				d = Datum("rainbow");
-				d.type = SYMBOL;
-				break;
-			case kClutVivid:
-				d = Datum("vivid");
-				d.type = SYMBOL;
-				break;
-			case kClutWeb216:
-				d = Datum("web216");
-				d.type = SYMBOL;
-				break;
-			case kClutVGA:
-				d = Datum("vga");
-				d.type = SYMBOL;
-				break;
-			default:
-				break;
-			}
-		}
+		d = getPaletteRef(_clut);
 		break;
 	case kThePicture:
 		d.type = PICTUREREF;
@@ -1278,8 +1383,8 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 		if (d.type == POINT || (d.type == ARRAY && d.u.farr->arr.size() >= 2)) {
 			Score *score = g_director->getCurrentMovie()->getScore();
 			score->invalidateRectsForMember(this);
-			_regX = d.u.farr->arr[0].asInt();
-			_regY = d.u.farr->arr[1].asInt();
+			_regX = d.u.farr->arr[0].asInt() + getLingoOrigin().x;
+			_regY = d.u.farr->arr[1].asInt() + getLingoOrigin().y;
 			_updateFlags &= ~kFlagCenterRegPoint;
 			_modified = true;
 		} else {
@@ -1328,27 +1433,8 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 	case kThePicture:
 		if (d.type == PICTUREREF && d.u.picture != nullptr) {
 			setPicture(*d.u.picture);
-			// This is a random PICT from somewhere,
-			// set the external flag so we remap the palette.
-			_external = true;
-			// Recenter the registration point on the new image, rounded down.
-			_initialRect = Common::Rect(_picture->_surface.w, _picture->_surface.h);
-			_regX = _picture->_surface.w / 2;
-			_regY = _picture->_surface.h / 2;
-
-			// The castId is unchanged, so resize the sprites showing this cast.
-			Movie *movie = g_director->getCurrentMovie();
-			Score *score = movie ? movie->getScore() : nullptr;
-			if (score) {
-				for (uint i = 0; i < score->_channels.size(); i++) {
-					Channel *ch = score->_channels[i];
-					if (ch && ch->_sprite && ch->_sprite->_cast == this && !ch->_sprite->_stretch) {
-						ch->_sprite->_width = _initialRect.width();
-						ch->_sprite->_height = _initialRect.height();
-						ch->setDirty();
-					}
-				}
-			}
+			_pitch = _picture->_surface.pitch;
+			fitToPicture();
 		} else {
 			warning("BitmapCastMember::setField(): Wrong Datum type %d for kThePicture (or nullptr)", d.type);
 		}

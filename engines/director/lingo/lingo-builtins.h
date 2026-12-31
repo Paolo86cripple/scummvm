@@ -133,6 +133,22 @@ void b_unLoad(int nargs);
 void b_unLoadCast(int nargs);
 void b_unLoadMovie(int nargs);
 void b_updateStage(int nargs);
+void b_vwDialogStyle(int nargs);
+void b_vwDisplayCast(int nargs);
+void b_vwHideWindow(int nargs);
+void b_vwLoadVars(int nargs);
+void b_vwOpenDA(int nargs);
+void b_vwReturn(int nargs);
+void b_vwSaveVars(int nargs);
+void b_vwColors(int nargs);
+void b_vwDissolve(int nargs);
+void b_vwFade(int nargs);
+void b_vwFastDraw(int nargs);
+void b_vwPalette(int nargs);
+void b_vwTransition(int nargs);
+void b_vwVolume(int nargs);
+void b_vwWindowStyle(int nargs);
+void b_vwWindowTitle(int nargs);
 void b_zoomBox(int nargs);
 void b_immediateSprite(int nargs);
 
@@ -219,6 +235,12 @@ void b_window(int nargs);
 void b_windowPresent(int nargs);
 
 void b_charPosToLoc(int nargs);
+void b_keyPressed(int nargs);
+void b_pointInHyperlink(int nargs);
+void b_pointToChar(int nargs);
+void b_pointToItem(int nargs);
+void b_pointToLine(int nargs);
+void b_pointToWord(int nargs);
 void b_delete(int nargs);
 void b_setContents(int nargs);
 void b_setContentsAfter(int nargs);
@@ -241,6 +263,11 @@ void b_trackStopTime(int nargs);
 void b_trackType(int nargs);
 void b_trackEnabled(int nargs);
 void b_setTrackEnabled(int nargs);
+void b_trackNextKeyTime(int nargs);
+void b_trackNextSampleTime(int nargs);
+void b_trackPreviousKeyTime(int nargs);
+void b_trackPreviousSampleTime(int nargs);
+void b_trackText(int nargs);
 
 void b_isPastCuePoint(int nargs);
 

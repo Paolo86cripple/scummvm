@@ -38,6 +38,7 @@ namespace LingoDec {
 
 namespace Director {
 
+class Accelerator;
 class Archive;
 struct CastMemberInfo;
 class CastMember;
@@ -85,6 +86,8 @@ struct TilePatternEntry {
 	Common::Rect rect;
 };
 
+int getFrameRateD2(byte rate);
+
 class Cast {
 public:
 	Cast(Movie *movie, uint16 castLibID, bool isShared = false, bool isExternal = false, uint32 libResourceId = 1024);
@@ -102,6 +105,16 @@ public:
 	bool loadConfig();
 	void loadCast();
 	void loadCastDataVWCR(Common::SeekableReadStreamEndian &stream);
+
+	// VideoWorks, in videoworks.cpp
+	bool loadConfigVW();
+	bool loadConfigAccelerator();
+	void loadCastDataVW();
+	void loadCastDataAccelerator();
+	void loadMacroVW(const Common::U32String &text, int id);
+	Common::String loadMenuLineVW(const Common::String &line, int &numCommands);
+	Common::SeekableReadStreamEndian *getScoreVW();
+
 	void loadCastData(Common::SeekableReadStreamEndian &stream, uint16 id, Resource *res);
 	void loadCastInfo(Common::SeekableReadStreamEndian &stream, uint16 id);
 	void loadCastLibInfo(Common::SeekableReadStreamEndian &stream, uint16 id);
@@ -129,6 +142,7 @@ public:
 	CastMember *setCastMember(int castId, CastMember *cast);
 	// Replaces the slot by an empty member, returns nullptr for unknown types
 	CastMember *createCastMember(int castId, const Common::String &type);
+	uint16 getMappedFont(uint16 id) const;
 	bool duplicateCastMember(CastMember *source, CastMemberInfo *info, int targetId);
 	bool eraseCastMember(int castId);
 	CastMember *getCastMember(int castId, bool load = true);
@@ -162,6 +176,7 @@ private:
 	void loadScriptV2(Common::SeekableReadStreamEndian &stream, uint16 id);
 	void loadFontMap(Common::SeekableReadStreamEndian &stream);
 	void loadFontMapV4(Common::SeekableReadStreamEndian &stream);
+	void addFixedFonts();
 	void loadFXmp(Common::SeekableReadStreamEndian &stream);
 	bool readFXmpLine(Common::SeekableReadStreamEndian &stream);
 	uint32 getFileLibResourceId() const;
@@ -179,12 +194,14 @@ public:
 
 	CharMap _macCharsToWin;
 	CharMap _winCharsToMac;
-	FontXPlatformMap _fontXPlatformMap;
+	FontXPlatformMap _fontXPlatformMap; // Windows fonts to Mac fonts
+	FontXPlatformMap _macFontsToWin;
 	FontMap _fontMap;
 
 	bool _isProtected;
 
 	Common::HashMap<int, CastMember *> *_loadedCast;
+	Accelerator *_accelerator = nullptr;	// Has the pictures and the score, if the movie is compiled
 	Common::HashMap<int, const Stxt *> _loadedStxts;
 	Common::HashMap<uint, const RTE0 *> _loadedRTE0s;
 	Common::HashMap<uint, const RTE1 *> _loadedRTE1s;
@@ -208,7 +225,7 @@ public:
 	/*  4, 6, 8, 10 */ Common::Rect _checkRect;
 	/* 12 */ uint16 _castArrayStart;
 	/* 14 */ uint16 _castArrayEnd;
-	/* 16 */ byte _readRate;
+	/* 16 */ byte _readRate;	// Since D7: bit 0 keeps the ink limitations of D6
 	/* 17 */ byte _lightswitch;
 
 	// Director 6 and below
@@ -242,6 +259,7 @@ public:
 	/* 52 */ int8 _field25;
 	/* 53 */ uint8 _field26;
 	/* 54 */ int16 _frameRate;
+	byte _frameTicks; // Ticks per frame up to Director 2, 0 if not known
 	/* 56 */ int16 _platformID;
 	/* 58 */ int16 _protection;
 	/* 60 */ int32 _field29;

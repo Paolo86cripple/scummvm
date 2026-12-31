@@ -34,12 +34,14 @@
 #include "director/lingo/lingo.h"
 #include "director/lingo/lingo-profiler.h"
 #include "director/movie.h"
+#include "director/overview.h"
 #include "director/window.h"
 #include "director/score.h"
 #include "director/channel.h"
 #include "director/sound.h"
 #include "director/sprite.h"
 #include "director/castmember/castmember.h"
+#include "director/castmember/digitalvideo.h"
 #include "director/debugger/debugtools.h"
 #include "graphics/managed_surface.h"
 
@@ -74,6 +76,7 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 	_skipFrameAdvance = false;
 	_resetScreen = false;
 	_playbackPaused = false;
+	_movieSurface = nullptr;
 
 	// Owned by the window manager
 	_window = new Graphics::MacWindow(id, scrollable, resizable, editable, wm);
@@ -85,11 +88,15 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 }
 
 Window::~Window() {
+	clearOverviewClips();
 	delete _lingoState;
 	if (_lingoPlayState)
 		delete _lingoPlayState;
 	delete _soundManager;
 	delete _currentMovie;
+	delete _movieSurface;
+	for (auto &it : _overviews)
+		delete it;
 	for (uint i = 0; i < _frozenLingoStates.size(); i++)
 		delete _frozenLingoStates[i];
 	if (_puppetTransition)
@@ -177,11 +184,14 @@ void Window::drawChannelBox(Director::Movie *currentMovie, Graphics::ManagedSurf
 	}
 }
 
-void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics::ManagedSurface *blitTo, bool invert) {
+void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics::ManagedSurface *blitTo, bool invert, bool erase) {
 	Score *score = _currentMovie->getScore();
 	if (rect.isEmpty())
 		return;
 	Common::Array<Channel *> dirtyChannels = score->getSpriteIntersections(rect);
+	for (auto &clip : _overviewClips)
+		if (clip->isVisible())
+			dirtyChannels.push_back(clip->movie->getScore()->getSpriteIntersections(rect));
 	Common::Array<Channel *> appendix;
 	Common::Rect r = rect;
 	r.clip(blitTo->getBounds());
@@ -201,7 +211,7 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 	}
 
 	size_t startIdx = 0;
-	if (channel->isTrail() || (channel->isDirectToStage() && channel->_widget && rect == channel->getBbox())) {
+	if ((channel->isTrail() && !erase) || (channel->isDirectToStage() && channel->_widget && rect == channel->getBbox())) {
 		// don't redraw anything stationary below the target
 		for (size_t i = 0; i < dirtyChannels.size(); i++) {
 			if (dirtyChannels[i] == channel) {
@@ -210,7 +220,7 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 			}
 		}
 	} else {
-		blitTo->fillRect(r, _stageColor);
+		drawStage(blitTo, r);
 	}
 	debugC(7, kDebugImages, "Window::renderChannel(): rect (%d, %d, %d, %d), %d overlapping channels", r.left, r.top, r.right, r.bottom, dirtyChannels.size());
 
@@ -235,19 +245,28 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 
 // Shows the changes of a member which is on the stage, while changes of sprites wait for updateStage
 // shortcut: sprites which overlap it are drawn with their changes, only matters if they were moved here
-bool Window::redrawMember(CastMember *member) {
-	if (!_currentMovie || _resetScreen || _newMovieFirstDraw || !member->isModified())
+void Window::redrawMember(CastMember *member) {
+	if (!canDrawMember(member) || !member->isModified())
+		return;
+
+	_currentMovie->getScore()->updateWidgets(false, true);
+	drawMember(member);
+}
+
+bool Window::canDrawMember(CastMember *member) {
+	if (!_currentMovie || _resetScreen || _newMovieFirstDraw)
 		return false;
 
-	Score *score = _currentMovie->getScore();
-	bool isOnStage = false;
-	for (auto &chan : score->_channels)
-		isOnStage |= chan->isShowing(member);
-	if (!isOnStage)
-		return false;
+	for (auto &chan : _currentMovie->getScore()->_channels) {
+		if (chan->isShowing(member))
+			return true;
+	}
+	return false;
+}
 
-	score->updateWidgets(false, true);
-	return render(false, nullptr, member);
+void Window::drawMember(CastMember *member) {
+	if (canDrawMember(member) && render(false, nullptr, member))
+		g_lingo->_needsWindowDraw = true;
 }
 
 bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMember *onlyMember) {
@@ -257,11 +276,25 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 	// An embedded movie is composited via getSubChannels(); it must never
 	// render the shared window itself (e.g. from its own updateStage), which
 	// would draw its channels at the embedded movie's native origin.
-	if (_currentMovie->_isEmbedded)
+	if (_currentMovie->_isEmbedded) {
+		for (auto &it : _currentMovie->getScore()->_channels)
+			it->updateDrawnBbox();
 		return false;
+	}
 
-	if (!blitTo)
+	// shortcut: transitions still draw the movie at its natural place
+	const bool isMapped = !blitTo && !_drawRect.isEmpty();
+	if (isMapped) {
+		const Common::Rect &movieRect = _currentMovie->_movieRect;
+		if (!_movieSurface || _movieSurface->w != movieRect.width() || _movieSurface->h != movieRect.height()) {
+			delete _movieSurface;
+			_movieSurface = new Graphics::ManagedSurface(movieRect.width(), movieRect.height(), _window->getSurface()->format);
+			_resetScreen = true;
+		}
+		blitTo = _movieSurface;
+	} else if (!blitTo) {
 		blitTo = _window->getSurface();
+	}
 
 	Score *score = _currentMovie->getScore();
 
@@ -275,9 +308,11 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 		_newMovieFirstDraw = false;
 		forceRedraw = true;
 	}
+	if (!_overviewCharts.empty())
+		forceRedraw = true;
 
 	if (forceRedraw) {
-		blitTo->clear(_stageColor);
+		drawStage(blitTo, blitTo->getBounds());
 		_window->markAllDirty();
 	}
 
@@ -291,8 +326,10 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 	debugC(7, kDebugImages, "Window::render(): starting draw cycle for frame %d", score->getCurrentFrameNum());
 	uint32 renderStartTime = g_system->getMillis();
 
-	for (size_t i = 0; i < score->_channels.size(); i++) {
-		Channel *chan = score->_channels[i];
+	const Common::Array<Channel *> channels = getStageChannels();
+	Common::Array<Channel *> trails;
+	for (size_t i = 0; i < channels.size(); i++) {
+		Channel *chan = channels[i];
 		if (onlyMember) {
 			if (!chan->isShowing(onlyMember))
 				continue;
@@ -307,6 +344,7 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 			chan->setPosition(pos.x, pos.y);
 			chan->_lastRenderedBbox = drawn;
 			chan->_needsDraw = drawn != bbox;
+			chan->_isChanged &= chan->_needsDraw;
 			continue;
 		}
 		chan->updateDrawnBbox();
@@ -317,13 +355,49 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 		debugC(7, kDebugImages, "Window::render(): drawing channel %d", (int)i);
 
 		if (!chan->_lastTrail) {
-			renderChannel(chan, chan->_lastRenderedBbox, blitTo, chan == hiliteChannel);
+			// Also if it leaves trails from now on
+			renderChannel(chan, chan->_lastRenderedBbox, blitTo, chan == hiliteChannel, true);
 		}
-		renderChannel(chan, bbox, blitTo, chan == hiliteChannel);
+		if (chan->isTrail() && chan->_needsDraw && chan->_isChanged)
+			trails.push_back(chan);
+		else
+			renderChannel(chan, bbox, blitTo, chan == hiliteChannel);
 		chan->_needsDraw = false;
+		chan->_isChanged = false;
 		chan->_lastRenderedBbox = bbox;
 		chan->_lastRenderedCastId = chan->_sprite->_castId;
 		chan->_lastTrail = chan->isTrail();
+	}
+
+	// Changed sprites with trails are painted last, also over the sprites above them
+	for (auto &chan : trails) {
+		Common::Rect r = chan->getBbox();
+		r.clip(blitTo->getBounds());
+		if (r.isEmpty() || !chan->_visible || chan->_hideFromStage)
+			continue;
+		if (chan->hasSubChannels()) {
+			for (auto &k : *chan->getSubChannels())
+				inkBlitFrom(&k, r, blitTo);
+		} else {
+			inkBlitFrom(chan, r, blitTo);
+			if (chan == hiliteChannel)
+				invertChannel(chan, r);
+		}
+		addDirtyRect(r);
+	}
+
+	if (!_overviewCharts.empty())
+		drawOverviewLayers(blitTo);
+	if (score->_version < kFileVer100)
+		drawFieldFramesVW(blitTo);
+
+	// Above all sprites, like everything which is direct to stage
+	for (auto &chan : score->_channels) {
+		Common::Rect bar;
+		if (DigitalVideoCastMember *video = chan->getControlBar(bar)) {
+			video->drawControlBar(blitTo, bar);
+			_window->addDirtyRect(bar);
+		}
 	}
 
 	Common::List<Common::Rect> &dirtyRects = _window->getDirtyRectList();
@@ -370,9 +444,70 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 	debugC(7, kDebugImages, "Window::render(): Draw cycle finished in %d ms, %d dirty rects",  g_system->getMillis() - renderStartTime, dirtyRects.size());
 
 	dirtyRects.clear();
+	if (isMapped) {
+		Graphics::ManagedSurface *surface = _window->getSurface();
+		surface->clear(_stageColor);
+		surface->blitFrom(*_movieSurface, Common::Rect(_movieSurface->w, _movieSurface->h), _drawRect);
+		_window->markAllDirty();
+	}
+	drawSizeBox();
 	_window->setContentDirty(true);
 
 	return true;
+}
+
+// The box in the lower right corner of a resizable window lies above the movie. D4 does not have it.
+static const int kSizeBoxSize = 15;
+
+bool Window::hasSizeBox() const {
+	const Common::Platform platform = g_director->getPlatform();
+	return !_isStage && (platform == Common::kPlatformMacintosh || platform == Common::kPlatformWindows) && g_director->getVersion() >= 500 &&
+			_window->isTitleVisible() && (_windowType == -1 || _windowType == 0 || _windowType == 8);
+}
+
+void Window::drawSizeBox() {
+	if (!hasSizeBox())
+		return;
+
+	const Common::Platform platform = g_director->getPlatform();
+	const int size = kSizeBoxSize;
+	Graphics::ManagedSurface *surface = _window->getSurface();
+	Graphics::MacWindowManager *wm = g_director->_wm;
+	const Common::Rect box(surface->w - size, surface->h - size, surface->w, surface->h);
+
+	if (platform == Common::kPlatformWindows) {
+		const uint32 shadow = wm->findBestColor(0x80, 0x80, 0x80);
+		surface->fillRect(box, wm->findBestColor(0xc0, 0xc0, 0xc0));
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				const int stripe = x + y - 17;
+				if (stripe >= 0 && stripe % 4 < 3)
+					surface->setPixel(box.left + x, box.top + y, stripe % 4 ? shadow : wm->_colorWhite);
+			}
+		}
+		return;
+	}
+
+	const uint32 frame = wm->findBestColor(0x33, 0x33, 0x66), light = wm->findBestColor(0xcc, 0xcc, 0xff);
+
+	surface->fillRect(box, _window->isActive() ? wm->findBestColor(0xee, 0xee, 0xee) : wm->_colorWhite);
+	surface->hLine(box.left, box.top, box.right - 1, wm->_colorBlack);
+	surface->vLine(box.left, box.top, box.bottom - 1, wm->_colorBlack);
+	if (!_window->isActive())
+		return;
+
+	// A small window in front of a larger one
+	const Common::Rect small(box.left + 3, box.top + 3, box.left + 9, box.top + 9);
+	const Common::Rect large(box.left + 4, box.top + 4, box.left + 13, box.top + 13);
+	const uint32 colors[] = { wm->findBestColor(0xa4, 0xa4, 0xa4), wm->findBestColor(0xbb, 0xbb, 0xbb) };
+	const Common::Rect *squares[] = { &large, &small };
+	for (int i = 0; i < 2; i++) {
+		const Common::Rect &r = *squares[i];
+		surface->fillRect(r, colors[i]);
+		surface->frameRect(r, frame);
+		surface->hLine(r.left + 1, r.top + 1, r.right - 1, light);
+		surface->vLine(r.left + 1, r.top + 1, r.bottom - 1, light);
+	}
 }
 
 void Window::setStageColor(uint32 stageColor, bool forceReset) {
@@ -384,8 +519,27 @@ void Window::setStageColor(uint32 stageColor, bool forceReset) {
 }
 
 void Window::setTitleVisible(bool titleVisible) {
+	if (_window->isTitleVisible() == titleVisible)
+		return;
 	_window->setTitleVisible(titleVisible);
+	reopenWithNewBorder();
+}
+
+void Window::setWindowType(int type) {
+	if (_windowType == type)
+		return;
+	_windowType = type;
+	reopenWithNewBorder();
+}
+
+// A new window takes the place of the old one: active, in front and with the whole picture
+void Window::reopenWithNewBorder() {
 	updateBorderType();
+	if (_isStage)
+		return;
+	_resetScreen = true;
+	if (_window->isVisible())
+		_wm->setActiveWindow(getId());
 }
 
 Graphics::ManagedSurface *Window::getSurface() {
@@ -485,6 +639,27 @@ void Window::setStageRect(Datum datum) {
 	_window->setInnerDimensions(rect);
 }
 
+Common::Rect Window::getDrawRect() const {
+	if (!_drawRect.isEmpty() || !_currentMovie)
+		return _drawRect;
+	return Common::Rect(_currentMovie->_movieRect.width(), _currentMovie->_movieRect.height());
+}
+
+void Window::setDrawRect(const Common::Rect &rect) {
+	_drawRect = Common::Rect();
+	if (rect != getDrawRect())
+		_drawRect = rect;
+	reset();
+	render(true);
+}
+
+Common::Point Window::toMoviePos(const Common::Point &pos) const {
+	if (_drawRect.isEmpty() || !_currentMovie)
+		return pos;
+	const Common::Rect &movieRect = _currentMovie->_movieRect;
+	return Common::Point((pos.x - _drawRect.left) * movieRect.width() / _drawRect.width(), (pos.y - _drawRect.top) * movieRect.height() / _drawRect.height());
+}
+
 void Window::setModal(bool modal) {
 	if (_isModal && !modal) {
 		_wm->setLockedWidget(nullptr);
@@ -497,7 +672,17 @@ void Window::setModal(bool modal) {
 }
 
 void Window::setFileName(Common::String filename) {
-	setNextMovie(filename);
+	if (!setNextMovie(filename))
+		return;
+
+	// Since Director 7 the movie which the window has already just goes on.
+	// Before, it starts anew, but not from under its own script.
+	if (_currentMovie && _fileName == _currentMovie->getArchive()->getPathName() &&
+			(g_director->getVersion() >= 700 || g_director->getCurrentWindow() == this)) {
+		_nextMovie.movie.clear();
+		return;
+	}
+
 	ensureMovieIsLoaded();
 }
 
@@ -538,7 +723,26 @@ void Window::inkBlitFrom(Channel *channel, Common::Rect destRect, Graphics::Mana
 	if (pd.ms) {
 		pd.inkBlitShape(srcRect);
 	} else if (pd.srf) {
-		pd.inkBlitSurface(srcRect, channel->getMask());
+		const Graphics::Surface *mask = channel->getMask();
+		pd.inkBlitSurface(srcRect, mask);
+
+		// Before Director 4 a mask only cuts off the picture if it has the same place, else it just clears the background
+		Common::Rect place, picture, maskRect;
+		if (mask && g_director->getVersion() < 400 && channel->_sprite->placeMask(place, picture, maskRect) &&
+				(channel->isStretched() || picture != maskRect)) {
+			Graphics::Surface outside;
+			outside.copyFrom(*mask);
+			for (int y = 0; y < outside.h; y++) {
+				byte *line = (byte *)outside.getBasePtr(0, y);
+				for (int x = 0; x < outside.w; x++)
+					line[x] = !line[x];
+			}
+			pd.ink = kInkTypeTransparent;
+			pd.setApplyColor();
+			pd.srcPoint = Common::Point();
+			pd.inkBlitSurface(srcRect, &outside);
+			outside.free();
+		}
 	} else {
 		if (debugChannelSet(4, kDebugImages)) {
 			warning("Window::inkBlitFrom(): No source surface: spriteType: %d (%s), castType: %d (%s), castId: %s",
@@ -558,7 +762,7 @@ Common::Point Window::getMousePos() {
 	}
 
 	Common::Rect innerDims = _window->getInnerDimensions();
-	return g_system->getEventManager()->getMousePos() - Common::Point(innerDims.left, innerDims.top);
+	return toMoviePos(g_system->getEventManager()->getMousePos() - Common::Point(innerDims.left, innerDims.top));
 }
 
 void Window::setVisible(bool visible, bool silent) {
@@ -626,14 +830,43 @@ bool Window::setNextMovie(Common::String &movieFilenameRaw) {
 	return true;
 }
 
+// shortcut: only the types -1 and 5 were compared, in D4 and D5
+int Window::getWindowsBorderType() const {
+	const bool isOld = g_director->getVersion() < 600;
+	if (_windowType == -1 && !_window->isTitleVisible())
+		return isOld ? Graphics::kWindowBorderWindowsLine : Graphics::kWindowBorderWindowsNoTitle;
+
+	switch (_windowType) {
+	case 1:
+		return Graphics::kWindowBorderWindowsNoTitle;
+	case 2:
+	case 3:
+		return Graphics::kWindowBorderWindowsLine;
+	case 4:
+	case 12:
+	case 16:
+		return Graphics::kWindowBorderWindowsFixed;
+	case 5:
+		return isOld ? Graphics::kWindowBorderWindowsLine : Graphics::kWindowBorderWindowsFixedNoClose;
+	default:
+		return Graphics::kWindowBorderWindowsSizeable;
+	}
+}
+
 void Window::updateBorderType() {
 	if (_isStage) {
 		_window->setBorderType(3);
+	} else if (g_director->getPlatform() == Common::kPlatformWindows) {
+		_window->setBorderType(getWindowsBorderType());
 	} else if (!_window->isTitleVisible()) {
 		_window->setBorderType(2);
 	} else {
 		_window->setBorderType(MAX(0, MIN(_windowType, 16)));
 	}
+
+	// shortcut: the frames of Windows can only be resized with the size box
+	_window->setSizeBox(hasSizeBox() ? kSizeBoxSize : 0);
+	_window->setZoomable(!_isStage && (_window->isTitleVisible() || g_director->getPlatform() == Common::kPlatformWindows) && (_windowType == 8 || _windowType == 12));
 }
 
 void Window::loadNewSharedCast(Cast *previousSharedCast) {
@@ -675,7 +908,7 @@ void Window::loadNewSharedCast(Cast *previousSharedCast) {
 }
 
 bool Window::loadNextMovie() {
-	_soundManager->changingMovie();
+	getSoundManager()->changingMovie(this);
 	_newMovieStarted = true;
 	_newMovieFirstDraw = true;
 	_currentPath = Common::firstPathComponents(_nextMovie.movie, g_director->_dirSeparator);
@@ -683,7 +916,8 @@ bool Window::loadNextMovie() {
 	Common::Path archivePath = Common::Path(_currentPath, g_director->_dirSeparator);
 	archivePath.appendInPlace(Common::lastPathComponent(_nextMovie.movie, g_director->_dirSeparator));
 
-	if (_currentMovie && archivePath == _currentMovie->getArchive()->getPathName()) {
+	// The next slide of an overview may have the same movie, it is not loaded again
+	if (_overviewIsStarting && _currentMovie && archivePath == _currentMovie->getArchive()->getPathName()) {
 		debug(0, "Window::loadNextMovie: next movie '%s' is the same as current movie, skipping load", archivePath.toString(Common::Path::kNativeSeparator).c_str());
 
 		// Jump to the correct frame
@@ -768,7 +1002,43 @@ bool Window::loadNextMovie() {
 	return true;
 }
 
+// How long to sleep until the next step, so that no frame is late
+uint32 Window::getIdleTime() const {
+	const uint32 now = g_system->getMillis();
+	int32 idle = 10;
+
+	Common::Array<Movie *> movies;
+	movies.push_back(_currentMovie);
+	for (auto &clip : _overviewClips)
+		movies.push_back(clip->movie);
+
+	for (auto &movie : movies) {
+		const int32 left = movie && movie->getScore() ? (int32)(movie->getScore()->_nextFrameTime - now) : 0;
+		if (left > 0)
+			idle = MIN(idle, left);
+	}
+	for (auto &chart : _overviewCharts) {
+		const int32 left = chart->nextTime - now;
+		if (left > 0)
+			idle = MIN(idle, left);
+	}
+	return idle;
+}
+
 bool Window::step() {
+	// An overview goes on when its movie has ended or its time is over, until then the last image stays
+	if (!_overviews.empty() && _currentMovie && _nextMovie.movie.empty() && !_vm->shouldQuit() &&
+			!_overviewIsStarting && (_overviewMovieIsOver || _currentMovie->getScore()->_playState == kPlayStarted)) {
+		if (isOverviewColumnOver()) {
+			_currentMovie->getScore()->_playState = kPlayStopped;
+			playOverviewColumn();
+		} else if (_overviewMovieIsOver) {
+			stepOverviewClips();
+			stepOverviewCharts();
+			return true;
+		}
+	}
+
 	// finish last movie
 	if (_currentMovie && _currentMovie->getScore()->_playState == kPlayStopped) {
 		// attempt to thaw the lingo play state, if required
@@ -801,6 +1071,10 @@ bool Window::step() {
 
 	// play current movie
 	if (_currentMovie) {
+		const bool isStarting = _overviewIsStarting && _currentMovie->getScore()->_playState != kPlayNotStarted;
+		if (isStarting)
+			startOverviewClips();
+
 		switch (_currentMovie->getScore()->_playState) {
 		case kPlayNotStarted:
 			{
@@ -872,6 +1146,12 @@ bool Window::step() {
 			debugC(5, kDebugEvents, "@@@@   Stepping movie '%s' in '%s'", utf8ToPrintable(_currentMovie->getMacName()).c_str(), _currentPath.c_str());
 			debugC(5, kDebugEvents, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
 			_currentMovie->getScore()->step();
+			if (isStarting) {		// Times count from the end of the transition
+				_overviewIsStarting = false;
+				_overviewStartTime = g_system->getMillis();
+			}
+			stepOverviewClips();
+			stepOverviewCharts();
 			return true;
 		case kPlayPausedAfterLoading:
 		case kPlayPaused:
@@ -891,6 +1171,8 @@ Common::Path Window::getSharedCastPath() {
 			namesToTry.push_back(_sharedCastFilenameHint);
 		} else if (g_director->getPlatform() == Common::kPlatformWindows) {
 			namesToTry.push_back("SHARDCST.MMM");
+		} else if (_vm->getVersion() < 100) {
+			namesToTry.push_back("Global Cast");
 		} else {
 			namesToTry.push_back("Shared Cast");
 		}

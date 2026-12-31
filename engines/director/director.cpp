@@ -239,7 +239,7 @@ void DirectorEngine::forgetWindow(Window *window) {
 			return;
 	}
 	window->setVisible(false, true);
-	window->getSoundManager()->stopSound();
+	window->getSoundManager()->stopSoundsOf(window);
 	_windowsToForget.push_back(window);
 }
 
@@ -431,7 +431,10 @@ Common::Error DirectorEngine::run() {
 			}
 		}
 
-		g_director->delayMillis(10);
+		uint32 idle = _stage->getIdleTime();
+		for (auto &it : _windowList)
+			idle = MIN(idle, it->getIdleTime());
+		g_director->delayMillis(idle);
 #ifdef USE_IMGUI
 		// For performance reasons, disable the renderer callback if the ImGui debug flag isn't set
 		if (debugChannelSet(-1, kDebugImGui) != drawImGui) {

@@ -63,6 +63,53 @@ void Cast::loadFontMap(Common::SeekableReadStreamEndian &stream) {
 	}
 }
 
+uint16 Cast::getMappedFont(uint16 id) const {
+	if (_fontMap.contains(id))
+		return _fontMap[id]->toFont;
+
+	// Director for Windows knows a few numbers of Mac fonts, the others become Arial
+	if (_vm->getPlatform() == Common::kPlatformWindows && _vm->getVersion() >= 400) {
+		const char *name = "Arial";
+		// Later versions only know the numbers in the table, see addFixedFonts()
+		if (_vm->getVersion() < 600) {
+			switch (id) {
+			case 0:
+				name = "System";
+				break;
+			case 4:
+				name = "Courier";
+				break;
+			case 2:
+			case 5:
+			case 6:
+			case 7:
+			case 8:
+			case 9:
+			case 12:
+			case 20:
+				name = "Times New Roman";
+				break;
+			case 11:
+			case 24:
+				name = "Wingdings";
+				break;
+			case 22:
+				name = "Courier New";
+				break;
+			case 23:
+				name = "Symbol";
+				break;
+			default:
+				break;
+			}
+		}
+		int windowsFont = _vm->_wm->_fontMan->registerWindowsFont(name);
+		if (windowsFont != -1)
+			return windowsFont;
+	}
+	return id;
+}
+
 void Cast::loadFontMapV4(Common::SeekableReadStreamEndian &stream) {
 	if (stream.size() == 0)
 		return;
@@ -94,9 +141,32 @@ void Cast::loadFontMapV4(Common::SeekableReadStreamEndian &stream) {
 		Common::Platform platform = platformFromID(stream.readUint16());
 		uint16 id = stream.readUint16();
 
+		// A number can be in the table for both platforms, the first one counts
+		if (_fontMap.contains(id))
+			continue;
+
 		// Map cast font ID to window manager font ID
 		FontMapEntry *entry = new FontMapEntry;
-		if (platform == Common::kPlatformWindows && _fontXPlatformMap.contains(name)) {
+		int windowsFont = -1;
+		if (_vm->getPlatform() == Common::kPlatformWindows && id < 0x4000) {
+			FontXPlatformInfo *info = platform != Common::kPlatformWindows ? _macFontsToWin.getValOrDefault(name) : nullptr;
+			// Windows replaces unknown fonts with Arial, but Monaco has a fixed width
+			Common::String unmapped = name.equalsIgnoreCase("Monaco") ? "Courier" : name;
+			// Number 0 is the system font, whatever the name says
+			if (id == 0 && _vm->getVersion() < 600) {
+				info = nullptr;
+				unmapped = "System";
+			}
+			windowsFont = _vm->_wm->_fontMan->registerWindowsFont(info ? info->toFont : unmapped);
+			if (info)
+				entry->sizeMap = info->sizeMap;
+			// Fonts which the font map does not name have their letters mapped, too
+			entry->remapChars = platform != Common::kPlatformWindows && (!info || info->remapChars);
+		}
+
+		if (windowsFont != -1) {
+			entry->toFont = windowsFont;
+		} else if (platform == Common::kPlatformWindows && _fontXPlatformMap.contains(name)) {
 			FontXPlatformInfo *xinfo = _fontXPlatformMap[name];
 			entry->toFont = _vm->_wm->_fontMan->registerFontName(xinfo->toFont, id);
 			entry->remapChars = xinfo->remapChars;
@@ -107,6 +177,41 @@ void Cast::loadFontMapV4(Common::SeekableReadStreamEndian &stream) {
 		_fontMap[id] = entry;
 
 		debugC(3, kDebugLoading, "Cast::loadFontMapV4: Mapping %s font %d (%s) to %d", getPlatformAbbrev(platform), id, name.c_str(), _fontMap[id]->toFont);
+	}
+}
+
+// Font numbers which Director for Windows knows without an entry in the table
+void Cast::addFixedFonts() {
+	if (_vm->getPlatform() != Common::kPlatformWindows || _vm->getVersion() < 400 || _vm->getVersion() >= 700)
+		return;
+
+	if (_vm->getVersion() < 600) {
+		// The Mac system font is 0 in the texts, but 1000 in the table
+		if (_fontMap.contains(1000) && !_fontMap.contains(0))
+			_fontMap[0] = new FontMapEntry(*_fontMap[1000]);
+		return;
+	}
+
+	static const struct {
+		uint16 id;
+		const char *name;
+	} fixedFonts[] = { { 0, "Chicago" }, { 1, "Geneva" }, { 3, "Geneva" }, { 4, "Monaco" } };
+
+	for (const auto &font : fixedFonts) {
+		if (_fontMap.contains(font.id))
+			continue;
+
+		const FontXPlatformInfo *info = _macFontsToWin.getValOrDefault(font.name);
+		const char *unmapped = font.id == 4 ? "Courier" : font.name;
+		int windowsFont = _vm->_wm->_fontMan->registerWindowsFont(info ? info->toFont : unmapped);
+		if (windowsFont == -1)
+			continue;
+
+		FontMapEntry *entry = new FontMapEntry;
+		entry->toFont = windowsFont;
+		if (info)
+			entry->sizeMap = info->sizeMap;
+		_fontMap[font.id] = entry;
 	}
 }
 
@@ -418,23 +523,18 @@ bool Cast::readFXmpLine(Common::SeekableReadStreamEndian &stream) {
 			tok = readFXmpToken(stream);
 		}
 
-		// TODO: We should fill _fontXPlatformMap with mappings matching the current platform.
-		// We only have Mac fonts right now, though, so we'll always use the Win => Mac mappings.
 		// We only handle one fontmap per fromFont (happens in Clone Ranger)
-		if (fromPlatform == Common::kPlatformWindows) {
-			if (_fontXPlatformMap.contains(fromFont)) {
-				warning("Cast::readFxmpLine: Skip second map for font '%s'", fromFont.c_str());
-				delete info;
-			} else {
-				_fontXPlatformMap[fromFont] = info;
-				debugC(3, kDebugLoading, "Cast::readFXmpLine: Mapping Win font '%s' to Mac font '%s'", fromFont.c_str(), info->toFont.c_str());
-				debugC(4, kDebugLoading, "  Remap characters: %d", info->remapChars);
-				for (auto &it : info->sizeMap) {
-					debugC(4, kDebugLoading, "  Mapping size %d to %d", it._key, it._value);
-				}
-			}
-		} else {
+		FontXPlatformMap &map = fromPlatform == Common::kPlatformWindows ? _fontXPlatformMap : _macFontsToWin;
+		if (map.contains(fromFont)) {
+			warning("Cast::readFxmpLine: Skip second map for font '%s'", fromFont.c_str());
 			delete info;
+		} else {
+			map[fromFont] = info;
+			debugC(3, kDebugLoading, "Cast::readFXmpLine: Mapping %s font '%s' to '%s'", getPlatformAbbrev(fromPlatform), fromFont.c_str(), info->toFont.c_str());
+			debugC(4, kDebugLoading, "  Remap characters: %d", info->remapChars);
+			for (auto &it : info->sizeMap) {
+				debugC(4, kDebugLoading, "  Mapping size %d to %d", it._key, it._value);
+			}
 		}
 	}
 

@@ -22,6 +22,7 @@
 #ifndef CHARACTER_H
 #define CHARACTER_H
 
+#include "agds/walkSounds.h"
 #include "common/hashmap.h"
 #include "common/ptr.h"
 #include "common/rect.h"
@@ -49,6 +50,7 @@ class Character {
 	using FogPtr = Common::ScopedPtr<Graphics::ManagedSurface>;
 	AGDSEngine *_engine;
 	ObjectPtr _object;
+	ObjectPtr _trapObject;
 	AnimationPtr _animation;
 	FogPtr _fog;
 	bool _jokes;
@@ -56,10 +58,10 @@ class Character {
 	Common::String _processName;
 	Common::Point _pos;
 	Common::Point _animationPos;
-	bool _enabled;
-	bool _visible;
+	int _enabled;
+	int _visible;
 	bool _stopped;
-	bool _shown;
+	bool _onScreen;
 	int _phase;
 	int _frames;
 	int _direction;
@@ -69,19 +71,23 @@ class Character {
 
 	struct AnimationDescription {
 		struct Frame {
-			int x, y;             // cumulative walk displacement from animation start
-			uint w, h;            // cropped bitmap size of this frame
+			int x, y;              // cumulative walk displacement from animation start
+			uint w, h;             // cropped bitmap size of this frame
 			uint canvasW, canvasH; // logical canvas size (anchor and scale reference)
-			int offX, offY;       // anchor tweak of the crop inside the logical canvas
-			int cropX, cropY;     // position of the crop inside the full FLIC frame
+			int offX, offY;        // anchor tweak of the crop inside the logical canvas
+			int cropX, cropY;      // position of the crop inside the full FLIC frame
 		};
 
 		Common::String filename;
 		Common::Array<Frame> frames;
+
+		int averageStepX() const;
+		int averageStepY() const;
 	};
 	Common::HashMap<uint, AnimationDescription> _animations;
 	const AnimationDescription *_description;
 	bool _standing;
+	WalkSounds _walkSounds;
 
 	// Phased characters (Black Mirror main cast) store 5 animations per
 	// facing direction: start(0), cycle A(1), cycle B(2), stop from A(3),
@@ -90,7 +96,7 @@ class Character {
 
 	bool phased() const {
 		return _movementDirections != 0 &&
-		       _animations.size() >= (uint)(_movementDirections * kAnimsPerDirection);
+			   _animations.size() >= (uint)(_movementDirections * kAnimsPerDirection);
 	}
 
 	int animIndexFor(int dir, int phase) const {
@@ -109,18 +115,25 @@ class Character {
 	}
 
 	bool animate(int animIndex, int speed, bool jokes);
+	void interrupt();
+	int frameCount(int phase) const;
+	bool leaveAlmostDone() const;
+	Common::Point scrollStep() const;
+	void releaseWaiting();
 	float perspectiveScale() const;
+	int fogAlpha() const;
+	bool tintFrame(Graphics::ManagedSurface &tinted) const;
 	Common::Point animationPosition() const;
 
 	// --- Walk state machine (mirrors the original engine) ---
 	enum WalkState {
 		kWalkIdle = 0,
-		kWalkWalking = 1,          // normal walk along the path
-		kWalkLeaving = 2,          // walking off-screen
-		kWalkTurning = 3,          // turning in place only
-		kWalkRemovePending = 5,    // finish current cycle, then re-issue moveTo
-		kWalkLeavePending = 6,     // finish current cycle, then leave
-		kWalkStopPending = 9       // finish current cycle, play stop anim, idle
+		kWalkWalking = 1,       // normal walk along the path
+		kWalkLeaving = 2,       // walking off-screen
+		kWalkTurning = 3,       // turning in place only
+		kWalkRemovePending = 5, // finish current cycle, then re-issue moveTo
+		kWalkLeavePending = 6,  // finish current cycle, then leave
+		kWalkStopPending = 9    // finish current cycle, play stop anim, idle
 	};
 
 	int _walkState;
@@ -130,7 +143,7 @@ class Character {
 	Common::Point _segStart, _segTarget, _finalTarget;
 	int _finalDir;
 	bool _exactMove;
-	int _walkPhase;                // 0..4 walk phase, -1 = finished
+	int _walkPhase; // 0..4 walk phase, -1 = finished
 	int _cyclesA, _cyclesB;
 	bool _playStopAnim;
 	Common::Array<int> _cycleScales; // permyriad scale per planned cycle
@@ -148,9 +161,11 @@ class Character {
 	void setupSegmentPhased(int dx, int dy);
 	int advanceWalkPhase(bool cont);
 	void advanceWalkFrame();
+	void playStepSound();
 	bool walkTickAdvance();
 	void stepErrorCorrection();
 	void walkingTick();
+	void restartWalk(const Common::String &processName, Common::Point dst, int dir, bool userMove, bool leave);
 	void arrive(int prevState);
 	void stopMoving(bool force);
 	bool loadWalkAnim();
@@ -158,7 +173,6 @@ class Character {
 	int perspectiveScalePermyriad(int y) const;
 	int scaleForSegmentY(int simY, int targetY) const;
 	static double scalePermyriad(int v, int scale);
-	void checkTrapRegions();
 
 public:
 	Character(AGDSEngine *engine, const Common::String &name);
@@ -179,21 +193,34 @@ public:
 		return _object;
 	}
 
+	WalkSounds &walkSounds() {
+		return _walkSounds;
+	}
+
 	void load(Common::SeekableReadStream &stream);
 	void loadState(Common::ReadStream &stream);
 	void saveState(Common::WriteStream &stream) const;
 
 	void enable(bool enabled = true) {
-		_enabled = enabled;
+		if (enabled)
+			++_enabled;
+		else
+			--_enabled;
 	}
 
 	void visible(bool visible);
 	bool visible() const {
-		return _visible && _shown;
+		return _visible > 0;
+	}
+
+	void addToScreen();
+
+	bool onScreen() const {
+		return visible() && _onScreen;
 	}
 
 	bool active() const {
-		return _enabled && _visible;
+		return _enabled != 0 && _visible > 0;
 	}
 
 	bool animate(Common::Point pos, int direction, int speed);
@@ -208,11 +235,7 @@ public:
 		_phase = phase;
 	}
 
-	void position(Common::Point pos) {
-		// placing the character cancels any walk in progress
-		cancelWalk();
-		_pos = pos;
-	}
+	void position(Common::Point pos);
 
 	void cancelWalk() {
 		_walkState = kWalkIdle;
@@ -227,9 +250,14 @@ public:
 	bool pointIn(Common::Point pos) const;
 
 	void notifyProcess(const Common::String &processName);
+	const Common::String &waitingProcess() const {
+		return _processName;
+	}
+	// stops the waiting process, returns false if it can't be stopped now
+	bool stopWaiting();
 	// leave: walk off-screen instead of stopping at the destination
 	bool moveTo(const Common::String &processName, Common::Point dst, int direction,
-	            bool userMove = false, bool leave = false);
+				bool userMove = false, bool leave = false);
 	void pointTo(const Common::String &processName, Common::Point dst);
 	// Graceful stop: finish the current walk cycle, play the stop
 	// animation, then face dir (-1 keeps the current facing).
@@ -240,6 +268,8 @@ public:
 	}
 
 	bool direction(int dir);
+	// returns true if the process has to wait for the turn to complete
+	bool turn(const Common::String &processName, int dir);
 
 	int direction() const {
 		return _jokes ? _jokesDirection : _direction;
@@ -251,6 +281,7 @@ public:
 	}
 
 	void tick(bool reactivate);
+	void checkTrapRegion();
 	void paint(Graphics::Surface &backbuffer, Common::Point pos) const;
 
 	int getDirectionForMovement(Common::Point delta);

@@ -184,6 +184,7 @@ enum TheEntityType {
 	kTheTraceLoad,
 	kTheTraceLogFile,
 	kTheUpdateLock,
+	kTheUseFastQuads,
 	kTheUpdateMovieEnabled,
 	kTheUserName,
 	kTheVideoForWindowsPresent,
@@ -192,6 +193,9 @@ enum TheEntityType {
 	kTheWords,
 	kTheXtras,
 	kTheActive3dRenderer,	// Not sorted: castmember/movie.cpp also uses entities as fields, they must not overlap
+	kTheKeyboardFocusSprite,
+	kTheEnableInkmodeLimitations,
+	kTheXtraList,
 	kTheMaxTheEntityType		// This must be always last
 };
 
@@ -235,6 +239,9 @@ enum TheFieldType {
 	kTheFilled,
 	kTheFlipH,
 	kTheFlipV,
+	kTheQuad,
+	kTheRotation,
+	kTheSkew,
 	kTheForeColor,
 	kTheFrameRate,
 	kTheHeight,
@@ -328,6 +335,8 @@ enum TheFieldType {
 	kTheWindowType,
 	kTheWordWrap,
 	kTheScrollTop,
+	kTheBgColor,
+	kTheColor,
 	kTheMaxTheFieldType		// This must be always last
 };
 

@@ -63,7 +63,7 @@ void Patch::load(Common::ReadStream &stream) {
 	for (uint i = 0; i < object_count; ++i) {
 		int flag = stream.readSint16LE();
 		Common::String name = readString(stream);
-		debug("patch object %s %d", name.c_str(), flag);
+		debug(8, "patch object %s %d", name.c_str(), flag);
 		objects.push_back(Object(name, flag));
 	}
 }
@@ -120,15 +120,14 @@ int Patch::incRef(const Common::String &name) {
 }
 
 int Patch::decRef(const Common::String &name) {
-	for (auto &object : objects) {
-		if (object.name == name) {
-			// this is original code lol
-			object.flag = 0;
+	for (uint i = 0; i < objects.size(); ++i) {
+		if (objects[i].name == name) {
+			objects.remove_at(i);
 			return 0;
 		}
 	}
-	objects.push_back({name, 0});
-	return 0;
+	objects.push_back({name, -1});
+	return -1;
 }
 
 } // namespace AGDS

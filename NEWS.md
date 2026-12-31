@@ -24,12 +24,33 @@ For a more comprehensive changelog of the latest experimental code, see:
    - Added support for Nancy Drew Dossier: Lights, Camera, Curses!
    - Added support for Nancy Drew Dossier: Resorting to Danger.
    - Added support for Another World: 20th Anniversary Edition.
-
+   - Added support for If You Give a Mouse a Cookie Interactive Storybook.
+   - Added support for Disney's Animated Storybook: The Lion King.
+   - Added support for Jan Pieńkowski Haunted House.
+   - Added support for Lamb Chop Loves Music.
+   - Added support for Fractured Fairy Tales: The Frog Prince.
+   - Added support for Disney's Animated Storybook: Winnie the Pooh and the Honey Tree.
+   - Added support for Disney's Animated Storybook: The Hunchback of Notre Dame.
+   - Added support for Puzzle Castle.
+   - Added support for Disney's Animated Storybook: 101 Dalmatians.
+   - Added support for Disney's Animated Storybook: Hercules.
+   - Added support for Disney's Animated Storybook: Pocahontas.
+   - Added support for Magic Fairy Tales: Barbie as Rapunzel.
+   - Added support for Akalabeth: World of Doom
+   - Added support for Ultima I: The First Age of Darkness
+   - Added support for Ultima II: Revenge of the Enchantress
+   - Added support for Ultima III: Exodus
+   - Added support for Ultima V: Warriors of Destiny
+   - Added support for Might and Magic II: Gates to Another World.
+ 
  General:
    - Improved GUI accessibility.
 
  AGI:
    - Added Macintosh B&W render mode.
+
+ Director:
+   - Added support for VideoWorks, VideoWorks II and Director 1.
 
  GRIM:
    - Rewrote iMUSE to match the original, adding 3D speech positioning.

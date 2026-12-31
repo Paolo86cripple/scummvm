@@ -39,15 +39,22 @@ int Screen::AnimationZCompare(const ScreenAnimationDesc &a, const ScreenAnimatio
 	return b.animation->z() - a.animation->z();
 }
 
-Screen::Screen(AGDSEngine *engine, ObjectPtr object, ScreenLoadingType loadingType, const Common::String &prevScreen) : _engine(engine), _object(object), _background(nullptr),
+Screen::Screen(AGDSEngine *engine, ObjectPtr object, ScreenLoadingType loadingType, const Common::String &prevScreen) : _engine(engine), _object(object), _background(nullptr), _centered(false), _directionX(0), _directionY(0),
 																														_name(object->getName()), _loadingType(loadingType), _previousScreen(prevScreen),
 																														_children(&ObjectZCompare), _animations(&AnimationZCompare), _applyingPatch(false),
-																														_characterNear(g_system->getHeight()), _characterFar(g_system->getHeight()), _fade(0) {
+																														_characterNear(g_system->getHeight()), _characterFar(g_system->getHeight()), _fade(0),
+																														_height(g_system->getHeight()) {
 	add(object);
 }
 
 Screen::~Screen() {
 	_children.clear();
+}
+
+void Screen::setBackground(Object *object) {
+	_background = object;
+	auto picture = object->getPicture();
+	_height = MAX<int>(g_system->getHeight(), picture ? picture->h : 0);
 }
 
 void Screen::scrollTo(Common::Point scroll) {
@@ -61,7 +68,6 @@ void Screen::scrollTo(Common::Point scroll) {
 
 	auto rect = _background->getRect();
 	int w = rect.width(), h = rect.height();
-	debug("picture size %dx%d", w, h);
 	if (scroll.x + windowW > w)
 		scroll.x = w - windowW;
 	if (scroll.y + windowH > h)
@@ -71,13 +77,65 @@ void Screen::scrollTo(Common::Point scroll) {
 	if (scroll.y < 0)
 		scroll.y = 0;
 
-	debug("setting scroll to %d,%d", scroll.x, scroll.y);
+	if (_scroll != scroll)
+		debug(9, "setting scroll to %d,%d", scroll.x, scroll.y);
 	_scroll = scroll;
 }
 
+void Screen::centerOnce(Common::Point pos) {
+	if (_centered || !_background)
+		return;
+
+	_centered = true;
+	scrollTo(pos - Common::Point(g_system->getWidth() / 2, g_system->getHeight() / 2));
+}
+
+void Screen::keepInView(Common::Point pos) {
+	Common::Rect view(g_system->getWidth(), g_system->getHeight());
+	view.moveTo(_scroll);
+	if (!view.contains(pos))
+		scrollTo(pos - Common::Point(view.width() / 2, view.height() / 2));
+}
+
+void Screen::follow(Common::Point pos, int direction, Common::Point step) {
+	const int width = g_system->getWidth();
+	const int height = g_system->getHeight();
+	const int marginX = width * 2 / 5;
+	const int marginY = height / 4;
+	const int right = width - pos.x + _scroll.x;
+	const int bottom = height - pos.y + _scroll.y;
+	Common::Point scroll = _scroll;
+
+	if (pos.x < _scroll.x) {
+		_directionX = 0;
+	} else if ((right < marginX || _directionX > 0) && right > 0 && direction > 0 && direction < 8) {
+		scroll.x += step.x;
+		_directionX = 1;
+	} else if ((right > width - marginX || _directionX < 0) && direction > 8) {
+		scroll.x -= step.x;
+		_directionX = -1;
+	} else {
+		_directionX = 0;
+	}
+
+	if (pos.y < _scroll.y) {
+		_directionY = 0;
+	} else if ((bottom < marginY || _directionY > 0) && bottom > 0 && direction > 4 && direction < 12) {
+		scroll.y += step.y;
+		_directionY = 1;
+	} else if ((bottom > height - marginY || _directionY < 0) && (direction < 4 || direction > 12)) {
+		scroll.y -= step.y;
+		_directionY = -1;
+	} else {
+		_directionY = 0;
+	}
+
+	if (scroll != _scroll)
+		scrollTo(scroll);
+}
+
 float Screen::getZScale(int y) const {
-	int h = g_system->getHeight();
-	int dy = h - y;
+	int dy = _height - y;
 	if (dy > _characterNear) {
 		if (dy < _characterFar)
 			return 1.0f * (_characterFar - dy) / (_characterFar - _characterNear);
@@ -98,7 +156,6 @@ bool Screen::add(ObjectPtr object) {
 				debug("double adding object %s", object->getName().c_str());
 				return false;
 			} else {
-				debug("recovering object %s", object->getName().c_str());
 				object->alive(true);
 				object->allowInitialise(false);
 				return true;
@@ -117,19 +174,21 @@ void Screen::add(AnimationPtr animation) {
 		warning("Screen: skipping null animation");
 }
 
-bool Screen::remove(const AnimationPtr &animation) {
-	if (!animation)
-		return false;
-
-	bool removed = false;
+bool Screen::contains(const AnimationPtr &animation) const {
 	for (auto i = _animations.begin(); i != _animations.end(); ++i) {
-		if (i->animation == animation) {
+		if (i->animation == animation && !i->removed)
+			return true;
+	}
+	return false;
+}
+
+void Screen::remove(const AnimationPtr &animation) {
+	for (auto i = _animations.begin(); i != _animations.end(); ++i) {
+		if (i->animation == animation && !i->removed) {
 			debug("removing animation %s:%s", animation->process().c_str(), animation->phaseVar().c_str());
 			i->removed = true;
-			removed = true;
 		}
 	}
-	return removed;
 }
 
 ObjectPtr Screen::find(const Common::String &name) {
@@ -141,9 +200,22 @@ ObjectPtr Screen::find(const Common::String &name) {
 	return ObjectPtr();
 }
 
+void Screen::update(const ObjectPtr &object) {
+	for (auto i = _children.begin(); i != _children.end(); ++i) {
+		if (*i == object) {
+			// not remove(): it keeps a locked object at its old position
+			ObjectPtr moved = *i;
+			_children.erase(i);
+			_children.insert(moved);
+			return;
+		}
+	}
+}
+
 bool Screen::remove(const ObjectPtr &object) {
 	for (auto i = _children.begin(); i != _children.end(); ++i) {
 		if (*i == object) {
+			object->resetRefs();
 			if (object->locked())
 				object->alive(false);
 			else
@@ -158,6 +230,7 @@ bool Screen::remove(const Common::String &name) {
 	for (auto i = _children.begin(); i != _children.end(); ++i) {
 		const ObjectPtr &object = *i;
 		if (object->getName() == name) {
+			object->resetRefs();
 			if (object->locked())
 				object->alive(false);
 			else
@@ -178,7 +251,22 @@ AnimationPtr Screen::findAnimationByPhaseVar(const Common::String &phaseVar) {
 	return NULL;
 }
 
+Common::Rect Screen::visibleRainArea() const {
+	for (auto i = _children.begin(); i != _children.end(); ++i) {
+		const auto &object = *i;
+		if (object->alive() && !object->rainArea().isEmpty()) {
+			Common::Rect area = object->rainArea();
+			area.translate(-_scroll.x, -_scroll.y);
+			area.clip(g_system->getWidth(), g_system->getHeight());
+			return area;
+		}
+	}
+	return Common::Rect();
+}
+
 void Screen::tick() {
+	_engine->rain().tick(*_engine, visibleRainArea());
+
 	for (uint i = 0; i < _animations.size();) {
 		const auto &desc = _animations.data()[i];
 		const auto &animation = desc.animation;
@@ -189,6 +277,8 @@ void Screen::tick() {
 			_animations.erase(_animations.begin() + i);
 		}
 	}
+	// resumed processes may add animations, so they can't run inside the loop
+	_engine->runPendingReactivatedProcesses();
 }
 
 void Screen::paint(Graphics::Surface &backbuffer) const {
@@ -258,7 +348,12 @@ void Screen::paint(Graphics::Surface &backbuffer) const {
 			error("invalid logic in z-sort");
 		}
 	}
-	if (_fade != 0) {
+	// rain is in front of everything
+	const Common::Rect rain = visibleRainArea();
+	if (!rain.isEmpty())
+		_engine->rain().paint(backbuffer, rain);
+
+	if (_fade > 0) {
 		auto alpha = (100 - _fade) * 256 / 100;
 		auto &format = backbuffer.format;
 		for (int y = 0; y < backbuffer.h; ++y) {
@@ -288,11 +383,48 @@ Common::Array<ObjectPtr> Screen::find(Common::Point pos) const {
 	}
 	Character *character = _engine->currentCharacter();
 	if (character) {
-		if (character->pointIn(pos - _scroll)) {
+		if (character->pointIn(pos + _scroll)) {
 			objects.insert_at(0, character->object());
 		}
 	}
 	return objects;
+}
+
+bool Screen::isBetterHit(const ObjectPtr &object, const ObjectPtr &best) const {
+	return object->alive() &&
+		   object != _engine->currentInventoryObject() &&
+		   object->acceptsMouse(_engine->mouseAreasDisabled()) &&
+		   (!best || object->z() < best->z());
+}
+
+ObjectPtr Screen::findWalkSurface(Common::Point pos) const {
+	ObjectPtr surface;
+	for (auto i = _children.begin(); i != _children.end(); ++i) {
+		const auto &object = *i;
+		if (!isBetterHit(object, surface) || object->walkSounds().empty())
+			continue;
+		auto objectPos = (object->scale() >= 0) ? pos : pos - _scroll;
+		if (object->pointInRegion(objectPos))
+			surface = object;
+	}
+	return surface;
+}
+
+ObjectPtr Screen::findTrap(Common::Point pos) const {
+	// a character walking off the screen still hits the exits at its edges
+	pos.x = CLIP<int>(pos.x, _scroll.x + 1, _scroll.x + g_system->getWidth() - 2);
+	pos.y = CLIP<int>(pos.y, _scroll.y + 1, _scroll.y + g_system->getHeight() - 2);
+
+	ObjectPtr trap;
+	for (auto i = _children.begin(); i != _children.end(); ++i) {
+		const auto &object = *i;
+		if (!isBetterHit(object, trap))
+			continue;
+		auto region = object->getTrapRegion();
+		if (region && region->walkPointInside(pos) > 0)
+			trap = object;
+	}
+	return trap;
 }
 
 Screen::KeyHandler Screen::findKeyHandler(const Common::String &keyName) {
@@ -313,18 +445,25 @@ Screen::KeyHandler Screen::findKeyHandler(const Common::String &keyName) {
 }
 
 void Screen::load(const PatchPtr &patch) {
-	debug("applying patch with %u objects", patch->objects.size());
+	debug(AGDSEngine::kScriptDebugLevel, "applying patch with %u objects", patch->objects.size());
 	_applyingPatch = true;
 	for (uint i = 0; i < patch->objects.size(); ++i) {
 		const Patch::Object &object = patch->objects[i];
-		debug("patch object %s %d", object.name.c_str(), object.flag);
+		debug(AGDSEngine::kScriptDebugLevel, "patch object %s %d", object.name.c_str(), object.flag);
 		if (object.name == _name)
 			continue;
-		else if (object.flag <= 0)
-			remove(object.name);
-		else
-			_engine->runObject(object.name, Common::String(), false);
+		else if (object.flag <= 0) {
+			ObjectPtr loaded = find(object.name);
+			if (loaded && loaded->release() <= 0)
+				_engine->removeScreenObject(loaded);
+		} else {
+			ObjectPtr loaded = _engine->runObject(object.name, Common::String(), false);
+			if (loaded->alive())
+				loaded->addRef(object.flag - 1);
+		}
 	}
+	if (!patch->screenRegionName.empty())
+		_region = _engine->loadRegion(patch->screenRegionName);
 	_loadingType = patch->loadingType;
 	if (!patch->prevScreenName.empty())
 		_previousScreen = patch->prevScreenName;
@@ -338,10 +477,10 @@ void Screen::save(const PatchPtr &patch) {
 	patch->objects.clear();
 	for (auto i = _children.begin(); i != _children.end(); ++i) {
 		const auto &object = *i;
-		if (!object->persistent() || !object->alive() || object->getName() == _name)
+		if (!object->persistent() || !object->alive() || object->refCount() <= 0 || object->getName() == _name)
 			continue;
-		debug("saving patch object %s %d", object->getName().c_str(), object->alive());
-		patch->objects.push_back(Patch::Object(object->getName(), 1));
+		debug(AGDSEngine::kScriptDebugLevel, "saving patch object %s %d", object->getName().c_str(), object->alive());
+		patch->objects.push_back(Patch::Object(object->getName(), object->refCount()));
 	}
 }
 

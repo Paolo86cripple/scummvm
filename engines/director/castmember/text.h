@@ -46,6 +46,7 @@ public:
 	CollisionTest isWithin(const Common::Rect &bbox, const Common::Point &pos, InkType ink) override;
 
 	bool isEditable() override { return _editable; }
+	bool isAutoTab() const { return _textFlags & kTextFlagAutoTab; }
 	void setEditable(bool editable) override { _editable = editable; }
 	void updateFromWidget(Graphics::MacWidget *widget, bool spriteEditable) override;
 	Graphics::TextAlign getAlignment();
@@ -85,7 +86,15 @@ public:
 	void setTextStyle(const Common::String &textStyle);
 	void setTextStyle(const Common::String &textStyle, int start, int end);
 
+	void setScroll(int scroll);
 	void scrollByLine(int count);
+	void scrollByPage(int count);
+	int getFullHeight();
+	void updateHeight();
+	Common::Point getCharLocation(int pos);
+	int getLineLocation(int line);
+	int getCharAt(const Common::Point &pos);
+	int getLineAt(int y);
 
 	Common::String formatInfo() override;
 
@@ -107,13 +116,14 @@ public:
 	uint16 _textHeight;
 
 	uint32 _fontId;
+	uint16 _emptyFontId = 0;	// Font for text set by Lingo, if the field was empty in the file
 	uint16 _height;
 	uint16 _ascent;
 	uint16 _fontSize;
 	TextType _textType;
 	TextAlignType _textAlign;
 	uint8 _textShadow;
-	uint16 _scroll;
+	int _scroll;
 	byte _textSlant;
 	byte _textFlags;
 	uint16 _bgpalinfo1, _bgpalinfo2, _bgpalinfo3;
@@ -133,6 +143,7 @@ public:
 	void setRawText(const Common::String &text);
 
 private:
+	Common::SharedPtr<Graphics::MacText> layoutText(Graphics::TextAlign align);
 	Graphics::MacWidget *createWindowOrWidget(Common::Rect &bbox, Common::Rect dims, Graphics::MacFont *macFont);
 
 	uint32 _bgcolor;

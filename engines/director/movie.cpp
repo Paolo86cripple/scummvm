@@ -29,6 +29,7 @@
 #include "graphics/macgui/macwindowmanager.h"
 
 #include "director/director.h"
+#include "director/accelerator.h"
 #include "director/archive.h"
 #include "director/cast.h"
 #include "director/movie.h"
@@ -49,6 +50,8 @@ Movie::Movie(Window *window) {
 	_stageColor = _vm->_wm->_colorWhite;
 
 	_lastClickedSpriteId = 0;
+	_controlBarChannel = -1;
+	_controlBarDragged = false;
 	_currentSpriteNum = 0;
 	_currentEditableTextChannel = 0;
 	_lastEventTime = _vm->getMacTicks();
@@ -65,6 +68,7 @@ Movie::Movie(Window *window) {
 
 	_currentDraggedChannel = nullptr;
 	_currentHiliteChannelId = 0;
+	_currentMouseDownChannelId = 0;
 	_mouseDownWasInButton = false;
 	_lastEnteredChannelId = 0;
 	_currentHoveredSpriteId = 0;
@@ -264,6 +268,7 @@ bool Movie::loadArchive() {
 	_platform = _cast->_platform;
 	_movieRect = _cast->_movieRect;
 	_score->_currentFrameRate = _cast->_frameRate;
+	_score->_frameTicks = _cast->_frameTicks;
 	_stageColor = _vm->transformColor(_cast->_stageColor);
 	// Wait to handle _stageColor until palette is loaded in loadCast...
 
@@ -338,7 +343,12 @@ bool Movie::loadArchive() {
 		_window->setStageColor(_stageColor, true);
 
 	// Score
-	if (!(r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'S', 'C')))) {
+	r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'S', 'C'));
+	if (!r && _cast->_accelerator)
+		r = _cast->_accelerator->getScore();
+	else if (!r && _version < kFileVer100)
+		r = _cast->getScoreVW();
+	if (!r) {
 		warning("Movie::loadArchive(): No VWSC resource, injecting a blank score with 1 frame");
 		if (_version < kFileVer400) {
 			r = new Common::MemoryReadStreamEndian(kBlankScoreD2, sizeof(kBlankScoreD2), true);
@@ -351,6 +361,20 @@ bool Movie::loadArchive() {
 
 	_score->loadFrames(*r, _version);
 	delete r;
+
+	if (_version == kFileVer020) {
+		if ((r = _movieArchive->getMovieResourceIfPresent(MKTAG('M', 'A', 'R', 'K'))) != nullptr) {
+			_score->loadLabelsVW(*r);
+			delete r;
+		}
+		_score->loadActionsVW();
+	}
+
+	// Recorded times of the frames, Director 4 ignores them
+	if (_vm->getVersion() < 400 && (r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 't', 'c'))) != nullptr) {
+		_score->loadFrameTimes(*r);
+		delete r;
+	}
 
 	// Action list
 	if ((r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'A', 'C'))) != nullptr) {
@@ -643,6 +667,18 @@ CastMember* Movie::createOrReplaceCastMember(CastMemberID memberID, CastMember* 
 	}
 
 	return result;
+}
+
+bool Movie::hasInkLimitations() const {
+	const Cast *cast = getCast();
+	return !cast || cast->_version < kFileVer700 || (cast->_readRate & 1);
+}
+
+void Movie::setInkLimitations(bool isEnabled) {
+	Cast *cast = getCast();
+	// Older movies have the frame rate there
+	if (cast && cast->_version >= kFileVer700)
+		cast->_readRate = (cast->_readRate & ~1) | (isEnabled ? 1 : 0);
 }
 
 bool Movie::eraseCastMember(CastMemberID memberID) {

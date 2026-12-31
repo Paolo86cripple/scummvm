@@ -1,6 +1,7 @@
 MODULE := engines/director
 
 MODULE_OBJS = \
+	accelerator.o \
 	alert.o \
 	archive.o \
 	archive-save.o \
@@ -10,6 +11,7 @@ MODULE_OBJS = \
 	debugger.o \
 	director.o \
 	events.o \
+	fastdraw.o \
 	fonts.o \
 	frame.o \
 	game-quirks.o \
@@ -17,10 +19,14 @@ MODULE_OBJS = \
 	images.o \
 	metaengine.o \
 	movie.o \
+	overview.o \
 	picture.o \
+	quad.o \
 	resource.o \
 	rte.o \
 	score.o \
+	score-recording.o \
+	shape-mask.o \
 	sound.o \
 	sprite.o \
 	stxt.o \
@@ -28,6 +34,8 @@ MODULE_OBJS = \
 	transitions.o \
 	types.o \
 	util.o \
+	videoworks.o \
+	videoworks-window.o \
 	window.o \
 	castmember/bitmap.o \
 	castmember/castmember.o \
@@ -42,6 +50,13 @@ MODULE_OBJS = \
 	castmember/text.o \
 	castmember/transition.o \
 	castmember/xtra.o \
+	deskacc/deskacc.o \
+	deskacc/eagle.o \
+	deskacc/eagle1.o \
+	deskacc/eagle2.o \
+	deskacc/gustavo.o \
+	deskacc/kerry.o \
+	deskacc/lesson.o \
 	lingo/lingo.o \
 	lingo/lingo-builtins.o \
 	lingo/lingo-bytecode.o \
@@ -50,6 +65,8 @@ MODULE_OBJS = \
 	lingo/lingo-events.o \
 	lingo/lingo-funcs.o \
 	lingo/lingo-gr.o \
+	lingo/lingo-image.o \
+	lingo/lingo-image-shapes.o \
 	lingo/lingo-lex.o \
 	lingo/lingo-mci.o \
 	lingo/lingo-object.o \
@@ -196,6 +213,7 @@ MODULE_OBJS = \
 	lingo/xlibs/y/yasix.o \
 	lingo/xtras-cast/cursorxtra.o \
 	lingo/xtras-cast/shockwave3dservices.o \
+	lingo/xtras-cast/textformats.o \
 	lingo/xtras-cast/textxtra.o \
 	lingo/xtras/a/audio.o \
 	lingo/xtras/b/border.o \

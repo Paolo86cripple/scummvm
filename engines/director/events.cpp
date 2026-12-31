@@ -28,6 +28,7 @@
 
 #include "gui/message.h"
 
+#include "graphics/macgui/mactext.h"
 #include "graphics/macgui/macwindowmanager.h"
 
 #include "director/director.h"
@@ -37,7 +38,9 @@
 #include "director/sprite.h"
 #include "director/window.h"
 #include "director/castmember/castmember.h"
+#include "director/castmember/digitalvideo.h"
 #include "director/debugger/debugtools.h"
+#include "director/lingo/xtras-cast/textxtra.h"
 
 namespace Director {
 
@@ -142,7 +145,11 @@ bool Window::processSysEvent(Common::Event &event) {
 		g_director->setCurrentWindow(this);
 		g_lingo->switchStateFromWindow();
 
-		if (_currentMovie && _currentMovie->processSysEvent(event))
+		Common::Event movieEvent = event;
+		if (Common::isMouseEvent(event) && event.mouse != Common::Point(-1, -1))
+			movieEvent.mouse = toMoviePos(event.mouse);
+
+		if (_currentMovie && _currentMovie->processSysEvent(movieEvent))
 			flag = true;
 
 		g_director->setCurrentWindow(prev);
@@ -153,6 +160,66 @@ bool Window::processSysEvent(Common::Event &event) {
 	return flag;
 }
 
+// Clicks in the control bar of a video don't reach the movie
+bool Movie::processControlBar(const Common::Event &event) {
+	Common::Rect bar;
+	const Common::Array<Channel *> &channels = _score->_channels;
+
+	if (event.type == Common::EVENT_LBUTTONDOWN) {
+		for (int i = (int)channels.size() - 1; i >= 0; i--) {
+			DigitalVideoCastMember *video = channels[i]->getControlBar(bar);
+			if (video && bar.contains(event.mouse)) {
+				video->setChannel(channels[i]);
+				_controlBarChannel = i;
+				_controlBarDragged = video->clickControlBar(event.mouse.x - bar.left, bar.width());
+				return true;
+			}
+		}
+	} else if (_controlBarChannel != -1 && (event.type == Common::EVENT_MOUSEMOVE || event.type == Common::EVENT_LBUTTONUP)) {
+		DigitalVideoCastMember *video = _controlBarChannel < (int)channels.size() ? channels[_controlBarChannel]->getControlBar(bar) : nullptr;
+		if (video && _controlBarDragged)
+			video->dragControlBar(event.mouse.x - bar.left, bar.width());
+		if (event.type == Common::EVENT_LBUTTONUP)
+			_controlBarChannel = -1;
+		return true;
+	}
+	return false;
+}
+
+// Tab goes to the next field with autoTab, and does nothing in others
+bool Movie::leaveField() {
+	const uint16 current = _score->getSpriteIDOfActiveWidget();
+	const Common::Array<Channel *> &channels = _score->_channels;
+	const Sprite *sprite = current ? channels[current]->_sprite : nullptr;
+	if (!sprite || !sprite->_cast || sprite->_cast->_type != kCastText)
+		return false;
+
+	for (uint i = 1; sprite->isAutoTab() && i < channels.size(); i++) {
+		const uint id = (current + i) % channels.size();
+		Channel *next = channels[id];
+		if (!next->_sprite->_cast || !next->_visible || !next->_sprite->getEditable())
+			continue;
+		if (next->_sprite->_cast->_type == kCastText && next->_widget) {
+			const int selection = next->_sprite->isAutoTab() ? -1 : 0;
+			static_cast<Graphics::MacText *>(next->_widget)->setSelRange(selection, selection);
+			_vm->_wm->setActiveWidget(next->_widget);
+			break;
+		} else if (next->_sprite->_cast->_type == kCastXtra) {
+			TextXtra::getKeyboardFocus();	// Tell it about this field
+			TextXtra::setKeyboardFocus(id, true);
+			break;
+		}
+	}
+	return true;
+}
+
+void Movie::dragSprite(const Common::Point &mousePos) {
+	const Common::Point pos = _currentDraggedChannel->constrainPosition(_draggingSpriteOffset + mousePos);
+	_currentDraggedChannel->setPosition(pos.x, pos.y);
+	_currentDraggedChannel->_sprite->_isDragged = true;
+	_currentDraggedChannel->setDirty();
+}
+
 bool Movie::processSysEvent(Common::Event &event) {
 	// When in GUI message box is being shown, movie may record clicking on the message box as a movie event
 	// Make sure that these events (mouseUp, mouseDown) are not recorded in the movie
@@ -161,10 +228,9 @@ bool Movie::processSysEvent(Common::Event &event) {
 	}
 
 	Score *sc = getScore();
-	if (sc->getCurrentFrameNum() > sc->getFramesNum()) {
-		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
-		return false;
-	}
+	if (processControlBar(event))
+		return true;
+
 	uint16 spriteId = 0;
 	bool result = true;
 
@@ -183,6 +249,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 	switch (event.type) {
 	case Common::EVENT_MOUSEMOVE:
 		pos = event.mouse;
+		if (g_director->_wm->_mouseDown && g_director->getVersion() >= 700)
+			TextXtra::dragMouse(_lastClickedSpriteId, pos);
 
 		_lastEventTime = g_director->getMacTicks();
 		_lastRollTime =	 _lastEventTime;
@@ -205,7 +273,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 
 		// for the list style button, we still have chance to trigger events though button.
 		if (!(g_director->_wm->_mode & Graphics::kWMModeButtonDialogStyle) && g_director->_wm->_mouseDown && g_director->_wm->_hilitingWidget) {
-			if (spriteId > 0 && sc->_channels[spriteId]->_sprite->shouldHilite()) {
+			if (spriteId > 0 && sc->_channels[spriteId]->_sprite->shouldHilite()
+					&& (!getInvertStyleVW() || spriteId == _currentMouseDownChannelId)) {
 				_currentHiliteChannelId = spriteId;
 				g_director->getCurrentWindow()->setDirty(true);
 				sc->_channels[_currentHiliteChannelId]->setDirty();
@@ -213,12 +282,12 @@ bool Movie::processSysEvent(Common::Event &event) {
 		}
 
 		if (_currentDraggedChannel) {
-			if (_currentDraggedChannel->_sprite->_moveable) {
-				pos = _draggingSpriteOffset + event.mouse;
-				_currentDraggedChannel->setPosition(pos.x, pos.y, true);
-				_currentDraggedChannel->setDirty();
-			} else {
+			if (!_currentDraggedChannel->_sprite->_moveable) {
 				_currentDraggedChannel = nullptr;
+			} else if (event.mouse != _lastDragPos) {
+				// Scripts can place the sprite while the mouse rests
+				_lastDragPos = event.mouse;
+				dragSprite(event.mouse);
 			}
 		}
 
@@ -257,6 +326,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 			sc->renderCursor(pos, true);
 		} else {
 			pos = event.mouse;
+			if (!spriteId && !getMainLingoArch()->primaryEventHandlers.contains(kEventMouseDown))
+				_window->skipOverviewColumn();
 
 			if (g_director->getVersion() >= 600) {
 				if (_lastClickedSpriteId && _lastClickedSpriteId != spriteId) {
@@ -291,6 +362,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 
 			debugC(3, kDebugEvents, "Movie::processSysEvent(): Button Down @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
 			result = processInputEvent(ev, 0, pos);
+			if (ev == kEventMouseDown && g_director->getVersion() >= 700)
+				TextXtra::handleMouse(spriteId, pos, true);
 
 			// D5 has special behavior here
 			if (g_director->getVersion() >= 500 && g_director->getVersion() < 600) {
@@ -324,6 +397,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 				}
 			}
 
+			if (ev == kEventMouseUp && g_director->getVersion() >= 700)
+				TextXtra::handleMouse(_lastClickedSpriteId, pos, false);
 			result = processInputEvent(ev, 0, pos);
 
 			// D5 has special behavior here
@@ -337,6 +412,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 		return result;
 
 	case Common::EVENT_KEYDOWN:
+		_vm->_pressedKeys[event.kbd.keycode] = true;
 		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
 		_vm->_key = event.kbd.keycode == Common::KEYCODE_KP_ENTER ? 3 : event.kbd.ascii;
 		// While most non-letter keys don't affect "the keyPress", there
@@ -376,10 +452,15 @@ bool Movie::processSysEvent(Common::Event &event) {
 			_lastTimeOut = _lastEventTime;
 
 		result = processInputEvent(kEventKeyDown, sc->getSpriteIDOfActiveWidget());
+		if (result && event.kbd.keycode == Common::KEYCODE_TAB && leaveField())
+			result = false;
+		if (!sc->_acceptsKeysVW)
+			result = false;
 		g_director->loadSlowdownCooloff();
 		return result;
 
 	case Common::EVENT_KEYUP:
+		_vm->_pressedKeys.erase(event.kbd.keycode);
 		if (_vm->_heldKey == event.kbd.keycode)
 			_vm->_heldKey = Common::KEYCODE_INVALID;
 		result = processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
@@ -406,11 +487,13 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 		break;
 
 	case Graphics::kBorderActivate:
+		drawSizeBox();
 		sendWindowEvent(kEventActivateWindow);
 		flag = true;
 		break;
 
 	case Graphics::kBorderDeactivate:
+		drawSizeBox();
 		sendWindowEvent(kEventDeactivateWindow);
 		flag = true;
 		break;
@@ -420,6 +503,13 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 		flag = true;
 		break;
 
+	case Graphics::kBorderResizeButton:
+		if (event.type == Common::EVENT_MOUSEMOVE) {
+			reset();
+			render(true);
+		}
+		return true;	// Not for the movie
+
 	case Graphics::kBorderResized:
 		sendWindowEvent(kEventResizeWindow);
 		flag = true;
@@ -427,7 +517,15 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 
 	case Graphics::kBorderMaximizeButton:
 		if (event.type == Common::EVENT_LBUTTONUP) {
-			sendWindowEvent(kEventZoomWindow);
+			reset();
+			render(true);
+			// Windows also reports the new place and size, and the way back only as those
+			if (_vm->getPlatform() == Common::kPlatformWindows) {
+				sendWindowEvent(kEventMoveWindow);
+				sendWindowEvent(kEventResizeWindow);
+			}
+			if (_vm->getPlatform() != Common::kPlatformWindows || _window->isZoomed())
+				sendWindowEvent(kEventZoomWindow);
 
 			flag = true;
 			break;

@@ -34,6 +34,7 @@
 #include "video/qt_decoder.h"
 
 #include "director/director.h"
+#include "director/accelerator.h"
 #include "director/archive.h"
 #include "director/cast.h"
 #include "director/movie.h"
@@ -95,6 +96,7 @@ Cast::Cast(Movie *movie, uint16 castLibID, bool isShared, bool isExternal, uint3
 
 	_defaultPalette = CastMemberID(-1, -1);
 	_frameRate = 0;
+	_frameTicks = 0;
 }
 
 Cast::~Cast() {
@@ -113,10 +115,14 @@ Cast::~Cast() {
 				it._value = nullptr;
 			}
 
+	delete _accelerator;
+
 	for (auto &it : _castsInfo)
 		delete it._value;
 
 	for (auto &it : _fontXPlatformMap)
+		delete it._value;
+	for (auto &it : _macFontsToWin)
 		delete it._value;
 
 	for (auto &it : _fontMap)
@@ -415,6 +421,13 @@ void configLenSanityCheck(uint16 len, uint16 fileVersion) {
 	}
 }
 
+// D3 and below use this, override for D4 and over
+// actual framerates are, on average: { 3.75, 4, 4.35, 4.65, 5, 5.5, 6, 6.6, 7.5, 8.5, 10, 12, 20, 30, 60 }
+int getFrameRateD2(byte rate) {
+	static const byte frameRates[] = { 3, 4, 4, 4, 5, 5, 6, 6, 7, 8, 10, 12, 15, 20, 30, 60 };
+	return frameRates[rate];
+}
+
 bool Cast::loadConfig() {
 	if (!_castArchive) {
 		warning("Cast::loadConfig(): No archive specified");
@@ -428,14 +441,13 @@ bool Cast::loadConfig() {
 		stream = _castArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'C', 'F'));
 	}
 	if (!stream) {
-		if (g_director->getVersion() < 100) {
-			// D1 and below did not have a config chunk, use defaults
-			debugC(1, kDebugLoading, "Cast::loadConfig(): No config chunk found, using defaults for cast libID %d (%s)", _castLibID, _castName.c_str());
-			_version = g_director->getVersion() == 20 ? kFileVer020 : kFileVer010;
-			_frameRate = 15;
-			_movieRect = Common::Rect(512, 342);
-			_bitdepth = 1;
+		if (loadConfigAccelerator())
 			return true;
+		Common::MacFinderInfo info;
+		const bool hasInfo = Common::MacResManager::getFileFinderInfo(_castArchive->getPathName(), info);
+		if (g_director->getVersion() < 100 || (hasInfo && (info.type == MKTAG('V', 'W', 'O', 'V') || info.type == MKTAG('V', 'W', 'S', 'C') || info.type == MKTAG('V', 'W', 'Z', 'P')))) {
+			// VideoWorks did not have a config chunk, Director 1 also plays its movies
+			return loadConfigVW();
 		}
 
 		warning("Cast::loadConfig(): Wrong format. VWCF resource missing");
@@ -488,12 +500,10 @@ bool Cast::loadConfig() {
 		_castArrayEndForChecksum = stream->readUint16();
 	}
 
-	// D3 and below use this, override for D4 and over
-	// actual framerates are, on average: { 3.75, 4, 4.35, 4.65, 5, 5.5, 6, 6.6, 7.5, 8.5, 10, 12, 20, 30, 60 }
-	Common::Array<int> frameRates = { 3, 4, 4, 4, 5, 5, 6, 6, 7, 8, 10, 12, 15, 20, 30, 60 };
 	_readRate = stream->readByte();
 	if (_readRate <= 0xF) {
-		_frameRate = frameRates[_readRate];
+		_frameRate = getFrameRateD2(_readRate);
+		_frameTicks = 16 - _readRate;
 	} else {
 		switch (_readRate) {
 			// rate when set via the tempo channel
@@ -849,6 +859,10 @@ void Cast::loadCast() {
 		_castIDoffset = _castArchive->getResourceIDList(MKTAG('V', 'W', 'C', 'R'))[0];
 		loadCastDataVWCR(*(r = _castArchive->getResource(MKTAG('V', 'W', 'C', 'R'), _castIDoffset)));
 		delete r;
+	} else if (_accelerator) {
+		loadCastDataAccelerator();
+	} else if (_version < kFileVer100) {
+		loadCastDataVW();
 	}
 
 	// Font Mapping
@@ -870,6 +884,7 @@ void Cast::loadCast() {
 		loadFontMapV4(*r);
 		delete r;
 	}
+	addFixedFonts();
 
 	// Pattern Tiles
 	if ((r = _castArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'T', 'L'))) != nullptr) {
@@ -2401,6 +2416,8 @@ bool Cast::importFileInto(int castId, const Common::Path &path) {
 	uint32 magic1 = file->readUint32BE();
 	uint32 magic2 = file->readUint32BE();
 	uint32 magic3 = file->readUint32BE();
+	file->seek(522, SEEK_SET);
+	uint16 pictOpcode = file->readUint16BE();	// Behind the 512 byte header, the size and the frame
 	file->seek(528, SEEK_SET);
 	uint32 magic4 = file->readUint16BE();
 	file->seek(0, SEEK_SET);
@@ -2427,11 +2444,19 @@ bool Cast::importFileInto(int castId, const Common::Path &path) {
 		Image::ImageDecoder *img = new Image::BitmapDecoder();
 		img->loadStream(*file);
 		member = new BitmapCastMember(this, castId, img);
-	} else if ((magic4 == 0xffff) || (magic4 == 0xfffe)) {
+		((BitmapCastMember *)member)->trimPicture();
+		((BitmapCastMember *)member)->fitToPicture();
+	} else if (magic4 == 0xffff || magic4 == 0xfffe || pictOpcode == 0x1101) {
 		// Apple PICT file
-		Image::ImageDecoder *img = new Image::PICTDecoder();
-		img->loadStream(*file);
-		member = new BitmapCastMember(this, castId, img);
+		Image::PICTDecoder img;
+		img.setFontManager(_vm->_wm->_fontMan);
+		if (img.loadStream(*file) && img.getSurface()) {
+			member = new BitmapCastMember(this, castId, &img);
+			((BitmapCastMember *)member)->trimPicture();
+			((BitmapCastMember *)member)->fitToPicture();
+		} else {
+			warning("Cast::importFile(): Cannot read PICT '%s'", path.toString().c_str());
+		}
 	}
 	delete file;
 

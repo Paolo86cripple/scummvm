@@ -53,7 +53,7 @@ class Inventory {
 	};
 	using EntriesType = Common::Array<Entry>;
 	EntriesType _entries;
-	bool _enabled;
+	int _enableCounter;
 	bool _visible;
 
 public:
@@ -66,11 +66,9 @@ public:
 	void save(Common::WriteStream &stream) const;
 
 	bool enabled() const {
-		return _enabled;
+		return _enableCounter > 0;
 	}
-	void enable(bool enabled) {
-		_enabled = enabled;
-	}
+	void enable(bool enabled);
 
 	bool visible() const {
 		return _visible;
@@ -80,16 +78,17 @@ public:
 
 	int add(const Common::String &name);
 	int add(const ObjectPtr &object);
+	void update(const ObjectPtr &object);
 	bool remove(const Common::String &name);
 	void removeGaps();
 
 	bool has(int index) const;
-	ObjectPtr get(int index);
+	Common::String name(int index) const;
 	int find(const Common::String &name) const;
 	ObjectPtr find(const Common::Point pos) const;
 
 	int free() const;
-	void clear();
+	void clear(int keepIndex = -1);
 
 	const EntriesType &entries() const {
 		return _entries;

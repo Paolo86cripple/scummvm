@@ -28,6 +28,7 @@
 #include "math/matrix4.h"
 #include "math/vector3d.h"
 
+#include "director/shape-mask.h"
 #include "director/lingo/lingo.h"
 #include "director/lingo/lingo-object.h"
 
@@ -126,18 +127,40 @@ private:
 	Math::Matrix4 *_matrix;
 };
 
-// image() and the image of a member, D8+
-// shortcut: the one of a member is a copy, and copyPixels(), draw() and others
-// are missing, they need to be added once there is a movie which uses them
+class ImageObject;
+
+// The optional parameters of image.copyPixels()
+struct ImageCopyOptions {
+	int ink = kInkTypeCopy;
+	int blend = 256;	// Of 256. Without blend the ink is used.
+	uint32 foreColor = 0xff000000;
+	uint32 backColor = 0xffffffff;
+	int foreIndex = -1;	// If the color was given as one
+	int backIndex = -1;
+	bool useFastQuads = false;
+	const ImageObject *mask = nullptr;
+	int maskOffsetX = 0;
+	int maskOffsetY = 0;
+};
+
+// image() and the image of a member or window, D8+. The ones of a bitmap member and a
+// window are references: they are looked up for each access, and changing them changes
+// the member or what is shown in the window.
+// shortcut: the one of other members is a copy, change it once there is a movie
+// which draws into them
 class ImageObject : public ValueObject<ImageObject> {
 public:
 	typedef Common::SharedPtr<Graphics::Surface> SurfacePtr;
 
 	// White. The palette is also used for the indexes given for RGB images.
-	ImageObject(int width, int height, int depth, bool hasAlpha, const byte *palette, uint paletteSize);
-	// A copy of a surface, which is an 8-bit one for a depth of up to 8, otherwise 32-bit RGBA
-	ImageObject(const Graphics::Surface &surface, int depth, const byte *palette, uint paletteSize);
+	ImageObject(int width, int height, int depth, bool hasAlpha, const CastMemberID &clut);
+	// A copy of a 32-bit RGBA surface
+	explicit ImageObject(const Graphics::Surface &surface);
+	explicit ImageObject(const CastMemberID &memberID);
+	explicit ImageObject(Window *window);
 	ImageObject(const ImageObject &src);
+	// The rectangle has to be inside of the image
+	ImageObject(const ImageObject &src, const Common::Rect &rect);
 
 	Common::String asString() override;
 	bool hasProp(const Common::String &propName) override;
@@ -145,36 +168,81 @@ public:
 	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
 	bool equals(const AbstractObject *obj) const override;
 
+	// Looks up the image of the member. Returns false if there is none any more,
+	// the image is empty then.
+	bool update();
+	const Graphics::Surface &getSurface() const { return *_surface; }
+	const CastMemberID &getClut() const { return _clut; }
+	bool getUseAlpha() const { return _hasAlpha; }
+
 	// A copy as 32-bit RGBA. The caller has to free it.
 	Graphics::Surface *getRGBImage() const;
 
 	// Return false outside of the image
 	bool getPixel(int x, int y, uint32 &pixel) const;
 	bool setPixel(int x, int y, uint32 pixel);
-	bool fill(Common::Rect rect, uint32 pixel);
+	bool fill(int left, int top, int right, int bottom, uint32 pixel);
+	void floodFill(int x, int y, uint32 pixel);
+	// The lines are inside of the rectangle. They are left, top, right and bottom.
+	void drawShape(ImageShapeType type, const int *rect, int lineSize, uint32 linePixel, const uint32 *fillPixel);
+	void drawLine(const int *rect, int lineSize, uint32 pixel);
+	// The rectangles are left, top, right and bottom. The corners of the quad are the
+	// ones for left top, right top, right bottom and left bottom of the source.
+	void copyPixels(const ImageObject &src, const int *dstRect, const int *srcRect, const ImageCopyOptions &options);
+	void copyPixels(const ImageObject &src, const double *dstQuad, const int *srcRect, const ImageCopyOptions &options);
+
+	// For positions inside of the image
+	uint32 getColorAt(int x, int y) const;	// As ARGB
+	void storePixel(int x, int y, uint32 pixel) { _surface->setPixel(x, y, getSurfacePixel(pixel)); }
+	uint32 getPaletteColor(byte index) const { return 0xff000000 | _palette[index * 3] << 16 | _palette[index * 3 + 1] << 8 | _palette[index * 3 + 2]; }
+	bool hasSamePalette(const ImageObject &other) const { return _depth == other._depth && _clut == other._clut; }
 
 	bool isIndexed() const { return _depth <= 8; }
 	int getDepth() const { return _depth; }
 
 	// Whether the alpha channel is used. All 32-bit images have one.
-	void setUseAlpha(bool useAlpha) { _hasAlpha = useAlpha; }
+	void setUseAlpha(bool useAlpha);
 	// The other image has to have 8 bits and the same size
 	bool setAlpha(const ImageObject &alpha);
 	bool setAlpha(byte alpha);
 	// Returns a grayscale image, or 0 if there is no alpha channel
 	Datum extractAlpha() const;
 
+	// Return a mask. There is none for the pixels of 16-bit images, this returns 0.
+	Datum createMask() const;
+	// Everything but the white which is connected to the edges
+	Datum createMatte(byte alphaThreshold) const;
+	Datum trimWhiteSpace() const;
+
 	// Between colors and pixels, which are palette indexes or ARGB
 	Datum getColor(uint32 pixel) const;
 	bool getPixel(const Datum &color, uint32 &pixel) const;
 
 private:
-	void setPalette(const byte *palette, uint size);
+	void setClut(const CastMemberID &clut);
+	void setPaletteRef(const Datum &value);
+	void setModified();
+	uint32 getSurfacePixel(uint32 pixel) const;
+	void drawMacLine(int x1, int y1, int x2, int y2, int lineSize, uint32 pixel);
 
+	CastMemberID _memberID;	// Null for an image of its own
+	Datum _window;	// If it is the one of a window
+	CastMemberID _clut;
 	SurfacePtr _surface;
 	Common::Array<byte> _palette;
 	int _depth;
 	bool _hasAlpha = false;
+};
+
+// createMask() and createMatte() of images, D8+. Lingo can only pass it to copyPixels().
+class MaskObject : public ValueObject<MaskObject> {
+public:
+	explicit MaskObject(const ImageObject &image) : ValueObject("mask"), _image(image) {}
+
+	Common::String asString() override;
+	bool equals(const AbstractObject *obj) const override;
+
+	const ImageObject _image;
 };
 
 namespace LingoValues {

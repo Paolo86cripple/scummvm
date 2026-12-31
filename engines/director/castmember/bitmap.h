@@ -30,6 +30,8 @@ class ImageDecoder;
 
 namespace Director {
 
+class ImageObject;
+
 class BitmapCastMember : public CastMember {
 public:
 	BitmapCastMember(Cast *cast, uint16 castId);	// An empty one, as made by new()
@@ -50,7 +52,8 @@ public:
 	bool hasProp(const Common::String &propName) override;
 	Datum getProp(const Common::String &propName) override;
 	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
-	Datum getImage();
+	// The part without the white border, empty if all of it is white
+	static Common::Rect getNonWhiteRect(const Graphics::Surface &surface);
 	bool hasField(int field) override;
 	Datum getField(int field) override;
 	void setField(int field, const Datum &value) override;
@@ -62,10 +65,20 @@ public:
 
 	Graphics::Surface *getRGBImage() override;
 	void getPaletteColors(const byte *&colors, uint &count);
-	PictureReference *getPicture() const;
+	PictureReference *getPicture();
 	void setPicture(PictureReference &picture);
+	void trimPicture();
+	void fitToPicture();
+	void convertToStage();
 	void setPicture(Image::ImageDecoder &image, bool adjustSize);
 
+	// For image objects, which read and change it. It has either 8 bits or is
+	// 32-bit RGBA. Returns nullptr if there is none.
+	Graphics::Surface *getImageSurface();
+	void setImage(const ImageObject &image);
+	void setImageModified();	// After changing its pixels
+
+	Common::Point getLingoOrigin() const;
 	Common::Point getRegistrationOffset() override;
 	Common::Point getRegistrationOffset(int16 width, int16 height) override;
 

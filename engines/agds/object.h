@@ -22,6 +22,8 @@
 #ifndef OBJECT_H
 #define OBJECT_H
 
+#include "agds/light.h"
+#include "agds/walkSounds.h"
 #include "common/array.h"
 #include "common/hash-str.h"
 #include "common/hashmap.h"
@@ -71,6 +73,8 @@ private:
 	ManagedSurfacePtr _rotatedPicture;
 	RegionPtr _region;
 	RegionPtr _trapRegion;
+	Common::Rect _rainArea;
+	Light _light;
 	AnimationPtr _animation;
 	AnimationPtr _mouseCursor;
 	Common::Point _pos, _animationPos, _offset;
@@ -91,10 +95,12 @@ private:
 	int _alpha;
 	int _scale;
 	uint _locked;
+	int _refCount;
 	bool _alive;
 	bool _persistent;
 	bool _allowInitialise;
-	bool _ignoreRegion;
+	bool _activeWhenMouseDisabled;
+	WalkSounds _walkSounds;
 	int _version;
 
 private:
@@ -105,6 +111,20 @@ private:
 public:
 	Object(const Common::String &name, Common::SeekableReadStream &stream, int version);
 	~Object();
+
+	int refCount() const {
+		return _refCount;
+	}
+	void addRef(int count = 1) {
+		_refCount += count;
+	}
+	// returns the number of references left
+	int release() {
+		return --_refCount;
+	}
+	void resetRefs() {
+		_refCount = 0;
+	}
 
 	bool allowInitialise() const {
 		return _allowInitialise;
@@ -120,12 +140,21 @@ public:
 		return _persistent;
 	}
 
-	void ignoreRegion(bool ignoreRegion) {
-		_ignoreRegion = ignoreRegion;
+	void activeWhenMouseDisabled(bool active) {
+		_activeWhenMouseDisabled = active;
 	}
-	bool ignoreRegion() const {
-		return _ignoreRegion;
+	bool acceptsMouse(bool mouseAreasDisabled) const {
+		return !mouseAreasDisabled || _activeWhenMouseDisabled;
 	}
+
+	WalkSounds &walkSounds() {
+		return _walkSounds;
+	}
+	const WalkSounds &walkSounds() const {
+		return _walkSounds;
+	}
+
+	bool pointInRegion(Common::Point pos) const;
 
 	void readStringTable(unsigned resOffset, uint16 resCount);
 	const StringEntry &getString(uint16 index) const;
@@ -258,6 +287,19 @@ public:
 		return _handlerC1;
 	}
 
+	bool isUserActionHandler(uint ip) const {
+		if (ip == 0)
+			return false;
+		if (ip == _clickHandler || ip == _examineHandler || ip == _userUseHandler ||
+			ip == _throwHandler || ip == _useOnHandler || ip == _handlerC1)
+			return true;
+		for (auto &handler : _useHandlers) {
+			if (handler._value == ip)
+				return true;
+		}
+		return false;
+	}
+
 	void setTrapHandler(uint ip, RegionPtr region) {
 		_trapHandler = ip;
 		_trapRegion = region;
@@ -267,7 +309,22 @@ public:
 
 	uint getTrapHandler() const { return _trapHandler; }
 
-	void paint(AGDSEngine &engine, Graphics::Surface &backbuffer, Common::Point pos) const;
+	void light(const Light &light) {
+		_light = light;
+	}
+	const Light &light() const {
+		return _light;
+	}
+
+	void rainArea(const Common::Rect &area) {
+		_rainArea = area;
+	}
+
+	const Common::Rect &rainArea() const {
+		return _rainArea;
+	}
+
+	void paint(AGDSEngine &engine, Graphics::Surface &backbuffer, Common::Point origin) const;
 
 	void moveTo(Common::Point pos);
 

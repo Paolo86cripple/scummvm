@@ -63,6 +63,8 @@ class Screen {
 	ObjectPtr _object;
 	Object *_background;
 	Common::Point _scroll;
+	bool _centered;
+	int _directionX, _directionY;
 	Common::String _name;
 	ScreenLoadingType _loadingType;
 	Common::String _previousScreen;
@@ -72,6 +74,11 @@ class Screen {
 	bool _applyingPatch;
 	int _characterNear, _characterFar;
 	int _fade;
+	int _height;
+
+	bool isBetterHit(const ObjectPtr &object, const ObjectPtr &best) const;
+	// on-screen part of the rain, empty if it is not raining here
+	Common::Rect visibleRainArea() const;
 
 public:
 	struct KeyHandler {
@@ -93,12 +100,20 @@ public:
 		_fade = fade;
 	}
 
+	int characterNear() const {
+		return _characterNear;
+	}
 	void setCharacterNearFar(int near, int far) {
 		_characterNear = near;
 		_characterFar = far;
 	}
 
 	float getZScale(int y) const;
+
+	// background height, at least the display height
+	int height() const {
+		return _height;
+	}
 
 	bool applyingPatch() const {
 		return _applyingPatch;
@@ -136,23 +151,21 @@ public:
 		return _animations;
 	}
 	void scrollTo(Common::Point scroll);
+	void centerOnce(Common::Point pos);
+	void keepInView(Common::Point pos);
+	void follow(Common::Point pos, int direction, Common::Point step);
 	Common::Point scrollPosition() const {
 		return _scroll;
 	}
 
 	bool add(ObjectPtr object);
 	void add(AnimationPtr animation);
-	bool remove(const AnimationPtr &animation);
+	bool contains(const AnimationPtr &animation) const;
+	void remove(const AnimationPtr &animation);
 
-	void update(const ObjectPtr &object) {
-		bool found = remove(object);
-		if (found)
-			add(object);
-	}
+	void update(const ObjectPtr &object);
 
-	void setBackground(Object *object) {
-		_background = object;
-	}
+	void setBackground(Object *object);
 
 	bool remove(const Common::String &name);
 	bool remove(const ObjectPtr &object);
@@ -160,6 +173,11 @@ public:
 	void tick();
 	void paint(Graphics::Surface &backbuffer) const;
 	Common::Array<ObjectPtr> find(Common::Point pos) const;
+	ObjectPtr findWalkSurface(Common::Point pos) const;
+	ObjectPtr findTrap(Common::Point pos) const;
+	bool hasRain() const {
+		return !visibleRainArea().isEmpty();
+	}
 	ObjectPtr find(const Common::String &name);
 	KeyHandler findKeyHandler(const Common::String &keyName);
 	AnimationPtr findAnimationByPhaseVar(const Common::String &phaseVar);

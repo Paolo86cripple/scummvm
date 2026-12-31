@@ -111,12 +111,15 @@ public:
 
 	void loadCastLibMapping(Common::SeekableReadStreamEndian &stream);
 	bool loadArchive();
+	int getInvertStyleVW() const;
 	void setArchive(Common::SharedPtr<Archive> archive);
 	Common::SharedPtr<Archive> getArchive() const { return _movieArchive; };
 	Common::String getMacName() const { return _macName; }
 	Window *getWindow() const { return _window; }
 	DirectorEngine *getVM() const { return _vm; }
 	Cast *getCast() const { return _casts.getValOrDefault(DEFAULT_CAST_LIB, nullptr); }
+	bool hasInkLimitations() const;	// Since D7 a movie can do without those of D6
+	void setInkLimitations(bool isEnabled);
 	Cast *getCast(CastMemberID memberID);
 	Cast *getCastByLibResourceID(uint32 libresourceID);
 	Cast *getSharedCast() const { return _sharedCast; }
@@ -174,15 +177,21 @@ public:
 	Common::Platform _platform;
 	Common::Rect _movieRect;
 	uint16 _lastClickedSpriteId;
+	// The channel of the video whose control bar has been clicked
+	int _controlBarChannel;
+	bool _controlBarDragged;
+	bool processControlBar(const Common::Event &event);
+	bool leaveField();
 	uint16 _currentHoveredSpriteId;
 	uint _currentSpriteNum;
+	uint16 _currentMouseDownChannelId;
 	CastMemberID _currentMouseDownCastID;
 	CastMemberID _currentMouseDownSpriteScriptID;
-	bool _currentMouseDownSpriteImmediate;
+	bool _currentMouseDownSpriteImmediate = false;
 	CastMemberID _currentKeyDownCastID;
 	CastMemberID _currentKeyDownSpriteScriptID;
-	bool _currentKeyDownSpriteImmediate;
 	uint16 _currentEditableTextChannel;
+	int _keyboardFocusSprite = -1;	// See TextXtra::getKeyboardFocus()
 	uint32 _lastEventTime;
 	uint32 _lastRollTime;
 	uint32 _lastClickTime;
@@ -194,6 +203,7 @@ public:
 	uint32 _stageColor;
 	Cast *_sharedCast;
 	bool _allowOutdatedLingo;
+	bool _useFastQuads = false;	// D7+
 	bool _remapPalettesWhenNeeded;
 	bool _updateMovieEnabled;
 	bool _preLoadEventAbort; // no-op, everything is always preloaded
@@ -203,6 +213,7 @@ public:
 	CastMemberID _defaultPalette;
 
 	bool _videoPlayback;
+	bool _updateLock = false;	// score recording does not show the frames
 
 	int _nextEventId;
 	Common::Queue<LingoEvent> _inputEventQueue;
@@ -230,6 +241,9 @@ public:
 	// or recolour it.
 	bool _isEmbedded = false;
 
+	// An embedded movie whose channels are drawn above those of the stage, see overview.cpp
+	bool _isClip = false;
+
 	// For an embedded movie, the movie that hosts it. Its scripts share the
 	// host's handler scope, so getHandler() falls back to the parent.
 	Movie *_parentMovie = nullptr;
@@ -250,6 +264,8 @@ private:
 	bool _mouseDownWasInButton;
 	Channel *_currentDraggedChannel;
 	Common::Point _draggingSpriteOffset;
+	Common::Point _lastDragPos;
+	void dragSprite(const Common::Point &mousePos);
 };
 
 } // End of namespace Director

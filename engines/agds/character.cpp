@@ -25,6 +25,7 @@
 #include "agds/object.h"
 #include "agds/region.h"
 #include "agds/resourceManager.h"
+#include "agds/systemVariable.h"
 #include "common/array.h"
 #include "common/debug.h"
 #include "common/stream.h"
@@ -37,7 +38,7 @@ namespace AGDS {
 
 Character::Character(AGDSEngine *engine, const Common::String &name) : _engine(engine), _object(), _animation(nullptr), _jokes(false),
 																	   _name(name),
-																	   _enabled(true), _visible(false), _stopped(false), _shown(false),
+																	   _enabled(0), _visible(0), _stopped(false), _onScreen(false),
 																	   _phase(-1), _frames(0), _direction(-1), _movementDirections(0),
 																	   _description(nullptr), _standing(false),
 																	   _walkState(kWalkIdle), _targetDir(-1), _pathIndex(0),
@@ -71,7 +72,7 @@ void Character::load(Common::SeekableReadStream &stream) {
 	while (stream.pos() < stream.size()) {
 		uint size = stream.readUint32LE();
 		uint index = stream.readUint16LE();
-		debug("header size %u, index: %u", size, index);
+		debug(8, "header size %u, index: %u", size, index);
 
 		uint16 frames = stream.readUint16LE();
 		uint16 format = stream.readUint16LE();
@@ -79,13 +80,13 @@ void Character::load(Common::SeekableReadStream &stream) {
 
 		AnimationDescription animation;
 		animation.filename = filename;
-		debug("%s:%u: animation %s, frames: %d, format: %d", _name.c_str(), _animations.size(), animation.filename.c_str(), frames, format);
+		debug(8, "%s:%u: animation %s, frames: %d, format: %d", _name.c_str(), _animations.size(), animation.filename.c_str(), frames, format);
 		while (frames--) {
 			int x = stream.readSint16LE();
 			int y = stream.readSint16LE();
 			uint w = stream.readUint32LE();
 			uint h = stream.readUint32LE();
-			stream.readUint32LE(); // bit depth
+			stream.readUint32LE();             // bit depth
 			int cropX = stream.readSint32LE(); // position of the crop inside the FLIC frame
 			int cropY = stream.readSint32LE();
 			stream.readUint32LE(); // in-memory pixel pointer slot
@@ -93,15 +94,15 @@ void Character::load(Common::SeekableReadStream &stream) {
 			stream.readByte();
 			uint canvasW = stream.readUint32LE(); // logical canvas width
 			uint canvasH = stream.readUint32LE(); // logical canvas height
-			stream.readUint32LE(); // CDCDCDCD
-			int offX = stream.readSint32LE(); // anchor tweak inside canvas
+			stream.readUint32LE();                // CDCDCDCD
+			int offX = stream.readSint32LE();     // anchor tweak inside canvas
 			int offY = stream.readSint32LE();
 			stream.readUint32LE(); // CDCDCDCD
 			uint unk11 = stream.readByte();
 			stream.readUint32LE(); // CDCDCDCD
 			AnimationDescription::Frame frame = {x, y, w, h, canvasW, canvasH, offX, offY, cropX, cropY};
 			animation.frames.push_back(frame);
-			debug("frame %d, %d, %dx%d canvas %ux%u off %d,%d crop %d,%d (unk %u)",
+			debug(8, "frame %d, %d, %dx%d canvas %ux%u off %d,%d crop %d,%d (unk %u)",
 				  x, y, w, h, canvasW, canvasH, offX, offY, cropX, cropY, unk11);
 		}
 		_animations[index] = animation;
@@ -115,9 +116,109 @@ void Character::associate(const Common::String &name) {
 
 void Character::visible(bool visible) {
 	if (visible) {
-		_shown = true;
+		if (_visible == 0)
+			addToScreen();
+		if (_visible < 1)
+			++_visible;
+	} else {
+		if (_visible == 1 && _onScreen) {
+			interrupt();
+			_onScreen = false;
+		}
+		--_visible;
 	}
-	_visible = visible;
+}
+
+void Character::addToScreen() {
+	auto screen = _engine->getCurrentScreen();
+	RegionPtr region = screen ? screen->region() : RegionPtr();
+	if (!region || region->empty())
+		return;
+
+	if (!_onScreen) {
+		if (region->walkPointInside(_pos) < 1)
+			_pos = region->center;
+		_onScreen = true;
+		if (!_animation)
+			direction(_direction < 0 ? 0 : _direction);
+	}
+	screen->centerOnce(_pos);
+}
+
+void Character::position(Common::Point pos) {
+	cancelWalk();
+	_pos = pos;
+
+	auto screen = _engine->getCurrentScreen();
+	if (_onScreen && screen)
+		screen->keepInView(_pos);
+}
+
+int Character::frameCount(int phase) const {
+	const AnimationDescription *desc = animationDescription(animIndexFor(_direction, phase));
+	return desc ? (int)desc->frames.size() : 0;
+}
+
+bool Character::leaveAlmostDone() const {
+	if (_pathIndex < _path.size())
+		return false;
+
+	return _cyclesA * frameCount(1) + _cyclesB * frameCount(2) < 21;
+}
+
+int Character::AnimationDescription::averageStepX() const {
+	if (frames.empty())
+		return 0;
+
+	int total = 0, last = 0;
+	for (auto &frame : frames) {
+		total += ABS(frame.x - last);
+		last = frame.x;
+	}
+	return total / (int)frames.size();
+}
+
+int Character::AnimationDescription::averageStepY() const {
+	if (frames.empty())
+		return 0;
+
+	int total = 0, last = 0;
+	for (auto &frame : frames) {
+		total += ABS(frame.y - last);
+		last = frame.y;
+	}
+	return total / (int)frames.size();
+}
+
+Common::Point Character::scrollStep() const {
+	const float scale = perspectiveScale();
+	const int factor = _engine->getSystemVariable("scroll_factor")->getInteger() + 100;
+	const AnimationDescription *side = animationDescription(animIndexFor(4, phased() ? 3 : 0));
+	const AnimationDescription *up = animationDescription(animIndexFor(0, phased() ? 3 : 0));
+	int x = (int)((side ? side->averageStepX() : 0) * scale) * factor / 100 + 1;
+	int y = (int)((up ? up->averageStepY() : 0) * scale) + 1;
+	return Common::Point(x, y);
+}
+
+void Character::interrupt() {
+	if (_walkState == kWalkIdle && !_jokes)
+		return;
+
+	if (_walkState == kWalkTurning)
+		_direction = _targetDir;
+	else if (_walkState != kWalkIdle && _finalDir >= 0 && _finalDir <= 15)
+		_direction = _finalDir;
+	cancelWalk();
+	_walkPhase = 0;
+	_jokes = false;
+	_phase = -1;
+	_frames = 0;
+	direction(_direction);
+
+	if (!_processName.empty()) {
+		_engine->reactivate(_processName, "Character::interrupt");
+		_processName.clear();
+	}
 }
 
 void Character::loadState(Common::ReadStream &stream) {
@@ -127,8 +228,8 @@ void Character::loadState(Common::ReadStream &stream) {
 	debug("character at %d, %d, dir: %d", x, y, dir);
 	position(Common::Point(x, y));
 	direction(dir);
-	_visible = stream.readUint16LE();
-	_enabled = stream.readUint16LE();
+	_visible = stream.readSint16LE();
+	_enabled = stream.readSint16LE();
 }
 
 void Character::saveState(Common::WriteStream &stream) const {
@@ -151,7 +252,7 @@ bool Character::direction(int dir) {
 	// out-of-range directions fall back to 8 (facing camera), like the original
 	if (dir < 0 || dir > 15) {
 		warning("Character %s: direction %d out of range, defaulting to 8",
-		        _object ? _object->getName().c_str() : "?", dir);
+				_object ? _object->getName().c_str() : "?", dir);
 		dir = 8;
 	}
 
@@ -160,12 +261,46 @@ bool Character::direction(int dir) {
 	return animate(animIndexFor(dir, 0), 100, false);
 }
 
+bool Character::turn(const Common::String &processName, int dir) {
+	if (_movementDirections == 8 && dir >= 0)
+		dir &= ~1;
+	if (dir < 0 || dir > 15 || _direction < 0 || dir == _direction || _walkState != kWalkIdle || _jokes) {
+		direction(dir);
+		return false;
+	}
+	notifyProcess(processName);
+	_targetDir = dir;
+	_walkState = kWalkTurning;
+	return true;
+}
+
 void Character::notifyProcess(const Common::String &name) {
-	debug("%s:notifyProcess %s", _name.c_str(), name.c_str());
-	if (!_processName.empty())
-		_engine->reactivate(name, "Character::notifyProcess", false);
+	debug(AGDSEngine::kScriptDebugLevel, "%s:notifyProcess %s", _name.c_str(), name.c_str());
+	if (name.empty())
+		return;
+
+	if (_processName != name)
+		_engine->reactivate(_processName, "Character::notifyProcess", false);
 
 	_processName = name;
+}
+
+void Character::releaseWaiting() {
+	_engine->resetUserActionOrReactivate(_processName);
+	_processName.clear();
+}
+
+bool Character::stopWaiting() {
+	if (_walkState == kWalkLeaving || _walkState == kWalkLeavePending) {
+		auto screen = _engine->getCurrentScreen();
+		RegionPtr region = screen ? screen->region() : RegionPtr();
+		if (_engine->activeCurtain() || !region || region->walkPointInside(_pos) < 1)
+			return false;
+		_processName.clear();
+		requestStop(-1);
+	}
+	_processName.clear();
+	return true;
 }
 
 // --- Walking (faithful reimplementation of the original state machine) ---
@@ -192,11 +327,11 @@ int Character::perspectiveScalePermyriad(int y) const {
 int Character::scaleForSegmentY(int simY, int targetY) const {
 	int y;
 	if (_direction == 4 || _direction == 12)
-		y = _pos.y;                                    // horizontal
+		y = _pos.y; // horizontal
 	else if (_direction <= 3 || _direction >= 13)
-		y = MAX(simY, targetY);                        // walking up
+		y = MAX(simY, targetY); // walking up
 	else
-		y = MIN(simY, targetY);                        // walking down
+		y = MIN(simY, targetY); // walking down
 	return perspectiveScalePermyriad(y);
 }
 
@@ -208,17 +343,21 @@ Common::Point Character::totalDisp(int dir, int phase) const {
 	return Common::Point(f.x, f.y);
 }
 
-void Character::checkTrapRegions() {
+void Character::checkTrapRegion() {
 	auto *screen = _engine->getCurrentScreen();
 	if (!screen)
 		return;
-	auto objects = screen->find(_pos);
-	for (auto &object : objects) {
-		auto region = object->getTrapRegion();
-		if (region && region->pointIn(_pos)) {
-			debug("starting trap process");
-			_engine->runProcess(object, object->getTrapHandler());
-		}
+
+	ObjectPtr previous = _trapObject;
+	_trapObject.reset();
+	auto object = screen->findTrap(_pos);
+	if (!object || !object->getTrapHandler())
+		return;
+
+	_trapObject = object;
+	if (object != previous && !_engine->hasProcess(object->getName(), object->getTrapHandler())) {
+		debug("starting trap process");
+		_engine->runProcess(object, object->getTrapHandler());
 	}
 }
 
@@ -498,7 +637,7 @@ void Character::advanceWalkFrame() {
 		auto screen = _engine->getCurrentScreen();
 		RegionPtr region = screen ? screen->region() : RegionPtr();
 		bool pending = _walkState == kWalkRemovePending || _walkState == kWalkLeavePending ||
-		               _walkState == kWalkStopPending;
+					   _walkState == kWalkStopPending;
 		if (pending && region && region->walkPointInside(_pos) > 0) {
 			_walkPhase = -1;
 		} else {
@@ -510,6 +649,42 @@ void Character::advanceWalkFrame() {
 		}
 		_phase = 1;
 	}
+	if (_walkPhase >= 0)
+		playStepSound();
+}
+
+static int distanceVolume(int distance, int range, int divisor) {
+	range = MAX(range, 0);
+	if (distance <= range)
+		return 100;
+	auto d = (distance - range);
+	return MAX(100 - d * d / divisor, 0);
+}
+
+void Character::playStepSound() {
+	auto screen = _engine->getCurrentScreen();
+	if (!screen)
+		return;
+
+	ObjectPtr surface = screen->findWalkSurface(_pos);
+	const WalkSounds &sounds = surface ? surface->walkSounds() : _walkSounds;
+	int group = sounds.get(animIndexFor(_direction, _walkPhase), _phase);
+	if (group < 0)
+		return;
+
+	RegionPtr region = screen->region();
+	int nearZ = screen->characterNear();
+	if (region)
+		nearZ = MAX<int>(nearZ, region->topLeft().y);
+
+	SoundManager &soundManager = _engine->soundManager();
+	int volume = distanceVolume(screen->height() - _pos.y, nearZ, 400);
+	volume = volume * perspectiveScalePermyriad(_pos.y) / 10000 * soundManager.stepVolume() / 100;
+
+	int x = _pos.x - screen->scrollPosition().x;
+	int left = distanceVolume(x, 400, 1000) * volume / 100;
+	int right = distanceVolume(g_system->getWidth() - x, 400, 2000) * volume / 100;
+	soundManager.playRandomFromGroup(group, left, right);
 }
 
 bool Character::walkTickAdvance() {
@@ -544,8 +719,8 @@ bool Character::walkTickAdvance() {
 		int idx = CLIP(_phase, 0, (int)_description->frames.size() - 1);
 		const AnimationDescription::Frame &f = _description->frames[idx];
 		int sc = _cycleScales.empty()
-		             ? 10000
-		             : _cycleScales[CLIP(_scaleIdx, 0, (int)_cycleScales.size() - 1)];
+					 ? 10000
+					 : _cycleScales[CLIP(_scaleIdx, 0, (int)_cycleScales.size() - 1)];
 		_pos.x = _segStart.x + _corrX + _cycleErrX + (int)scalePermyriad(f.x, sc);
 		_pos.y = _segStart.y + _corrY + _cycleErrY + (int)scalePermyriad(f.y, sc);
 	}
@@ -578,8 +753,15 @@ void Character::arrive(int prevState) {
 	_walkPhase = 0;
 	_phase = 0;
 	direction(_direction); // reload the standing pose
-	checkTrapRegions();
-	// the waiting process is reactivated by tick() now that we are idle
+}
+
+void Character::restartWalk(const Common::String &processName, Common::Point dst, int dir, bool userMove, bool leave) {
+	moveTo(processName, dst, dir, userMove, leave);
+	if (_walkState == kWalkIdle) {
+		_walkPhase = 0;
+		_phase = 0;
+		direction(_direction);
+	}
 }
 
 void Character::walkingTick() {
@@ -602,7 +784,7 @@ void Character::walkingTick() {
 			_walkState = kWalkIdle;
 			Common::String proc = _processName;
 			_processName.clear();
-			moveTo(proc, _finalTarget, _finalDir, _exactMove);
+			restartWalk(proc, _finalTarget, _finalDir, _exactMove, false);
 			return;
 		}
 		_phase = 0;
@@ -615,7 +797,7 @@ void Character::walkingTick() {
 			_walkState = kWalkIdle;
 			Common::String proc = _processName;
 			_processName.clear();
-			moveTo(proc, _finalTarget, _finalDir, false, true);
+			restartWalk(proc, _finalTarget, _finalDir, false, true);
 			return;
 		}
 		_phase = 0;
@@ -630,12 +812,12 @@ void Character::walkingTick() {
 		Common::Point d = totalDisp(_direction, _walkPhase < 0 ? 0 : _walkPhase);
 		int sc = _cycleScales.empty() ? 10000 : _cycleScales[0];
 		Common::Point t(_pos.x + (int)scalePermyriad(d.x, sc),
-		                _pos.y + (int)scalePermyriad(d.y, sc));
+						_pos.y + (int)scalePermyriad(d.y, sc));
 		_finalTarget = t;
 		if (region && region->walkPointInside(t) > 0) {
 			Common::String proc = _processName;
 			_processName.clear();
-			moveTo(proc, t, _finalDir);
+			restartWalk(proc, t, _finalDir, false, false);
 			return;
 		}
 		_walkPhase = 0;
@@ -654,8 +836,6 @@ void Character::walkingTick() {
 		if (snap)
 			_pos = savedTarget; // land exactly on the waypoint
 		arrive(prevState);
-	} else {
-		loadWalkAnim(); // resync the displayed frame with the new segment
 	}
 }
 
@@ -666,7 +846,6 @@ void Character::turnOneStep() {
 		_direction = (_direction == 0) ? 16 - step : _direction - step;
 	else
 		_direction = (_direction == 16 - step) ? 0 : _direction + step;
-	loadWalkAnim(); // refresh the sprite in the new facing, same phase/frame
 }
 
 void Character::walkUpdateTick() {
@@ -699,8 +878,8 @@ void Character::stopMoving(bool force) {
 		return;
 	}
 	bool deferred = (_walkState == kWalkRemovePending || _walkState == kWalkLeavePending ||
-	                 _walkState == kWalkStopPending) &&
-	                !force;
+					 _walkState == kWalkStopPending) &&
+					!force;
 	if (!deferred) {
 		_path.clear();
 		_pathIndex = 0;
@@ -737,6 +916,7 @@ void Character::requestStop(int dir) {
 		}
 		return;
 	default:
+		releaseWaiting();
 		if (_walkPhase >= 3) // already finishing a stop animation
 			return;
 		_walkState = kWalkStopPending;
@@ -746,22 +926,23 @@ void Character::requestStop(int dir) {
 }
 
 bool Character::moveTo(const Common::String &processName, Common::Point dst, int dir,
-                       bool userMove, bool leave) {
-	if (!_visible || !_enabled)
+					   bool userMove, bool leave) {
+	if (!active())
 		return false;
 
 	debug("character move %d,%d dir %d user %d leave %d", dst.x, dst.y, dir, userMove, leave);
+	bool sameWalk = _walkState == kWalkWalking && !leave && dst == _finalTarget;
+	if (_walkState != kWalkIdle && _walkState != kWalkTurning && !sameWalk)
+		releaseWaiting();
 	notifyProcess(processName);
-	_shown = true;
+	addToScreen();
 
 	auto *screen = _engine->getCurrentScreen();
 	RegionPtr region = screen ? screen->region() : RegionPtr();
 	if (!region || region->empty()) {
 		// no walk region on this screen: legacy teleport
 		_pos = dst;
-		bool r = direction(dir);
-		checkTrapRegions();
-		return r;
+		return direction(dir);
 	}
 
 	Common::Point clickPos = dst;
@@ -831,11 +1012,14 @@ bool Character::moveTo(const Common::String &processName, Common::Point dst, int
 		if (ok)
 			ok = region->buildWalkPath(_path, _pos, p);
 		if (ok && _path.size() >= 2 &&
-		    wDistSq(_path[_path.size() - 1], _path[_path.size() - 2]) < 169.0) // < 13 px
+			wDistSq(_path[_path.size() - 1], _path[_path.size() - 2]) < 169.0) // < 13 px
 			_path.pop_back();
 		if (!ok || _path.size() < 2) {
+			debug("character move failed: from %d,%d to %d,%d, fallback %d,%d, path size %u",
+				  _pos.x, _pos.y, clickPos.x, clickPos.y, p.x, p.y, _path.size());
 			_path.clear();
-			_processName.clear(); // nothing to wait for
+			if (!processName.empty())
+				_processName.clear(); // nothing to wait for
 			return false;
 		}
 		dst = p;
@@ -863,9 +1047,10 @@ bool Character::moveTo(const Common::String &processName, Common::Point dst, int
 
 void Character::pointTo(const Common::String &processName, Common::Point dst) {
 	debug("character point to %d,%d, process: %s", dst.x, dst.y, processName.c_str());
+	if (_walkState != kWalkIdle && _walkState != kWalkTurning)
+		releaseWaiting();
 	notifyProcess(processName);
-	_shown = true;
-	if (_walkState == kWalkIdle && !_jokes && dst != _pos) {
+	if (_walkState == kWalkIdle && !_jokes && _direction >= 0 && dst != _pos) {
 		int dir = getDirectionForMovement(Common::Point(dst.x - _pos.x, dst.y - _pos.y));
 		if (_movementDirections == 8)
 			dir &= ~1;
@@ -880,7 +1065,7 @@ void Character::pointTo(const Common::String &processName, Common::Point dst) {
 }
 
 bool Character::animate(int animIndex, int speed, bool jokes) {
-	if (animIndex == -1 || !_enabled)
+	if (animIndex == -1)
 		return false;
 
 	if (_stopped) {
@@ -901,7 +1086,6 @@ bool Character::animate(int animIndex, int speed, bool jokes) {
 		return false;
 	}
 	_description = description;
-	_shown = true;
 	_animation = animation;
 	_animation->speed(speed);
 	_animation->rewind();
@@ -914,7 +1098,7 @@ bool Character::animate(int animIndex, int speed, bool jokes) {
 		_jokesDirection = animIndex;
 	// apply the perspective scale now: paint() can run before the next tick()
 	_animation->scale(perspectiveScale());
-	debug("character animation frames: %d, enabled: %d, visible: %d", _frames, _enabled, _visible);
+	debug(AGDSEngine::kScriptDebugLevel, "character animation frames: %d, enabled: %d, visible: %d", _frames, _enabled, _visible);
 	return true;
 }
 
@@ -937,6 +1121,10 @@ float Character::perspectiveScale() const {
 
 bool Character::animate(Common::Point pos, int direction, int speed) {
 	debug("animate character: %d,%d %d %d", pos.x, pos.y, direction, speed);
+	if (!active())
+		return false;
+
+	addToScreen();
 	auto ok = animate(direction, speed, true);
 	if (!ok)
 		return false;
@@ -956,10 +1144,18 @@ void Character::leave(const Common::String &processName) {
 }
 
 void Character::tick(bool reactivate) {
-	if (!active())
-		return;
-
 	walkUpdateTick();
+
+	if (_walkState != kWalkIdle && !_jokes)
+		loadWalkAnim();
+
+	auto screen = _engine->getCurrentScreen();
+	if (screen && _onScreen && walking() && _walkState != kWalkTurning && !_jokes)
+		screen->follow(_pos, _direction, scrollStep());
+
+	if (screen && _walkState == kWalkLeaving && screen->fade() != 100 &&
+		!_engine->activeCurtain() && leaveAlmostDone())
+		_engine->curtain(Common::String(), false);
 
 	if (_animation) {
 		_animation->scale(perspectiveScale());
@@ -980,14 +1176,14 @@ void Character::tick(bool reactivate) {
 	}
 
 	if (_walkState == kWalkIdle &&
-	    reactivate && !_processName.empty() && !_engine->activeCurtain()) {
+		reactivate && !_processName.empty() && !_engine->activeCurtain()) {
 		_engine->reactivate(_processName, "Character::tick");
 		_processName.clear();
 	}
 }
 
 bool Character::pointIn(Common::Point pos) const {
-	if (!_animation)
+	if (!onScreen() || !_animation)
 		return false;
 
 	Common::Rect rect(_animation->width(), _animation->height());
@@ -1048,30 +1244,83 @@ Common::Point Character::animationPosition() const {
 }
 
 void Character::paint(Graphics::Surface &backbuffer, Common::Point pos) const {
-	if (!_enabled || !visible() || !_animation)
+	if (!onScreen() || !_animation)
 		return;
 
 	pos += animationPosition();
 
-	int fogAlpha = 0;
-	if (_fog) {
-		auto z = this->z();
-		if (z >= _fogMinZ && z < _fogMaxZ) {
-			fogAlpha = 255 * (z - _fogMinZ) / (_fogMaxZ - _fogMinZ);
-		} else if (z >= _fogMaxZ) {
-			fogAlpha = 255;
+	Graphics::ManagedSurface tinted;
+	const bool isTinted = tintFrame(tinted);
+	_animation->paint(backbuffer, pos, isTinted ? &tinted : nullptr);
+}
+
+int Character::fogAlpha() const {
+	const int z = this->z();
+	if (!_fog || z < _fogMinZ)
+		return 0;
+	return z < _fogMaxZ ? 255 * (z - _fogMinZ) / (_fogMaxZ - _fogMinZ) : 255;
+}
+
+static void applyFog(Graphics::ManagedSurface &frame, const Graphics::ManagedSurface &fog, Common::Point origin, int alpha) {
+	const int width = MIN<int>(frame.w, fog.w - origin.x);
+	const int height = MIN<int>(frame.h, fog.h - origin.y);
+	for (int y = 0; y < height; ++y) {
+		for (int x = 0; x < width; ++x) {
+			uint32 *pixel = static_cast<uint32 *>(frame.getBasePtr(x, y));
+			uint8 a, r, g, b;
+			frame.format.colorToARGB(*pixel, a, r, g, b);
+			if (!isTintable(a, r, g, b))
+				continue;
+
+			uint8 fogR, fogG, fogB;
+			fog.format.colorToRGB(fog.getPixel(origin.x + x, origin.y + y), fogR, fogG, fogB);
+			r = (r * (255 - alpha) + fogR * alpha) / 255;
+			g = (g * (255 - alpha) + fogG * alpha) / 255;
+			b = (b * (255 - alpha) + fogB * alpha) / 255;
+			*pixel = frame.format.ARGBToColor(a, r, g, b);
 		}
 	}
-	_animation->paint(backbuffer, pos, _fog.get(), fogAlpha);
+}
+
+bool Character::tintFrame(Graphics::ManagedSurface &tinted) const {
+	auto screen = _engine->getCurrentScreen();
+	auto frame = _animation->currentFrame();
+	if (!screen || !frame)
+		return false;
+
+	bool copied = false;
+	const int alpha = fogAlpha();
+	if (alpha > 0) {
+		tinted.copyFrom(*frame);
+		copied = true;
+		applyFog(tinted, *_fog, screen->scrollPosition(), alpha);
+	}
+
+	const int characterZ = z();
+	for (const auto &object : screen->children()) {
+		const Light &light = object->light();
+		if (!object->alive() || !light.affects(characterZ))
+			continue;
+
+		if (!copied) {
+			tinted.copyFrom(*frame);
+			copied = true;
+		}
+		light.apply(tinted, _pos, characterZ, object->region().get());
+	}
+	return copied;
 }
 
 int Character::z() const {
-	return g_system->getHeight() - _pos.y;
+	auto screen = _engine->getCurrentScreen();
+	int height = screen ? screen->height() : g_system->getHeight();
+	return MAX(height - _pos.y, 1);
 }
 
 void Character::reset() {
 	_fog.reset();
-	_shown = false;
+	_onScreen = false;
+	_processName.clear();
 	_animation.reset();
 	_description = nullptr;
 	_phase = -1;

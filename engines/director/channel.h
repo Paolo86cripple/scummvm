@@ -36,6 +36,7 @@ namespace Director {
 class Sprite;
 class Cursor;
 class Score;
+class DigitalVideoCastMember;
 
 class Channel {
 public:
@@ -44,15 +45,21 @@ public:
 	Channel& operator=(const Channel &channel);
 	~Channel();
 
+	struct BitmapInk {
+		InkType ink;
+		bool blend;	// the blend percentage counts
+		bool matte;
+	};
+	BitmapInk getBitmapInk() const;
 	DirectorPlotData getPlotData();
 	const Graphics::Surface *getMask(bool forceMatte = false);
+	const Graphics::Surface *getDrawnMatte();
 
 	inline int getWidth() { return _sprite->_width; };
 	inline int getHeight() { return _sprite->_height; };
 	inline Common::Point getPosition() { return _sprite->getPosition(); };
 	// Return the area of screen to be used for drawing content.
-	inline Common::Rect getBbox(bool unstretched = false) { return _sprite->getBbox(unstretched); };
-	Common::Rect getRollOverBbox();
+	Common::Rect getBbox(bool unstretched = false);
 
 	bool isStretched();
 	bool isDirty(Sprite *nextSprite = nullptr);
@@ -68,10 +75,13 @@ public:
 
 	inline void setWidth(int w) { _sprite->setWidth(w); replaceWidget(); setNeedsDraw(); };
 	inline void setHeight(int h) { _sprite->setHeight(h); replaceWidget(); setNeedsDraw(); };
-	inline void setBbox(int l, int t, int r, int b) { _sprite->setBbox(l, t, r, b); replaceWidget(); setNeedsDraw(); };
+	inline void setBbox(int l, int t, int r, int b) { _sprite->setBbox(l, t, r, b); replaceWidget(); updateTextCast(); setNeedsDraw(); };
 	void setDirty();
-	void setNeedsDraw() { _needsDraw = true; }
-	void setPosition(int x, int y, bool force = false);
+	DigitalVideoCastMember *getControlBar(Common::Rect &bar);
+	void setNeedsDraw(bool isChanged = true) { _needsDraw = true; _isChanged |= isChanged; }
+	void clearQuad();
+	Common::Point constrainPosition(const Common::Point &pos) const;
+	void setPosition(int x, int y);
 	void setCast(CastMemberID memberID);
 	void setClean(Sprite *nextSprite, bool partial = false);
 	void clearAutoPuppet(Sprite *nextSprite);
@@ -80,6 +90,7 @@ public:
 	void setStretch(bool enabled);
 	bool getEditable();
 	void setEditable(bool editable);
+	void startVideo(Sprite *sprite);
 	void replaceSprite(Sprite *nextSprite);
 	void replaceWidget(CastMemberID previousCastId = CastMemberID(0, 0), bool force = false);
 	bool updateWidget();
@@ -115,6 +126,7 @@ public:
 
 	bool _widgetDirty;
 	bool _needsDraw;
+	bool _isChanged;	///< Not only drawn again with the whole stage
 	bool _visible;
 	bool _hideFromStage; // Used in DT for hiding the channel from rendering
 	uint _constraint;
@@ -127,16 +139,22 @@ public:
 	int _movieTime;
 	int _startTime;
 	int _stopTime;
+	Common::Point _lastPosition; // Of the last sprite with a member
 
 	// Used in film loops
 	uint _filmLoopFrame;
 
-	Common::Rect _rollOverBbox;
 	Common::Rect _lastRenderedBbox;
+	Common::Rect _fieldFrameVW;			// Around a text field of VideoWorks
 	CastMemberID _lastRenderedCastId;
 	// For Lingo, which gets the place of a sprite from the last time the stage was updated.
 	// Without a member the sprite keeps it.
 	Common::Rect _drawnBbox;
+	Common::Rect _rollOverBbox; // The same for rollOver
+	bool _drawnEmpty = true;
+	bool _drawnDistorted = false;
+	double _drawnQuad[8] = {};
+	bool _isTyped = false; // The widget needs an update because of a typed text
 	bool _lastTrail;
 
 	int _startFrame;
@@ -146,6 +164,13 @@ public:
 
 private:
 	Graphics::ManagedSurface *getSurface();
+	const Graphics::Surface *getUndistortedMask(Common::Rect bbox, bool forceMatte);
+	const Graphics::Surface *getQuadMask(const Graphics::Surface *mask, const double *quad, const Common::Rect &bbox);
+	const Graphics::Surface *getDrawnQuadMask(bool useMatte);
+	Graphics::ManagedSurface *_quadMask = nullptr;
+	bool _plainQuadMask = false; // It only depends on these two
+	bool _isPlainFast = false;
+	double _plainQuad[8];
 	Score *_score;
 };
 

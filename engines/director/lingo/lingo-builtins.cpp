@@ -40,6 +40,7 @@
 #include "director/stxt.h"
 #include "director/util.h"
 #include "director/window.h"
+#include "director/deskacc/deskacc.h"
 #include "director/castmember/castmember.h"
 #include "director/castmember/bitmap.h"
 #include "director/castmember/digitalvideo.h"
@@ -55,6 +56,7 @@
 #ifdef USE_DIRECTOR_3D
 #include "director/lingo/xtras-cast/shockwave3dservices.h"
 #endif
+#include "director/lingo/xtras-cast/textxtra.h"
 
 #include "image/pict.h"
 
@@ -235,6 +237,22 @@ static const BuiltinProto builtins[] = {
 	{ "unLoadMember",	LB::b_unLoadCast,	0, 2, 500, CBLTIN },	//				D5 c
 	{ "unLoadMovie",	LB::b_unLoadMovie,	1, 1, 500, CBLTIN },	//				D5 c
 	{ "updateStage",	LB::b_updateStage,	0, 0, 200, CBLTIN },	// D2 c
+	{ "vwColors",		LB::b_vwColors,		4, 4, 200, CBLTIN },	// VideoWorks II, see videoworks.cpp
+	{ "vwDialogStyle",	LB::b_vwDialogStyle,2, 2, 200, CBLTIN },
+	{ "vwDisplayCast",	LB::b_vwDisplayCast,1, 1, 200, CBLTIN },
+	{ "vwDissolve",		LB::b_vwDissolve,	4, 4, 200, CBLTIN },
+	{ "vwFade",			LB::b_vwFade,		7, 7, 200, CBLTIN },
+	{ "vwFastDraw",		LB::b_vwFastDraw,	1, 1, 200, CBLTIN },
+	{ "vwHideWindow",	LB::b_vwHideWindow,	0, 0, 200, CBLTIN },
+	{ "vwLoadVars",		LB::b_vwLoadVars,	0, 0, 200, CBLTIN },
+	{ "vwOpenDA",		LB::b_vwOpenDA,		1, 1, 200, CBLTIN },
+	{ "vwPalette",		LB::b_vwPalette,	1, 1, 200, CBLTIN },
+	{ "vwReturn",		LB::b_vwReturn,		1, 1, 200, CBLTIN },
+	{ "vwSaveVars",		LB::b_vwSaveVars,	0, 0, 200, CBLTIN },
+	{ "vwTransition",	LB::b_vwTransition,	3, 3, 200, CBLTIN },
+	{ "vwVolume",		LB::b_vwVolume,		1, 1, 200, CBLTIN },
+	{ "vwWindowStyle",	LB::b_vwWindowStyle,-1,0, 200, CBLTIN },
+	{ "vwWindowTitle",	LB::b_vwWindowTitle,1, 1, 200, CBLTIN },
 	{ "zoomBox",		LB::b_zoomBox,		-1,0, 200, CBLTIN },	// D2 c
 	{"immediateSprite", LB::b_immediateSprite,-1,0,200,CBLTIN },	// D2 c
 	// Score recording
@@ -284,6 +302,13 @@ static const BuiltinProto builtins[] = {
 	{ "linePosToLocV",	LB::b_linePosToLocV,2, 2, 500, FBLTIN },	//				D5 f
 	{ "locToCharPos",	LB::b_locToCharPos, 2, 2, 500, FBLTIN },	//				D5 f
 	{ "locVToLinePos",	LB::b_locVToLinePos,2, 2, 500, FBLTIN },	//				D5 f
+	{ "keyPressed",		LB::b_keyPressed,	1, 1, 700, FBLTIN },	//						D7 f
+	{ "pointInHyperlink", LB::b_pointInHyperlink, 2, 2, 700, FBLTIN },	//					D7 f
+	{ "pointToChar",	LB::b_pointToChar,	2, 2, 700, FBLTIN },	//						D7 f
+	{ "pointToItem",	LB::b_pointToItem,	2, 2, 700, FBLTIN },	//						D7 f
+	{ "pointToLine",	LB::b_pointToLine,	2, 2, 700, FBLTIN },	//						D7 f
+	{ "pointToParagraph", LB::b_pointToLine, 2, 2, 700, FBLTIN },	//						D7 f
+	{ "pointToWord",	LB::b_pointToWord,	2, 2, 700, FBLTIN },	//						D7 f
 	{ "scrollByLine",	LB::b_scrollByLine, 2, 2, 500, CBLTIN },	//				D5 c
 	{ "scrollByPage",	LB::b_scrollByPage, 2, 2, 500, CBLTIN },	//				D5 c
 	{ "delete",			LB::b_delete,		1, 1, 700, HBLTIN },	//						D7 h
@@ -297,10 +322,15 @@ static const BuiltinProto builtins[] = {
 	{ "numberOfWords",	LB::b_numberofwords,1, 1, 300, FBLTIN },	//			D3 f
 	// Digital video operations
 	{ "trackCount",		LB::b_trackCount,	1, 1, 500, FBLTIN },	//				D5 f
-	{ "trackStartTime",	LB::b_trackStartTime,1,1, 500, FBLTIN },	//				D5 f
-	{ "trackStopTime",	LB::b_trackStopTime,1, 1, 500, FBLTIN },	//				D5 f
-	{ "trackType",		LB::b_trackType,	1, 1, 500, FBLTIN },	//				D5 f
+	{ "trackStartTime",	LB::b_trackStartTime,2,2, 500, FBLTIN },	//				D5 f
+	{ "trackStopTime",	LB::b_trackStopTime,2, 2, 500, FBLTIN },	//				D5 f
+	{ "trackType",		LB::b_trackType,	2, 2, 500, FBLTIN },	//				D5 f
 	{ "trackEnabled",	LB::b_trackEnabled,	2, 2, 500, FBLTIN },	//				D5 f
+	{ "trackNextKeyTime",	LB::b_trackNextKeyTime,2,2, 500, FBLTIN },	//		D5 f
+	{ "trackNextSampleTime",	LB::b_trackNextSampleTime,2,2, 500, FBLTIN },	//		D5 f
+	{ "trackPreviousKeyTime",LB::b_trackPreviousKeyTime,2,2, 500, FBLTIN },	//		D5 f
+	{ "trackPreviousSampleTime",LB::b_trackPreviousSampleTime,2,2, 500, FBLTIN },	//		D5 f
+	{ "trackText",	LB::b_trackText,2,2, 500, FBLTIN },	//		D5 f
 	{ "setTrackEnabled",LB::b_setTrackEnabled,	3, 3, 500, CBLTIN },	//				D5 f
 
 	// Save session
@@ -422,7 +452,6 @@ static const BuiltinProto builtins[] = {
    defaultStageRect		//	D5
    editShortcutsEnabled	//				D8
    enableFlashLingo		//				D8.5
-   enableInkmodeLimitations//			D8
    frame				//	D5
    instance				//	D5
    lastChannel			//			D7
@@ -492,7 +521,8 @@ void Lingo::initBuiltIns() {
 
 void Lingo::initBuiltIns(const BuiltinProto protos[]) {
 	for (const BuiltinProto *blt = protos; blt->name; blt++) {
-		if (blt->version > _vm->getVersion())
+		// The actions of older movies are run with the commands of Director 2
+		if (blt->version > MAX<uint16>(_vm->getVersion(), 200))
 			continue;
 
 		Symbol sym;
@@ -1862,7 +1892,7 @@ void LB::b_sort(int nargs) {
 // Files
 ///////////////////
 void LB::b_closeDA(int nargs) {
-	warning("BUILDBOT: closeDA is not supported in ScummVM");
+	// Ours end by themselves
 }
 
 void LB::b_closeResFile(int nargs) {
@@ -1938,9 +1968,7 @@ void LB::b_open(int nargs) {
 }
 
 void LB::b_openDA(int nargs) {
-	Datum d = g_lingo->pop();
-
-	warning("BUILDBOT: openDA is not supported in ScummVM");
+	openDeskAccessory(g_lingo->pop().asString());
 }
 
 void LB::b_openResFile(int nargs) {
@@ -3042,7 +3070,7 @@ void LB::b_constrainH(int nargs) {
 	if (score) {
 		Channel *ch = score->getChannelById(sprite.asInt());
 		if (ch) {
-			res = CLIP<int> (num.asInt(), ch->getBbox().left, ch->getBbox().right);
+			res = CLIP<int> (num.asInt(), ch->_drawnBbox.left, ch->_drawnBbox.right);
 		} else {
 			warning("b_constrainH: cannot find channel %d", sprite.asInt());
 		}
@@ -3062,7 +3090,7 @@ void LB::b_constrainV(int nargs) {
 	if (score) {
 		Channel *ch = score->getChannelById(sprite.asInt());
 		if (ch) {
-			res = CLIP<int> (num.asInt(), ch->getBbox().top, ch->getBbox().bottom);
+			res = CLIP<int> (num.asInt(), ch->_drawnBbox.top, ch->_drawnBbox.bottom);
 		} else {
 			warning("b_constrainH: cannot find channel %d", sprite.asInt());
 		}
@@ -3246,9 +3274,22 @@ void menuCommandsCallback(int action, Common::String &text, void *data) {
 	g_director->getStage()->getCurrentMovie()->queueInputEvent(kEventMenuCallback, action);
 }
 
+static void installMenu(const Common::String &menuStxt);
+
 void LB::b_installMenu(int nargs) {
 	// installMenu castNum
 	Datum d = g_lingo->pop();
+
+	const Score *score = g_director->getStage()->getCurrentMovie()->getScore();
+	if (d.type == STRING && !score->_menusVW.empty()) {
+		// VideoWorks has a list of menus with names
+		const Common::String name = d.asString();
+		if (score->_menusVW.contains(name))
+			installMenu(score->_menusVW[name]);
+		else
+			g_director->_wm->removeMenu();
+		return;
+	}
 
 	CastMemberID memberID = d.asMemberID(kCastText);
 	if (memberID.member == 0) {
@@ -3269,9 +3310,11 @@ void LB::b_installMenu(int nargs) {
 		g_lingo->lingoError("installMenu: %s is not a field", memberID.asString().c_str());
 		return;
 	}
-	TextCastMember *field = static_cast<TextCastMember *>(member);
+	installMenu(static_cast<TextCastMember *>(member)->getRawText());
+}
 
-	Common::String menuStxt = field->getRawText();
+static void installMenu(const Common::String &menuStxt) {
+	Movie *movie = g_director->getStage()->getCurrentMovie();
 	// clang reports linenum variable is unused
 	// int linenum = -1; // We increment it before processing
 
@@ -3772,7 +3815,9 @@ void LB::b_puppetSprite(int nargs) {
 			int spriteId = sprite.asInt();
 			Sprite *target = sc->getSpriteById(spriteId);
 			bool val = (bool)state.asInt();
-			target->_puppet = val;
+			target->setPuppet(val);
+			if (!val)
+				sc->_channels[spriteId]->clearQuad();
 		} else {
 			warning("b_puppetSprite: sprite index out of bounds");
 		}
@@ -3783,7 +3828,7 @@ void LB::b_puppetSprite(int nargs) {
 			warning("b_puppetSprite: channel Id is missing");
 			return;
 		}
-		sc->getSpriteById(g_lingo->_state->currentChannelId)->_puppet = true;
+		sc->getSpriteById(g_lingo->_state->currentChannelId)->setPuppet(true);
 	} else {
 		warning("b_puppetSprite: unexpectedly received %d arguments", nargs);
 		g_lingo->dropStack(nargs);
@@ -4104,7 +4149,9 @@ void LB::b_zoomBox(int nargs) {
 	// Looks for endSprite in the current frame, otherwise
 	// Looks for endSprite in the next frame (before D5)
 	const bool isOldVersion = g_director->getVersion() < 500;
-	Common::Rect endRect = score->_channels[endSpriteId]->getBbox();
+	Common::Rect endRect;
+	if (g_director->getVersion() >= 100)	// VideoWorks always takes the next frame
+		endRect = score->_channels[endSpriteId]->getBbox();
 	if (endRect.isEmpty() && isOldVersion) {
 		if ((uint)curFrame + 1 < score->getFramesNum()) {
 			Frame *nextFrame = score->getFrameData(curFrame + 1);
@@ -4189,6 +4236,7 @@ void LB::b_updateStage(int nargs) {
 		score->_disableGoPlayUpdateStage = false;
 	}
 
+	score->updateStageTempo();
 	score->updateWidgets(movie->_videoPlayback);
 	if (window->_puppetTransition) {
 		window->playTransition(score->getCurrentFrameNum(), kRenderModeNormal, window->_puppetTransition->duration, window->_puppetTransition->area, window->_puppetTransition->chunkSize, window->_puppetTransition->type, score->_currentFrame->_mainChannels.scoreCachedPaletteId);
@@ -4225,27 +4273,27 @@ void LB::b_updateStage(int nargs) {
 ///////////////////
 
 void LB::b_clearFrame(int nargs) {
-	g_lingo->printSTUBWithArglist("b_clearFrame", nargs);
+	g_director->getCurrentMovie()->getScore()->clearRecordedFrame();
 	g_lingo->dropStack(nargs);
 }
 
 void LB::b_deleteFrame(int nargs) {
-	g_lingo->printSTUBWithArglist("b_deleteFrame", nargs);
+	g_director->getCurrentMovie()->getScore()->deleteRecordedFrame();
 	g_lingo->dropStack(nargs);
 }
 
 void LB::b_duplicateFrame(int nargs) {
-	g_lingo->printSTUBWithArglist("b_duplicateFrame", nargs);
+	g_director->getCurrentMovie()->getScore()->insertRecordedFrame();
 	g_lingo->dropStack(nargs);
 }
 
 void LB::b_insertFrame(int nargs) {
-	g_lingo->printSTUBWithArglist("b_insertFrame", nargs);
+	g_director->getCurrentMovie()->getScore()->insertRecordedFrame();
 	g_lingo->dropStack(nargs);
 }
 
 void LB::b_updateFrame(int nargs) {
-	g_lingo->printSTUBWithArglist("b_updateFrame", nargs);
+	g_director->getCurrentMovie()->getScore()->updateRecordedFrame();
 	g_lingo->dropStack(nargs);
 }
 
@@ -4814,54 +4862,184 @@ void LB::b_setContentsBefore(int nargs) {
 	putContents(LC::c_putbefore);
 }
 
+// For the functions "member.charPosToLoc(5)" and so on
+static TextCastMember *popField(int nargs, Datum &value) {
+	const Datum id = nargs == 2 ? g_lingo->peek(1) : Datum();
+	CastMember *member = id.isCastRef() ? g_director->getCurrentMovie()->getCastMember(id.asMemberID()) : nullptr;
+	if (!member || !member->isField())
+		return nullptr;
+	value = g_lingo->pop();
+	g_lingo->pop();
+	return (TextCastMember *)member;
+}
+
+static TextXtraCastMember *popTextXtra(const char *name, int nargs, Datum &value) {
+	int start, end;
+	TextXtraCastMember *member = nargs == 2 ? g_lingo->getTextXtraRange(g_lingo->peek(1), start, end) : nullptr;
+	if (!member) {
+		g_lingo->printSTUBWithArglist(name, nargs);
+		g_lingo->dropStack(nargs);
+		return nullptr;
+	}
+	value = g_lingo->pop();
+	g_lingo->pop();
+	return member;
+}
+
 void LB::b_charPosToLoc(int nargs) {
-	g_lingo->printSTUBWithArglist("b_charPosToLoc", nargs);
-	g_lingo->dropStack(nargs);
-	Datum res(Common::Point(0, 0));
+	Datum value;
+	if (TextCastMember *field = popField(nargs, value)) {
+		g_lingo->push(Datum(field->getCharLocation(value.asInt())));
+		return;
+	}
+	TextXtraCastMember *member = popTextXtra("b_charPosToLoc", nargs, value);
+	Datum res(member ? member->getCharLocation(value.asInt()) : Common::Point(0, 0));
 	g_lingo->push(res);
 }
 
 void LB::b_linePosToLocV(int nargs) {
-	g_lingo->printSTUBWithArglist("b_linePosToLocV", nargs);
-	g_lingo->dropStack(nargs);
-	Datum res(0);
+	Datum value;
+	if (TextCastMember *field = popField(nargs, value)) {
+		g_lingo->push(Datum(field->getLineLocation(value.asInt())));
+		return;
+	}
+	TextXtraCastMember *member = popTextXtra("b_linePosToLocV", nargs, value);
+	Datum res(member ? member->getLineLocation(value.asInt()) : 0);
 	g_lingo->push(res);
 }
 
 void LB::b_locToCharPos(int nargs) {
-	g_lingo->printSTUBWithArglist("b_locToCharPos", nargs);
-	g_lingo->dropStack(nargs);
-	Datum res(0);
+	Datum value;
+	if (TextCastMember *field = popField(nargs, value)) {
+		g_lingo->push(Datum(field->getCharAt(value.asPoint())));
+		return;
+	}
+	TextXtraCastMember *member = popTextXtra("b_locToCharPos", nargs, value);
+	Datum res(member ? member->getCharAt(value.asPoint()) : 0);
 	g_lingo->push(res);
 }
 
 void LB::b_locVToLinePos(int nargs) {
-	g_lingo->printSTUBWithArglist("b_locVToLinePos", nargs);
-	g_lingo->dropStack(nargs);
-	Datum res(0);
+	Datum value;
+	if (TextCastMember *field = popField(nargs, value)) {
+		g_lingo->push(Datum(field->getLineAt(value.asInt())));
+		return;
+	}
+	TextXtraCastMember *member = popTextXtra("b_locVToLinePos", nargs, value);
+	Datum res(member ? member->getLineAt(value.asInt()) : 0);
 	g_lingo->push(res);
+}
+
+// The functions "sprite.pointToChar(point)" and so on. The point is on the Stage.
+static void pushPartAt(TextXtraCastMember::PointPart part) {
+	const Common::Point location = g_lingo->pop().asPoint();
+	const Datum sprite = g_lingo->pop();
+	const int spriteId = sprite.type == SPRITEREF ? sprite.u.i : sprite.asInt();
+	Channel *channel = spriteId > 0 ? g_director->getCurrentMovie()->getScore()->getChannelById(spriteId) : nullptr;
+	const int nothing = part == TextXtraCastMember::kPointHyperlink ? 0 : -1;
+	if (!channel || !channel->_sprite->_cast) {
+		g_lingo->push(nothing);
+		return;
+	}
+
+	const Common::Rect bbox = channel->getBbox();
+	TextXtraCastMember *member = dynamic_cast<TextXtraCastMember *>(channel->_sprite->_cast);
+	if (!member)
+		warning("STUB: pointToChar() and so on are only supported for text cast members");
+	const int right = bbox.left + (member && member->hasScrollBar() ? MIN<int>(member->_initialRect.width(), bbox.width()) : bbox.width());
+	const bool isInside = location.x >= bbox.left && location.x <= right && location.y >= bbox.top && location.y <= bbox.bottom;
+	g_lingo->push(member && isInside ? member->getPartAt(location - Common::Point(bbox.left, bbox.top - member->getScrollTop()), part) : nothing);
+}
+
+// The key of a character on an American keyboard, with or without shift
+static int getKeyOfChar(byte c) {
+	const char *const shifted = "!@#$%^&*()_+{}|:\"<>?~", *const plain = "1234567890-=[]\\;',./`";
+	if (const char *found = c ? strchr(shifted, c) : nullptr)
+		return plain[found - shifted];
+
+	switch (c) {
+	case 0:
+	case 127:
+		return Common::KEYCODE_INVALID;
+	case 8:
+	case 9:
+	case 13:
+	case 27:
+		return c;
+	case 28:
+		return Common::KEYCODE_LEFT;
+	case 29:
+		return Common::KEYCODE_RIGHT;
+	case 30:
+		return Common::KEYCODE_UP;
+	case 31:
+		return Common::KEYCODE_DOWN;
+	default:
+		// Control characters are the letters
+		return c < 27 ? c + 'a' - 1 : tolower(c);
+	}
+}
+
+void LB::b_keyPressed(int nargs) {
+	const Datum d = g_lingo->pop().eval();
+	bool found = false;
+
+	if (d.type == INT) {
+		for (auto &key : g_director->_pressedKeys)
+			found |= g_director->_KeyCodes.contains(key._key) && g_director->_KeyCodes[key._key] == d.u.i;
+	} else if (d.type == STRING) {
+		const Common::String text = d.asString();
+		found = !text.empty() && g_director->_pressedKeys.contains(getKeyOfChar(text[0]));
+	} else {
+		g_lingo->lingoError("keyPressed: Wrong type");
+	}
+	g_lingo->push(Datum((int)found));
+}
+
+void LB::b_pointInHyperlink(int nargs) {
+	pushPartAt(TextXtraCastMember::kPointHyperlink);
+}
+
+void LB::b_pointToChar(int nargs) {
+	pushPartAt(TextXtraCastMember::kPointChar);
+}
+
+void LB::b_pointToItem(int nargs) {
+	pushPartAt(TextXtraCastMember::kPointItem);
+}
+
+void LB::b_pointToLine(int nargs) {
+	pushPartAt(TextXtraCastMember::kPointLine);
+}
+
+void LB::b_pointToWord(int nargs) {
+	pushPartAt(TextXtraCastMember::kPointWord);
+}
+
+static void scrollText(const char *name, bool byPage) {
+	const int count = g_lingo->pop().asInt();
+	CastMemberID id = g_lingo->pop().asMemberID();
+	CastMember *cast = g_director->getCurrentMovie()->getCastMember(id);
+	if (!cast) {
+		g_lingo->lingoError("%s: Could not resolve cast member %s", name, id.asString().c_str());
+	} else if (TextXtraCastMember *text = dynamic_cast<TextXtraCastMember *>(cast)) {
+		byPage ? text->scrollByPage(count) : text->scrollByLine(count);
+	} else if (cast->_type != kCastText) {
+		g_lingo->lingoError("%s: Expected cast member %s to be text, got %s", name, id.asString().c_str(), castType2str(cast->_type));
+	} else {
+		TextCastMember *field = (TextCastMember *)cast;
+		byPage ? field->scrollByPage(count) : field->scrollByLine(count);
+	}
 }
 
 void LB::b_scrollByLine(int nargs) {
 	ARGNUMCHECK(2);
-	Datum count = g_lingo->pop();
-	Datum member = g_lingo->pop();
-	CastMemberID id = member.asMemberID();
-	Movie *movie = g_director->getCurrentMovie();
-	CastMember *cast = movie->getCastMember(id);
-	if (!cast) {
-		g_lingo->lingoError("b_scrollByLine: Could not resolve cast member %s", id.asString().c_str());
-	} else if (cast->_type != kCastText) {
-		g_lingo->lingoError("b_scrollByLine: Expected cast member %s to be text, got %s", id.asString().c_str(), castType2str(cast->_type));
-	} else {
-		((TextCastMember *)cast)->scrollByLine(count.asInt());
-	}
-
+	scrollText("b_scrollByLine", false);
 }
 
 void LB::b_scrollByPage(int nargs) {
-	g_lingo->printSTUBWithArglist("b_scrollByPage", nargs);
-	g_lingo->dropStack(nargs);
+	ARGNUMCHECK(2);
+	scrollText("b_scrollByPage", true);
 }
 
 void LB::b_lineHeight(int nargs) {
@@ -4911,73 +5089,96 @@ void LB::b_numberofwords(int nargs) {
 	g_lingo->push(chunkRef.u.cref->startChunk);
 }
 
+// The video of a member or a sprite
+static DigitalVideoCastMember *getVideo(const Datum &d, const char *function) {
+	CastMember *member = nullptr;
+	if (d.type == SPRITEREF) {
+		Sprite *sprite = g_director->getCurrentMovie()->getScore()->getSpriteById(d.u.i);
+		member = sprite ? sprite->_cast : nullptr;
+	} else {
+		member = g_director->getCurrentMovie()->getCastMember(d.asMemberID());
+	}
+
+	if (!member || member->_type != kCastDigitalVideo) {
+		g_lingo->lingoError("%s: %s is not a digital video", function, d.asString(true).c_str());
+		return nullptr;
+	}
+	return static_cast<DigitalVideoCastMember *>(member);
+}
+
 void LB::b_trackCount(int nargs) {
-	g_lingo->printSTUBWithArglist("b_trackCount", nargs);
-	g_lingo->dropStack(nargs);
-	g_lingo->push(1);
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "trackCount");
+	g_lingo->push(video ? video->getTrackCount() : 0);
 }
 
 void LB::b_trackStartTime(int nargs) {
-	g_lingo->printSTUBWithArglist("b_trackStartTime", nargs);
-	g_lingo->dropStack(nargs);
-	g_lingo->push(0);
+	const int track = g_lingo->pop().asInt();
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "trackStartTime");
+	g_lingo->push(video ? video->getTrackTime(track, false) : 0);
 }
 
 void LB::b_trackStopTime(int nargs) {
-	g_lingo->printSTUBWithArglist("b_trackStopTime", nargs);
-	g_lingo->dropStack(nargs);
-	g_lingo->push(0);
+	const int track = g_lingo->pop().asInt();
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "trackStopTime");
+	g_lingo->push(video ? video->getTrackTime(track, true) : 0);
 }
 
 void LB::b_trackType(int nargs) {
-	g_lingo->printSTUBWithArglist("b_trackType", nargs);
-	g_lingo->dropStack(nargs);
-	// Possible values are #video, #sound, #text, and #music
-	// also #timeCode is present but seemingly not used
-	Datum result("video");
+	const int track = g_lingo->pop().asInt();
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "trackType");
+	const char *type = video ? video->getTrackType(track) : nullptr;
+	if (!type) {
+		g_lingo->pushVoid();
+		return;
+	}
+	Datum result(type);
 	result.type = SYMBOL;
 	g_lingo->push(result);
 }
 
 void LB::b_trackEnabled(int nargs) {
-	Datum whichTrack = g_lingo->pop();
-	Datum whichSprite = g_lingo->pop();
-	TYPECHECK(whichSprite, SPRITEREF);
-
-	Score *score = g_director->getCurrentMovie()->getScore();
-	Sprite *sprite = score->getSpriteById(whichSprite.u.i);
-	if (!sprite) {
-		g_lingo->push(0);
-		g_lingo->lingoError("b_trackEnabled: invalid sprite reference received");
-		return;
-	}
-	if (!sprite->_cast || (sprite->_cast->_type != kCastDigitalVideo)) {
-		g_lingo->push(0);
-		g_lingo->lingoError("b_trackEnabled: non-digital-video sprite reference received");
-		return;
-	}
-
-	g_lingo->push(((DigitalVideoCastMember *)(sprite->_cast))->getTrackEnabled(whichTrack.asInt()));
+	const int track = g_lingo->pop().asInt();
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "trackEnabled");
+	g_lingo->push(video && video->getTrackEnabled(track) ? 1 : 0);
 }
 
 void LB::b_setTrackEnabled(int nargs) {
-	Datum trueOrFalse = g_lingo->pop();
-	Datum whichTrack = g_lingo->pop();
-	Datum whichSprite = g_lingo->pop();
-	TYPECHECK(whichSprite, SPRITEREF);
+	const bool isEnabled = g_lingo->pop().asInt();
+	const int track = g_lingo->pop().asInt();
+	if (DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "setTrackEnabled"))
+		video->setTrackEnabled(track, isEnabled);
+}
 
-	Score *score = g_director->getCurrentMovie()->getScore();
-	Sprite *sprite = score->getSpriteById(whichSprite.u.i);
-	if (!sprite) {
-		g_lingo->lingoError("b_setTrackEnabled: invalid sprite reference received");
-		return;
-	}
-	if (!sprite->_cast || (sprite->_cast->_type != kCastDigitalVideo)) {
-		g_lingo->lingoError("b_setTrackEnabled: non-digital-video sprite reference received");
-		return;
-	}
+static void findTrackSample(bool isForward, bool onlyKeyFrames, const char *function) {
+	const int track = g_lingo->pop().asInt();
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), function);
+	g_lingo->push(video ? video->findTrackSample(track, isForward, onlyKeyFrames) : 0);
+}
 
-	((DigitalVideoCastMember *)(sprite->_cast))->setTrackEnabled(whichTrack.asInt(), trueOrFalse.asInt());
+void LB::b_trackNextKeyTime(int nargs) {
+	findTrackSample(true, true, "trackNextKeyTime");
+}
+
+void LB::b_trackNextSampleTime(int nargs) {
+	findTrackSample(true, false, "trackNextSampleTime");
+}
+
+void LB::b_trackPreviousKeyTime(int nargs) {
+	findTrackSample(false, true, "trackPreviousKeyTime");
+}
+
+void LB::b_trackPreviousSampleTime(int nargs) {
+	findTrackSample(false, false, "trackPreviousSampleTime");
+}
+
+void LB::b_trackText(int nargs) {
+	const int track = g_lingo->pop().asInt();
+	DigitalVideoCastMember *video = getVideo(g_lingo->pop(), "trackText");
+	const char *type = video ? video->getTrackType(track) : nullptr;
+	if (type && !strcmp(type, "text"))
+		g_lingo->push(video->getTrackText(track));
+	else
+		g_lingo->pushVoid();
 }
 
 void LB::b_scummvmassert(int nargs) {
@@ -5038,12 +5239,12 @@ void LB::b_getVolumes(int nargs) {
 }
 
 void LB::b_beginRecording(int nargs) {
-	g_lingo->printSTUBWithArglist("b_beginRecording", nargs);
+	g_director->getCurrentMovie()->getScore()->beginRecording();
 	g_lingo->dropStack(nargs);
 }
 
 void LB::b_endRecording(int nargs) {
-	g_lingo->printSTUBWithArglist("b_endRecording", nargs);
+	g_director->getCurrentMovie()->getScore()->endRecording();
 	g_lingo->dropStack(nargs);
 }
 

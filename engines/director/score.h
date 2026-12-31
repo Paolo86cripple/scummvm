@@ -63,6 +63,14 @@ struct Label {
 	Label(Common::String name1, uint16 number1, Common::String comment1) { name = name1; number = number1; comment = comment1;}
 };
 
+/** FADE of a later VideoWorks player */
+struct FadeVW {
+	int steps = 0;		///< 0: none
+	int first, last;	///< Range of colors
+	byte color[3];
+	byte target[768];	///< The palette afterwards
+};
+
 class Score {
 public:
 	Score(Movie *movie, bool haveInteractivity);
@@ -72,6 +80,8 @@ public:
 
 	void loadFrames(Common::SeekableReadStreamEndian &stream, uint16 version, bool loadSprites = false);
 	bool loadFrame(int frame, bool loadCast);
+	void loadEmptyFrame(int frame);
+	void setCurrentFrameData(Frame *frame, int frameNum);
 	bool readOneFrame();
 	void updateFrame(Frame *frame);
 	Frame *getFrameData(int frameNum);
@@ -82,6 +92,16 @@ public:
 
 	void loadLabels(Common::SeekableReadStreamEndian &stream);
 	void loadActions(Common::SeekableReadStreamEndian &stream);
+	void loadFrameTimes(Common::SeekableReadStreamEndian &stream);
+	void loadLabelsVW(Common::SeekableReadStreamEndian &stream);
+	void loadActionsVW();
+	void playFadeVW(bool isOut);
+	void showWindowVW();
+	bool hasContinueButtonVW();
+	bool isCheckedVW(int member) const;
+	void updateButtonsVW();
+	void clickButtonVW(uint16 spriteId);
+	void compileActions();
 	void loadSampleSounds(uint type);
 
 	static int compareLabels(const void *a, const void *b);
@@ -94,6 +114,7 @@ public:
 	void gotoPrevious();
 	void startPlay();
 	void step();
+	bool isWaitingForNextFrame();
 	void stopPlay();
 	void setDelay(uint32 ticks);
 
@@ -103,7 +124,18 @@ public:
 	// One more than the number of frames
 	uint16 getFramesNum() { return _numFrames; }
 
+	// Changing the score from Lingo, see score-recording.cpp
+	bool isRecording() const { return _recording; }
+	void beginRecording();
+	void endRecording();
+	void updateRecordedFrame();
+	void insertRecordedFrame();
+	void deleteRecordedFrame();
+	void clearRecordedFrame();
+	void setFrameScript(CastMemberID script);
+
 	void setPuppetTempo(int16 puppetTempo);
+	void updateStageTempo();
 
 	CastMemberID getCurrentPalette();
 
@@ -161,9 +193,11 @@ public:
 	int _updatesSprites = 0;
 
 private:
-	bool isWaitingForNextFrame();
 	void updateCurrentFrame();
 	void updateNextFrameTime();
+	void updateJumpTempo(uint32 prevFrameNumber);
+	void applyPuppetTempo();
+	uint32 getFrameRateDelay() const;
 	void update();
 	void playQueuedSound();
 
@@ -175,6 +209,7 @@ private:
 
 	void writeFrame(Common::SeekableWriteStream *writeStream, Frame frame, uint32 channelSize, uint32 mainChannelSize);
 
+	void findKeyFrames(const Common::Array<uint32> &frameEnds);
 	void seekToMemberInList(int frame);
 
 	void loadFrameSpriteDetails(bool skipLog);
@@ -186,10 +221,17 @@ public:
 	Common::Array<Channel *> _channels;
 	Common::SortedArray<Label *> *_labels;
 	Common::HashMap<uint16, Common::String> _actions;
+	Common::HashMap<Common::String, Common::String, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _menusVW;		// Menus of VideoWorks in the format of Director 2
+	FadeVW _fadeVW;
+	bool _acceptsKeysVW = true;			// DIALOGSTYLE of VideoWorks: its text fields
+	bool _hasFieldFrameVW = true;
+	uint16 _activeFieldVW = 0;
+	Common::Rect _activeFieldRectVW;
 	Common::HashMap<uint16, bool> _immediateActions;
 	Datum _scriptChannelScriptInstance;
 
 	Common::Array<Frame *> _scoreCache;
+	Common::Array<uint32> _keyFrames; // D7+
 
 	// On demand frames loading
 	uint32 _version;
@@ -217,18 +259,23 @@ public:
 	uint _frameDataOffset = 0;
 	Common::MemoryReadStreamEndian *_framesStream;
 
-	byte _currentFrameRate;
+	int16 _currentFrameRate; // set by the last rate in the tempo channel or puppetTempo
+	byte _frameTicks; // Ticks per frame of the movie up to Director 2, 0 if not known or after the first rate
 	int _currentDigitalVideoTimeScale;
-	byte _puppetTempo;
+	int16 _puppetTempo;
+	bool _hasPuppetTempo; // until the next frame or updateStage
 
 	bool _puppetPalette;
 	int _paletteTransitionIndex;
 	byte _paletteSnapshotBuffer[768];
 
 	PlayState _playState;
+	uint32 _frameStartTime = 0;
 	uint32 _nextFrameTime;
 	uint32 _nextFrameDelay;
-	int _lastTempo;
+	Common::Array<uint16> _frameTimes; // Recorded start of the frames in 1/30 s
+	uint32 _frameTimesStart;
+	uint _lastTimedFrame;
 	int _waitForChannel;
 	int _waitForChannelCue;
 	int _waitForVideoChannel;
@@ -249,8 +296,27 @@ public:
 	bool _disableGoPlayUpdateStage;
 
 	bool _haveInteractivity;
+	Common::Point _offset;	// Moves the sprites of a clip in an overview
+
+	bool _resumeRecording = false;	// after a "go" to a distant frame
 
 private:
+	bool loadCachedFrame(int frameNum, bool loadCast);
+	void reloadFrame(int frameNum);
+	void moveToFrame(int frameNum);
+	void updateChannels();
+	void recordFrame();
+	void shiftLabels(int position, int offset);
+	void updateSpriteSpans();
+	// Where the present frame will be in the changed score
+	int getRecordedPosition() const { return _recordStart + _recordedFrames.size(); }
+
+	bool _recording = false;
+	bool _playFromCache = false;	// the score was changed
+	uint _recordStart = 0;
+	uint _replacedFrames = 0;
+	Common::Array<Frame *> _recordedFrames;
+
 	DirectorEngine *_vm;
 	Lingo *_lingo;
 	Movie *_movie;
@@ -269,6 +335,7 @@ private:
 
 	int _previousBuildBotBuild = -1;
 	bool _firstRun = true;
+	bool _needsStartMovie = false;	///< Sent after the first frame has been drawn
 };
 
 } // End of namespace Director

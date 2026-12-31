@@ -26,11 +26,14 @@
 #include "director/movie.h"
 #include "director/score.h"
 #include "director/sprite.h"
+#include "director/castmember/bitmap.h"
 #include "director/castmember/castmember.h"
 #include "director/castmember/digitalvideo.h"
 #include "director/castmember/movie.h"
 #include "director/castmember/shape.h"
 #include "director/castmember/text.h"
+#include "director/lingo/lingo-values.h"
+#include "director/lingo/xtras-cast/textxtra.h"
 
 namespace Director {
 
@@ -73,11 +76,13 @@ void Sprite::reset() {
 	_thickness = 0;
 	_width = 0;
 	_height = 0;
+	_setDims = Common::Rect();
 	_moveable = false;
+	_isDragged = false;
 	_editable = false;
 	_immediate = false;
-	_backColor = g_director->_wm->_colorWhite;
-	_foreColor = g_director->_wm->_colorWhite;
+	// Before D4, the score has -128 for index 0, so an empty channel is not white
+	_backColor = _foreColor = g_director->getVersion() < 400 ? g_director->transformColor(kEmptyColorD2) : g_director->_wm->_colorWhite;
 
 	_volume = 0;
 	_stretch = false;
@@ -86,10 +91,12 @@ void Sprite::reset() {
 
 	// D7+
 	_flags = 0;
-	_fgColorG = _fgColorB = 0;
-	_bgColorG = _bgColorB = 0;
+	_fgColorR = _fgColorG = _fgColorB = 0;
+	_bgColorR = _bgColorG = _bgColorB = 0;
 	_angleRot = 0;
 	_angleSkew = 0;
+	_hasQuad = false;
+	memset(_quad, 0, sizeof(_quad));
 }
 
 Sprite& Sprite::operator=(const Sprite &sprite) {
@@ -116,9 +123,11 @@ Sprite& Sprite::operator=(const Sprite &sprite) {
 	_ink = sprite._ink;
 	_trails = sprite._trails;
 
-	_cast = sprite._cast;
+	if (sprite._cast)
+		sprite._cast->incRefCount();
 	if (_cast)
-		_cast->incRefCount();
+		_cast->decRefCount();
+	_cast = sprite._cast;
 
 	if (_matte)
 		delete _matte;
@@ -127,8 +136,12 @@ Sprite& Sprite::operator=(const Sprite &sprite) {
 	_thickness = sprite._thickness;
 	_startPoint = sprite._startPoint;
 	_width = sprite._width;
+	_setDims = sprite._setDims;
+	_textDims = sprite._textDims;
 	_height = sprite._height;
 	_moveable = sprite._moveable;
+	_isDragged = sprite._isDragged;
+	_scorePoint = sprite._scorePoint;
 	_editable = sprite._editable;
 	_puppet = sprite._puppet;
 	_autoPuppet = sprite._autoPuppet;
@@ -143,12 +156,16 @@ Sprite& Sprite::operator=(const Sprite &sprite) {
 	_spriteListIdx = sprite._spriteListIdx;
 
 	_flags = sprite._flags;
+	_fgColorR = sprite._fgColorR;
 	_fgColorG = sprite._fgColorG;
 	_fgColorB = sprite._fgColorB;
+	_bgColorR = sprite._bgColorR;
 	_bgColorG = sprite._bgColorG;
 	_bgColorB = sprite._bgColorB;
 	_angleRot = sprite._angleRot;
 	_angleSkew = sprite._angleSkew;
+	_hasQuad = sprite._hasQuad;
+	memcpy(_quad, sprite._quad, sizeof(_quad));
 
 	_behaviors = sprite._behaviors;
 
@@ -171,6 +188,7 @@ bool Sprite::operator==(const Sprite &sprite) {
 
 Sprite::Sprite(const Sprite &sprite) {
 	_matte = nullptr;
+	_cast = nullptr;
 	*this = sprite;
 }
 
@@ -247,6 +265,12 @@ MacShape *Sprite::getShape() {
 	shape->spriteType = _spriteType;
 	shape->foreColor = _foreColor;
 	shape->backColor = _backColor;
+	if (hasTintInk()) {
+		// Black on white, Channel::getPlotData() tints them on Windows
+		shape->ink = kInkTypeMatte;
+		shape->foreColor = g_director->getColorBlack();
+		shape->backColor = g_director->getColorWhite();
+	}
 	shape->lineSize = _thickness & kTThickness;
 	shape->pattern = getPattern();
 	shape->tile = nullptr;
@@ -328,6 +352,11 @@ bool Sprite::getEditable() {
 	return _editable || _cast->isEditable();
 }
 
+// Tab leaves such a field, and its text is marked when it gets the keys
+bool Sprite::isAutoTab() const {
+	return _editable || (_cast && _cast->_type == kCastText && static_cast<TextCastMember *>(_cast)->isAutoTab());
+}
+
 bool Sprite::respondsToMouse() {
 	if (_moveable)
 		return true;
@@ -339,6 +368,10 @@ bool Sprite::respondsToMouse() {
 	// its embedded movie may then have mouse handlers to route clicks into.
 	if (_cast && _cast->_type == kCastMovie)
 		return ((MovieCastMember *)_cast)->_enableScripts;
+
+	const TextXtraCastMember *text = dynamic_cast<TextXtraCastMember *>(_cast);
+	if (text && (!text->_links.empty() || getEditable() || text->hasScrollBar()))
+		return true;
 
 	// TODO: Check if we need to check against individual events like below
 	if (g_director->getVersion() >= 600) {
@@ -373,6 +406,9 @@ bool Sprite::isActive() {
 
 bool Sprite::shouldHilite() {
 	if (!isActive())
+		return false;
+
+	if (_movie->getInvertStyleVW() == 2)
 		return false;
 
 	if (_moveable)
@@ -477,26 +513,93 @@ void Sprite::releaseAutoPuppet(uint32 copyBackMask) {
 			setAutoPuppet(release.property, false);
 }
 
+// Switching the stretch off does not forget the size that was set before
+void Sprite::restoreSetDims() {
+	if (_setDims.isEmpty())
+		return;
+
+	_width = _setDims.width();
+	_height = _setDims.height();
+	_setDims = Common::Rect();
+}
+
 void Sprite::setWidth(int w) {
+	restoreSetDims();
 	_width = MAX<int>(w, 0);
+	_stretch = true;
 
 	// Based on Director in a Nutshell, page 15
 	setAutoPuppet(kAPWidth, true);
 }
 
 void Sprite::setHeight(int h) {
+	restoreSetDims();
 	_height = MAX<int>(h, 0);
+	_stretch = true;
 
 	// Based on Director in a Nutshell, page 15
 	setAutoPuppet(kAPHeight, true);
 }
 
+bool Sprite::placeMask(Common::Rect &bbox, Common::Rect &picture, Common::Rect &mask) const {
+	const int version = g_director->getVersion();
+	if (_ink != kInkTypeMask || !_cast || _cast->_type != kCastBitmap ||
+			g_director->getPlatform() != Common::kPlatformMacintosh || version < 100 || version >= 500)
+		return false;
+
+	Movie *movie = _movie ? _movie : g_director->getCurrentMovie();
+	CastMember *member = movie ? movie->getCastMember(CastMemberID(_castId.member + 1, _castId.castLib)) : nullptr;
+	if (!member || member->_type != kCastBitmap || ((BitmapCastMember *)member)->_bitsPerPixel != 1)
+		return false;
+
+	// The registration points lie on each other
+	picture = _cast->getBbox();
+	mask = member->getBbox();
+	if (picture.isEmpty() || mask.isEmpty())
+		return false;
+	bbox = picture;
+	bbox.extend(mask);
+
+	const Common::Point origin(bbox.left, bbox.top);
+	picture.translate(-origin.x, -origin.y);
+	mask.translate(-origin.x, -origin.y);
+	if (_stretch) {
+		const int w = bbox.width(), h = bbox.height();
+		for (Common::Rect *r : { &picture, &mask }) {
+			r->left = (r->left * _width + w / 2) / w;
+			r->right = (r->right * _width + w / 2) / w;
+			r->top = (r->top * _height + h / 2) / h;
+			r->bottom = (r->bottom * _height + h / 2) / h;
+		}
+		bbox = _cast->getBbox(_width, _height);
+	}
+	return true;
+}
+
 Common::Rect Sprite::getBbox(bool unstretched) {
+	if (_cast && !_textDims.isEmpty() && (_cast->_type == kCastText || _cast->_type == kCastButton)) {
+		Common::Rect dims(_textDims);
+		dims.translate(_startPoint.x, _startPoint.y);
+		return dims;
+	}
+
+	if (isDistorted()) {
+		double quad[8];
+		getQuad(quad);
+		return getQuadBounds(quad);
+	}
+	return getUndistortedBbox();
+}
+
+Common::Rect Sprite::getUndistortedBbox() const {
 	Common::Rect result(_width, _height);
 	// If this is a cast member, use the cast member's getBbox function
 	// so we start with a rect containing the correct registration offset.
 	if (_cast)
 		result = _cast->getBbox(_width, _height);
+
+	Common::Rect picture, mask;
+	placeMask(result, picture, mask);
 
 	// The origin of the rect should be at the registration offset,
 	// e.g. for bitmap sprites this defaults to the centre.
@@ -507,7 +610,113 @@ Common::Rect Sprite::getBbox(bool unstretched) {
 
 }
 
+// Flips are half turns, so they are around the registration point too
+void Sprite::getAngles(int &rotation, int &skew) const {
+	rotation = _angleRot + (_thickness & kTFlipH ? 18000 : 0);
+	skew = _angleSkew + (_thickness & kTFlipH ? 18000 : 0) + (_thickness & kTFlipV ? 18000 : 0);
+}
+
+bool Sprite::isDistorted() const {
+	// shortcut: xtras can support it as well, needed for Flash and vector shapes
+	if (g_director->getVersion() < 700 || !_cast || _cast->_type != kCastBitmap)
+		return false;
+
+	int rotation, skew;
+	getAngles(rotation, skew);
+	return _hasQuad || rotation % 36000 || skew % 36000;
+}
+
+static void turnRect(const Common::Rect &rect, const Common::Point &center, int rotation, int skew, double *quad) {
+	const double turn = rotation * M_PI / 18000, turnY = (rotation + skew) * M_PI / 18000;
+	for (int i = 0; i < 4; i++) {
+		const int x = (i == 1 || i == 2 ? rect.right : rect.left) - center.x, y = (i >= 2 ? rect.bottom : rect.top) - center.y;
+		quad[i * 2] = x * cos(turn) - y * sin(turnY) + center.x;
+		quad[i * 2 + 1] = x * sin(turn) + y * cos(turnY) + center.y;
+	}
+}
+
+void Sprite::getQuad(double *quad) const {
+	if (_hasQuad) {
+		memcpy(quad, _quad, sizeof(_quad));
+		return;
+	}
+
+	turnRect(getUndistortedBbox(), _startPoint, quad);
+}
+
+void Sprite::turnRect(const Common::Rect &rect, const Common::Point &center, double *quad) const {
+	int rotation = 0, skew = 0;
+	if (isDistorted())
+		getAngles(rotation, skew);
+	Director::turnRect(rect, center, rotation, skew, quad);
+}
+
+void Sprite::setQuad(const double *quad) {
+	memcpy(_quad, quad, sizeof(_quad));
+	_hasQuad = true;
+}
+
+Common::Rect Sprite::getQuadBounds(const double *quad) {
+	double left = quad[0], top = quad[1], right = left, bottom = top;
+	for (int i = 2; i < 8; i += 2) {
+		left = MIN(left, quad[i]);
+		right = MAX(right, quad[i]);
+		top = MIN(top, quad[i + 1]);
+		bottom = MAX(bottom, quad[i + 1]);
+	}
+	// Half turns are not exact
+	const double e = 1e-6;
+	return Common::Rect((int16)CLIP(floor(left + e), -32000.0, 32000.0), (int16)CLIP(floor(top + e), -32000.0, 32000.0),
+		(int16)CLIP(ceil(right - e), -32000.0, 32000.0), (int16)CLIP(ceil(bottom - e), -32000.0, 32000.0));
+}
+
+static double getAngle(double x, double y, double &length) {
+	length = sqrt(x * x + y * y);
+	return atan2(y, x) * 180 / M_PI;
+}
+
+// The angle with the full turns of the old one
+static int keepTurns(double angle, int oldAngle) {
+	const double turns = (oldAngle / 100.0 - angle) / 360;
+	return (int)((angle + (int)(turns + (turns < 0 ? -0.5 : 0.5)) * 360) * 100);
+}
+
+// The box around a turned sprite was set. Its corners keep their places in the box, so
+// the angles change as well.
+void Sprite::scaleToBbox(const Common::Rect &rect) {
+	const Common::Point offset = _cast->getRegistrationOffset();
+	const Common::Rect &picture = _cast->getInitialRect();
+	const int w = MAX<int>(picture.width(), 1), h = MAX<int>(picture.height(), 1);
+	const int x = _thickness & kTFlipH ? picture.width() - offset.x : offset.x, y = _thickness & kTFlipV ? picture.height() - offset.y : offset.y;
+	Common::Rect box(_width, _height);
+	box.translate(_startPoint.x - x * _width / w, _startPoint.y - y * _height / h);
+
+	double quad[8];
+	Director::turnRect(box, _startPoint, _angleRot, _angleSkew, quad);
+	box = getQuadBounds(quad);
+	const int boxW = MAX<int>(box.width(), 1), boxH = MAX<int>(box.height(), 1);
+	const double scaleX = (double)rect.width() / boxW, scaleY = (double)rect.height() / boxH;
+
+	double newWidth, newHeight;
+	const double rotation = getAngle((quad[4] - quad[6]) * scaleX, (quad[5] - quad[7]) * scaleY, newWidth);
+	const double side = getAngle((quad[0] - quad[6]) * scaleX, (quad[1] - quad[7]) * scaleY, newHeight);
+	_angleSkew = keepTurns(90 - (rotation - side), _angleSkew);
+	_angleRot = keepTurns(rotation, _angleRot);
+	_width = (int)(newWidth + 0.5);
+	_height = (int)(newHeight + 0.5);
+	_startPoint.x = rect.left + (int)floor((_startPoint.x - box.left) * scaleX + 0.5);
+	_startPoint.y = rect.top + (int)floor((_startPoint.y - box.top) * scaleY + 0.5);
+}
+
 void Sprite::setBbox(int l, int t, int r, int b) {
+	_setDims = Common::Rect();
+	_stretch = true;
+	if (_width && _height && isDistorted() && (_angleRot || _angleSkew || _thickness & kTFlip)) {
+		scaleToBbox(Common::Rect(l, t, MAX(l, r), MAX(t, b)));
+		setAutoPuppet(kAPBbox, true);
+		return;
+	}
+
 	_width = r - l;
 	_height = b - t;
 
@@ -530,6 +739,10 @@ Common::Point Sprite::getPosition() {
 }
 
 void Sprite::setPosition(int x, int y) {
+	for (int i = 0; _hasQuad && i < 8; i += 2) {
+		_quad[i] += x - _startPoint.x;
+		_quad[i + 1] += y - _startPoint.y;
+	}
 	_startPoint = Common::Point(x, y);
 
 	// Based on Director in a Nutshell, page 15
@@ -616,6 +829,11 @@ void Sprite::setCast(CastMemberID memberID, bool replaceDims) {
 			case kCastShape:
 			case kCastText:
 				break;
+			case kCastDigitalVideo:
+				// Only sound: its control bar has the width of the sprite
+				if (dims.isEmpty())
+					break;
+				// fall through
 			case kCastBitmap:
 			default:
 				_width = dims.width();
@@ -641,12 +859,86 @@ Common::String Sprite::formatInfo() {
 		_puppet, _moveable);
 }
 
+void Sprite::setPuppet(bool puppet) {
+	_puppet = puppet;
+
+	// Before D4, it becomes black on white, except for the colors set before
+	if (puppet && g_director->getVersion() < 400) {
+		const uint32 empty = g_director->transformColor(kEmptyColorD2);
+		if (_foreColor == empty)
+			_foreColor = g_director->transformColor(255);
+		if (_backColor == empty)
+			_backColor = g_director->transformColor(0);
+	}
+}
+
+void Sprite::updateForeColor() {
+	_foreColor = _colorcode & kForeColorIsRGB ? g_director->_wm->findBestColor(_fgColorR, _fgColorG, _fgColorB) : g_director->transformColor(_fgColorR);
+}
+
+void Sprite::updateBackColor() {
+	_backColor = _colorcode & kBackColorIsRGB ? g_director->_wm->findBestColor(_bgColorR, _bgColorG, _bgColorB) : g_director->transformColor(_bgColorR);
+}
+
+int Sprite::getColorIndex(bool isBack) const {
+	const uint32 color = isBack ? _backColor : _foreColor;
+	const byte index = isBack ? _bgColorR : _fgColorR;
+	if (_colorcode & (isBack ? kBackColorIsRGB : kForeColorIsRGB) && g_director->getVersion() >= 700)
+		return isBack ? g_director->findColorIndex(_bgColorR, _bgColorG, _bgColorB) : g_director->findColorIndex(_fgColorR, _fgColorG, _fgColorB);
+	// Several indexes may have the same color
+	if (g_director->transformColor(index) == color)
+		return index;
+	return g_director->getColorIndex(color);
+}
+
+Datum Sprite::getColor(bool isBack) const {
+	if (isBack)
+		return Datum(_colorcode & kBackColorIsRGB ? new ColorObject(_bgColorR, _bgColorG, _bgColorB) : new ColorObject(_bgColorR));
+	return Datum(_colorcode & kForeColorIsRGB ? new ColorObject(_fgColorR, _fgColorG, _fgColorB) : new ColorObject(_fgColorR));
+}
+
+void Sprite::setColor(bool isBack, const ColorObject &color) {
+	byte r = color.getPaletteIndex(), g = 0, b = 0;
+	const bool isRGB = color.getPaletteIndex() < 0;
+	if (isRGB)
+		color.getRGB(r, g, b);
+
+	const byte flag = isBack ? kBackColorIsRGB : kForeColorIsRGB;
+	_colorcode = isRGB ? _colorcode | flag : _colorcode & ~flag;
+	if (isBack) {
+		_bgColorR = r;
+		_bgColorG = g;
+		_bgColorB = b;
+		updateBackColor();
+	} else {
+		_fgColorR = r;
+		_fgColorG = g;
+		_fgColorB = b;
+		updateForeColor();
+	}
+}
+
+// Whether the position of a moveable sprite takes precedence over the score
+bool Sprite::keepsPosition(const Sprite *nextSprite) {
+	if (!_moveable || !(nextSprite->_moveable || getAutoPuppet(kAPMoveable)))
+		return false;
+	// VideoWorks looks at the score only when the sprite becomes moveable
+	if (g_director->getVersion() < 100)
+		return true;
+	// Up to D6.5 only dragged sprites keep it, until the score has another position
+	// shortcut: D7+ also remembers it while the channel is empty
+	return g_director->getVersion() >= 700 || (_isDragged && nextSprite->_startPoint == _scorePoint);
+}
+
 void Sprite::replaceFrom(Sprite *nextSprite) {
 	if (!nextSprite)
 		return;
 
 	if (nextSprite->_copyBackMask & kSCBScriptId)
 		_scriptId = nextSprite->_scriptId;
+	// The quad set by Lingo ends with the sprite
+	if (nextSprite->_spriteListIdx != _spriteListIdx && (nextSprite->_copyBackMask & kSCBSpriteListIdx))
+		_hasQuad = false;
 	// Copy all the behavior scripts
 	_behaviors = nextSprite->_behaviors;
 	_spriteInfo = nextSprite->_spriteInfo;
@@ -679,13 +971,17 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 	}
 	if (!getAutoPuppet(kAPForeColor) && (nextSprite->_copyBackMask & kSCBForeColor)) {
 		_foreColor = nextSprite->_foreColor;
+		_fgColorR = nextSprite->_fgColorR;
 		_fgColorB = nextSprite->_fgColorB;
 		_fgColorG = nextSprite->_fgColorG;
+		_colorcode = (_colorcode & ~kForeColorIsRGB) | (nextSprite->_colorcode & kForeColorIsRGB);
 	}
 	if (!getAutoPuppet(kAPBackColor) && (nextSprite->_copyBackMask & kSCBBackColor)) {
 		_backColor = nextSprite->_backColor;
+		_bgColorR = nextSprite->_bgColorR;
 		_bgColorB = nextSprite->_bgColorB;
 		_bgColorG = nextSprite->_bgColorG;
+		_colorcode = (_colorcode & ~kBackColorIsRGB) | (nextSprite->_colorcode & kBackColorIsRGB);
 	}
 	if (!getAutoPuppet(kAPCast)) {
 		if (nextSprite->_copyBackMask & kSCBCastId) {
@@ -699,25 +995,37 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 		if (nextSprite->_copyBackMask & kSCBSpriteListIdx)
 			_spriteListIdx = nextSprite->_spriteListIdx;
 	}
-	if (!getAutoPuppet(kAPLoc) && (nextSprite->_copyBackMask & kSCBStartPoint)) {
-		_startPoint = nextSprite->_startPoint;
+	if (!getAutoPuppet(kAPLoc) && !keepsPosition(nextSprite) && (nextSprite->_copyBackMask & kSCBStartPoint)) {
+		_startPoint = _scorePoint = nextSprite->_startPoint;
+		_isDragged = false;
 	}
 	// height and width seem to be copied back if the cast ID changes (e.g. intro of sabotenman)
 	if (!getAutoPuppet(kAPHeight) && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBHeight))) {
 		_height = nextSprite->_height;
+		_setDims = Common::Rect();
 	}
 	if (!getAutoPuppet(kAPWidth) && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBWidth))) {
 		_width = nextSprite->_width;
+		_setDims = Common::Rect();
 	}
 	if (!getAutoPuppet(kAPMoveable) && (nextSprite->_copyBackMask & kSCBMoveable)) {
-		_colorcode = nextSprite->_colorcode;
+		// These belong to the colors, which may be puppets
+		const byte colorFlags = kForeColorIsRGB | kBackColorIsRGB;
+		_colorcode = (nextSprite->_colorcode & ~colorFlags) | (_colorcode & colorFlags);
 		_editable = nextSprite->_editable;
 		_moveable = nextSprite->_moveable;
 	}
 	if (nextSprite->_copyBackMask & kSCBBlendAmount)
 		_blendAmount = nextSprite->_blendAmount;
-	if (nextSprite->_copyBackMask & kSCBThickness)
-		_thickness = nextSprite->_thickness;
+	if (nextSprite->_copyBackMask & kSCBThickness) {
+		// The flips are in here, but belong to Lingo once it has set them
+		const byte kept = getAutoPuppet(kAPThickness) ? _thickness & kTFlip : nextSprite->_thickness & kTFlip;
+		_thickness = (nextSprite->_thickness & ~kTFlip) | kept;
+	}
+	if (!getAutoPuppet(kAPRotation) && (nextSprite->_copyBackMask & kSCBAngle))
+		_angleRot = nextSprite->_angleRot;
+	if (!getAutoPuppet(kAPSkew) && (nextSprite->_copyBackMask & kSCBAngle))
+		_angleSkew = nextSprite->_angleSkew;
 	if (nextSprite->_copyBackMask & kSCBPattern)
 		_pattern = nextSprite->_pattern;
 

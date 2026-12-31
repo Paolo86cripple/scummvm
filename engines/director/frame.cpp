@@ -75,7 +75,6 @@ Frame::Frame(const Frame &frame) {
 	_mainChannels.tempoCuePoint = frame._mainChannels.tempoCuePoint;
 	_mainChannels.tempoSpriteInfo = frame._mainChannels.tempoSpriteInfo;
 
-	_mainChannels.scoreCachedTempo = frame._mainChannels.scoreCachedTempo;
 	_mainChannels.scoreCachedPaletteId = frame._mainChannels.scoreCachedPaletteId;
 
 	_mainChannels.sound1 = frame._mainChannels.sound1;
@@ -83,6 +82,7 @@ Frame::Frame(const Frame &frame) {
 	_mainChannels.sound1SpriteListIdx = frame._mainChannels.sound1SpriteListIdx;
 	_mainChannels.sound1SpriteInfo = frame._mainChannels.sound1SpriteInfo;
 	_mainChannels.sound2 = frame._mainChannels.sound2;
+	_mainChannels.soundPlace = frame._mainChannels.soundPlace;
 	_mainChannels.soundType2 = frame._mainChannels.soundType2;
 	_mainChannels.sound2SpriteListIdx = frame._mainChannels.sound2SpriteListIdx;
 	_mainChannels.sound2SpriteInfo = frame._mainChannels.sound2SpriteInfo;
@@ -208,8 +208,6 @@ void Frame::readMainChannelsD2(Common::MemoryReadStreamEndian &stream, uint16 of
 			break;
 		case 4:
 			_mainChannels.tempo = stream.readByte();
-			if (_mainChannels.tempo && _mainChannels.tempo <= 120)
-				_mainChannels.scoreCachedTempo = _mainChannels.tempo;
 			break;
 		case 5:
 			_mainChannels.transType = static_cast<TransitionType>(stream.readByte());
@@ -218,6 +216,11 @@ void Frame::readMainChannelsD2(Common::MemoryReadStreamEndian &stream, uint16 of
 			_mainChannels.sound1 = CastMemberID(stream.readUint16(), DEFAULT_CAST_LIB);
 			break;
 		case 8:
+			if (g_director->getVersion() < 100) {
+				_mainChannels.soundPlace.y = stream.readSint16();
+				_mainChannels.soundPlace.x = stream.readSint16();
+				break;
+			}
 			_mainChannels.sound2 = CastMemberID(stream.readUint16(), DEFAULT_CAST_LIB);
 			break;
 		case 10:
@@ -348,6 +351,12 @@ void readSpriteDataD2(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 		case 0:
 			sprite._scriptId = CastMemberID(stream.readByte(), DEFAULT_CAST_LIB);
 			sprite._copyBackMask |= kSCBCastId;
+			if (g_director->getVersion() < 100) {
+				// Codes of VideoWorks, not entries of the action list
+				sprite._editable = sprite._scriptId.member == 7;
+				sprite._moveable = sprite._scriptId.member == 8;
+				sprite._copyBackMask |= kSCBMoveable;
+			}
 			break;
 		case 1:
 			setSpriteType(sprite, (SpriteType)stream.readByte());
@@ -477,8 +486,6 @@ void Frame::readMainChannelsD4(Common::MemoryReadStreamEndian &stream, uint16 of
 			break;
 		case 4:
 			_mainChannels.tempo = stream.readByte();
-			if (_mainChannels.tempo && _mainChannels.tempo <= 120)
-				_mainChannels.scoreCachedTempo = _mainChannels.tempo;
 			break;
 		case 5:
 			_mainChannels.transType = static_cast<TransitionType>(stream.readByte());
@@ -859,8 +866,6 @@ void Frame::readMainChannelsD5(Common::MemoryReadStreamEndian &stream, uint16 of
 			break;
 		case 21:
 			_mainChannels.tempo = stream.readByte();
-			if (_mainChannels.tempo && _mainChannels.tempo <= 120)
-				_mainChannels.scoreCachedTempo = _mainChannels.tempo;
 			break;
 		case 22:
 			stream.read(unk, 2); // alignment bytes
@@ -1192,8 +1197,6 @@ void Frame::readMainChannelsD6(Common::MemoryReadStreamEndian &stream, uint16 of
 			break;
 		case 24+6:
 			_mainChannels.tempo = stream.readByte();
-			if (_mainChannels.tempo && _mainChannels.tempo <= 120)
-				_mainChannels.scoreCachedTempo = _mainChannels.tempo;
 			break;
 		case 24+7:
 			_mainChannels.colorTempo = stream.readByte();
@@ -1489,12 +1492,12 @@ void readSpriteDataD6(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			}
 			break;
 		case 8:
-			sprite._spriteListIdx = stream.readUint32();
+			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff) | stream.readUint16() << 16;
 			sprite._copyBackMask |= kSCBSpriteListIdx;
 			debugC(6, kDebugLoading, "    sprite._spriteListIdx: %d", sprite._spriteListIdx);
 			break;
-		case 10: // This field could be optimized
-			sprite._spriteListIdx = stream.readUint16();
+		case 10: // The lower half, each may change alone
+			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff0000) | stream.readUint16();
 			sprite._copyBackMask |= kSCBSpriteListIdx;
 			debugC(6, kDebugLoading, "    sprite._spriteListIdx (16): %d", sprite._spriteListIdx);
 			break;
@@ -1658,8 +1661,6 @@ void Frame::readMainChannelsD7(Common::MemoryReadStreamEndian &stream, uint16 of
 			break;
 		case 48+6:
 			_mainChannels.tempo = stream.readByte();
-			if (_mainChannels.tempo && _mainChannels.tempo <= 120)
-				_mainChannels.scoreCachedTempo = _mainChannels.tempo;
 			break;
 		case 48+7:
 			_mainChannels.colorTempo = stream.readByte();
@@ -1903,6 +1904,7 @@ void Frame::readSpriteD7(Common::MemoryReadStreamEndian &stream, uint16 offset, 
 
 void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, int startPosition, int finishPosition) {
 	byte unk[12];
+	bool hasForeColor = false, hasBackColor = false;
 
 	while (stream.pos() < finishPosition) {
 		switch (stream.pos() - startPosition) {
@@ -1919,12 +1921,12 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBInk;
 			break;
 		case 2:
-			sprite._foreColor = g_director->transformColor((uint8)stream.readByte());
-			sprite._copyBackMask |= kSCBForeColor;
+			sprite._fgColorR = stream.readByte();
+			hasForeColor = true;
 			break;
 		case 3:
-			sprite._backColor = g_director->transformColor((uint8)stream.readByte());
-			sprite._copyBackMask |= kSCBBackColor;
+			sprite._bgColorR = stream.readByte();
+			hasBackColor = true;
 			break;
 		case 4:
 			{
@@ -1941,11 +1943,11 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			}
 			break;
 		case 8:
-			sprite._spriteListIdx = stream.readUint32();
+			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff) | stream.readUint16() << 16;
 			sprite._copyBackMask |= kSCBSpriteListIdx;
 			break;
-		case 10: // This field could be optimized
-			sprite._spriteListIdx = stream.readUint16();
+		case 10: // The lower half, each may change alone
+			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff0000) | stream.readUint16();
 			sprite._copyBackMask |= kSCBSpriteListIdx;
 			break;
 		case 12:
@@ -1970,7 +1972,12 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			// 0x20 bgcolor is rgb
 			// 0x40 editable
 			// 0x80 moveable
-			sprite._colorcode = stream.readByte();
+			{
+				const byte old = sprite._colorcode;
+				sprite._colorcode = stream.readByte();
+				hasForeColor |= ((old ^ sprite._colorcode) & kForeColorIsRGB) != 0;
+				hasBackColor |= ((old ^ sprite._colorcode) & kBackColorIsRGB) != 0;
+			}
 
 			sprite._editable = ((sprite._colorcode & 0x40) == 0x40);
 			sprite._moveable = ((sprite._colorcode & 0x80) == 0x80);
@@ -1991,31 +1998,35 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			break;
 		case 24:
 			sprite._fgColorG = (uint8)stream.readByte();
-			sprite._flags |= kSCBForeColor;
+			hasForeColor = true;
 			break;
 		case 25:
 			sprite._bgColorG = (uint8)stream.readByte();
-			sprite._flags |= kSCBBackColor;
+			hasBackColor = true;
 			break;
 		case 26:
 			sprite._fgColorB = (uint8)stream.readByte();
-			sprite._flags |= kSCBForeColor;
+			hasForeColor = true;
 			break;
 		case 27:
 			sprite._bgColorB = (uint8)stream.readByte();
-			sprite._flags |= kSCBBackColor;
+			hasBackColor = true;
 			break;
 		case 28:
-			sprite._angleRot = stream.readUint32();
-			sprite._flags |= kSCBAngle;
+			sprite._angleRot = (sprite._angleRot & 0xffff) | stream.readUint16() << 16;
+			sprite._copyBackMask |= kSCBAngle;
 			break;
-		case 30:	// half of the field
-			sprite._angleRot = stream.readUint16();
-			sprite._flags |= kSCBAngle;
+		case 30:
+			sprite._angleRot = (sprite._angleRot & 0xffff0000) | stream.readUint16();
+			sprite._copyBackMask |= kSCBAngle;
 			break;
 		case 32:
-			sprite._angleSkew = stream.readUint32();
-			sprite._flags |= kSCBAngle;
+			sprite._angleSkew = (sprite._angleSkew & 0xffff) | stream.readUint16() << 16;
+			sprite._copyBackMask |= kSCBAngle;
+			break;
+		case 34:
+			sprite._angleSkew = (sprite._angleSkew & 0xffff0000) | stream.readUint16();
+			sprite._copyBackMask |= kSCBAngle;
 			break;
 		case 36:
 			stream.read(unk, 12); // alignment bytes
@@ -2026,13 +2037,22 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			error("readSpriteDataD7(): Miscomputed field position: %" PRId64, stream.pos() - startPosition);
 		}
 	}
+
+	if (hasForeColor) {
+		sprite.updateForeColor();
+		sprite._copyBackMask |= kSCBForeColor;
+	}
+	if (hasBackColor) {
+		sprite.updateBackColor();
+		sprite._copyBackMask |= kSCBBackColor;
+	}
 }
 
 void writeSpriteDataD7(Common::SeekableWriteStream *writeStream, Sprite &sprite) {
 	writeStream->writeByte(sprite._spriteType);				// 0
 	writeStream->writeByte(sprite._inkData);				// 1
-	writeStream->writeByte(sprite._foreColor);				// 2
-	writeStream->writeByte(sprite._backColor);				// 3
+	writeStream->writeByte(sprite._fgColorR);				// 2
+	writeStream->writeByte(sprite._bgColorR);				// 3
 	writeStream->writeSint16BE(sprite._castId.castLib);		// 4, 5
 	writeStream->writeUint16BE(sprite._castId.member);		// 6, 7
 	writeStream->writeUint32BE(sprite._spriteListIdx);		// 8, 9, 10, 11

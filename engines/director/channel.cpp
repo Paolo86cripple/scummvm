@@ -24,7 +24,9 @@
 #include "director/score.h"
 #include "director/cast.h"
 #include "director/channel.h"
+#include "director/images.h"
 #include "director/picture.h"
+#include "director/quad.h"
 #include "director/sprite.h"
 #include "director/types.h"
 #include "director/window.h"
@@ -63,6 +65,7 @@ Channel::Channel(Score *sc, Sprite *sp, int priority) {
 	_visible = true;
 	_widgetDirty = true;
 	_needsDraw = false;
+	_isChanged = false;
 	_hideFromStage = false;
 	_lastTrail = false;
 
@@ -93,6 +96,7 @@ Channel& Channel::operator=(const Channel &channel) {
 	_movieTime = channel._movieTime;
 	_startTime = channel._startTime;
 	_stopTime = channel._stopTime;
+	_lastPosition = channel._lastPosition;
 
 	_filmLoopFrame = channel._filmLoopFrame;
 
@@ -123,13 +127,103 @@ Channel::~Channel() {
 
 	if (_mask)
 		delete _mask;
+	delete _quadMask;
 	if (_sprite)
 		delete _sprite;
 }
 
+// The rules for the inks of bitmaps. Movies up to Director 6 have the ink limitations,
+// later ones can switch them on.
+Channel::BitmapInk Channel::getBitmapInk() const {
+	const BitmapCastMember *bitmap = (const BitmapCastMember *)_sprite->_cast;
+	const bool isLimited = g_director->getCurrentMovie()->hasInkLimitations();
+	const bool isOneBit = bitmap->_bitsPerPixel == 1;
+	const Common::Rect bbox = _sprite->getBbox(false);
+	// Until Director 6.5 the flag counts, even if the size is the one of the picture
+	const bool isStretched = (g_director->getVersion() < 700 && _sprite->_stretch) || bbox.width() != bitmap->_initialRect.width() || bbox.height() != bitmap->_initialRect.height();
+	const bool hasBlend = _sprite->_thickness & kTHasBlend;
+
+	BitmapInk result = { _sprite->_ink, true, false };
+
+	switch (_sprite->_ink) {
+	case kInkTypeCopy:
+		// With the blend flag, but a blend of 100%
+		if (hasBlend && _sprite->_blendAmount == 0 && isLimited && !isOneBit && !isStretched) {
+			result.ink = kInkTypeBlend;
+			result.matte = true;
+		}
+		break;
+	case kInkTypeTransparent:
+	case kInkTypeReverse:
+	case kInkTypeGhost:
+	case kInkTypeBackgndTrans:
+	case kInkTypeMask:
+		break;
+	case kInkTypeMatte:
+	case kInkTypeLighten:
+	case kInkTypeDarken:
+		result.matte = true;
+		break;
+	default:
+		result.matte = !isLimited || (!isOneBit && !isStretched);
+		break;
+	}
+
+	if (!hasBlend || _sprite->_blendAmount == 0 || _sprite->_ink == kInkTypeBlend)
+		return result;
+
+	// A blend replaces the ink, but not everywhere
+	if (isOneBit && _sprite->_ink == kInkTypeBackgndTrans) {
+		result.blend = false;
+	} else if (isLimited && (_sprite->_ink == kInkTypeMask || (isOneBit && (!isStretched || g_director->getVersion() < 700)))) {
+		result.blend = false;
+	} else if (_sprite->_ink == kInkTypeMask || (_sprite->_ink == kInkTypeBackgndTrans && !(isLimited && isStretched))) {
+		result.matte = false;
+	} else {
+		result.matte = isLimited ? !isStretched : _sprite->_ink != kInkTypeCopy;
+		result.ink = kInkTypeBlend;
+	}
+	return result;
+}
+
+static void splitColor(uint32 color, byte *rgb) {
+	if (g_director->_pixelformat.bytesPerPixel == 1)
+		memcpy(rgb, g_director->getPalette() + color * 3, 3);
+	else
+		g_director->_pixelformat.colorToRGB(color, rgb[0], rgb[1], rgb[2]);
+}
+
+// Black (0) or white (255) of a shape with the ink lighten or darken
+static uint32 tintShapeColor(const Sprite *sprite, int src) {
+	byte fore[3], back[3];
+	splitColor(sprite->_foreColor, fore);
+	splitColor(sprite->_backColor, back);
+	for (int i = 0; i < 3; i++)
+		fore[i] = tintColor(sprite->_ink, src, fore[i], back[i]);
+	return g_director->_wm->findBestColor(fore[0], fore[1], fore[2]);
+}
+
 DirectorPlotData Channel::getPlotData() {
 	int blend = (_sprite->_thickness & kTHasBlend) || _sprite->_ink == kInkTypeBlend ? _sprite->_blendAmount : 0;
-	DirectorPlotData pd(g_director, _sprite->_spriteType, _sprite->_ink, blend, _sprite->getBackColor(), _sprite->getForeColor());
+	InkType ink = _sprite->_ink;
+	if (_sprite->_cast && _sprite->_cast->_type == kCastBitmap) {
+		const BitmapInk bitmapInk = getBitmapInk();
+		ink = bitmapInk.ink;
+		if (!bitmapInk.blend)
+			blend = 0;
+	} else if (_sprite->hasTintInk()) {
+		ink = kInkTypeMatte;
+	}
+	uint32 foreColor = _sprite->getForeColor();
+	uint32 backColor = _sprite->getBackColor();
+	if (_sprite->hasTintInk() && ink != _sprite->_ink) {
+		// Not a bitmap, or a blend replaces the ink. The colors have no effect then
+		foreColor = g_director->getColorBlack();
+		backColor = g_director->getColorWhite();
+	}
+	DirectorPlotData pd(g_director, _sprite->_spriteType, ink, blend, backColor, foreColor);
+	if (g_director->getVersion() < 400 && _sprite->_ink == kInkTypeBlend)
+		pd.alpha = 127;	// Always 50%
 	pd.colorWhite = g_director->getColorWhite();
 	pd.colorBlack = g_director->getColorBlack();
 	pd.dst = nullptr;
@@ -141,6 +235,7 @@ DirectorPlotData Channel::getPlotData() {
 		// Add override flag for 1-bit images
 		pd.oneBitImage = true;
 	}
+	pd.inkLimitations = g_director->getCurrentMovie()->hasInkLimitations();
 	// Videos and 3D worlds are rendered as an overlay, ink doesn't affect them.
 	bool isOverlay = _sprite->_cast && (_sprite->_cast->_type == kCastDigitalVideo || _sprite->_cast->_type == kCastXtra);
 	if (isOverlay) {
@@ -151,6 +246,20 @@ DirectorPlotData Channel::getPlotData() {
 		// Shapes come colourized from macDrawPixel
 		pd.ms = _sprite->getShape();
 		pd.applyColor = false;
+		if (g_director->getCurrentMovie()->hasInkLimitations()) {
+			// Shapes need the ink for a blend, and patterns are not colorized
+			if (pd.ink != kInkTypeBlend)
+				pd.alpha = 0;
+			else if (pd.ms)
+				pd.ms->backColor = pd.colorWhite;
+		} else if (pd.alpha) {
+			pd.ink = kInkTypeBlend;
+		}
+		if (pd.ms && _sprite->hasTintInk() && pd.ink != kInkTypeBlend && g_director->getPlatform() == Common::kPlatformWindows) {
+			// Only Windows tints shapes, too. They are black on white before
+			pd.ms->foreColor = tintShapeColor(_sprite, 0);
+			pd.ms->backColor = tintShapeColor(_sprite, 255);
+		}
 	// Disable custom fgColor/bgColor blits for them
 	} else if (isOverlay) {
 		pd.applyColor = false;
@@ -159,7 +268,8 @@ DirectorPlotData Channel::getPlotData() {
 	}
 
 	pd.srfMask = nullptr;
-	if (_sprite->_cast && _sprite->_cast->_type == kCastText) {
+	// The frames of buttons are not a part of the text, so the masks do not have them
+	if (_sprite->_cast && _sprite->_cast->_type == kCastText && !isButtonSprite(_sprite->_spriteType)) {
 		// kInkTypeCopy -- no mask, default rendering
 
 		if (_sprite->_ink == kInkTypeMatte || _sprite->_ink == kInkTypeNotCopy
@@ -167,7 +277,7 @@ DirectorPlotData Channel::getPlotData() {
 			|| _sprite->_ink == kInkTypeNotGhost || _sprite->_ink == kInkTypeAdd
 			|| _sprite->_ink == kInkTypeAddPin || _sprite->_ink == kInkTypeSub
 			|| _sprite->_ink == kInkTypeSubPin || _sprite->_ink == kInkTypeLight
-			|| _sprite->_ink == kInkTypeBlend) {
+			|| _sprite->_ink == kInkTypeBlend || _sprite->hasTintInk()) {
 			Graphics::MacText *widget = ((TextCastMember *)_sprite->_cast)->getWidget();
 			if (widget)
 				pd.srfMask = widget->getCharBoxMask();
@@ -196,48 +306,111 @@ Graphics::ManagedSurface *Channel::getSurface() {
 	}
 }
 
+// 0 shows nothing of the picture, 255 all of it. Black is opaque, each channel on its own in 32 bits
+static void convertMaskToLevels(Graphics::ManagedSurface *mask, const Common::Rect &rect, int depth) {
+	for (int y = rect.top; y < rect.bottom; y++) {
+		for (int x = rect.left; x < rect.right; x++) {
+			const uint32 pixel = mask->getPixel(x, y);
+			if (depth == 32) {
+				byte r, g, b;
+				mask->format.colorToRGB(pixel, r, g, b);
+				mask->setPixel(x, y, mask->format.RGBToColor(255 - r, 255 - g, 255 - b));
+			} else if (depth == 1) {
+				mask->setPixel(x, y, pixel ? 255 : 0);
+			} else {
+				mask->setPixel(x, y, pixel * 255 / ((1 << depth) - 1));
+			}
+		}
+	}
+}
+
+// Of the pixels in a row that become one, a smaller mask gets the lowest level on Windows,
+// the highest on the Mac. In 32 bits it is the average.
+static Graphics::Surface *scaleMaskLevels(const Graphics::ManagedSurface &mask, int w, int h, int depth) {
+	const bool useLowest = g_director->getPlatform() == Common::kPlatformWindows;
+	const int extra = depth < 8 && w < mask.w ? 1 : 0;	// Director looks at one pixel more
+	Graphics::Surface *result = new Graphics::Surface();
+	result->create(w, h, mask.format);
+	for (int y = 0; y < h; y++) {
+		const int srcY = y * mask.h / h;
+		for (int x = 0; x < w; x++) {
+			const int left = x * mask.w / w, right = MIN<int>(MAX(left + 1, (x + 1) * mask.w / w) + extra, mask.w);
+			const uint count = right - left;
+			uint sumR = 0, sumG = 0, sumB = 0;
+			uint32 value = mask.getPixel(left, srcY);
+			for (int srcX = left; srcX < right; srcX++) {
+				const uint32 level = mask.getPixel(srcX, srcY);
+				if (mask.format.bytesPerPixel == 1) {
+					value = useLowest ? MIN(value, level) : MAX(value, level);
+				} else {
+					byte r, g, b;
+					mask.format.colorToRGB(level, r, g, b);
+					sumR += r;
+					sumG += g;
+					sumB += b;
+				}
+			}
+			if (mask.format.bytesPerPixel > 1)
+				value = mask.format.RGBToColor((sumR + count - 1) / count, (sumG + count - 1) / count, (sumB + count - 1) / count);
+			result->setPixel(x, y, value);
+		}
+	}
+	return result;
+}
+
 const Graphics::Surface *Channel::getMask(bool forceMatte) {
+	if (!_sprite->isDistorted())
+		return getUndistortedMask(getBbox(), forceMatte);
+
+	// The size of the member, the quad stretches it
+	Common::Rect bbox = _sprite->_cast->getBbox();
+	bbox.translate(getPosition().x, getPosition().y);
+	double quad[8];
+	_sprite->getQuad(quad);
+	const Graphics::Surface *mask = getUndistortedMask(bbox, forceMatte);
+	const Common::Rect box = getBbox();
+	// Other sprites ask for it again when they are drawn over this one
+	const bool useFastQuads = g_director->getCurrentMovie()->_useFastQuads;
+	if (!mask && _plainQuadMask && _isPlainFast == useFastQuads && _quadMask->w == box.width() && _quadMask->h == box.height() && !memcmp(_plainQuad, quad, sizeof(quad)))
+		return &_quadMask->rawSurface();
+
+	getQuadMask(mask, quad, box);
+	_plainQuadMask = !mask;
+	_isPlainFast = useFastQuads;
+	memcpy(_plainQuad, quad, sizeof(quad));
+	return &_quadMask->rawSurface();
+}
+
+const Graphics::Surface *Channel::getQuadMask(const Graphics::Surface *mask, const double *quad, const Common::Rect &bbox) {
+	_plainQuadMask = false;
+	delete _quadMask;
+	_quadMask = new Graphics::ManagedSurface(bbox.width(), bbox.height(), mask ? mask->format : Graphics::PixelFormat::createFormatCLUT8());
+	drawSurfaceQuad(mask, *_quadMask->surfacePtr(), quad, Common::Point(bbox.left, bbox.top), g_director->getCurrentMovie()->_useFastQuads);
+	return &_quadMask->rawSurface();
+}
+
+const Graphics::Surface *Channel::getUndistortedMask(Common::Rect bbox, bool forceMatte) {
 	if (!_sprite->_cast || _sprite->_spriteType == kTextSprite)
 		return nullptr;
 
-	bool needsMatte = _sprite->_ink == kInkTypeMatte ||
-		_sprite->_ink == kInkTypeNotCopy ||
-		_sprite->_ink == kInkTypeNotTrans ||
-		_sprite->_ink == kInkTypeNotReverse ||
-		_sprite->_ink == kInkTypeNotGhost ||
-		_sprite->_ink == kInkTypeBlend ||
-		_sprite->_ink == kInkTypeAddPin ||
-		_sprite->_ink == kInkTypeAdd ||
-		_sprite->_ink == kInkTypeSubPin ||
-		_sprite->_ink == kInkTypeLight ||
-		_sprite->_ink == kInkTypeSub ||
-		_sprite->_ink == kInkTypeDark ||
-		(((_sprite->_thickness & kTHasBlend) || _sprite->_ink == kInkTypeBlend) && _sprite->_blendAmount > 0);
-
-	if (!_sprite->isQDShape() && _sprite->_ink == kInkTypeCopy && _sprite->_thickness & kTHasBlend)
-		needsMatte = true;
-
-	Common::Rect bbox(getBbox());
+	const bool isBitmap = _sprite->_cast->_type == kCastBitmap;
+	const bool needsMatte = isBitmap && getBitmapInk().matte;
 
 	if (needsMatte || forceMatte) {
 		// Mattes are only supported in bitmaps for now. Shapes don't need mattes,
 		// as they already have all non-enclosed white pixels transparent.
 		// Matte on text has a trivial enough effect to not worry about implementing.
-		if (_sprite->_cast->_type == kCastBitmap) {
-			BitmapCastMember *bitmap = ((BitmapCastMember *)_sprite->_cast);
-			// 1-bit images only require a matte for the matte ink type
-			if (bitmap->_bitsPerPixel == 1 && _sprite->_ink != kInkTypeMatte) {
-				// 1-bit images will not blend with kInkTypeCopy, whereas 8-bit images will.
-				if (_sprite->_ink == kInkTypeCopy) {
-                    _sprite->_blendAmount = 0;
-                }
-				return nullptr;
-			}
-			return bitmap->getMatte(bbox);
-		} else {
+		if (!isBitmap)
 			return nullptr;
-		}
+		BitmapCastMember *bitmap = (BitmapCastMember *)_sprite->_cast;
+		// 1-bit images only have a matte when the ink asks for it
+		if (bitmap->_bitsPerPixel == 1 && !needsMatte)
+			return nullptr;
+		return bitmap->getMatte(bbox);
 	} else if (_sprite->_ink == kInkTypeMask) {
+		// Without a usable mask the ink is a matte since Director 7
+		const bool useMatte = isBitmap && g_director->getVersion() >= 700;
+		const Graphics::Surface *noMask = useMatte ? ((BitmapCastMember *)_sprite->_cast)->getMatte(bbox) : nullptr;
 		CastMemberID maskID(_sprite->_castId.member + 1, _sprite->_castId.castLib);
 		// Several movies may play on the stage at the same time
 		Movie *movie = _sprite->_movie ? _sprite->_movie : g_director->getCurrentMovie();
@@ -246,12 +419,14 @@ const Graphics::Surface *Channel::getMask(bool forceMatte) {
 		if (member) {
 			if (member->_type != kCastBitmap) {
 				warning("Channel::getMask(): Requested cast mask %s, but type is %s, not bitmap", maskID.asString().c_str(), castType2str(member->_type));
-				return nullptr;
+				return noMask;
 			}
 			BitmapCastMember *bitmap = (BitmapCastMember *)member;
-			if (bitmap->_bitsPerPixel != 1) {
-				warning("Channel::getMask(): Requested cast mask %s, but bitmap isn't 1bpp", maskID.asString().c_str());
-				return nullptr;
+			const int depth = bitmap->_bitsPerPixel;
+			// Deeper masks blend the picture. They came with Director 7, but not for older movies
+			if (depth != 1 && (g_director->getVersion() < 700 || g_director->getCurrentMovie()->hasInkLimitations() || depth == 16)) {
+				warning("Channel::getMask(): Requested cast mask %s, but bitmap has %d bpp", maskID.asString().c_str(), depth);
+				return noMask;
 			}
 
 			if (_mask) {
@@ -259,11 +434,27 @@ const Graphics::Surface *Channel::getMask(bool forceMatte) {
 				_mask = nullptr;
 			}
 			if (bitmap->_picture) {
+				Common::Rect place, picture, maskRect;
+				if (_sprite->placeMask(place, picture, maskRect)) {
+					_mask = new Graphics::ManagedSurface(bbox.width(), bbox.height());
+					if (!maskRect.isEmpty()) {
+						Graphics::Surface *scaled = scaleQuickDraw(bitmap->_picture->_surface, maskRect.width(), maskRect.height(), true);
+						_mask->copyRectToSurface(*scaled, maskRect.left, maskRect.top, Common::Rect(maskRect.width(), maskRect.height()));
+						scaled->free();
+						delete scaled;
+					}
+					return &_mask->rawSurface();
+				}
 				// reposition channel bounding box, so origin is at registration offset
 				Common::Point originPos = getPosition();
 				bbox.translate(-originPos.x, -originPos.y);
-				// create new mask surface, with the exact dimensions of the channel.
-				_mask = new Graphics::ManagedSurface(bbox.width(), bbox.height());
+				// the mask gets the size of the picture first, and is stretched together with it
+				const Common::Rect stretchedRect(bbox.width(), bbox.height());
+				if (isBitmap)
+					bbox = _sprite->_cast->getBbox();
+				// create new mask surface
+				const Graphics::Surface &maskSurface = bitmap->_picture->_surface;
+				_mask = new Graphics::ManagedSurface(bbox.width(), bbox.height(), maskSurface.format);
 				// get the bounding box of the mask image (origin at registration offset)
 				Common::Rect destRect = bitmap->getBbox();
 				// get position of channel's registration offset (origin at top left)
@@ -277,15 +468,22 @@ const Graphics::Surface *Channel::getMask(bool forceMatte) {
 				Common::Rect srcRect = destRect;
 				srcRect.translate(-destOrigin.x, -destOrigin.y);
 				debugC(8, kDebugImages, "Channel::getMask(): cast mask %s, orig %dx%d, dest %dx%d, crop %d,%d %dx%d",  maskID.asString().c_str(), bitmap->_picture->_surface.w, bitmap->_picture->_surface.h, bbox.width(), bbox.height(), destRect.left, destRect.top, destRect.width(), destRect.height());
-				_mask->copyRectToSurface(bitmap->_picture->_surface, destRect.left, destRect.top, srcRect);
+				_mask->copyRectToSurface(maskSurface, destRect.left, destRect.top, srcRect);
+				convertMaskToLevels(_mask, destRect, depth);
+				if (!stretchedRect.isEmpty() && _mask->getBounds() != stretchedRect) {
+					Graphics::Surface *stretched = depth == 1 ? _mask->rawSurface().scale(stretchedRect.width(), stretchedRect.height()) : scaleMaskLevels(*_mask, stretchedRect.width(), stretchedRect.height(), depth);
+					_mask->copyFrom(*stretched);
+					stretched->free();
+					delete stretched;
+				}
 				return &_mask->rawSurface();
 			} else {
 				warning("Channel::getMask(): Requested cast mask %s, but no picture found", maskID.asString().c_str());
-				return nullptr;
+				return noMask;
 			}
 		} else {
 			warning("Channel::getMask(): Requested cast mask %s, but was not found", maskID.asString().c_str());
-			return nullptr;
+			return noMask;
 		}
 	}
 
@@ -296,7 +494,8 @@ const Graphics::Surface *Channel::getMask(bool forceMatte) {
 // since we didn't handle sprites very well for text cast members. thus we don't replace our text castmembers when only size changes
 // for explicitly changing, we have isModified to check
 bool hasTextCastMember(Sprite *sprite) {
-	if (sprite && sprite->_cast)
+	// VideoWorks fits texts into the sprite
+	if (sprite && sprite->_cast && g_director->getVersion() >= 100)
 		return sprite->_cast->_type == kCastText || sprite->_cast->_type == kCastButton;
 	return false;
 }
@@ -318,9 +517,12 @@ bool Channel::isDirty(Sprite *nextSprite) {
 			_sprite->_ink != nextSprite->_ink || _sprite->_backColor != nextSprite->_backColor ||
 			_sprite->_foreColor != nextSprite->_foreColor ||
 			_sprite->_editable != nextSprite->_editable ||
+			_sprite->_moveable != nextSprite->_moveable ||
 			_sprite->_blendAmount != nextSprite->_blendAmount ||
-			(_sprite->_thickness & kTThickness) != (nextSprite->_thickness & kTThickness);
-		if (!_sprite->_moveable)
+			(_sprite->_thickness & (kTThickness | kTFlip)) != (nextSprite->_thickness & (kTThickness | kTFlip)) ||
+			_sprite->_angleRot != nextSprite->_angleRot || _sprite->_angleSkew != nextSprite->_angleSkew ||
+			_sprite->_hasQuad;
+		if (!_sprite->keepsPosition(nextSprite))
 			isDirtyFlag |= _sprite->getPosition() != nextSprite->getPosition();
 		if ((isStretched() && !hasTextCastMember(_sprite)) || _sprite->isQDShape())
 			isDirtyFlag |= _sprite->_width != nextSprite->_width || _sprite->_height != nextSprite->_height;
@@ -329,13 +531,11 @@ bool Channel::isDirty(Sprite *nextSprite) {
 	return isDirtyFlag;
 }
 
-Common::Rect Channel::getRollOverBbox() {
-	// In D4 and below, the rollOver command will check against whatever the last
-	// contents of the sprite were, regardless of whether the score has zeroed it out.
-	if (g_director->getVersion() < 500 && _sprite->_castId.member == 0) {
-		return _rollOverBbox;
-	}
-	return getBbox();
+Common::Rect Channel::getBbox(bool unstretched) {
+	Common::Rect bbox = _sprite->getBbox(unstretched);
+	if (_score)
+		bbox.translate(_score->_offset.x, _score->_offset.y);
+	return bbox;
 }
 
 bool Channel::isStretched() {
@@ -356,13 +556,31 @@ bool Channel::isActiveText() {
 	return false;
 }
 
+static bool isInQuad(const double *quad, const Common::Point &pos) {
+	bool result = false;
+	for (int i = 0; i < 4; i++) {
+		const double *from = quad + i * 2, *to = quad + (i + 1) % 4 * 2;
+		if ((from[1] > pos.y) != (to[1] > pos.y) && pos.x < from[0] + (to[0] - from[0]) * (pos.y - from[1]) / (to[1] - from[1]))
+			result = !result;
+	}
+	return result;
+}
+
 CollisionTest Channel::isMouseIn(const Common::Point &pos) {
 	if (!_visible)
 		return kCollisionNo;
 
-	const Common::Rect bbox = getBbox();
+	// A sprite that was moved is still found at the old place until it is drawn
+	const Common::Rect bbox = _drawnEmpty ? getBbox() : _drawnBbox;
 
-	if (_sprite->_cast) {
+	if (!_drawnEmpty && _drawnDistorted && _sprite->_cast && _sprite->_cast->_type == kCastBitmap) {
+		// The outline counts, even where a folded quad is not drawn
+		if (!bbox.contains(pos) || !isInQuad(_drawnQuad, pos))
+			return kCollisionNo;
+		if (_sprite->_ink != kInkTypeMatte)
+			return kCollisionYes;
+		return getDrawnQuadMask(true)->getPixel(pos.x - bbox.left, pos.y - bbox.top) ? kCollisionYes : kCollisionNo;
+	} else if (_sprite->_cast) {
 		return _sprite->_cast->isWithin(bbox, pos, _sprite->_ink);
 	} else if (!bbox.contains(pos)) {
 		return kCollisionNo;
@@ -372,8 +590,27 @@ CollisionTest Channel::isMouseIn(const Common::Point &pos) {
 }
 
 void Channel::updateDrawnBbox() {
-	if (_sprite->_cast || _sprite->isQDShape())
-		_drawnBbox = getBbox();
+	_drawnEmpty = (!_sprite->_cast && !_sprite->isQDShape()) || (g_director->getVersion() < 500 && isEmpty());
+	if (!_drawnEmpty) {
+		_drawnBbox = _rollOverBbox = getBbox();
+		_drawnDistorted = _sprite->isDistorted();
+		_sprite->getQuad(_drawnQuad);
+	} else if (g_director->getVersion() < 500 && !isEmpty())
+		// Up to D4 rollOver keeps the place only if the type of the sprite is 0 too
+		_rollOverBbox = Common::Rect();
+}
+
+// Only for bitmaps
+const Graphics::Surface *Channel::getDrawnQuadMask(bool useMatte) {
+	BitmapCastMember *bitmap = (BitmapCastMember *)_sprite->_cast;
+	return getQuadMask(useMatte ? bitmap->getMatte(bitmap->getInitialRect()) : nullptr, _drawnQuad, _drawnBbox);
+}
+
+// Where the sprite was drawn last
+const Graphics::Surface *Channel::getDrawnMatte() {
+	if (!_sprite->_cast || _sprite->_cast->_type != kCastBitmap)
+		return nullptr;
+	return _drawnDistorted ? getDrawnQuadMask(true) : ((BitmapCastMember *)_sprite->_cast)->getMatte(_drawnBbox);
 }
 
 bool Channel::isMatteIntersect(Channel *channel) {
@@ -383,13 +620,9 @@ bool Channel::isMatteIntersect(Channel *channel) {
 
 	if (intersectRect.isEmpty())
 		return false;
-	Graphics::Surface *myMatte = nullptr;
-	Graphics::Surface *yourMatte = nullptr;
+	const Graphics::Surface *myMatte = getDrawnMatte();
+	const Graphics::Surface *yourMatte = channel->getDrawnMatte();
 
-	if (_sprite->_cast && _sprite->_cast->_type == kCastBitmap)
-		myMatte = ((BitmapCastMember *)_sprite->_cast)->getMatte(myBbox);
-	if (channel->_sprite->_cast && channel->_sprite->_cast->_type == kCastBitmap)
-		yourMatte = ((BitmapCastMember *)channel->_sprite->_cast)->getMatte(yourBbox);
 
 	if (myMatte && yourMatte) {
 		for (int i = intersectRect.top; i < intersectRect.bottom; i++) {
@@ -412,10 +645,8 @@ bool Channel::isMatteBoxIntersect(Channel *channel) {
 
 	if (intersectRect.isEmpty())
 		return false;
-	Graphics::Surface *myMatte = nullptr;
+	const Graphics::Surface *myMatte = getDrawnMatte();
 
-	if (_sprite->_cast && _sprite->_cast->_type == kCastBitmap)
-		myMatte = ((BitmapCastMember *)_sprite->_cast)->getMatte(myBbox);
 
 	if (myMatte) {
 		for (int i = intersectRect.top; i < intersectRect.bottom; i++) {
@@ -439,13 +670,9 @@ bool Channel::isMatteWithin(Channel *channel) {
 
 	if (!myBbox.contains(yourBbox))
 		return false;
-	Graphics::Surface *myMatte = nullptr;
-	Graphics::Surface *yourMatte = nullptr;
+	const Graphics::Surface *myMatte = getDrawnMatte();
+	const Graphics::Surface *yourMatte = channel->getDrawnMatte();
 
-	if (_sprite->_cast && _sprite->_cast->_type == kCastBitmap)
-		myMatte = ((BitmapCastMember *)_sprite->_cast)->getMatte(myBbox);
-	if (channel->_sprite->_cast && channel->_sprite->_cast->_type == kCastBitmap)
-		yourMatte = ((BitmapCastMember *)channel->_sprite->_cast)->getMatte(yourBbox);
 
 	if (myMatte && yourMatte) {
 		for (int i = intersectRect.top; i < intersectRect.bottom; i++) {
@@ -479,6 +706,17 @@ bool Channel::isDirectToStage() {
 	return _sprite->_cast && _sprite->_cast->isDirectToStage();
 }
 
+// The size stored in the member can be outdated, the one of the file is only known after loading it
+static void updateVideoSize(Sprite *sprite) {
+	if (sprite->_stretch)
+		return;
+	const Common::Rect rect = sprite->_cast->getInitialRect();
+	if (rect.isEmpty())
+		return;
+	sprite->_width = rect.width();
+	sprite->_height = rect.height();
+}
+
 void Channel::setCast(CastMemberID memberID) {
 	// release previous widget
 	if (_sprite->_cast)
@@ -487,11 +725,13 @@ void Channel::setCast(CastMemberID memberID) {
 	bool hasChanged = _sprite->_castId != memberID;
 
 	// Since D7, a sprite made in an empty channel is black on white, unless
-	// a color has been set before. Until then both colors are white.
-	const uint32 white = g_director->_wm->_colorWhite;
+	// a color has been set before. Until then both colors are white. Of an RGB
+	// foreColor only the first byte counts: green becomes yellow.
 	if (g_director->getVersion() >= 700 && !_sprite->_castId.member && _sprite->_spriteType == kInactiveSprite &&
-			_sprite->_foreColor == white && _sprite->_backColor == white && g_director->getCurrentMovie()->getCastMember(memberID))
-		_sprite->_foreColor = g_director->_wm->_colorBlack;
+			!_sprite->_fgColorR && !_sprite->_bgColorR && !(_sprite->_colorcode & kBackColorIsRGB) && g_director->getCurrentMovie()->getCastMember(memberID)) {
+		_sprite->_fgColorR = 255;
+		_sprite->updateForeColor();
+	}
 
 	// Replace the cast member in the sprite.
 	// Only change the dimensions if the "stretch" flag is set,
@@ -499,7 +739,16 @@ void Channel::setCast(CastMemberID memberID) {
 	// dimensions. In puppet mode Lingo can first change the
 	// dimensions of the sprite, -then- change the cast ID, and expect
 	// those custom dimensions to stick around.
+	const bool wasEmpty = !_sprite->_castId.member;
 	_sprite->setCast(memberID, !_sprite->_stretch);
+
+	// Until D6 a sprite recorded into an empty channel is black on white and at the place of the last one
+	if (wasEmpty && _sprite->_castId.member && _score && _score->isRecording() && g_director->getVersion() < 700) {
+		if (_sprite->getPosition() == Common::Point())
+			_sprite->setPosition(_lastPosition.x, _lastPosition.y);
+		if (_sprite->_foreColor == g_director->_wm->_colorWhite && _sprite->_backColor == g_director->_wm->_colorWhite)
+			_sprite->_foreColor = g_director->_wm->_colorBlack;
+	}
 
 	// Duplicate of the special cases in setClean.
 	// Maybe it makes sense to force setClean to use setCast instead?
@@ -507,6 +756,8 @@ void Channel::setCast(CastMemberID memberID) {
 		if (_sprite->_cast->_type == kCastDigitalVideo) {
 			DigitalVideoCastMember *dv = (DigitalVideoCastMember *)_sprite->_cast;
 			if (dv->loadVideoFromCast()) {
+				updateVideoSize(_sprite);
+				dv->setVolume(255);
 				_movieTime = 0;
 				// The times of the video before do not apply to this one
 				_startTime = 0;
@@ -566,6 +817,7 @@ void Channel::setClean(Sprite *nextSprite, bool partial) {
 
 	// if spriteType is changing, then we may need to re-create the widget since spriteType will guide when we creating widget
 	bool spriteTypeChanged = _sprite->_spriteType != nextSprite->_spriteType;
+	const bool wasDistorted = _sprite->isDistorted();
 
 	if (nextSprite) {
 		// for the non-puppet QDShape, since we won't use isDirty to check whether the QDShape is changed.
@@ -583,7 +835,7 @@ void Channel::setClean(Sprite *nextSprite, bool partial) {
 	// for the dirty puppet sprites, we will always replaceWidget since previousCastId is 0, but we shouldn't replace the widget of there are only position changing
 	// e.g. we won't want a puppet editable text sprite changing because that will cause the loss of text.
 	if (replace) {
-		replaceWidget(previousCastId, dimsChanged || spriteTypeChanged);
+		replaceWidget(previousCastId, dimsChanged || spriteTypeChanged || wasDistorted || _sprite->isDistorted());
 	}
 
 	// The first widget of a video has the size of the score, the real one is known since the file was opened
@@ -604,16 +856,24 @@ void Channel::setClean(Sprite *nextSprite, bool partial) {
 }
 
 void Channel::setStretch(bool enabled) {
+	// Until Director 6.5 the flag also changes the look, see getBitmapInk()
+	if (enabled && !_sprite->_stretch) {
+		_sprite->restoreSetDims();
+		setDirty();
+	}
+
 	if (!enabled) {
 		// when the stretch flag is manually disabled,
 		// revert whatever dimensions the sprite has to
 		// the default in the cast
 		setDirty();
 
-		if (_sprite->_cast) {
+		if (_sprite->_cast && _sprite->_textDims.isEmpty()) {
+			const Common::Rect setDims = _sprite->_stretch ? Common::Rect(_sprite->_width, _sprite->_height) : _sprite->_setDims;
 			Common::Rect bbox = _sprite->_cast->getBbox();
 			_sprite->setWidth(bbox.width());
 			_sprite->setHeight(bbox.height());
+			_sprite->_setDims = setDims;
 		}
 	}
 	_sprite->_stretch = enabled;
@@ -629,8 +889,15 @@ void Channel::updateTextCast() {
 
 	if (_widget) {
 		Graphics::MacText *textWidget = (Graphics::MacText *)_widget;
-		// if we got auto expand text, then we update dims to sprite
-		if (!textWidget->getFixDims() && (_sprite->_width != _widget->_dims.width() || _sprite->_height != _widget->_dims.height())) {
+		// if we got auto expand text, then we update dims to sprite. From D4 on the size of
+		// other fields also comes from the cast member
+		if (g_director->getVersion() >= 400) {
+			const Common::Rect dims(_widget->_dims.width(), _widget->_dims.height());
+			if (_sprite->_textDims != dims) {
+				_sprite->_textDims = dims;
+				setDirty();
+			}
+		} else if (!textWidget->getFixDims() && (_sprite->_width != _widget->_dims.width() || _sprite->_height != _widget->_dims.height())) {
 			_sprite->_width = _widget->_dims.width();
 			_sprite->_height = _widget->_dims.height();
 			setDirty();
@@ -679,6 +946,37 @@ void Channel::updateGlobalAttr() {
 	}
 }
 
+DigitalVideoCastMember *Channel::getControlBar(Common::Rect &bar) {
+	if (!_visible || !_sprite || !_sprite->_cast || _sprite->_cast->_type != kCastDigitalVideo)
+		return nullptr;
+
+	DigitalVideoCastMember *video = (DigitalVideoCastMember *)_sprite->_cast;
+	if (!video->hasControlBar())
+		return nullptr;
+	bar = video->getControlBarRect(getBbox());
+	return video;
+}
+
+void Channel::startVideo(Sprite *sprite) {
+	if (!sprite || !sprite->_cast || sprite->_cast->_type != kCastDigitalVideo)
+		return;
+
+	DigitalVideoCastMember *video = (DigitalVideoCastMember *)sprite->_cast;
+	if (video->loadVideoFromCast()) {
+		updateVideoSize(sprite);
+		// shortcut: the preferred volume of the file is not read, all known ones have 255
+		video->setVolume(255);
+		_movieTime = 0;
+		_movieRate = 1.0;
+		video->setChannel(this);
+		_startTime = 0;
+
+		_stopTime = video->getMovieTotalTime();
+		video->rewindVideo();
+		video->startVideo();
+	}
+}
+
 void Channel::replaceSprite(Sprite *nextSprite) {
 	if (!nextSprite)
 		return;
@@ -700,18 +998,7 @@ void Channel::replaceSprite(Sprite *nextSprite) {
 			((DigitalVideoCastMember *)_sprite->_cast)->setChannel(nullptr);
 		}
 		// if there's a video in the new sprite that's different, start it before we continue
-		if (nextSprite->_cast && nextSprite->_cast->_type == kCastDigitalVideo) {
-			if (((DigitalVideoCastMember *)nextSprite->_cast)->loadVideoFromCast()) {
-				_movieTime = 0;
-				_movieRate = 1.0;
-				((DigitalVideoCastMember *)nextSprite->_cast)->setChannel(this);
-				_startTime = 0;
-
-				_stopTime = ((DigitalVideoCastMember *)nextSprite->_cast)->getMovieTotalTime();
-				((DigitalVideoCastMember *)nextSprite->_cast)->rewindVideo();
-				((DigitalVideoCastMember *)nextSprite->_cast)->startVideo();
-			}
-		}
+		startVideo(nextSprite);
 		// if there's a brand new film loop in the new sprite, reset the frame counter
 		if (nextSprite->_cast && nextSprite->_cast->_type == kCastFilmLoop) {
 			_filmLoopFrame = 1;
@@ -721,12 +1008,15 @@ void Channel::replaceSprite(Sprite *nextSprite) {
 	if (_startFrame != nextSprite->_spriteInfo.startFrame || _sprite->_castId != nextSprite->_castId)
 		_xtraData = Datum();
 
+	if (_sprite->_castId.member && !nextSprite->_castId.member)
+		_lastPosition = _sprite->getPosition();
+
 	_sprite->replaceFrom(nextSprite);
 
 	// TODO: auto expand text size is meaning less for us, not all text
 	// since we are using initialRect for the text cast member now, then the sprite size is meaning less for us.
 	// thus, we keep the _sprite size here
-	if (hasTextCastMember(_sprite) && hasWidget) {
+	if (hasTextCastMember(_sprite) && hasWidget && g_director->getVersion() < 400) {
 		_sprite->_width = width;
 		_sprite->_height = height;
 	}
@@ -737,22 +1027,34 @@ void Channel::replaceSprite(Sprite *nextSprite) {
 	}
 }
 
+// The quad set by Lingo is only for puppets
+void Channel::clearQuad() {
+	if (!_sprite->_hasQuad)
+		return;
+
+	_sprite->_hasQuad = false;
+	replaceWidget();
+	setNeedsDraw();
+}
+
 void Channel::setDirty() {
 	_widgetDirty = true;
 }
 
-void Channel::setPosition(int x, int y, bool force) {
-	Common::Point newPos(x, y);
-	if (_constraint > 0 && _score && _constraint <= _score->_channels.size()) {
-		Common::Rect constraintBbox = _score->_channels[_constraint]->getRollOverBbox();
-		newPos.x = MIN(constraintBbox.right, MAX(constraintBbox.left, newPos.x));
-		newPos.y = MIN(constraintBbox.bottom, MAX(constraintBbox.top, newPos.y));
-	}
-	_sprite->setPosition(newPos.x, newPos.y);
+Common::Point Channel::constrainPosition(const Common::Point &pos) const {
+	if (_constraint == 0 || !_score || _constraint >= _score->_channels.size())
+		return pos;
+
+	const Common::Rect &bbox = _score->_channels[_constraint]->_drawnBbox;
+	return Common::Point(CLIP(pos.x, bbox.left, bbox.right), CLIP(pos.y, bbox.top, bbox.bottom));
+}
+
+void Channel::setPosition(int x, int y) {
+	_sprite->setPosition(x, y);
 	// Update the dimensons on the widget
 	if (_widget) {
 		Common::Rect dims = _widget->getDimensions();
-		dims.translate(newPos.x - dims.left, newPos.y - dims.top);
+		dims.translate(x - dims.left, y - dims.top);
 		_widget->setDimensions(dims);
 	}
 }
@@ -780,7 +1082,7 @@ void Channel::replaceWidget(CastMemberID previousCastId, bool force) {
 	// An embedded movie is composited via getSubChannels(); its own channels
 	// must not create widgets, or the shared window would draw them at the
 	// embedded movie's native position.
-	if (_score && _score->getMovie() && _score->getMovie()->_isEmbedded) {
+	if (_score && _score->getMovie() && _score->getMovie()->_isEmbedded && !_score->getMovie()->_isClip) {
 		if (_widget) {
 			delete _widget;
 			_widget = nullptr;
@@ -796,14 +1098,15 @@ void Channel::replaceWidget(CastMemberID previousCastId, bool force) {
 
 	int cursor = -1;
 	if (_widget) {
-		// The cursor stays where it is when the text is changed, only Director 5 and 6 select everything
+		// The cursor stays where it is when a script changes the text, only Director 5 and 6 select everything
 		const int version = g_director->getVersion();
-		if ((version < 500 || version >= 700) && _sprite && _sprite->_castId == previousCastId && _widget->isEditable())
+		if ((version < 500 || version >= 700 || _isTyped) && _sprite && _sprite->_castId == previousCastId && _widget->isEditable())
 			if (Graphics::MacText *text = dynamic_cast<Graphics::MacText *>(_widget))
 				cursor = text->getCursorIndex();
 		delete _widget;
 		_widget = nullptr;
 	}
+	_isTyped = false;
 
 	if (_sprite && _sprite->_cast) {
 		// use sprite type to guide us how to draw the cast
@@ -828,10 +1131,13 @@ void Channel::replaceWidget(CastMemberID previousCastId, bool force) {
 				((Graphics::MacText *)_widget)->setCursorIndex(cursor);
 			_widget->draw();
 
-			// Only auto-expanding text (and buttons) size the sprite from the widget:
-			// fixed text would re-add its shadow chrome each rebuild and creep larger.
-			if (_sprite->_cast->_type == kCastButton ||
-					(_sprite->_cast->_type == kCastText && !((Graphics::MacText *)_widget)->getFixDims())) {
+			const bool isText = _sprite->_cast->_type == kCastText;
+			if (g_director->getVersion() >= 400 && (isText || _sprite->_cast->_type == kCastButton)) {
+				_sprite->_textDims = Common::Rect(_widget->_dims.width(), _widget->_dims.height());
+			} else if (_sprite->_cast->_type == kCastButton || (g_director->getVersion() >= 100 && isButtonSprite(_sprite->_spriteType)) ||
+					(isText && !((Graphics::MacText *)_widget)->getFixDims())) {
+				// Below Director 4 text members become buttons by the type of the sprite
+				// Fixed text would re-add its shadow chrome each rebuild and creep larger.
 				_sprite->_width = _widget->_dims.width();
 				_sprite->_height = _widget->_dims.height();
 			}
@@ -845,21 +1151,22 @@ bool Channel::updateWidget() {
 		return true;
 	}
 
-	if (_sprite->_cast && (_sprite->_cast->_type == kCastText) && _sprite->_editable) {
+	if (_sprite->_cast && (_sprite->_cast->_type == kCastText) && _sprite->getEditable()) {
 		if (_widget && _widget->_active) {
 			// small hack: update the castID/scriptID used for keyDown events.
 			// typing happens at the WM level, and this is one of the few places we can intercept it
 			Movie *movie = g_director->getCurrentMovie();
 			movie->_currentKeyDownCastID = _sprite->_castId;
 			movie->_currentKeyDownSpriteScriptID = _sprite->_scriptId;
-			movie->_currentKeyDownSpriteImmediate = _sprite->_immediate;
 		}
 	}
 
 	if (_widget && _widget->needsRedraw()) {
 		if (_sprite->_cast) {
+			const bool wasModified = _sprite->_cast->isModified();
 			_sprite->_cast->updateFromWidget(_widget, _sprite->_editable);
-
+			if (!wasModified && _sprite->_cast->isModified())
+				_isTyped = true;
 		}
 		_widget->draw();
 		return true;

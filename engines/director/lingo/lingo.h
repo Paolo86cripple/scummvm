@@ -48,6 +48,7 @@ class DirectorEngine;
 class Frame;
 class Window;
 class LingoCompiler;
+class TextXtraCastMember;
 struct Breakpoint;
 
 typedef void (*inst)(void);
@@ -171,6 +172,7 @@ struct Datum {	/* interpreter stack type */
 	Common::String asString(bool printonly = false) const;
 	CastMemberID asMemberID(CastType castType = kCastTypeAny, int castLib = 0) const;
 	Common::Point asPoint() const;
+	bool asQuad(double *quad) const;	// A list of 4 points
 	Datum clone() const;
 
 	bool isRef() const;
@@ -336,6 +338,7 @@ struct LingoArchive {
 	void addCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr, uint32 preprocFlags = kLPPNone);
 	void patchCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr, uint32 preprocFlags = kLPPNone);
 	void removeCode(ScriptType type, uint16 id);
+	void setSourceVW(ScriptType type, uint16 id, const Common::String &source);
 	void replaceCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr);
 	void addCodeV4(Common::SeekableReadStreamEndian &stream, uint16 lctxIndex, const Common::String &archName, uint16 version);
 	void addNamesV4(Common::SeekableReadStreamEndian &stream);
@@ -382,6 +385,7 @@ public:
 	int getMenuNum();
 	int getMenuItemsNum(Datum &d);
 	int getXtrasNum();
+	Datum getXtraList();
 	int getCastLibsNum();
 	int getMembersNum(uint16 castLibID);
 
@@ -445,6 +449,9 @@ public:
 	Common::U32String evalChunkRef(const Datum &var);
 	// Text cast members, but not fields, have their own rules for chunks
 	bool isTextXtraRef(const Datum &var);
+	// The text cast member of a part, and where it is. Returns nullptr for parts
+	// which do not exist and all other members.
+	TextXtraCastMember *getTextXtraRange(const Datum &var, int &start, int &end);
 	Datum findVarV4(int varType, const Datum &id, bool isScaledInD7 = false);
 	CastMemberID resolveCastMember(const Datum &memberID, const Datum &castLib, CastType type);
 	CastMemberID toCastMemberID(const Datum &member, const Datum &castLib);
@@ -600,7 +607,7 @@ public:
 	Common::HashMap<int, const LingoV4TheEntity *> _lingoV4TheEntity;
 
 	uint _globalCounter;
-	bool _isFieldRedrawn = false; // But not on the screen yet
+	bool _needsWindowDraw = false; // Something was drawn, but is not on the screen yet
 	bool _isStageUpdated = false;	// By updateStage, since the last check for events
 
 	DirectorEngine *_vm;

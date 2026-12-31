@@ -30,8 +30,19 @@
 
 namespace AGDS {
 
-Inventory::Inventory(AGDSEngine *engine) : _engine(engine), _entries(kMaxSize), _enabled(false), _visible(false) {}
+Inventory::Inventory(AGDSEngine *engine) : _engine(engine), _entries(kMaxSize), _enableCounter(1), _visible(false) {}
 Inventory::~Inventory() {}
+
+void Inventory::enable(bool enabled) {
+	if (enabled) {
+		if (_enableCounter < 1)
+			++_enableCounter;
+		else
+			_enableCounter = 1;
+	} else if (--_enableCounter < 1) {
+		visible(false);
+	}
+}
 
 void Inventory::visible(bool visible) {
 	if (_visible == visible)
@@ -70,16 +81,8 @@ bool Inventory::has(int index) const {
 	return {};
 }
 
-ObjectPtr Inventory::get(int index) {
-	if (index >= 0 && index < kMaxSize) {
-		auto &entry = _entries[index];
-		if (entry.hasObject && !entry.object) {
-			entry.object = _engine->runObject(entry.name);
-			entry.object->persistent(false);
-		}
-		return entry.object;
-	}
-	return {};
+Common::String Inventory::name(int index) const {
+	return has(index) ? _entries[index].name : Common::String();
 }
 
 int Inventory::add(const Common::String &name) {
@@ -121,6 +124,13 @@ int Inventory::add(const ObjectPtr &object) {
 	error("inventory overflow");
 }
 
+void Inventory::update(const ObjectPtr &object) {
+	for (auto &entry : _entries) {
+		if (entry.hasObject && entry.name == object->getName())
+			entry.object = object;
+	}
+}
+
 bool Inventory::remove(const Common::String &name) {
 	bool removed = false;
 	for (uint i = 0; i < _entries.size(); ++i) {
@@ -158,7 +168,7 @@ int Inventory::find(const Common::String &name) const {
 }
 
 ObjectPtr Inventory::find(const Common::Point pos) const {
-	if (!_enabled)
+	if (!enabled())
 		return {};
 
 	for (uint i = 0; i < _entries.size(); ++i) {
@@ -178,9 +188,10 @@ ObjectPtr Inventory::find(const Common::Point pos) const {
 	return {};
 }
 
-void Inventory::clear() {
-	for (uint i = 0; i < _entries.size(); ++i) {
-		_entries[i].reset();
+void Inventory::clear(int keepIndex) {
+	for (int i = 0; i < (int)_entries.size(); ++i) {
+		if (i != keepIndex)
+			_entries[i].reset();
 	}
 }
 

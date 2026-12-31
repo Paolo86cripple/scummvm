@@ -34,12 +34,15 @@ Process::Process(AGDSEngine *engine, const ObjectPtr &object, unsigned ip, int v
 																													 _timer(0),
 																													 _animationCycles(1), _animationLoop(false), _animationZ(0), _animationDelay(-1), _animationRandom(0),
 																													 _phaseVarControlled(false), _animationSpeed(100),
-																													 _samplePeriodic(false), _sampleAmbient(false), _sampleVolume(100),
+																													 _samplePeriodic(0), _sampleAmbient(false), _sampleVolume(100), _samplePan(0), _sampleType(Audio::Mixer::kSFXSoundType), _npcTell(false),
 																													 _filmSubtitlesResource(-1), _version(version), _language(language) {
 	updateWithCurrentMousePosition();
 }
 
 void Process::debug(const char *str, ...) {
+	if (gDebugLevel < AGDSEngine::kScriptDebugLevel)
+		return;
+
 	va_list va;
 	va_start(va, str);
 
@@ -55,6 +58,21 @@ void Process::debug(const char *str, ...) {
 }
 
 // fixme: remove copy-paste
+void Process::warnStub(const char *str, ...) {
+	va_list va;
+	va_start(va, str);
+
+	Common::String format = Common::String::format("WARNING: %s %04x[%u]: unimplemented: %s", _object->getName().c_str(), _lastIp, _stack.size(), str);
+	Common::String buf = Common::String::vformat(format.c_str(), va);
+
+	buf += '\n';
+
+	if (g_system)
+		g_system->logMessage(LogMessageType::kWarning, buf.c_str());
+
+	va_end(va);
+}
+
 void Process::error(const char *str, ...) {
 	va_list va;
 	va_start(va, str);
@@ -170,22 +188,34 @@ void Process::setupAnimation(const AnimationPtr &animation) {
 	animation->phaseVar(_phaseVar);
 	animation->loop(_animationLoop);
 	animation->cycles(_animationCycles);
-	animation->delay(_animationDelay);
+	animation->speed(_animationSpeed);
+	animation->delay(MAX(_animationDelay, 0) + animation->frameDelay());
 	animation->setRandom(_animationRandom);
 	animation->phaseVarControlled(_phaseVarControlled);
-	if (_phaseVar.empty())
-		suspend();
-	else if (_phaseVarControlled)
+	if (!_phaseVar.empty() && _phaseVarControlled)
 		_engine->setGlobal(_phaseVar, 0);
 }
 
-void Process::removeProcessAnimation() {
-	if (_processAnimation) {
-		auto *screen = _engine->getCurrentScreen();
-		if (screen)
-			screen->remove(_processAnimation);
-		_processAnimation = nullptr;
+void Process::addProcessAnimation(const AnimationPtr &animation) {
+	auto *screen = _engine->getCurrentScreen();
+	// forget the ones which have already ended
+	for (uint i = 0; i < _animations.size();) {
+		if (screen->contains(_animations[i]))
+			++i;
+		else
+			_animations.remove_at(i);
 	}
+	screen->add(animation);
+	_animations.push_back(animation);
+}
+
+void Process::removeProcessAnimations() {
+	auto *screen = _engine->getCurrentScreen();
+	if (screen) {
+		for (const auto &animation : _animations)
+			screen->remove(animation);
+	}
+	_animations.clear();
 }
 
 void Process::activate() {
@@ -220,6 +250,7 @@ void Process::done() {
 	if (_status != kStatusDone) {
 		debug("done");
 		_status = kStatusDone;
+		removeProcessAnimations();
 		if (!_stack.empty())
 			warning("process %s finished with non-empty stack", getName().c_str());
 	}
@@ -227,6 +258,7 @@ void Process::done() {
 
 void Process::fail() {
 	_status = kStatusError;
+	warning("process %s failed", getName().c_str());
 }
 
 void Process::run() {
@@ -238,6 +270,7 @@ void Process::run() {
 		case kExitCodeDestroy:
 			debug("process %s returned destroy exit code", getName().c_str());
 			done();
+			_engine->soundManager().stopAllFrom(this);
 			if (!getObject()->alive() && !_engine->hasActiveProcesses(getName())) {
 				removeScreenObject(getName());
 			}
@@ -253,13 +286,19 @@ void Process::run() {
 			break;
 		case kExitCodeRunDialog:
 			deactivate();
-			_object->lock();
-			_engine->runObject(getExitArg1());
-			_object->unlock();
+			{
+				auto object = _engine->getCurrentScreenObject(getExitArg1());
+				if (!object || !object->alive()) {
+					_object->lock();
+					_engine->runObject(getExitArg1());
+					_object->unlock();
+				}
+			}
 			break;
 		case kExitCodeSetNextScreen:
 		case kExitCodeSetNextScreenSaveOrLoad:
 			done();
+			_engine->soundManager().stopAllFrom(this);
 			debug("process %s launches screen: %s, saveorload: ", getName().c_str(), getExitArg1().c_str(), code == kExitCodeSetNextScreenSaveOrLoad);
 			_engine->setNextScreenName(getExitArg1(), code == kExitCodeSetNextScreenSaveOrLoad ? ScreenLoadingType::SaveOrLoad : ScreenLoadingType::Normal);
 			break;
@@ -347,14 +386,36 @@ BINARY_OP(lessOrEquals, <=)
 BINARY_OP(add, +)
 BINARY_OP(sub, -)
 BINARY_OP(mul, *)
-BINARY_OP(div, /)
-BINARY_OP(mod, %)
 BINARY_OP(bitAnd, &)
 BINARY_OP(bitOr, |)
 BINARY_OP(bitXor, ^)
 
 #undef UNARY_OP
 #undef BINARY_OP
+
+bool Process::checkDivisor(int32 value) {
+	if (value != 0)
+		return true;
+	warning("%s %04x: division by zero", getName().c_str(), _lastIp);
+	fail();
+	return false;
+}
+
+void Process::div() {
+	int32 arg2 = pop();
+	int32 arg1 = pop();
+	debug(" %d div %d", arg1, arg2);
+	if (checkDivisor(arg2))
+		push(arg1 / arg2);
+}
+
+void Process::mod() {
+	int32 arg2 = pop();
+	int32 arg1 = pop();
+	debug(" %d mod %d", arg1, arg2);
+	if (checkDivisor(arg2))
+		push(arg1 % arg2);
+}
 
 // fixme: add trace here
 #define AGDS_OP(NAME, METHOD) \
@@ -448,7 +509,7 @@ ProcessExitCode Process::resume() {
 	}
 
 	const Object::CodeType &code = _object->getCode();
-	while (!_exited && _ip < code.size()) {
+	while (!_exited && _status != kStatusError && _ip < code.size()) {
 		if (_timer) {
 			return kExitCodeSuspend;
 		}

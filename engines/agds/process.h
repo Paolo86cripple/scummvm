@@ -25,6 +25,8 @@
 #include "agds/object.h"
 #include "agds/opcode.h"
 #include "agds/processExitCode.h"
+#include "audio/mixer.h"
+#include "common/array.h"
 #include "common/debug.h"
 #include "common/language.h"
 #include "common/scummsys.h"
@@ -71,18 +73,22 @@ private:
 	int _animationRandom;
 	bool _phaseVarControlled;
 	int _animationSpeed;
-	bool _samplePeriodic;
+	int _samplePeriodic;
 	bool _sampleAmbient;
 	int32 _sampleVolume;
+	int32 _samplePan;
+	Audio::Mixer::SoundType _sampleType;
+	bool _npcTell;
 	Common::Point _mousePosition;
 	int _filmSubtitlesResource;
-	AnimationPtr _processAnimation;
+	Common::Array<AnimationPtr> _animations;
 	int _version;
 	Common::Language _language;
 
 private:
 	void debug(const char *str, ...);
 	void error(const char *str, ...);
+	void warnStub(const char *str, ...);
 
 	void push(bool);
 
@@ -122,6 +128,10 @@ private:
 	AGDS_OPCODE_LIST(AGDS_PROCESS_METHOD,
 					 AGDS_PROCESS_METHOD_C, AGDS_PROCESS_METHOD_B, AGDS_PROCESS_METHOD_W,
 					 AGDS_PROCESS_METHOD_U, AGDS_PROCESS_METHOD_UD, AGDS_PROCESS_METHOD_UU)
+
+	void getGlobal(const Common::String &name);
+	ObjectPtr getScreenObject(const Common::String &name);
+	bool checkDivisor(int32 value);
 
 	void moveCharacter(bool usermove);
 	void tell(bool npc, const Common::String &sound);
@@ -210,11 +220,8 @@ public:
 		return _phaseVar;
 	}
 
-	const AnimationPtr &processAnimation() const {
-		return _processAnimation;
-	}
-
-	void removeProcessAnimation();
+	void addProcessAnimation(const AnimationPtr &animation);
+	void removeProcessAnimations();
 };
 
 } // End of namespace AGDS

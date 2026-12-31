@@ -39,8 +39,8 @@ enum Opcode : uint16 {
 	kPushImm8 = 16,
 	kPushImm16_2 = 17,
 	kPushImm8_2 = 18,
-	kStub19 = 19,
-	kStub20 = 20,
+	kGetGlobalFromStack = 19,
+	kGetGlobalImm16 = 20,
 	kGetGlobalImm8 = 21,
 	kEquals = 22,
 	kNotEquals = 23,
@@ -139,12 +139,12 @@ enum Opcode : uint16 {
 	kLoadSample = 118,
 	kSetPhaseVarControlledFlag = 119,
 	kPlayerSay120 = 120,
-	kStub121 = 121,
+	kPlayerSay121 = 121,
 	kPlayerSay122 = 122,
 	kNPCSayNoSound = 123,
 	kNPCSay = 124,
 	kPlayerSay125 = 125,
-	kStub126 = 126,
+	kPlayerSay126 = 126,
 	kSetTimer = 127,
 	kProcessResetState = 128,
 	kSetAnimationZ = 129,
@@ -186,11 +186,11 @@ enum Opcode : uint16 {
 	kMoveScreenObject = 165,
 	kSetObjectRegionOffset = 166,
 	kReturnCurrentInventoryObject = 167,
-	kStub168 = 168,
+	kSetNPCTell = 168,
 	kGetIntegerSystemVariable = 169,
 	kSetDelay = 170,
 	kGetRandomNumber = 171,
-	kSetSampleVolume = 172,
+	kSetSampleType = 172,
 	kStub173 = 173,
 	kStub174 = 174,
 	kAppendToSharedStorage = 175,
@@ -217,7 +217,7 @@ enum Opcode : uint16 {
 	kGetObjectPictureHeight = 196,
 	kSetRotation = 197,
 	kLoadPicture = 198,
-	kStub199 = 199,
+	kFreePicture = 199,
 	kSetTileIndex = 200,
 	kSetThrowHandler = 201,
 	kSetUseOnHandler = 202,
@@ -234,8 +234,8 @@ enum Opcode : uint16 {
 	kStub213 = 213,
 	kAddSampleToSoundGroup = 214,
 	kClearSoundGroup = 215,
-	kStub216 = 216,
-	kStub217 = 217,
+	kSetCharacterWalkSound = 216,
+	kSetObjectWalkSound = 217,
 	kSetRainDensity = 218,
 	kLeaveCharacterEx = 219,
 	kStopCharacter = 220,
@@ -248,8 +248,8 @@ enum Opcode : uint16 {
 	kLoadFont = 227,
 	kMoveCharacterNoUserMove = 228,
 	kOnKey = 229,
-	kStub230 = 230,
-	kStub231 = 231,
+	kSetScreenFade = 230,
+	kSetCharacterLight = 231,
 	kStub232 = 232,
 	kObjectFreePictureAndAnimation = 233,
 	kGetSampleVolume = 234,
@@ -264,7 +264,7 @@ enum Opcode : uint16 {
 	kStub243 = 243,
 	kSetCharacterNotifyVars = 244,
 	kAttachInventoryObjectToMouse1 = 245,
-	kStub246 = 246,
+	kSetStepVolume = 246,
 	kSetDialogForNextFilm = 247,
 	kSetCamera = 252,
 	kStub251 = 251,
@@ -300,6 +300,32 @@ enum Opcode : uint16 {
 	OP_C(kPushImm8_2, push2)                                                            \
 	OP_W(kPushImm16_2, push2)                                                           \
 	OP_B(kGetGlobalImm8, getGlobal)                                                     \
+	OP(kGetGlobalFromStack, getGlobalFromStack)                                         \
+	OP_U(kGetGlobalImm16, getGlobal16)                                                  \
+	OP(kPreIncrementGlobal, preIncrementGlobal)                                         \
+	OP(kPreDecrementGlobal, preDecrementGlobal)                                         \
+	OP(kUnloadCharacter, unloadCharacter)                                               \
+	OP(kDisableCharacter, disableCharacter)                                             \
+	OP(kPlayerSay121, playerSay121)                                                     \
+	OP(kPlayerSay126, playerSay126)                                                     \
+	OP(kSetNPCTell, setNPCTell)                                                         \
+	OP(kStub204, endFilm)                                                               \
+	OP_U(kStub210, stub210)                                                             \
+	OP_U(kStub211, stub211)                                                             \
+	OP(kStub103, stub103)                                                               \
+	OP(kStub104, stub104)                                                               \
+	OP(kStub107, stub107)                                                               \
+	OP(kStub113, stub113)                                                               \
+	OP(kStub114, stub114)                                                               \
+	OP(kStub115, stub115)                                                               \
+	OP(kStub116, stub116)                                                               \
+	OP(kStub181, stub181)                                                               \
+	OP(kStub213, stub213)                                                               \
+	OP(kSetScreenFade, setScreenFade)                                                   \
+	OP(kStub232, stub232)                                                               \
+	OP(kStub239, stub239)                                                               \
+	OP(kStub243, stub243)                                                               \
+	OP(kSetStepVolume, setStepVolume)                                                   \
 	OP(kPostIncrementGlobal, postIncrementGlobal)                                       \
 	OP(kPostDecrementGlobal, postDecrementGlobal)                                       \
 	OP(kIncrementGlobalByTop, incrementGlobalByTop)                                     \
@@ -431,9 +457,9 @@ enum Opcode : uint16 {
 	OP(kGetSaveGameName, getSaveGameName)                                               \
 	OP(kSetObjectRegionOffset, setObjectRegionOffset)                                   \
 	OP(kSetDelay, setDelay)                                                             \
-	OP(kSetSampleVolume, setSampleVolume)                                               \
-	OP(kStub173, stub173)                                                               \
-	OP(kStub174, stub174)                                                               \
+	OP(kSetSampleType, setSampleType)                                                   \
+	OP(kStub173, hideCursor)                                                            \
+	OP(kStub174, showCursor)                                                            \
 	OP(kObjectIgnoreRegion, objectIgnoreRegion)                                         \
 	OP(kQuit, quit)                                                                     \
 	OP(kStartNewGame, startNewGame)                                                     \
@@ -458,12 +484,12 @@ enum Opcode : uint16 {
 	OP(kGetObjectPictureHeight, getObjectPictureHeight)                                 \
 	OP(kLoadPicture, loadPicture)                                                       \
 	OP(kSetRotation, setRotation)                                                       \
-	OP(kStub199, stub199)                                                               \
+	OP(kFreePicture, freePicture)                                                       \
 	OP(kSetSampleVolumeAndPan, setSampleVolumeAndPan)                                   \
 	OP(kAddSampleToSoundGroup, addSampleToSoundGroup)                                   \
 	OP(kClearSoundGroup, clearSoundGroup)                                               \
-	OP(kStub216, stub216)                                                               \
-	OP(kStub217, stub217)                                                               \
+	OP(kSetCharacterWalkSound, setCharacterWalkSound)                                   \
+	OP(kSetObjectWalkSound, setObjectWalkSound)                                         \
 	OP(kStopCharacter, stopCharacter)                                                   \
 	OP(kLeaveCharacterEx, leaveCharacterEx)                                             \
 	OP(kRestartAnimation, restartAnimation)                                             \
@@ -487,7 +513,7 @@ enum Opcode : uint16 {
 	OP(kMoveCharacterNoUserMove, moveCharacterNoUserMove)                               \
 	OP_U(kOnKey, onKey)                                                                 \
 	OP(kGetSampleVolume, getSampleVolume)                                               \
-	OP(kStub231, stub231)                                                               \
+	OP(kSetCharacterLight, setCharacterLight)                                           \
 	OP(kObjectFreePictureAndAnimation, objectFreePictureAndAnimation)                   \
 	OP(kFadeScreen, fadeScreen)                                                         \
 	OP(kUserEnabled, userEnabled)                                                       \

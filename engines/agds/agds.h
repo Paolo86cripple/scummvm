@@ -28,6 +28,7 @@
 #include "agds/inventory.h"
 #include "agds/mouseMap.h"
 #include "agds/processExitCode.h"
+#include "agds/rain.h"
 #include "agds/resourceManager.h"
 #include "agds/screen.h"
 #include "agds/soundManager.h"
@@ -85,6 +86,8 @@ class AGDSEngine : public Engine {
 	static constexpr uint MaxProcesses = 100;
 
 public:
+	static constexpr int kScriptDebugLevel = 9;
+
 	struct Color {
 		uint8 r = 0;
 		uint8 g = 0;
@@ -126,7 +129,12 @@ public:
 	ObjectPtr loadObject(const Common::String &name, const Common::String &prototype = Common::String(), bool allowInitialise = true);
 	ObjectPtr runObject(const Common::String &name, const Common::String &prototype = Common::String(), bool allowInitialise = true);
 	void runObject(const ObjectPtr &object);
+	void removeScreenObject(const ObjectPtr &object);
+	bool isScreen(const Common::String &name) const;
 	void runProcess(const ObjectPtr &object, uint ip = 0);
+	bool hasProcess(const Common::String &name, uint ip) const;
+	bool skipPreviousUserAction();
+	void resetUserActionOrReactivate(const Common::String &name);
 	ProcessPtr findProcess(const Common::String &name) const;
 	void reactivate(const Common::String &name, const Common::String &where, bool runNow = false);
 	bool hasActiveProcesses(const Common::String &name) const;
@@ -155,6 +163,9 @@ public:
 		return _soundManager;
 	}
 
+	Rain &rain() {
+		return _rain;
+	}
 	Inventory &inventory() {
 		return _inventory;
 	}
@@ -176,7 +187,7 @@ public:
 	}
 	Console *getConsole();
 
-	Common::String &getCurrentScreenName() {
+	const Common::String &getCurrentScreenName() const {
 		return _currentScreenName;
 	}
 	ObjectPtr getCurrentScreenObject(const Common::String &name);
@@ -200,6 +211,7 @@ public:
 	AnimationPtr loadMouseCursor(const Common::String &name);
 	AnimationPtr findAnimationByPhaseVar(const Common::String &phaseVar);
 	void loadCharacter(const Common::String &id, const Common::String &name, const Common::String &object);
+	void unloadCharacter(const Common::String &id);
 	Character *getCharacter(const Common::String &name) {
 		return _currentCharacterName == name ? _currentCharacter.get() : nullptr;
 	}
@@ -217,15 +229,26 @@ public:
 
 	void changeMouseArea(int id, int enabled);
 
+	static void updateUserCounter(int &counter, bool enabled) {
+		if (!enabled)
+			--counter;
+		else if (counter < 1)
+			++counter;
+		else
+			counter = 1;
+	}
 	void enableUser(bool enabled) {
-		_userEnabled = enabled;
+		updateUserCounter(_userEnabled, enabled);
 	}
 	void enableSystemUser(bool enabled) {
-		_systemUserEnabled = enabled;
+		updateUserCounter(_systemUserEnabled, enabled);
 	}
 
+	void hideCursor();
+	void showCursor();
+
 	bool userEnabled() const {
-		return _userEnabled && _systemUserEnabled && !_mjpgPlayer;
+		return _userEnabled == 1 && _systemUserEnabled == 1 && !_mjpgPlayer;
 	}
 
 	void newGame();
@@ -242,15 +265,15 @@ public:
 	}
 
 	void setAmbientSoundId(int id) {
+		if (id < 0)
+			return; // the old track keeps playing if the new one can't be loaded
 		stopAmbientSound();
 		_ambientSoundId = id;
 	}
 
 	void tell(Process &process, const Common::String &region, Common::String text, Common::String sound, bool npc);
 
-	bool fastMode() const {
-		return _fastMode;
-	}
+	bool fastMode() const;
 
 	Common::Point mousePosition() const {
 		return _mouse;
@@ -259,6 +282,10 @@ public:
 	void currentInventoryObject(const ObjectPtr &object);
 	void resetCurrentInventoryObject();
 	ObjectPtr popCurrentInventoryObject();
+	bool mouseAreasDisabled() const {
+		return _mouseMap.disabled();
+	}
+
 	const ObjectPtr &currentInventoryObject() const {
 		return _currentInventoryObject;
 	}
@@ -277,7 +304,8 @@ public:
 	}
 	int getRandomNumber(int max);
 
-	void curtain(const Common::String &process, int screen, int sound, int music, bool updateGlobals);
+	bool curtain(const Common::String &process, int screen, int sound, int music, bool updateGlobals);
+	bool curtain(const Common::String &process, bool fadeIn);
 	bool activeCurtain() const {
 		return _curtainTimer >= 0;
 	}
@@ -335,11 +363,14 @@ private:
 	Common::String _defaultMouseCursorName;
 	AnimationPtr _defaultMouseCursor;
 	Common::Point _mouse;
-	bool _userEnabled;
-	bool _systemUserEnabled;
+	int _userEnabled;
+	int _systemUserEnabled;
+	int _cursorHideCounter;
+	Common::Point _cursorHidePos;
 	MouseMap _mouseMap;
 	Common::RandomSource _random;
 
+	Rain _rain;
 	Inventory _inventory;
 	Common::String _inventoryRegionName;
 	RegionPtr _inventoryRegion;
@@ -357,6 +388,7 @@ private:
 	Common::String _curtainProcess;
 	int _curtainTimer;
 	int _curtainScreen;
+	int _oldScreenFade;
 
 	bool _fastMode;
 	bool _hintMode;

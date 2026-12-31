@@ -26,6 +26,7 @@
 #include "director/director.h"
 #include "director/cast.h"
 #include "director/movie.h"
+#include "director/picture.h"
 #include "director/window.h"
 #include "director/lingo/lingo-ast.h"
 #include "director/lingo/lingo-code.h"
@@ -935,11 +936,17 @@ Common::String Window::asString() {
 }
 
 bool Window::hasProp(const Common::String &propName) {
+	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image"))
+		return true;
 	Common::String fieldName = Common::String::format("%d%s", kTheWindow, propName.c_str());
 	return g_lingo->_theEntityFields.contains(fieldName) && hasField(g_lingo->_theEntityFields[fieldName]->field);
 }
 
 Datum Window::getProp(const Common::String &propName) {
+	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image")) {
+		ensureMovieIsLoaded();
+		return Datum(new ImageObject(this));
+	}
 	Common::String fieldName = Common::String::format("%d%s", kTheWindow, propName.c_str());
 	if (g_lingo->_theEntityFields.contains(fieldName)) {
 		return getField(g_lingo->_theEntityFields[fieldName]->field);
@@ -964,6 +971,8 @@ bool Window::hasField(int field) {
 	case kTheDrawRect:
 	case kTheFileName:
 	case kTheModal:
+	case kTheName:
+	case kThePicture:
 	case kTheRect:
 	case kTheSourceRect:
 	case kTheTitle:
@@ -979,6 +988,8 @@ bool Window::hasField(int field) {
 
 Datum Window::getField(int field) {
 	switch (field) {
+	case kTheName:
+		return getName();
 	case kTheTitle:
 		return _window->getTitle();
 	case kTheTitleVisible:
@@ -994,16 +1005,21 @@ Datum Window::getField(int field) {
 	case kTheFileName:
 		return getFileName();
 	case kTheDrawRect:
-		warning("Window::getField: poorly handled getting field 'drawRect'");
 		ensureMovieIsLoaded();
-
-		// TODO: This should allow stretching or panning
-		return getStageRect();
+		return Datum(getDrawRect());
+	case kThePicture: {
+		// What is shown at the moment, sprites are not updated for it
+		ensureMovieIsLoaded();
+		Datum d;
+		d.type = PICTUREREF;
+		d.u.picture = new PictureReference;
+		d.u.picture->_picture = new Picture(*getSurface());
+		return d;
+	}
 	case kTheSourceRect:
-	// case kTheImage:
-	// case kThePicture::
-		ensureMovieIsLoaded();  // Remove fallthrough once implemented
-		// fallthrough
+		// The place of the stage as it is saved in the file
+		ensureMovieIsLoaded();
+		return _currentMovie ? Datum(_currentMovie->_movieRect) : getStageRect();
 	default:
 		warning("Window::getField: unhandled field '%s'", g_lingo->field2str(field));
 		return Datum();
@@ -1012,6 +1028,10 @@ Datum Window::getField(int field) {
 
 void Window::setField(int field, const Datum &value) {
 	switch (field) {
+	case kTheName:
+		// Only for finding the window, the title stays
+		_name = value.asString();
+		break;
 	case kTheTitle:
 		setTitle(value.asString());
 		break;
@@ -1025,8 +1045,19 @@ void Window::setField(int field, const Datum &value) {
 		setWindowType(value.asInt());
 		break;
 	case kTheDrawRect:
-		warning("Window::setField: poorly handled setting field 'drawRect'");
-		// fallthrough
+		if (value.type == RECT) {
+			ensureMovieIsLoaded();
+			const Common::Array<Datum> &rect = value.u.farr->arr;
+			Common::Rect area;	// Not by the constructor, as the edges can be in any order
+			area.left = CLIP(rect[0].asInt(), -0x7fff, 0x7fff);
+			area.top = CLIP(rect[1].asInt(), -0x7fff, 0x7fff);
+			area.right = CLIP(rect[2].asInt(), -0x7fff, 0x7fff);
+			area.bottom = CLIP(rect[3].asInt(), -0x7fff, 0x7fff);
+			setDrawRect(area);
+		} else {
+			g_lingo->lingoError("Rect expected");
+		}
+		break;
 	case kTheRect:
 		setStageRect(value);
 		break;

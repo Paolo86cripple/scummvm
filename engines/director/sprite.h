@@ -28,6 +28,7 @@ namespace Director {
 
 class Frame;
 class BitmapCastMember;
+class ColorObject;
 class ShapeCastMember;
 class TextCastMember;
 
@@ -54,6 +55,8 @@ enum AutoPuppetProperty {
 	kAPRect,
 	kAPWidth,
 	kAPThickness,
+	kAPRotation,
+	kAPSkew,
 };
 
 enum ThicknessFlags {
@@ -75,6 +78,16 @@ enum ThicknessFlags {
 // In order to keep a single frame read and copying pass, when reading the frame
 // data we keep track of what fields have changed, so that the frame can be
 // stored as a full copy but applied as a delta.
+
+enum {
+	kEmptyColorD2 = 128 // Color index of a zero in the score of D2 and D3
+};
+
+// In _colorcode, D7+
+enum {
+	kForeColorIsRGB = 0x10,
+	kBackColorIsRGB = 0x20
+};
 
 enum SpriteCopyBackMask {
 	kSCBNoMask = -1,
@@ -111,6 +124,7 @@ public:
 	void reset();
 
 	bool getEditable();
+	bool isAutoTab() const;
 
 	bool respondsToMouse();
 	bool isActive();
@@ -121,22 +135,47 @@ public:
 	void setPattern(uint16 pattern);
 
 	void setCast(CastMemberID memberID, bool replaceDims = true);
+
+	void setPuppet(bool puppet);
+
+	// D7+, colors are palette indexes or RGB
+	void updateForeColor();
+	void updateBackColor();
+	int getColorIndex(bool isBack) const;
+	Datum getColor(bool isBack) const;
+	void setColor(bool isBack, const ColorObject &color);
 	bool isQDShape();
 	Graphics::Surface *getQDMatte();
 	void createQDMatte();
 	MacShape *getShape();
 	uint32 getForeColor();
+	bool hasTintInk() const { return _ink == kInkTypeLighten || _ink == kInkTypeDarken; }
 	uint32 getBackColor();
 	void setAutoPuppet(AutoPuppetProperty property, bool value);
 	bool getAutoPuppet(AutoPuppetProperty property);
 	void releaseAutoPuppet(uint32 copyBackMask);
+	bool keepsPosition(const Sprite *nextSprite);
 
 	inline int getWidth() { return _width; }
 	void setWidth(int w);
 	inline int getHeight() { return _height; }
 	void setHeight(int h);
+	void restoreSetDims();
 
 	Common::Rect getBbox(bool unstretched);
+	// Ink Mask on the Mac before Director 5: the sprite covers the picture and its mask.
+	// The places of both are relative to bbox. Returns false if nothing is to be placed.
+	bool placeMask(Common::Rect &bbox, Common::Rect &picture, Common::Rect &mask) const;
+
+	// The corners of bitmaps are moved by the rotation, the skew, flips and Lingo.
+	// They are in the order left top, right top, right bottom, left bottom.
+	bool isDistorted() const;
+	void getQuad(double *quad) const;
+	void setQuad(const double *quad);
+	// The corners of a rectangle turned like this sprite
+	void turnRect(const Common::Rect &rect, const Common::Point &center, double *quad) const;
+	Common::Rect getUndistortedBbox() const;
+	static Common::Rect getQuadBounds(const double *quad);
 	void setBbox(int l, int t, int r, int b);
 
 	Common::Point getPosition();
@@ -177,8 +216,12 @@ public:
 	Common::Point _startPoint;
 	int16 _width;
 	int16 _height;
+	Common::Rect _setDims;	// The size set by Lingo while the stretch is off, _width and _height are those of the member then
+	Common::Rect _textDims;	// The drawn size of fields and buttons in D4+, _width and _height do not change it
 
 	bool _moveable;
+	bool _isDragged;
+	Common::Point _scorePoint; // The last position from the score
 	bool _editable;
 	bool _puppet;
 	uint32 _autoPuppet; // autopuppet, based upon Director in a Nutshell, page 15
@@ -194,10 +237,20 @@ public:
 
 	// D7+
 	byte _flags;
-	byte _fgColorG, _fgColorB;		// R component sits in _foreColor
-	byte _bgColorG, _bgColorB;		// R component sits in _backColor
-	int32 _angleRot;
+	// Colors as they are in the score, _foreColor and _backColor follow them.
+	// R is the palette index, unless _colorcode tells that it is an RGB color.
+	byte _fgColorR, _fgColorG, _fgColorB;
+	byte _bgColorR, _bgColorG, _bgColorB;
+	int32 _angleRot;	// In hundredths of a degree
 	int32 _angleSkew;
+	bool _hasQuad;		// Set by Lingo, the size and the angles have no effect then
+	double _quad[8];
+
+private:
+	void getAngles(int &rotation, int &skew) const;
+	void scaleToBbox(const Common::Rect &rect);
+
+public:
 
 	Common::Array<BehaviorElement> _behaviors; // D6+
 };

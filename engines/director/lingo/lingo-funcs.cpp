@@ -56,6 +56,24 @@ void Lingo::func_goto(Datum &frame, Datum &movie, bool calledfromgo) {
 		return;
 	}
 
+	if (movie.type == VOID && frame.type == STRING && !score->getLabel(*frame.u.s)) {
+		lingoError(g_director->getVersion() < 400 ? "Frame not found" : "Frame not defined");
+		return;
+	}
+
+	// Recording goes on at the new frame
+	if (score->isRecording() && movie.type == VOID && frame.type != STRING) {
+		const int target = frame.asInt(), current = score->getCurrentFrameNum();
+		if (target == current)
+			return;
+		if (target == current + 1 && g_director->getVersion() >= 700) {
+			score->updateRecordedFrame();
+			return;
+		}
+		score->endRecording();
+		score->_resumeRecording = true;
+	}
+
 	stage->_skipFrameAdvance = true;
 
 	// If there isn't already frozen Lingo (e.g. from a previous func_goto we haven't yet unfrozen),
@@ -221,7 +239,8 @@ void Lingo::func_play(Datum &frame, Datum &movie) {
 
 	// If play is issued from the script channel (not a primary event or menu
 	// handler), play done should return to the next frame.
-	if (_state->currentChannelId == 0 && _state->currentScriptType != kEventScript)
+	// In VideoWorks this depends on how it returns, see b_vwReturn().
+	if (_state->currentChannelId == 0 && _state->currentScriptType != kEventScript && _vm->getCurrentMovie()->getScore()->_version >= kFileVer100)
 		ref.frameI++;
 
 	if (movie.type != VOID && ref.movie.empty()) {

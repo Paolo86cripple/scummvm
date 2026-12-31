@@ -60,8 +60,9 @@ AGDSEngine::AGDSEngine(OSystem *system, const ADGameDescription *gameDesc) : Eng
 																			 _currentCharacter(),
 																			 _nextScreenType(ScreenLoadingType::Normal),
 																			 _defaultMouseCursor(),
-																			 _mouse(400, 300), _userEnabled(true),
-																			 _systemUserEnabled(true),
+																			 _mouse(400, 300), _userEnabled(1),
+																			 _systemUserEnabled(1),
+																			 _cursorHideCounter(0),
 																			 _random("agds"),
 																			 _inventory(this),
 																			 _inventoryRegion(),
@@ -71,6 +72,7 @@ AGDSEngine::AGDSEngine(OSystem *system, const ADGameDescription *gameDesc) : Eng
 																			 _ambientSoundId(-1),
 																			 _curtainTimer(-1),
 																			 _curtainScreen(0),
+																			 _oldScreenFade(0),
 																			 _fastMode(false),
 																			 _hintMode(false) {
 	debug("agds engine version %d", version());
@@ -183,7 +185,7 @@ bool AGDSEngine::load() {
 }
 
 RegionPtr AGDSEngine::loadRegion(const Common::String &name) {
-	debug("loading region %s", name.c_str());
+	debug(kScriptDebugLevel, "loading region %s", name.c_str());
 	Common::ScopedPtr<Common::SeekableReadStream> stream(_data.getEntry(name));
 	if (!stream) {
 		error("no database entry for %s\n", name.c_str());
@@ -201,7 +203,7 @@ Common::String AGDSEngine::loadText(const Common::String &entryName) {
 }
 
 ObjectPtr AGDSEngine::loadObject(const Common::String &name, const Common::String &prototype, bool allowInitialise) {
-	debug("loadObject %s %s, allow init: %d", name.c_str(), prototype.c_str(), allowInitialise);
+	debug(kScriptDebugLevel, "loadObject %s %s, allow init: %d", name.c_str(), prototype.c_str(), allowInitialise);
 	Common::String clone = prototype.empty() ? name : prototype;
 	Common::ScopedPtr<Common::SeekableReadStream> stream(_data.getEntry(clone));
 	if (!stream)
@@ -217,7 +219,10 @@ ObjectPtr AGDSEngine::loadObject(const Common::String &name, const Common::Strin
 
 void AGDSEngine::runObject(const ObjectPtr &object) {
 	if (_currentScreen) {
+		object->addRef();
 		if (_currentScreen->add(object)) {
+			// an inventory screen loads a new copy of the object, clicks must not get the old one
+			_inventory.update(object);
 			runProcess(object);
 
 			auto it = _objectPatches.find(object->getName());
@@ -225,31 +230,29 @@ void AGDSEngine::runObject(const ObjectPtr &object) {
 				auto &patch = *it->_value;
 				if (!patch.region.empty()) {
 					RegionPtr region = loadRegion(patch.region);
-					debug("runObject: patch region: %s", region->toString().c_str());
+					debug(kScriptDebugLevel, "runObject: patch region: %s", region->toString().c_str());
 					object->region(region);
 				}
 				if (!patch.text.empty()) {
 					auto text = loadText(patch.text);
-					debug("runObject: patch title: %s -> %s", patch.text.c_str(), text.c_str());
+					debug(kScriptDebugLevel, "runObject: patch title: %s -> %s", patch.text.c_str(), text.c_str());
 					object->title(text);
 				}
-				object->z(patch.z);
+				if (patch.z != 0) {
+					object->z(patch.z);
+					_currentScreen->update(object);
+				}
 			}
 		} else
-			debug("object %s is in scene, skip run", object->getName().c_str());
+			debug(kScriptDebugLevel, "object %s is in scene, skip run", object->getName().c_str());
 	} else
 		warning("object %s has been loaded, but was not added to any screen", object->getName().c_str());
 }
 
 void AGDSEngine::runProcess(const ObjectPtr &object, uint ip) {
-	const auto &objectName = object->getName();
-	debug("starting process %s:%04x", object->getName().c_str(), ip);
+	debug(kScriptDebugLevel, "starting process %s:%04x", object->getName().c_str(), ip);
 	for (uint i = 0; i < _processes.size(); ++i) {
 		auto &process = _processes[i];
-		if (ip != 0 && process && process->getName() == objectName && process->entryPoint() == ip) {
-			debug("found existing process, skipping...");
-			return;
-		}
 		if (!process) {
 			process = ProcessPtr(new Process(this, object, ip, version(), language()));
 			process->run();
@@ -257,6 +260,48 @@ void AGDSEngine::runProcess(const ObjectPtr &object, uint ip) {
 		}
 	}
 	error("process table exhausted");
+}
+
+bool AGDSEngine::hasProcess(const Common::String &name, uint ip) const {
+	for (auto &process : _processes) {
+		if (process && !process->finished() && process->getName() == name && process->entryPoint() == ip)
+			return true;
+	}
+	return false;
+}
+
+bool AGDSEngine::skipPreviousUserAction() {
+	if (!_currentCharacter || _currentCharacter->waitingProcess().empty())
+		return true;
+
+	const Common::String name = _currentCharacter->waitingProcess();
+	for (auto &process : _processes) {
+		if (!process || process->getName() != name || process->active() ||
+			!process->getObject()->isUserActionHandler(process->entryPoint()))
+			continue;
+
+		if (!_currentCharacter->waitingProcess().empty() && !_currentCharacter->stopWaiting()) {
+			debug("Skipping next user action (unstoppable leave).");
+			return false;
+		}
+		debug("skipping process %s:%04x", name.c_str(), process->entryPoint());
+		_soundManager.stopAllFrom(process.get());
+		process.reset();
+	}
+	return true;
+}
+
+void AGDSEngine::resetUserActionOrReactivate(const Common::String &name) {
+	for (auto &process : _processes) {
+		if (!process || process->getName() != name || process->active())
+			continue;
+
+		if (process->getObject()->isUserActionHandler(process->entryPoint())) {
+			_soundManager.stopAllFrom(process.get());
+			process.reset();
+		} else
+			process->activate();
+	}
 }
 
 bool AGDSEngine::hasActiveProcesses(const Common::String &name) const {
@@ -267,18 +312,42 @@ bool AGDSEngine::hasActiveProcesses(const Common::String &name) const {
 	return false;
 }
 
+void AGDSEngine::removeScreenObject(const ObjectPtr &object) {
+	_currentScreen->remove(object);
+	if (object->locked())
+		return;
+
+	const Common::String &name = object->getName();
+	while (ProcessPtr process = findProcess(name)) {
+		process->done();
+		_soundManager.stopAllFrom(process.get());
+	}
+}
+
 ObjectPtr AGDSEngine::getCurrentScreenObject(const Common::String &name) {
 	return _currentScreen ? _currentScreen->find(name) : ObjectPtr();
 }
 
 ObjectPtr AGDSEngine::runObject(const Common::String &name, const Common::String &prototype, bool allowInitialise) {
-	debug("runObject %s %s", name.c_str(), prototype.c_str());
+	debug(kScriptDebugLevel, "runObject %s %s", name.c_str(), prototype.c_str());
 	ObjectPtr object = getCurrentScreenObject(name);
 	if (!object) {
 		object = loadObject(name, prototype, allowInitialise);
 	}
 	runObject(object);
 	return object;
+}
+
+bool AGDSEngine::isScreen(const Common::String &name) const {
+	Common::ScopedPtr<Common::SeekableReadStream> stream(_data.getEntry(name));
+	if (!stream)
+		return false;
+
+	stream->skip(2); // id
+	uint16 dataSize = stream->readUint16LE();
+	// the first argument of the resource block is 0 for screens
+	stream->seek(0x0c + dataSize);
+	return stream->readByte() == 0 && !stream->eos();
 }
 
 PatchPtr AGDSEngine::getPatch(const Common::String &screenName) const {
@@ -323,24 +392,23 @@ void AGDSEngine::saveScreenPatch() {
 
 void AGDSEngine::loadScreen(const Common::String &name, ScreenLoadingType loadingType, bool savePatch) {
 	debug("loadScreen %s [type: %d, save patch: %d, previous: %s]", name.c_str(), static_cast<int>(loadingType), savePatch, _currentScreenName.c_str());
-	if (savePatch)
-		saveScreenPatch();
-
-	if (_currentCharacter && _currentCharacter->visible()) {
-		_currentCharacter->reset();
-		if (loadingType != ScreenLoadingType::Normal) {
-			_currentCharacter->visible(false);
-		}
-	}
-
 	resetCurrentInventoryObject();
 	{
-		bool userEnabled = _userEnabled;
-		_userEnabled = false;
+		const int userEnabled = _userEnabled;
+		_userEnabled = 0;
 		debug("loadScreen: hiding all mouse areas");
 		_mouseMap.hideAll(this);
 		_inventory.visible(false);
 		_userEnabled = userEnabled;
+	}
+
+	if (savePatch)
+		saveScreenPatch();
+
+	if (_currentCharacter) {
+		_currentCharacter->reset();
+		if (_currentCharacter->visible() && loadingType != ScreenLoadingType::Normal)
+			_currentCharacter->visible(false);
 	}
 
 	auto previousScreenName = _currentScreenName;
@@ -348,6 +416,8 @@ void AGDSEngine::loadScreen(const Common::String &name, ScreenLoadingType loadin
 	for (uint i = 0; i < _processes.size(); ++i) {
 		_processes[i].reset();
 	}
+	// the original destroys the old screen's sounds, only ambient survives
+	_soundManager.stopScreenSounds(_ambientSoundId, _syncSoundId);
 
 	auto patch = getPatch(name);
 	bool doPatch = patch && loadingType != ScreenLoadingType::SaveOrLoad;
@@ -358,14 +428,20 @@ void AGDSEngine::loadScreen(const Common::String &name, ScreenLoadingType loadin
 	auto screenObject = loadObject(name, Common::String(), !hasScreenPatch);
 	_currentScreen.reset(new Screen(this, screenObject, loadingType, previousScreenName));
 
+	curtain(Common::String(), true);
 	runProcess(screenObject);
 
-	if (doPatch) {
+	if (doPatch)
 		_currentScreen->load(patch);
+
+	if (_currentCharacter && _currentCharacter->visible())
+		_currentCharacter->addToScreen();
+
+	if (doPatch) {
 		// script-created patches never captured the screen and carry no
 		// character state; applying their defaults would hide the character
-		if (_currentCharacter && patch->screenSaved) {
-			_currentCharacter->visible(patch->characterPresent);
+		if (_currentCharacter && patch->screenSaved && loadingType == ScreenLoadingType::Previous && patch->characterPresent) {
+			_currentCharacter->visible(true);
 			_currentCharacter->position(patch->characterPosition);
 			_currentCharacter->direction(patch->characterDirection);
 		}
@@ -390,7 +466,8 @@ void AGDSEngine::runProcesses() {
 			process->run();
 		}
 		if (process->finished()) {
-			debug("deleting process %s", process->getName().c_str());
+			debug(kScriptDebugLevel, "deleting process %s", process->getName().c_str());
+			_soundManager.stopAllFrom(process.get());
 			_processes[i].reset();
 		} else {
 			// debug("suspended process %s", process->getName().c_str());
@@ -426,30 +503,59 @@ void AGDSEngine::newGame() {
 	}
 }
 
-void AGDSEngine::curtain(const Common::String &process, int screen, int sound, int music, bool updateGlobals) {
-	assert(!process.empty());
+bool AGDSEngine::curtain(const Common::String &process, int screen, int sound, int music, bool updateGlobals) {
 	if (updateGlobals) {
-		getSystemVariable("screen_curtain")->setInteger(screen >= 0 ? screen : -screen);
-		getSystemVariable("sound_curtain")->setInteger(sound >= 0 ? sound : -sound);
-		getSystemVariable("music_curtain")->setInteger(music >= 0 ? music : -music);
+		getSystemVariable("screen_curtain")->setInteger(ABS(screen));
+		getSystemVariable("sound_curtain")->setInteger(ABS(sound));
+		getSystemVariable("music_curtain")->setInteger(ABS(music));
 	}
+	if (!screen && !sound && !music)
+		return false;
+
+	if (activeCurtain()) {
+		enableSystemUser(true);
+		if (_currentScreen)
+			_currentScreen->fade(_oldScreenFade);
+	} else if (screen >= 0 && sound >= 0 && music >= 0) {
+		_oldScreenFade = _currentScreen ? _currentScreen->fade() : 0;
+	}
+
 	_curtainProcess = process;
 	_curtainTimer = 100;
 	_curtainScreen = screen;
 	enableSystemUser(false);
 	fadeAndReactivate();
+	return true;
+}
+
+bool AGDSEngine::curtain(const Common::String &process, bool fadeIn) {
+	int sign = fadeIn ? -1 : 1;
+	return curtain(process,
+				   sign * getSystemVariable("screen_curtain")->getInteger(),
+				   sign * getSystemVariable("sound_curtain")->getInteger(),
+				   sign * getSystemVariable("music_curtain")->getInteger(), false);
 }
 
 void AGDSEngine::fadeAndReactivate() {
-	if (_curtainTimer >= 0 && !_curtainProcess.empty()) {
-		_curtainTimer -= 5;
-		if (_curtainTimer < 0) {
-			_curtainTimer = -1;
-			enableSystemUser(true);
-			reactivate(_curtainProcess, "curtainTimer");
-			_curtainProcess.clear();
-		}
+	if (!activeCurtain())
+		return;
+
+	if (_curtainTimer == 0) {
+		_curtainTimer = -1;
+		enableSystemUser(true);
+		reactivate(_curtainProcess, "curtainTimer");
+		_curtainProcess.clear();
+		return;
 	}
+
+	_curtainTimer -= 5;
+	if (!_currentScreen)
+		return;
+
+	if (_curtainScreen > 0)
+		_currentScreen->fade(_oldScreenFade + (100 - _curtainTimer) * (100 - _oldScreenFade) / 100);
+	else if (_curtainScreen < 0)
+		_currentScreen->fade(_oldScreenFade + (100 - _oldScreenFade) * _curtainTimer / 100);
 }
 
 void AGDSEngine::tick() {
@@ -465,6 +571,8 @@ void AGDSEngine::tick() {
 		if (_currentCharacter)
 			_currentCharacter->tick(!_textLayout.valid());
 	}
+	if (_currentCharacter)
+		_currentCharacter->checkTrapRegion();
 	runProcesses();
 }
 
@@ -540,7 +648,7 @@ Common::Error AGDSEngine::run() {
 				case Common::KEYCODE_TAB:
 					key = "tab";
 					break;
-				case Common::KEYCODE_f:
+				case Common::KEYCODE_g:
 					if (event.kbd.flags & Common::KBD_CTRL) {
 						_fastMode = !_fastMode;
 					}
@@ -615,6 +723,8 @@ Common::Error AGDSEngine::run() {
 
 						for (auto &object : objects) {
 							debug("found object %s", object->getName().c_str());
+							if (!object->acceptsMouse(_mouseMap.disabled()))
+								continue;
 							if (lclick) {
 								if (_currentInventoryObject) {
 									ip = object->getUseHandler(_currentInventoryObject->getName());
@@ -651,21 +761,21 @@ Common::Error AGDSEngine::run() {
 					if (runObject) {
 						if (ip) {
 							debug("found handler: %s %04x", runObject->getName().c_str(), ip);
-							runProcess(runObject, ip);
+							if (ip != runObject->getHandlerC1() && hasProcess(runObject->getName(), ip))
+								debug("Skipping next user action (action is already running).");
+							else if (skipPreviousUserAction())
+								runProcess(runObject, ip);
 							break;
 						}
 					} else {
 						debug("no handler found");
-						if (lclick) {
+						if (lclick && !_currentInventoryObject && !_inventory.visible() && !_mouseMap.disabled()) {
 							if (_currentCharacter && _currentCharacter->active() && _currentScreen && _currentScreen->region()) {
-								auto &region = _currentScreen->region();
-								if (region->walkPointInside(_mouse) > 0) {
-									_currentCharacter->moveTo(Common::String(), _mouse, -1, true);
+								Common::Point target = _mouse + _currentScreen->scrollPosition();
+								if (skipPreviousUserAction()) {
+									_currentCharacter->moveTo(Common::String(), target, -1, true);
 								}
 							}
-							auto scroll = _currentScreen->scrollPosition();
-							scroll.x += _mouse.x - g_system->getWidth() / 2;
-							_currentScreen->scrollTo(scroll);
 						}
 					}
 				}
@@ -728,7 +838,7 @@ Common::Error AGDSEngine::run() {
 		if (!mouseCursor)
 			mouseCursor = _defaultMouseCursor;
 
-		if (userEnabled()) {
+		if (userEnabled() && _cursorHideCounter == 0) {
 			if (auto *picture = _currentInventoryObject ? _currentInventoryObject->getPicture() : nullptr) {
 				Common::Rect srcRect = picture->getBounds();
 				Common::Point dst = _mouse;
@@ -772,17 +882,10 @@ Common::Error AGDSEngine::run() {
 			_textLayout.paint(*this, *backbuffer);
 		}
 
-		if (_curtainTimer != -1 && _currentScreen) {
-			if (_curtainScreen > 0)
-				_currentScreen->fade(100 - _curtainTimer);
-			else if (_curtainScreen < 0)
-				_currentScreen->fade(_curtainTimer);
-		}
-
 		_system->unlockScreen();
 		_system->updateScreen();
 
-		if (!_fastMode) {
+		if (!fastMode()) {
 			uint32 ts = _system->getMillis();
 			if (_mjpgPlayer) {
 				uint32 elapsed = ts - _filmStarted;
@@ -797,7 +900,7 @@ Common::Error AGDSEngine::run() {
 				if (dt < kMaxTick)
 					_system->delayMillis(kMaxTick - dt);
 			}
-			frameStarted = ts;
+			frameStarted = _system->getMillis();
 		}
 	}
 
@@ -811,7 +914,23 @@ void AGDSEngine::playFilm(Process &process, const Common::String &video, const C
 	_mjpgPlayer.reset(new MJPGPlayer(_resourceManager.getResource(video), subtitles));
 	_soundManager.stopAll();
 	_filmStarted = _system->getMillis();
-	_syncSoundId = _soundManager.play(process.getName(), Common::String(), audio, Common::String(), true, 100, 0);
+	SoundDescriptor desc;
+	desc.filename = audio;
+	desc.sampleType = Audio::Mixer::kPlainSoundType;
+	_syncSoundId = _soundManager.play(desc);
+}
+
+void AGDSEngine::hideCursor() {
+	if (_cursorHideCounter++ == 0)
+		_cursorHidePos = _mouse;
+}
+
+void AGDSEngine::showCursor() {
+	if (_cursorHideCounter == 0 || --_cursorHideCounter > 0)
+		return;
+
+	_mouse = _cursorHidePos;
+	_system->warpMouse(_mouse.x, _mouse.y);
 }
 
 void AGDSEngine::skipFilm() {
@@ -825,6 +944,8 @@ void AGDSEngine::skipFilm() {
 	_tellTextTimer = 0;
 	_textLayout.reset(*this);
 	reactivate(_filmProcess, "skipFilm");
+	// skip keys also get here with no film playing
+	_filmProcess.clear();
 }
 
 int AGDSEngine::appendToSharedStorage(const Common::String &value) {
@@ -843,7 +964,7 @@ const Common::String &AGDSEngine::getSharedStorage(int id) const {
 }
 
 void AGDSEngine::setGlobal(const Common::String &name, int value) {
-	debug("setting global %s -> %d", name.c_str(), value);
+	debug(kScriptDebugLevel, "setting global %s -> %d", name.c_str(), value);
 	bool create = !_globals.contains(name);
 	_globals.setVal(name, value);
 	if (create) {
@@ -864,7 +985,7 @@ int AGDSEngine::getGlobal(const Common::String &name) const {
 }
 
 AnimationPtr AGDSEngine::loadAnimation(const Common::String &name) {
-	debug("loadAnimation %s", name.c_str());
+	debug(kScriptDebugLevel, "loadAnimation %s", name.c_str());
 
 	Common::SharedPtr<Animation> animation(new Animation(this, name));
 	if (versionAtLeast(kAGDSVersionNibiru2511)) {
@@ -903,6 +1024,15 @@ void AGDSEngine::loadCharacter(const Common::String &id, const Common::String &f
 	Common::ScopedPtr<Common::SeekableReadStream> stream(_resourceManager.getResource(resName));
 	_currentCharacter->load(*stream);
 	_currentCharacter->associate(object);
+}
+
+void AGDSEngine::unloadCharacter(const Common::String &id) {
+	if (!_currentCharacter || _currentCharacterName != id)
+		return;
+	_currentCharacter.reset();
+	_currentCharacterName.clear();
+	_currentCharacterFilename.clear();
+	_currentCharacterObject.clear();
 }
 
 Graphics::ManagedSurface *AGDSEngine::loadPicture(const Common::String &name) {
@@ -994,19 +1124,17 @@ void AGDSEngine::addSystemVar(const Common::String &name, SystemVariable *var) {
 }
 
 void AGDSEngine::tell(Process &process, const Common::String &regionName, Common::String text, Common::String sound, bool npc) {
-	if (getSystemVariable("tell_close_inv")->getInteger()) {
-		_inventory.enable(false);
-	}
-
 	int font_id = getSystemVariable(npc ? "npc_tell_font" : "tell_font")->getInteger();
 	Common::Point pos;
 
-	if (regionName.empty()) {
+	if (regionName.empty() || getSystemVariable("subtitles")->getInteger()) {
 		pos.x = getSystemVariable("subtitle_x")->getInteger();
 		pos.y = getSystemVariable("subtitle_y")->getInteger();
 	} else {
 		RegionPtr region = loadRegion(regionName);
 		pos = region->center;
+		if (_currentScreen)
+			pos -= _currentScreen->scrollPosition();
 	}
 
 	if (text.empty())
@@ -1017,14 +1145,17 @@ void AGDSEngine::tell(Process &process, const Common::String &regionName, Common
 	_tellTextTimer = _dialog.textDelay(text);
 	_textLayout.layout(*this, process, text, pos, font_id, npc);
 	if (!sound.empty()) {
-		int id = _soundManager.play(Common::String(), Common::String(), sound, Common::String(), true, 100, 0);
+		SoundDescriptor desc;
+		desc.filename = sound;
+		desc.sampleType = Audio::Mixer::kPlainSoundType;
+		int id = _soundManager.play(desc);
 		playSoundSync(id);
 	}
 }
 
 void AGDSEngine::stopAmbientSound() {
 	if (_ambientSoundId >= 0) {
-		_mixer->stopID(_ambientSoundId);
+		_soundManager.stop(_ambientSoundId);
 		_ambientSoundId = -1;
 	}
 }
@@ -1098,9 +1229,7 @@ void AGDSEngine::tickInventory() {
 		if (_mouseMap.disabled()) {
 			_inventory.visible(false);
 		} else {
-			if (_userEnabled) {
-				_inventory.visible(_inventoryRegion->pointIn(_mouse));
-			}
+			_inventory.visible(_inventoryRegion->pointIn(_mouse));
 		}
 	}
 }
@@ -1157,6 +1286,9 @@ Common::Error AGDSEngine::loadGameState(int slot) {
 	_syncSoundId = -1;
 	_soundManager.stopAll();
 
+	_userEnabled = 1;
+	_cursorHideCounter = 0;
+
 	{
 		// Compiled version (should be 2)
 		Common::ScopedPtr<Common::SeekableReadStream> agds_ver(db.getEntry(*saveFile, "__agds_ver"));
@@ -1180,13 +1312,15 @@ Common::Error AGDSEngine::loadGameState(int slot) {
 		Common::String filename = readString(*agds_c);
 		Common::String id = readString(*agds_c);
 		debug("savegame character %s %s -> %s %s", object.c_str(), filename.c_str(), filename.c_str(), id.c_str());
-		loadCharacter(id, filename, object);
-		auto character = getCharacter(id);
-		if (character) {
-			character->loadState(*agds_c);
-			character->visible(true);
+		if (!id.empty()) {
+			loadCharacter(id, filename, object);
+			auto character = getCharacter(id);
+			if (character) {
+				character->loadState(*agds_c);
+			} else
+				warning("no character");
 		} else
-			warning("no character");
+			unloadCharacter(_currentCharacterName);
 	}
 
 	{
@@ -1199,8 +1333,13 @@ Common::Error AGDSEngine::loadGameState(int slot) {
 		uint type = agds_a->readUint32LE();
 		debug("saved audio state: sample: '%s:%s', var: '%s' %u %u", resource.c_str(), filename.c_str(), phaseVar.c_str(), volume, type);
 		debug("phase var for sample -> %d", getGlobal(phaseVar));
-		_ambientSoundId = _soundManager.play(Common::String(), resource, filename, phaseVar, true,
-											 volume, /*pan=*/0, /*id=*/-1, /*ambient=*/true);
+		SoundDescriptor desc;
+		desc.resource = resource;
+		desc.filename = filename;
+		desc.phaseVar = phaseVar;
+		desc.volume = volume;
+		desc.ambient = true;
+		_ambientSoundId = _soundManager.play(desc);
 		debug("ambient sound id = %d", _ambientSoundId);
 	}
 
@@ -1341,14 +1480,14 @@ Common::Error AGDSEngine::saveGameState(int slot, const Common::String &desc, bo
 		debug("ambient sound id: %d", _ambientSoundId);
 		auto sound = _soundManager.find(_ambientSoundId);
 		if (sound) {
-			writeString(stream, sound->resource);
-			writeString(stream, sound->phaseVar);
+			writeString(stream, sound->desc.resource);
+			writeString(stream, sound->desc.phaseVar);
 		} else {
 			writeString(stream, Common::String());
 			writeString(stream, Common::String());
 		}
-		stream.writeUint32LE(70); // volume
-		stream.writeUint32LE(30); // type
+		stream.writeUint32LE(sound ? sound->leftVolume() : 0);
+		stream.writeUint32LE(0); // sample type, ambient always plays as music
 
 		entries["__agds_a"].assign(stream.getData(), stream.getData() + stream.size());
 	}
@@ -1461,6 +1600,14 @@ bool AGDSEngine::versionAtLeast(int target) const {
 
 Common::Language AGDSEngine::language() const {
 	return _gameDescription->language;
+}
+
+bool AGDSEngine::fastMode() const {
+	// Black Mirror column puzzle: sounds play in real time, but its timer counts frames,
+	// so fast mode can leave the game frozen after finishing a column.
+	if (!versionAtLeast(kAGDSVersionNibiru2511) && _currentScreenName == "1175")
+		return false;
+	return _fastMode;
 }
 
 } // End of namespace AGDS

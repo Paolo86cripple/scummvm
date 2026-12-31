@@ -576,7 +576,7 @@ VMDPlayer::VMDPlayer(EventManager *eventMan, SegManager *segMan) :
 	_plane(nullptr),
 	_screenItem(nullptr),
 	_bitmapId(NULL_REG),
-	_planeIsOwned(true),
+	_planeIsOwnedByScript(false),
 	_priority(0),
 	_doublePixels(false),
 	_stretchVertical(false),
@@ -679,6 +679,23 @@ void VMDPlayer::init(int16 x, int16 y, const PlayFlags flags, const int16 boostP
 #endif
 
 	setDrawRect(x, y, width, height);
+
+	// Calculate the plane rect in game coordinates, so that an optional plane
+	// plane can be created for VMD playback. This conversion is only used by
+	// Phant1 Japanese, as it is the only 2.1 Middle game that creates a plane
+	// and has different game and screen coordinates. In later interpreters the
+	// game and screen coordinates are the same, so there is no conversion.
+	_planeRect = _drawRect;
+	if (getSciVersion() == SCI_VERSION_2_1_MIDDLE) {
+		// This calculation is the opposite of Plane::convertGameRectToPlaneRect()
+		const int16 scriptWidth = g_sci->_gfxFrameout->getScriptWidth();
+		const int16 scriptHeight = g_sci->_gfxFrameout->getScriptHeight();
+
+		const Ratio ratioX = Ratio(scriptWidth, screenWidth);
+		const Ratio ratioY = Ratio(scriptHeight, screenHeight);
+
+		mulru(_planeRect, ratioX, ratioY, 1);
+	}
 }
 
 VMDPlayer::IOStatus VMDPlayer::close() {
@@ -719,13 +736,21 @@ VMDPlayer::IOStatus VMDPlayer::close() {
 	_isInitialized = false;
 	_ignorePalettes = false;
 	_lastYieldedFrameNo = 0;
-	_planeIsOwned = true;
+	_planeIsOwnedByScript = false;
 	_priority = 0;
 	_drawRect = Common::Rect();
 	_blobs.clear();
 	_needsUpdate = false;
 	_currentFrame = nullptr;
 	return kIOSuccess;
+}
+
+int VMDPlayer::getFrameCount() const {
+	return _decoder->getFrameCount();
+}
+
+int VMDPlayer::getCurFrame() const {
+	return _decoder->getCurFrame();
 }
 
 VMDPlayer::VMDStatus VMDPlayer::getStatus() const {
@@ -786,8 +811,20 @@ VMDPlayer::EventFlags VMDPlayer::playUntilEvent(const EventFlags flags, const ui
 			g_sci->_gfxCursor32->hide();
 		}
 
-		if (!_blackoutRect.isEmpty() && _planeIsOwned) {
+		if (!_blackoutRect.isEmpty() && !_planeIsOwnedByScript) {
 			_blackoutPlane = new Plane(_blackoutRect);
+			if (getSciVersion() == SCI_VERSION_2_1_MIDDLE) {
+				// Adjust blackout plane priority if video priority was
+				// set by kPlayVMD subop 27, otherwise the blackout plane
+				// will be drawn over the video with priority 10,000.
+				// Phantasmagoria 1 Japanese is the only game known to
+				// rely on this behavior, and its Windows interpreter is
+				// the only interpreter known to contain this adjustment.
+				// Confirmed in disassembly.
+				if (_priority != 0) {
+					_blackoutPlane->_priority = _priority - 1;
+				}
+			}
 			g_sci->_gfxFrameout->addPlane(_blackoutPlane);
 		}
 
@@ -878,8 +915,8 @@ void VMDPlayer::initOverlay() {
 	// submission of occluded screen items (e.g. leaving the lava room sphere in
 	// the volcano in Lighthouse, the pic after the video finishes playing will
 	// be rendered with the wrong palette)
-	if (isNormallyComposited() && _planeIsOwned) {
-		_plane = new Plane(_drawRect, kPlanePicColored);
+	if (isNormallyComposited() && !_planeIsOwnedByScript) {
+		_plane = new Plane(_planeRect, kPlanePicColored);
 		if (_priority) {
 			_plane->_priority = _priority;
 		}
@@ -976,7 +1013,7 @@ void VMDPlayer::submitPalette(const uint8 rawPalette[256 * 3]) const {
 }
 
 void VMDPlayer::closeOverlay() {
-	if (isNormallyComposited() && _planeIsOwned && _plane != nullptr) {
+	if (isNormallyComposited() && !_planeIsOwnedByScript && _plane != nullptr) {
 		g_sci->_gfxFrameout->deletePlane(*_plane);
 		_plane = nullptr;
 	}
@@ -1019,8 +1056,8 @@ void VMDPlayer::initComposited() {
 	assert(decoder);
 	decoder->setSurfaceMemory(vmdBitmap.getPixels(), vmdBitmap.getWidth(), vmdBitmap.getHeight(), 1);
 
-	if (_planeIsOwned) {
-		_plane = new Plane(_drawRect, kPlanePicColored);
+	if (!_planeIsOwnedByScript) {
+		_plane = new Plane(_planeRect, kPlanePicColored);
 		if (_priority) {
 			_plane->_priority = _priority;
 		}
@@ -1061,12 +1098,16 @@ void VMDPlayer::closeComposited() {
 		_bitmapId = NULL_REG;
 	}
 
-	if (!_planeIsOwned && _screenItem != nullptr) {
-		g_sci->_gfxFrameout->deleteScreenItem(*_screenItem);
-		_screenItem = nullptr;
-	} else if (_plane != nullptr) {
-		g_sci->_gfxFrameout->deletePlane(*_plane);
-		_plane = nullptr;
+	if (_planeIsOwnedByScript) {
+		if (_screenItem != nullptr) {
+			g_sci->_gfxFrameout->deleteScreenItem(*_screenItem);
+			_screenItem = nullptr;
+		}
+	} else {
+		if (_plane != nullptr) {
+			g_sci->_gfxFrameout->deletePlane(*_plane);
+			_plane = nullptr;
+		}
 	}
 
 	if (!_leaveLastFrame && _leaveScreenBlack) {
@@ -1082,7 +1123,15 @@ void VMDPlayer::closeComposited() {
 
 void VMDPlayer::renderFrame(const Graphics::Surface &nextFrame) const {
 	if (_isComposited) {
-		renderComposited();
+		if (_blobs.empty()) {
+			renderComposited();
+		} else {
+			SciBitmap *bitmap = _segMan->lookupBitmap(_bitmapId);
+			Graphics::Surface censoredFrame;
+			censoredFrame.init(bitmap->getWidth(), bitmap->getHeight(), bitmap->getWidth(), bitmap->getPixels(), _decoder->getPixelFormat());
+			drawBlobs(censoredFrame);
+			renderComposited();
+		}
 	} else {
 		if (_blobs.empty()) {
 			renderOverlay(nextFrame);
@@ -1134,7 +1183,7 @@ void VMDPlayer::setPlane(const int16 priority, const reg_t planeId) {
 	if (planeId != NULL_REG) {
 		_plane = g_sci->_gfxFrameout->getPlanes().findByObject(planeId);
 		assert(_plane != nullptr);
-		_planeIsOwned = false;
+		_planeIsOwnedByScript = true;
 	}
 }
 

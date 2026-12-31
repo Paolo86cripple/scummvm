@@ -156,26 +156,38 @@ void Process::loadAnimation() {
 	debug("loadAnimation %s (phase: %s) %s", name.c_str(), _phaseVar.c_str(), _phaseVarControlled ? "(phase-var)" : "");
 	auto animation = _engine->loadAnimation(name);
 	if (animation) {
-		if (animation == _processAnimation) {
-			warning("double adding animation, skipped.");
-			return;
-		}
 		setupAnimation(animation);
-		_processAnimation = animation;
-		_engine->getCurrentScreen()->add(animation);
+		addProcessAnimation(animation);
+		// wait until the animation ends, a looped one keeps the process (and is removed with it)
+		if (_phaseVar.empty())
+			deactivate();
 	}
 	suspendIfPassive();
 }
 
 void Process::loadSample() {
 	Common::String name = popString();
-	debug("loadSample %s, phaseVar: %s, ambient: %d, volume: %d", name.c_str(), _phaseVar.c_str(), _sampleAmbient, _sampleVolume);
+	debug("loadSample %s, phaseVar: %s, ambient: %d, volume: %d, pan: %d, type: %d", name.c_str(), _phaseVar.c_str(), _sampleAmbient, _sampleVolume, _samplePan, _sampleType);
 	bool playNow = _sampleAmbient || !_phaseVarControlled || _phaseVar.empty();
-	int id = _engine->soundManager().play(getName(), name, _engine->loadText(name), _phaseVar, playNow, _sampleVolume, 0, -1, _sampleAmbient);
+	SoundDescriptor desc;
+	desc.process = this;
+	desc.resource = name;
+	desc.filename = _engine->loadText(name);
+	desc.phaseVar = _phaseVar;
+	desc.startPlaying = playNow;
+	desc.volume = _sampleVolume;
+	desc.pan = _sampleAmbient ? 0 : _samplePan;
+	desc.ambient = _sampleAmbient;
+	desc.sampleType = _sampleType;
+	desc.delay = _animationDelay;
+	desc.periodic = _samplePeriodic;
+	desc.random = _animationRandom;
+	desc.cycles = _animationLoop ? 1000000000 : _animationCycles;
+	int id = _engine->soundManager().play(desc);
 	if (_sampleAmbient)
 		_engine->setAmbientSoundId(id);
 	// original engine sets timer to 24 * bitrate / 44100 / 4
-	if (playNow && _phaseVar.empty()) {
+	if (playNow && _phaseVar.empty() && id >= 0) {
 		deactivate();
 	}
 	suspendIfPassive();
@@ -222,14 +234,14 @@ void Process::setSampleVolumeAndPan() {
 		r = volume;
 	}
 	debug("\tleft: %d, right: %d", l, r);
-	sound->volume = volume;
-	sound->pan = pan;
+	_engine->soundManager().setVolumeAndPan(*sound, volume, pan);
 }
 
 void Process::addSampleToSoundGroup() {
 	Common::String name = popText();
 	int arg = pop();
-	debug("addSampleToSoundGroup stub: %s sound group: %d", name.c_str(), arg);
+	debug("addSampleToSoundGroup: %s sound group: %d", name.c_str(), arg);
+	_engine->soundManager().addToGroup(arg, name);
 }
 
 void Process::restartSample() {
@@ -237,7 +249,7 @@ void Process::restartSample() {
 	debug("restartSample %s", name.c_str());
 	auto sound = _engine->soundManager().findSampleByPhaseVar(name);
 	if (sound) {
-		debug("sample found (%s:%s)", sound->resource.c_str(), sound->filename.c_str());
+		debug("sample found (%s:%s)", sound->desc.resource.c_str(), sound->desc.filename.c_str());
 		int value = _engine->getGlobal(name);
 		_engine->setGlobal(name, value | 2);
 	} else {
@@ -250,7 +262,7 @@ void Process::stopSample() {
 	debug("restartSample %s", name.c_str());
 	auto sound = _engine->soundManager().findSampleByPhaseVar(name);
 	if (sound) {
-		debug("sample found (%s:%s)", sound->resource.c_str(), sound->filename.c_str());
+		debug("sample found (%s:%s)", sound->desc.resource.c_str(), sound->desc.filename.c_str());
 		int value = _engine->getGlobal(name);
 		_engine->setGlobal(name, value | 4);
 	} else {
@@ -298,19 +310,13 @@ void Process::removeScreenObject(const Common::String &name) {
 		return;
 	}
 
-	_object->lock();
-	screen->remove(object);
-	if (!object->locked()) {
-		ProcessPtr process;
-		do {
-			process = _engine->findProcess(name);
-			if (process) {
-				process->removeProcessAnimation();
-				process->done();
-			}
-		} while (process);
-		_engine->soundManager().stopAllFrom(name);
+	if (object->alive() && object->release() > 0) {
+		debug("removeScreenObject: %s has %d references left", name.c_str(), object->refCount());
+		return;
 	}
+
+	_object->lock();
+	_engine->removeScreenObject(object);
 	_object->unlock();
 }
 
@@ -360,11 +366,38 @@ void Process::setPhaseVar() {
 	_phaseVar = name;
 }
 
-void Process::getGlobal(uint8 index) {
-	auto name = getString(index);
+void Process::getGlobal(const Common::String &name) {
 	int32 value = _engine->getGlobal(name);
-	debug("get global %u %s -> %d", index, name.c_str(), value);
+	debug("get global %s -> %d", name.c_str(), value);
 	push(value);
+}
+
+void Process::getGlobal(uint8 index) {
+	getGlobal(getString(index));
+}
+
+void Process::getGlobal16(uint16 index) {
+	getGlobal(getString(index));
+}
+
+void Process::getGlobalFromStack() {
+	getGlobal(popString());
+}
+
+void Process::preIncrementGlobal() {
+	Common::String name = popString();
+	int32 value = _engine->getGlobal(name) + 1;
+	debug("pre-increment global %s -> %d", name.c_str(), value);
+	push(value);
+	_engine->setGlobal(name, value);
+}
+
+void Process::preDecrementGlobal() {
+	Common::String name = popString();
+	int32 value = _engine->getGlobal(name) - 1;
+	debug("pre-decrement global %s -> %d", name.c_str(), value);
+	push(value);
+	_engine->setGlobal(name, value);
 }
 
 void Process::hasGlobal() {
@@ -419,7 +452,8 @@ void Process::divideGlobalByTop() {
 	int div = top();
 	int value = _engine->getGlobal(name);
 	debug("divide global %s %d by %d", name.c_str(), value, div);
-	_engine->setGlobal(name, value / div);
+	if (checkDivisor(div))
+		_engine->setGlobal(name, value / div);
 }
 
 void Process::modGlobalByTop() {
@@ -427,7 +461,8 @@ void Process::modGlobalByTop() {
 	int div = top();
 	int value = _engine->getGlobal(name);
 	debug("mod global %s %d by %d", name.c_str(), value, div);
-	_engine->setGlobal(name, value % div);
+	if (checkDivisor(div))
+		_engine->setGlobal(name, value % div);
 }
 
 void Process::shlGlobalByTop() {
@@ -536,10 +571,11 @@ void Process::cloneName() {
 void Process::disableUser() {
 	debug("disableUser");
 	_engine->enableUser(false);
+	_engine->hideCursor();
 }
 
 void Process::userEnabled() {
-	bool enabled = _engine->userEnabled();
+	bool enabled = _engine->userEnabled() && !_engine->currentInventoryObject();
 	debug("userEnabled -> %d", enabled);
 	push(enabled);
 }
@@ -558,10 +594,10 @@ void Process::checkScreenPatch() {
 	}
 
 	if (!screenName.empty() && screenName != screen->getName()) {
-		if (objectName != _engine->getSystemVariable("inventory_scr")->getString()) {
+		if (screenName != inventoryScr) {
 			debug("checkScreenPatch for object %s %s", screenName.c_str(), objectName.c_str());
 			auto patch = _engine->getPatch(screenName);
-			push((int32)(patch ? patch->getFlag(objectName) : 0));
+			push((int32)(patch && patch->getFlag(objectName) > 0));
 		} else {
 			push(_engine->inventory().find(objectName) >= 0);
 		}
@@ -589,6 +625,9 @@ void Process::attachInventoryObjectToMouse(bool keepGraphics) {
 	Common::String name = popString();
 	debug("attachInventoryObjectToMouse %s, keepGraphics: %d", name.c_str(), keepGraphics);
 	auto object = _engine->getCurrentScreenObject(name);
+	// the object attaching itself may be gone from the screen already
+	if (!object && name == _object->getName())
+		object = _object;
 	if (!object) {
 		warning("cannot find object %s", name.c_str());
 		return;
@@ -618,7 +657,6 @@ void Process::returnCurrentInventoryObject() {
 		_object->unlock();
 	}
 	_engine->inventory().add(object);
-	suspend();
 }
 
 void Process::attachInventoryObjectToMouse0() {
@@ -629,11 +667,15 @@ void Process::attachInventoryObjectToMouse1() {
 	attachInventoryObjectToMouse(true);
 }
 
+ObjectPtr Process::getScreenObject(const Common::String &name) {
+	return _engine->getCurrentScreenObject(name.empty() ? getName() : name);
+}
+
 void Process::fadeObject() {
 	int value = pop();
 	Common::String name = popString();
 	debug("fadeObject %s %d", name.c_str(), value);
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	if (object)
 		object->setAlpha(value);
 	else
@@ -686,7 +728,7 @@ void Process::setPeriodic() {
 
 void Process::stub102() {
 	Common::String name = popString();
-	debug("stub102: load picture? %s", name.c_str());
+	warnStub("stub102: load picture? %s", name.c_str());
 }
 
 void Process::setPhaseVarControlledFlag() {
@@ -705,12 +747,14 @@ void Process::resetState() {
 	_animationRandom = 0;
 	_animationDelay = -1;
 	_animationSpeed = 100;
-	_samplePeriodic = false;
+	_samplePeriodic = 0;
 	_sampleAmbient = false;
 	_sampleVolume = 100;
+	_samplePan = 0;
+	_sampleType = Audio::Mixer::kSFXSoundType;
 
-	_tileWidth = 16;
-	_tileHeight = 16;
+	_tileWidth = 0;
+	_tileHeight = 0;
 	_tileIndex = 0;
 	_tileResource = -1;
 
@@ -729,7 +773,9 @@ void Process::setPanAndVolume() {
 		pan = pop();
 	}
 	int volume = pop();
-	debug("setPanAndVolume: pan %d volume %d", pan, volume);
+	_samplePan = CLIP(pan, -100, 100);
+	_sampleVolume = CLIP(volume, 0, 100);
+	debug("setPanAndVolume: pan %d volume %d", _samplePan, _sampleVolume);
 }
 
 void Process::setAnimationLoop() {
@@ -740,15 +786,14 @@ void Process::setAnimationLoop() {
 void Process::setAnimationSpeed() {
 	int value = pop();
 	debug("setAnimationSpeed %d", value);
-	if (value != 0)
-		_animationSpeed = value;
+	_animationSpeed = value;
 }
 
 void Process::compareScreenName() {
 	auto name = popString();
 	auto currentScreenName = _engine->getCurrentScreenName();
 	debug("compareScreenName %s (currentScreen: %s)", name.c_str(), currentScreenName.c_str());
-	push((int32)(name == currentScreenName ? 1 : 0));
+	push((int32)(name.equalsIgnoreCase(currentScreenName) ? 1 : 0));
 }
 
 void Process::objectPatchSetText() {
@@ -789,10 +834,13 @@ void Process::screenPatchSetRegionName() {
 		return;
 	}
 	if (screen->getName() == screenName) {
-		auto object = screen->getObject();
 		RegionPtr region = _engine->loadRegion(regionName);
 		debug("region: %s", region->toString().c_str());
-		object->region(region);
+		screen->region(region);
+	}
+	if (screen->getName() != screenName && screen->applyingPatch()) {
+		warning("attempt to change screen patch (%s) in patching process", screenName.c_str());
+		return;
 	}
 	auto patch = _engine->createPatch(screenName);
 	patch->screenRegionName = regionName;
@@ -805,8 +853,9 @@ void Process::screenObjectPatchIncRef() {
 	if (!screenName.empty() && screenName != _engine->getCurrentScreenName()) {
 		if (_engine->getCurrentScreen()->applyingPatch()) {
 			warning("attempt to change screen patch (%s) in patching process (%s)", objectName.c_str(), screenName.c_str());
+		} else if (!_engine->isScreen(screenName)) {
+			warning("screen %s does not exist", screenName.c_str());
 		} else {
-			// fixme: add non-existent screen check?
 			auto patch = _engine->createPatch(screenName);
 			int refs = patch->incRef(objectName);
 			debug("increment refcount for object %s, result: %d", objectName.c_str(), refs);
@@ -824,8 +873,9 @@ void Process::screenObjectPatchDecRef() {
 	if (!screenName.empty() && screenName != _engine->getCurrentScreenName()) {
 		if (_engine->getCurrentScreen()->applyingPatch()) {
 			warning("attempt to change screen patch (%s) in patching process (%s)", objectName.c_str(), screenName.c_str());
+		} else if (!_engine->isScreen(screenName)) {
+			warning("screen %s does not exist", screenName.c_str());
 		} else {
-			// fixme: add non-existent screen check?
 			auto patch = _engine->createPatch(screenName);
 			int refs = patch->decRef(objectName);
 			debug("decrement refcount for object %s, result: %d", objectName.c_str(), refs);
@@ -839,7 +889,7 @@ void Process::screenObjectPatchDecRef() {
 void Process::getPictureBaseX() {
 	Common::String name = popString();
 	debug("getPictureBaseX: %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	int32 x = object ? object->getOffset().x : 0;
 	debug("\t%d", x);
 	push(x);
@@ -848,7 +898,7 @@ void Process::getPictureBaseX() {
 void Process::getPictureBaseY() {
 	Common::String name = popString();
 	debug("getPictureBaseY: %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	int32 y = object ? object->getOffset().y : 0;
 	debug("\t%d", y);
 	push(y);
@@ -857,7 +907,7 @@ void Process::getPictureBaseY() {
 void Process::getObjectSurfaceX() {
 	Common::String name = popString();
 	debug("getObjectSurfaceX: %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	int32 x = object ? object->getPosition().x : 0;
 	debug("\t%d", x);
 	push(x);
@@ -866,7 +916,7 @@ void Process::getObjectSurfaceX() {
 void Process::getObjectSurfaceY() {
 	Common::String name = popString();
 	debug("getObjectSurfaceY: %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	int32 y = object ? object->getPosition().y : 0;
 	debug("\t%d", y);
 	push(y);
@@ -900,7 +950,7 @@ void Process::saveGame() {
 void Process::getSaveGameName() {
 	int flag = pop();
 	int saveSlot = pop();
-	debug("getSaveGameName stub %d %d", saveSlot, flag);
+	debug("getSaveGameName %d %d stub - using default name", saveSlot, flag);
 	push((int32)1);
 	suspendIfPassive();
 }
@@ -934,24 +984,40 @@ void Process::setObjectRegionOffset() {
 	int dx = pop();
 	Common::String objectName = popString();
 	debug("setObjectRegionOffset %s %d %d", objectName.c_str(), dx, dy);
-	auto object = _engine->getCurrentScreenObject(objectName);
+	auto object = getScreenObject(objectName);
 	if (object)
 		object->regionOffset(Common::Point(dx, dy));
 	else
 		warning("setObjectRegionOffset: object %s not found", objectName.c_str());
 }
 
-void Process::setSampleVolume() {
-	_sampleVolume = pop();
-	debug("setSampleVolume: %d", _sampleVolume);
+void Process::setSampleType() {
+	int type = pop();
+	debug("setSampleType: %d", type);
+	switch (type) {
+	case 0:
+		_sampleType = Audio::Mixer::kMusicSoundType;
+		break;
+	case 1:
+		_sampleType = Audio::Mixer::kSpeechSoundType;
+		break;
+	case 3:
+		_sampleType = Audio::Mixer::kPlainSoundType;
+		break;
+	default:
+		_sampleType = Audio::Mixer::kSFXSoundType;
+		break;
+	}
 }
 
-void Process::stub173() {
-	debug("stub173: remove currentCursor");
+void Process::hideCursor() {
+	debug("hideCursor");
+	_engine->hideCursor();
 }
 
-void Process::stub174() {
-	debug("stub174: set mouse relative mode");
+void Process::showCursor() {
+	debug("showCursor");
+	_engine->showCursor();
 }
 
 void Process::objectIgnoreRegion() {
@@ -960,7 +1026,7 @@ void Process::objectIgnoreRegion() {
 	debug("objectIgnoreRegion: %s %d", objectName.c_str(), value);
 	auto object = _engine->getCurrentScreenObject(objectName);
 	if (object)
-		object->ignoreRegion(value > 0);
+		object->activeWhenMouseDisabled(value > 0);
 	else
 		warning("objectIgnoreRegion: object %s not found", objectName.c_str());
 }
@@ -998,9 +1064,9 @@ void Process::setRotation() {
 		warning("setRotation: object: %s not found in scene", objectName.c_str());
 }
 
-void Process::stub199() {
+void Process::freePicture() {
 	int value = pop();
-	debug("stub199: (free cached surface?) %d", value);
+	debug("freePicture: %d stub", value);
 }
 
 void Process::setTileIndex() {
@@ -1030,21 +1096,28 @@ void Process::modifyMouseArea() {
 
 void Process::clearSoundGroup() {
 	int id = pop();
-	debug("clearSoundGroup stub: %d", id);
+	debug("clearSoundGroup: %d", id);
+	_engine->soundManager().clearGroup(id);
 }
 
-void Process::stub216() {
+void Process::setCharacterWalkSound() {
 	int soundGroup = pop();
 	int frame = pop();
 	int id = pop();
-	debug("stub216: setCharacterWalkSound? id: %d, frame: %d, soundGroup: %d", id, frame, soundGroup);
+	debug("setCharacterWalkSound: animation: %d, frame: %d, soundGroup: %d", id, frame, soundGroup);
+	Character *character = _engine->currentCharacter();
+	if (character)
+		character->walkSounds().set(id, frame, soundGroup);
+	else
+		warning("setCharacterWalkSound: no character");
 }
 
-void Process::stub217() {
+void Process::setObjectWalkSound() {
 	int soundGroup = pop();
 	int frame = pop();
 	int id = pop();
-	debug("stub217: animation? id: %d, frame: %d, soundGroup: %d", id, frame, soundGroup);
+	debug("setObjectWalkSound: animation: %d, frame: %d, soundGroup: %d", id, frame, soundGroup);
+	_object->walkSounds().set(id, frame, soundGroup);
 }
 
 void Process::restartAnimation() {
@@ -1059,6 +1132,7 @@ void Process::restartAnimation() {
 		if (_engine->getGlobal(phaseVar) == -1 && !animation->paused()) {
 			debug("restartAnimation: rewind");
 			animation->rewind();
+			animation->decodeNextFrame();
 		}
 		animation->resume();
 		animation->onScreen(true);
@@ -1125,6 +1199,7 @@ void Process::pauseAnimation() {
 			animation->onScreen(false);
 			if (arg == 2) {
 				animation->rewind();
+				animation->decodeNextFrame();
 				_engine->setGlobal(phaseVar, 0);
 			}
 		}
@@ -1146,7 +1221,7 @@ void Process::generateRegion() {
 	debug("result region: %s", region->toString().c_str());
 	ObjectPtr object = _engine->getCurrentScreen()->find(name);
 	if (object)
-		_object->region(region);
+		object->region(region);
 	else
 		warning("no object found");
 }
@@ -1215,7 +1290,7 @@ void Process::startNewGame() {
 }
 
 void Process::clearScreen() {
-	debug("clearScreen");
+	debug("clearScreen stub");
 }
 
 void Process::moveScreenObject() {
@@ -1223,7 +1298,7 @@ void Process::moveScreenObject() {
 	int x = pop();
 	Common::String name = popString();
 	debug("moveScreenObject %s %d %d", name.c_str(), x, y);
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	if (object)
 		object->moveTo(Common::Point(x, y));
 	else
@@ -1243,12 +1318,14 @@ void Process::setDialogForNextFilm() {
 void Process::tell(bool npc, const Common::String &sound) {
 	Common::String text = popText();
 	Common::String region = popString();
+	npc = npc || _npcTell;
+	_npcTell = false;
 	debug("%s '%s' '%s' '%s'", npc ? "npcSay" : "playerSay", region.c_str(), text.c_str(), sound.c_str());
 	_engine->tell(*this, region, text, sound, npc);
 
 	// close inventory here if close flag was set
-	Common::String inventoryClose = _engine->getSystemVariable("inv_close")->getString();
-	suspend(!inventoryClose.empty() ? kExitCodeCloseInventory : kExitCodeSuspend);
+	bool closeInventory = _engine->getSystemVariable("tell_close_inv")->getInteger();
+	suspend(closeInventory ? kExitCodeCloseInventory : kExitCodeSuspend);
 }
 
 void Process::npcSay() {
@@ -1271,108 +1348,211 @@ void Process::playerSay125() {
 	playerSay120(); // same case
 }
 
+void Process::playerSay121() {
+	int arg = pop();
+	debug("playerSay121: %d", arg);
+	tell(false);
+}
+
+void Process::playerSay126() {
+	playerSay121(); // same case
+}
+
+void Process::setNPCTell() {
+	debug("setNPCTell");
+	_npcTell = true;
+}
+
+void Process::endFilm() {
+	debug("endFilm");
+	if (!_engine->active())
+		_engine->skipFilm();
+}
+
+void Process::stub103() {
+	Common::String name = popString();
+	warnStub("stub103: load palette %s", name.c_str());
+}
+
+void Process::stub104() {
+	warnStub("stub104");
+}
+
+void Process::stub107() {
+	warnStub("stub107");
+}
+
+void Process::stub113() {
+	int arg = pop();
+	warnStub("stub113 %d", arg);
+}
+
+void Process::stub114() {
+	warnStub("stub114");
+}
+
+void Process::stub115() {
+	warnStub("stub115");
+}
+
+void Process::stub116() {
+	warnStub("stub116");
+}
+
+void Process::stub181() {
+	warnStub("stub181");
+}
+
+void Process::stub210(uint16 size) {
+	warnStub("stub210 [handler], %u instructions", size);
+	_ip += size;
+}
+
+void Process::stub211(uint16 size) {
+	warnStub("stub211 [handler], %u instructions", size);
+	_ip += size;
+}
+
+void Process::stub213() {
+	warnStub("stub213: test character movement");
+}
+
+void Process::setScreenFade() {
+	int value = pop();
+	debug("setScreenFade %d", value);
+	if (value < -500 || value > 100)
+		warning("setScreenFade: invalid value %d", value);
+	else
+		_engine->getCurrentScreen()->fade(value);
+}
+
+void Process::stub232() {
+	int value = pop();
+	Common::String name = popString();
+	warnStub("stub232: scene filter %s %d", name.c_str(), value);
+}
+
+void Process::stub239() {
+	Common::String name = popText();
+	warnStub("stub239: load picture from screen %s", name.c_str());
+}
+
+void Process::stub243() {
+	Common::String name = popString();
+	warnStub("stub243: %s", name.c_str());
+}
+
+void Process::setStepVolume() {
+	int value = pop();
+	debug("setStepVolume %d", value);
+	if (value >= 0 && value <= 100)
+		_engine->soundManager().stepVolume(value);
+	else
+		warning("step volume %d out of range", value);
+}
+
 void Process::stub241() {
 	auto color = popColor();
-	debug("stub241 #%08x", color);
+	warnStub("stub241 #%08x", color);
 }
 
 void Process::stub276() {
 	auto color = popColor();
-	debug("stub276 #%08x", color);
+	warnStub("stub276 #%08x", color);
 }
 
 void Process::stub275() {
 	auto x = pop();
-	debug("stub275: %d", x);
+	warnStub("stub275: %d", x);
 }
 
 void Process::setCamera() {
 	auto lens = pop();
 	auto unk = pop();
 	auto camera = pop();
-	debug("setCamera %d %d %d", camera, unk, lens);
+	warnStub("setCamera %d %d %d", camera, unk, lens);
 }
 
 void Process::setFog() {
 	auto unk2 = pop();
 	auto unk1 = pop();
-	debug("setFog %d %d: stub", unk1, unk2);
+	warnStub("setFog %d %d", unk1, unk2);
 }
 
 void Process::stub251() {
 	auto arg3 = popString();
 	auto arg2 = popString();
 	auto arg1 = popString();
-	debug("stub251 %s %s %s", arg1.c_str(), arg2.c_str(), arg3.c_str());
+	warnStub("stub251 %s %s %s", arg1.c_str(), arg2.c_str(), arg3.c_str());
 }
 
 void Process::stub257() {
 	auto arg2 = pop();
 	auto arg1 = pop();
-	debug("stub257 %d %d", arg1, arg2);
+	warnStub("stub257 %d %d", arg1, arg2);
 }
 
 void Process::stub258() {
 	auto arg = pop();
-	debug("stub258 %d - rotation?", arg);
+	warnStub("stub258 %d - rotation?", arg);
 }
 
 void Process::stub264() {
 	auto color = popColor();
-	debug("stub264: %08x", color);
+	warnStub("stub264: %08x", color);
 }
 
 void Process::stub265() {
 	auto color = popColor();
-	debug("stub265: %08x", color);
+	warnStub("stub265: %08x", color);
 }
 
 void Process::stub266() {
 	auto color = popColor();
-	debug("stub265: %08x", color);
+	warnStub("stub266: %08x", color);
 }
 
 void Process::stub267() {
 	auto color = popColor();
-	debug("stub267: %08x", color);
+	warnStub("stub267: %08x", color);
 }
 
 void Process::stub278() {
 	auto arg = popString();
-	debug("stub278 %s", arg.c_str());
+	warnStub("stub278 %s", arg.c_str());
 }
 
 void Process::stub279() {
 	auto arg = popString();
-	debug("stub279 %s", arg.c_str());
+	warnStub("stub279 %s", arg.c_str());
 }
 
 void Process::stub280() {
 	auto arg2 = pop();
 	auto arg1 = popString();
-	debug("stub280 %s %d", arg1.c_str(), arg2);
+	warnStub("stub280 %s %d", arg1.c_str(), arg2);
 }
 
 void Process::stub284() {
-	debug("stub284");
+	warnStub("stub284");
 }
 
 void Process::characterStub253() {
 	auto arg3 = pop();
 	auto arg2 = popString();
 	auto arg1 = popString();
-	debug("characterStub253: %s %s %d", arg1.c_str(), arg2.c_str(), arg3);
+	warnStub("characterStub253: %s %s %d", arg1.c_str(), arg2.c_str(), arg3);
 }
 
 void Process::stub291() {
 	auto arg = popString();
-	debug("stub291: %s @ignore @ignore", arg.c_str());
+	warnStub("stub291: %s @ignore @ignore", arg.c_str());
 }
 
 void Process::stub292() {
 	auto arg2 = popString();
 	auto arg1 = popString();
-	debug("stub292: %s %s", arg1.c_str(), arg2.c_str());
+	warnStub("stub292: %s %s", arg1.c_str(), arg2.c_str());
 }
 
 void Process::loadDialog() {
@@ -1392,13 +1572,14 @@ void Process::setNPCTellNotifyVar() {
 	Common::String name = popString();
 	debug("setNPCTellNotifyVar %s", name.c_str());
 	_engine->textLayout().setNPCNotifyVar(name);
-	_engine->setGlobal(name, 0);
+	if (!name.empty())
+		_engine->setGlobal(name, 0);
 }
 
 void Process::getObjectPictureWidth() {
 	Common::String name = popString();
 	debug("getObjectPictureWidth %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	if (object) {
 		const auto *picture = object->getPicture();
 		int32 value = picture ? picture->w : 0;
@@ -1413,7 +1594,7 @@ void Process::getObjectPictureWidth() {
 void Process::getObjectPictureHeight() {
 	Common::String name = popString();
 	debug("getObjectPictureHeight %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	if (object) {
 		const auto *picture = object->getPicture();
 		int32 value = picture ? picture->h : 0;
@@ -1432,12 +1613,20 @@ void Process::playFilm() {
 
 	debug("playFilm %s %s %s", video.c_str(), audio.c_str(), subtitles.c_str());
 	_engine->playFilm(*this, video, audio, subtitles);
+	// with a phase var attached the script runs on while the film plays
+	if (_phaseVar.empty())
+		deactivate();
 	suspendIfPassive();
 }
 
 void Process::inventoryClear() {
 	debug("inventoryClear");
-	_engine->inventory().clear();
+	if (_engine->versionAtLeast(kAGDSVersionNibiru2511)) {
+		_engine->inventory().clear();
+	} else {
+		// Original engine keeps inventory slot 17 intact, checked on kAGDSVersionBlackMirror2296 (steam release/CD release)
+		_engine->inventory().clear(17);
+	}
 }
 
 void Process::inventoryAddObject() {
@@ -1493,8 +1682,7 @@ void Process::getInventoryFreeSpace() {
 void Process::appendInventoryObjectNameToSharedSpace() {
 	int index = pop();
 	debug("appendInventoryObjectNameToSharedSpace %d", index);
-	ObjectPtr object = _engine->inventory().get(index);
-	push((int32)_engine->appendToSharedStorage(object ? object->getName() : Common::String()));
+	push((int32)_engine->appendToSharedStorage(_engine->inventory().name(index)));
 }
 
 void Process::setNextScreen() {
@@ -1512,12 +1700,13 @@ void Process::setNextScreenSaveOrLoad() {
 void Process::loadPreviousScreen() {
 	debug("loadPreviousScreen");
 	_engine->returnToPreviousScreen();
-	suspend();
 }
 
 void Process::disableInventory() {
 	debug("disableInventory");
+	_object->lock();
 	_engine->inventory().enable(false);
+	_object->unlock();
 }
 
 void Process::enableInventory() {
@@ -1587,7 +1776,7 @@ void Process::onCharacterTrap(uint16 size) {
 }
 
 void Process::onObjectBD(uint16 size) {
-	debug("onObject(+BD) [handler] stub, %u instructions, ip: 0x%04x", size, _ip);
+	debug("move [fallback when use handler does not take the click] [handler] stub, %u instructions, ip: 0x%04x", size, _ip);
 	_object->setHandlerBD(_ip);
 	_ip += size;
 }
@@ -1596,15 +1785,22 @@ void Process::enableUser() {
 	// screen loading block user interaction until this instruction
 	debug("enableUser");
 	_engine->enableUser(true);
+	_engine->showCursor();
 }
 
 void Process::addMouseArea() {
 	Common::String onLeave = popString();
 	Common::String onEnter = popString();
-	Common::String name = popString();
+	int regionId = pop();
+	Common::String name = getString(regionId);
 
 	debug("addMouseArea (region: %s) %s %s", name.c_str(), onEnter.c_str(), onLeave.c_str());
-	RegionPtr region = _engine->loadRegion(name);
+	RegionPtr region = regionId == -1 ? _object->region() : _engine->loadRegion(name);
+	if (!region) {
+		warning("addMouseArea: no region");
+		push((int32)-1);
+		return;
+	}
 	debug("region: %s", region->toString().c_str());
 
 	int32 value = _engine->_mouseMap.add(MouseRegion(region, onEnter, onLeave));
@@ -1625,7 +1821,23 @@ void Process::associateCharacter() {
 	debug("associateCharacter %s %s", name.c_str(), object.c_str());
 	Character *character = _engine->getCharacter(name);
 	if (character)
-		character->associate(name);
+		character->associate(object);
+	else
+		warning("character %s could not be found", name.c_str());
+}
+
+void Process::unloadCharacter() {
+	Common::String name = popString();
+	debug("unloadCharacter %s", name.c_str());
+	_engine->unloadCharacter(name);
+}
+
+void Process::disableCharacter() {
+	Common::String name = popString();
+	debug("disableCharacter %s", name.c_str());
+	Character *character = _engine->getCharacter(name);
+	if (character)
+		character->enable(false);
 	else
 		warning("character %s could not be found", name.c_str());
 }
@@ -1707,6 +1919,8 @@ void Process::leaveCharacter(const Common::String &name, const Common::String &r
 		debug("region: %s", region->toString().c_str());
 		if (character->moveTo(getName(), region->center, dir, false, true))
 			deactivate();
+		if (!character->walking() && _engine->curtain(getName(), false))
+			deactivate();
 	} else
 		warning("character %s could not be found", name.c_str());
 	suspendIfPassive();
@@ -1751,7 +1965,8 @@ void Process::setCharacterDirection() {
 	debug("setCharacterDirection %s %d", name.c_str(), dir);
 	auto character = _engine->getCharacter(name);
 	if (character) {
-		character->direction(dir);
+		if (character->turn(getName(), dir))
+			deactivate();
 	} else
 		warning("no character %s", name.c_str());
 	suspendIfPassive();
@@ -1838,14 +2053,28 @@ void Process::fogOnCharacter() {
 }
 
 void Process::setRain() {
-	Common::String name = popString();
-	debug("setRain stub: %s", name.c_str());
+	popString(); // unused by the original as well
+	debug("setRain %d %d %dx%d", _animationPosition.x, _animationPosition.y, _tileWidth, _tileHeight);
+	_object->setPicture(nullptr);
+	_object->setAnimation(nullptr);
+	_object->rainArea(Common::Rect());
+
+	if (_engine->getCurrentScreen()->hasRain()) {
+		warning("cannot add a second rain to the screen");
+		return;
+	}
+	if (_tileWidth > 0 && _tileHeight > 0) {
+		Common::Rect area(_tileWidth, _tileHeight);
+		area.translate(_animationPosition.x, _animationPosition.y);
+		_object->rainArea(area);
+	}
 }
 
 void Process::setRainDensity() {
 	int change = pop();
 	int density = pop();
-	debug("setRainDensity stub: %d (change: %d)", density, change);
+	debug("setRainDensity %d (change: %d)", density, change);
+	_engine->rain().setDensity(density, change);
 }
 
 void Process::loadRegionFromObject() {
@@ -1869,7 +2098,10 @@ void Process::loadAnimationFromObject() {
 	if (animation) {
 		_animationCycles = 0;
 		_animationLoop = true;
+		_animationSpeed = 100;
 		_phaseVar.clear();
+		if (_object->getPicture())
+			_object->setPicture(nullptr);
 		_object->setAnimation(animation);
 		setupAnimation(animation);
 	}
@@ -1887,19 +2119,24 @@ void Process::setTimer() {
 	int value = pop();
 	debug("setTimer %d", value);
 	_timer = value;
-	suspend();
+	if (_timer)
+		suspend();
 }
 
-void Process::stub231() {
-	int arg2 = pop();
-	int arg1 = pop();
-	debug("stub231 %d %d", arg1, arg2);
+void Process::setCharacterLight() {
+	int reach = pop();
+	int32 color = pop();
+	debug("setCharacterLight %d %d", color, reach);
+	// the tile size sets how depth compares to the distance on screen
+	int depthScale = _tileHeight ? _tileHeight : 100;
+	int depthDivisor = _tileWidth ? _tileWidth : 100;
+	_object->light(Light(color, reach, _animationPosition, _animationZ, depthScale, depthDivisor));
 }
 
 void Process::objectFreePictureAndAnimation() {
 	Common::String name = popString();
 	debug("objectFreePictureAndAnimation %s", name.c_str());
-	ObjectPtr object = _engine->getCurrentScreenObject(name);
+	ObjectPtr object = getScreenObject(name);
 	if (object) {
 		object->setAnimation(nullptr);
 		object->setPicture(nullptr);
@@ -1911,8 +2148,8 @@ void Process::fadeScreen() {
 	int fadeSound = pop();
 	int fadeScreen = pop();
 	debug("fadeScreen screen: %d, sound: %d music: %d", fadeScreen, fadeSound, fadeMusic);
-	_engine->curtain(getName(), fadeScreen, fadeSound, fadeMusic, true);
-	deactivate();
+	if (_engine->curtain(getName(), fadeScreen, fadeSound, fadeMusic, true))
+		deactivate();
 	suspendIfPassive();
 }
 
@@ -1922,8 +2159,10 @@ void Process::setCharacterNotifyVars() {
 
 	debug("setCharacterNotifyVars, tell: %s, direction: %s", arg1.c_str(), arg2.c_str());
 	auto character = _engine->currentCharacter();
-	_engine->setGlobal(arg1, 0);
-	_engine->setGlobal(arg2, character ? character->baseDirection() : 0);
+	if (!arg1.empty())
+		_engine->setGlobal(arg1, 0);
+	if (!arg2.empty())
+		_engine->setGlobal(arg2, character ? character->baseDirection() : 0);
 	_engine->textLayout().setCharNotifyVar(arg1);
 	_engine->textLayout().setCharDirectionNotifyVar(arg2);
 }
