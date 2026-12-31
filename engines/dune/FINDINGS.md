@@ -2229,6 +2229,13 @@ compatibility gap remains open.
 given the retained original frames and the matching chapter-16 saves through
 `DUNE_ORIGINAL_PANEL_FRAMES` and `DUNE_CHAPTER16_SAVES`.
 
+On macOS this real-time replay uses a test-only timer preload to reduce sleep
+coalescing. The check requires a main-thread policy handshake and five startup
+samples of a 5 ms sleep, rejecting a missing helper or a sample over 20 ms.
+Those startup samples do not establish timing throughout the replay. The
+comparison still accepts bounded progressing fold steps, rather than proving
+that each frame appears at the original's exact time.
+
 At the time of this trace the engine presented the dream too early at this
 checkpoint and had no idle glances; both glances are built now (see "Floppy
 idle vision glances"). Their interaction with the pending panel transition
@@ -6516,3 +6523,23 @@ ds:0 (rand_bits), audited and left as is: the original stores a fresh `rand()` r
 Floppy only. A person who stops Paul at a door commits the protest (`9688` zeroes ds:430d, `a8b3` sets ds:19 = 0xff); about 5 ms later the normal-talk initializer (`9eea`-`9ef5`) clears ds:19 again, before any input. STOP TALKING writes nothing, so a save keeps 0. In an ordinary talk the order is clear then set, and it ends 0xff. `GameScreen::roomLeaveScan` writes that clear when the gate drops. It does not restart the conversation: the protest's remaining pages stay, and the normal dialogue is installed on the next click as before.
 
 Original observed: Duncan (condition 208, twice, then condition 151) and Leto (condition 28). Not observed: a multi-page protest, a protest that lets the move go on, CD, Amiga and Sega CD; those keep their behaviour. Checkers (opt-in, retained original captures needed): `scripts/check_floppy_duncan_leave_state.py`, `scripts/check_floppy_leto_leave_state.py`.
+
+## DOS troop movement and the saved random word
+
+The floppy's movement step (`CS:9300`) and the CD's corresponding step
+(`CS:8604`) use the rounded longitude width for the troop's current latitude.
+When a secondary-axis step is considered they rotate the saved word at
+`DS:0` left and use its outgoing high bit (floppy `9352`/`9377`, CD
+`8656`/`867b`). In the latitude-dominant case where the longitude gap is less
+than one cell, the original applies the remaining longitude directly without
+rotating that word (floppy `9367`, CD `866b`). The engine had used its
+separate LCG and truncated the width instead.
+
+Three constructed floppy replays with the movement-boundary random word
+aligned cover a longitude-dominant move, a latitude-dominant move and the
+sub-cell remainder. The original and engine saved bodies match apart from
+`DS:0` after later rendering. The first takes the random word from the
+original trace; the other two set it in both programs. These are bounded
+examples, not proof for every state, later RNG history or the CD gameplay
+path. See `docs/desert-frost/floppy-troop-contact-20261230.md` and the
+opt-in `scripts/check_floppy_march_rng.py`.
