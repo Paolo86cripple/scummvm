@@ -173,7 +173,9 @@ static Common::String *readUntilNewline(const char **ptr) {
 %}
 
 identifier [_[:alpha:]][_\.[:alnum:]]*
+exponent [eE][+-]?[[:digit:]]+
 constfloat [[:digit:]]*\.[[:digit:]]*
+constexponent ([[:digit:]]+\.?[[:digit:]]*|\.[[:digit:]]+){exponent}
 constinteger [[:digit:]]+
 conststring \"[^\"\r\n]*\"
 operator [-+*/%^:,()><&\[\]]
@@ -268,7 +270,14 @@ short		{ count(); return tSHORT; }
 sound		{ count(); return tSOUND; }
 sprite			{ count(); return tSPRITE; }
 starts		{ count(); return tSTARTS; }
-tell		{ count(); return tTELL; }
+tell		{
+		count();
+		if (g_director->getVersion() < 400) {
+			yylval.s = new Common::String(yytext);
+			return tVARID;
+		}
+		return tTELL;
+	}
 the			{ count(); return tTHE; }
 then		{ count(); return tTHEN; }
 time		{ count(); return tTIME; }
@@ -333,6 +342,7 @@ xtras		{ count(); return tXTRAS; } // D5
 	}
 \.				{ count(); yylval.f = 0; return hasDotSyntax() ? tDOT : tFLOAT; }
 {constfloat}	{ count(); yylval.f = atof(yytext); return tFLOAT; }
+{constexponent}	{ count(); yylval.f = atof(yytext); return tFLOAT; }
 {constinteger}	{ count(); yylval.i = strtol(yytext, NULL, 10); return tINT; }
 {operator}		{ count(); return *yytext; }
 {newline}		{ count(); return '\n'; }
@@ -349,8 +359,9 @@ static bool isStatementStart(int token) {
 	return token == 0 || token == '\n' || token == tTHEN || token == tELSE || token == tOTHERWISE || (token == ':' && !parenDepth);
 }
 
-// Whether a dot or an index follows the parentheses which start before ptr
-static bool isParenFollowed(const char *ptr) {
+// Whether a dot or an index follows the parentheses which start before ptr,
+// or for isSprite anything but `intersects` and `within`
+static bool isParenFollowed(const char *ptr, bool isSprite) {
 	int depth = 1;
 	for (; *ptr && *ptr != '\n' && *ptr != '\r'; ptr++) {
 		if (*ptr == '"') {
@@ -362,6 +373,8 @@ static bool isParenFollowed(const char *ptr) {
 		} else if (*ptr == ')' && !--depth) {
 			ptr++;
 			skipWhitespace(&ptr);
+			if (isSprite)
+				return scumm_strnicmp(ptr, "intersects", 10) && scumm_strnicmp(ptr, "within", 6);
 			return *ptr == '.' || *ptr == '[';
 		}
 	}
@@ -396,6 +409,22 @@ static int setLastToken(int token) {
 	return token;
 }
 
+// An operator right before the current token
+bool isAfterOperator() {
+	// Since Director 7 the bracket is an operator as well, but not after a number
+	if (lastToken == '[')
+		return g_director->getVersion() >= 700 && tokenBefore != tINT && tokenBefore != tFLOAT;
+
+	switch (tokenBefore) {
+	case '+': case '-': case '*': case '/': case '<': case '>': case '&':
+	case tGE: case tLE: case tEQ: case tNEQ: case tAND: case tOR: case tNOT: case tMOD:
+	case tCONCAT: case tCONTAINS: case tSTARTS:
+		return true;
+	default:
+		return false;
+	}
+}
+
 int yylex() {
 	const uint start = g_lingo->_compiler->_bytenumber;
 	if (caseDepth && lastToken == '\n' && isCaseLabel(inputbuffer + start))
@@ -406,6 +435,12 @@ int yylex() {
 		parenDepth++;
 	else if (token == ')' || token == ']')
 		parenDepth--;
+
+	if (token == tVARID && lastToken == tOF && tokenBefore == tNUMBER &&
+			(!scumm_stricmp(yytext, "castMembers") || (g_director->getVersion() >= 500 && !scumm_stricmp(yytext, "members")))) {
+		delete yylval.s;
+		return setLastToken(tMEMBERS);	// The number of castMembers
+	}
 
 	if (g_director->getVersion() >= 500) {
 		if (token == tVARID && isStatementStart(lastToken)) {
@@ -456,7 +491,7 @@ int yylex() {
 		case tSOUND:
 		case tSPRITE:
 		case tWINDOW:
-			if (isMember || isParenFollowed(inputbuffer + g_lingo->_compiler->_bytenumber))
+			if (isMember || isParenFollowed(inputbuffer + g_lingo->_compiler->_bytenumber, lastToken == tSPRITE && tokenBefore != tOF))
 				token = tREFPAREN;
 			break;
 		default:

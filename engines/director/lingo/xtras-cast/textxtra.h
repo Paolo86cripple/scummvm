@@ -171,6 +171,9 @@ struct Line {
 	int top, baseline, baseline3D, bottom;
 };
 
+// From the stage to the text of a sprite, which can be turned. Negative outside of a turned one
+Common::Point getTextLocation(Channel *channel, const Common::Point &location);
+
 // For the left button. The message hyperlinkClicked is sent when it is released.
 void handleMouse(uint16 spriteId, const Common::Point &location, bool isDown);
 void dragMouse(uint16 spriteId, const Common::Point &location);
@@ -185,11 +188,13 @@ inline bool isLineBreak(uint32 c) { return c == '\r' || c == '\n'; }
 // Text without the mark of the format at its start is plain text
 void readHTML(const Common::U32String &html, Document &document);
 void readRTF(const Common::U32String &rtf, Document &document);
+void readFile(const Common::Array<byte> &data, Document &document);
 Common::String writeHTML(const Document &document);
 Common::String writeRTF(const Document &document);
 
 CastMember *createCastMember(Cast *cast, uint16 castId, XtraCastMember *xtra);
-bool decodeXMED(const Common::Array<byte> &data, Document &document);
+bool decodeXMED(const Common::Array<byte> &data, Document &document, Common::CodePage encoding);
+Common::Array<byte> encodeXMED(const Common::Array<byte> &original, const Document &document, Common::CodePage encoding, bool isMac, int32 version);
 void parseXtraData(const Common::Array<byte> &data, int32 (&settings)[kSettingCount]);
 
 } // End of namespace TextXtra
@@ -208,6 +213,7 @@ public:
 	~TextXtraCastMember() override;
 
 	void load() override;
+	void importFile(const Common::Array<byte> &data);
 
 #ifdef USE_DIRECTOR_3D
 	// Shows the text in the 3D mode, nullptr without it
@@ -219,6 +225,7 @@ public:
 	bool isDirectToStage() override;
 #endif
 	bool isEditable() override { return _settings[TextXtra::kEditable] && !_is3D; }
+	bool canBeTurned() override { return !_is3D && !_settings[TextXtra::kDirectToStage]; }
 	bool is3D() const { return _is3D; }
 	// It is beside the text
 	bool hasScrollBar() const { return _settings[TextXtra::kBoxType] == TextXtra::kBoxScroll && !_is3D; }
@@ -247,6 +254,12 @@ public:
 
 	Common::String formatInfo() override;
 
+	bool canWriteCastData() override;
+	void writeCastData(Common::SeekableWriteStream *writeStream) override;
+	bool isMediaTag(uint32 tag) override { return tag == MKTAG('X', 'M', 'E', 'D'); }
+	bool isMediaChanged() override { return _loaded && (isEdited() || _index == -1); }
+	void writeMedia(Common::Array<SavedChunk> &media) override;
+
 #ifdef USE_DIRECTOR_3D
 	// The characters as they are placed in the member, y goes up from the bottom
 	Common::Array<W3DGlyph> getGlyphs();
@@ -254,7 +267,7 @@ public:
 #endif
 	// Parts of the text. The new text gets the style of what it replaces, or of
 	// the character before it.
-	void replaceText(uint start, uint end, const Common::U32String &text);
+	void replaceText(uint start, uint end, const Common::U32String &text, bool useDefaultStyle = false);
 	static bool isStyleProp(const Common::String &propName);
 	Datum getStyleProp(uint start, uint end, const Common::String &propName) const;
 	void setStyleProp(uint start, uint end, const Common::String &propName, const Datum &value);
@@ -311,7 +324,7 @@ private:
 	// All of the text, or its shape in black
 	Datum getPicture(bool isShape);
 	Datum getMissingFonts() const;
-	void drawText(Graphics::ManagedSurface &surface, bool isBlack, bool isSmooth) const;
+	void drawText(Graphics::ManagedSurface &surface, bool isBlack) const;
 	const Graphics::Font *getSmoothFont(const TextXtra::StyleRun &style) const;
 	uint getParagraph(uint position) const;
 
@@ -337,6 +350,7 @@ private:
 	Common::Array<TextXtra::StyleRun> _styles;
 	Common::Array<TextXtra::ParagraphStyle> _paragraphs;	// One for each
 	TextXtra::StyleRun _defaultStyle;
+	TextXtra::StyleRun _appendedStyle;	// Of text put after the member: the style of the last text which was set as a whole
 	byte _bgColor[3] = { 255, 255, 255 };
 	int32 _settings[TextXtra::kSettingCount] = { 0, 0, 0, 0, 0, 1, 14, 0, 0, 0, 0, 1, 14, 1, 0, 0, 0, 0, 0 };
 	bool _wordWrap = true;		// Not in the files
@@ -351,10 +365,11 @@ private:
 	mutable Common::HashMap<Common::String, Common::SharedPtr<Graphics::Font> > _smoothFonts;
 
 	bool _is3D = false;				// Never without a renderer
+	Common::Array<byte> _data3D;		// Used by read3DData(), kept for saving
+	bool _isUndecoded = false;	// The text could not be read, so saving would lose it
 #ifdef USE_DIRECTOR_3D
 	bool _isNew3DText = false;
 	bool _isAutoCamera = true;		// Only tells that the camera has not been changed
-	Common::Array<byte> _data3D;		// Used by read3DData()
 	W3DModelResource _extruder;		// The properties of the text model
 	Datum _model3D;					// Its model resource
 	// Only created once it is needed

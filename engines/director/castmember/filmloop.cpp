@@ -36,6 +36,7 @@
 #include "director/window.h"
 #include "director/castmember/bitmap.h"
 #include "director/castmember/filmloop.h"
+#include "director/lingo/lingo-the.h"
 
 
 namespace Director {
@@ -87,6 +88,21 @@ FilmLoopCastMember::FilmLoopCastMember(Cast *cast, uint16 castId, FilmLoopCastMe
 	_looping = source._looping;
 }
 
+FilmLoopCastMember::FilmLoopCastMember(Cast *cast, uint16 castId)
+		: CastMember(cast, castId) {
+	_type = kCastFilmLoop;
+	_loaded = true;
+	const bool isD7 = cast->_version >= kFileVer700;
+	if (isD7)
+		_initialRect = g_director->getCurrentMovie()->_movieRect;
+	_flags = 0;
+	_looping = true;
+	_enableSound = isD7;
+	_crop = !isD7;
+	_center = false;
+	_score = new Score(g_director->getCurrentMovie(), false);
+}
+
 FilmLoopCastMember::~FilmLoopCastMember() {
 	if (_score) {
 		delete _score;
@@ -113,6 +129,9 @@ static int scaleEdge(int pos, int to, int from) {
 Common::Array<Channel> *FilmLoopCastMember::getSubChannels(Common::Rect &bbox, uint frame) {
 
 	_subchannels.clear();
+
+	if (_score && _score->_scoreCache.empty())	// A new one
+		return &_subchannels;
 
 	if (!_score || frame >= _score->_scoreCache.size()) {
 		warning("FilmLoopCastMember::getSubChannels(): Film loop frame %d requested, only %d available", frame, _score ? _score->_scoreCache.size() : 0);
@@ -195,6 +214,9 @@ Common::Array<Channel> *FilmLoopCastMember::getSubChannels(Common::Rect &bbox, u
 }
 
 CastMemberID FilmLoopCastMember::getSubChannelSound1(uint frame) {
+	if (_score && _score->_scoreCache.empty())
+		return CastMemberID();
+
 	if (!_score || frame >= _score->_scoreCache.size()) {
 		warning("FilmLoopCastMember::getSubChannelSound1(): Film loop frame %d requested, only %d available", frame, _score ? _score->_scoreCache.size() : 0);
 		return CastMemberID();
@@ -204,12 +226,68 @@ CastMemberID FilmLoopCastMember::getSubChannelSound1(uint frame) {
 }
 
 CastMemberID FilmLoopCastMember::getSubChannelSound2(uint frame) {
+	if (_score && _score->_scoreCache.empty())
+		return CastMemberID();
+
 	if (!_score || frame >= _score->_scoreCache.size()) {
 		warning("FilmLoopCastMember::getSubChannelSound2(): Film loop frame %d requested, only %d available", frame, _score ? _score->_scoreCache.size() : 0);
 		return CastMemberID();
 	}
 
 	return _score->_scoreCache[frame]->_mainChannels.sound2;
+}
+
+bool FilmLoopCastMember::hasField(int field) {
+	switch (field) {
+	case kTheCenter:
+	case kTheCrop:
+	case kTheLoop:
+	case kTheRegPoint:
+	case kTheSound:
+		return true;
+	default:
+		break;
+	}
+	return CastMember::hasField(field);
+}
+
+Datum FilmLoopCastMember::getField(int field) {
+	switch (field) {
+	case kTheCenter:
+		return Datum((int)_center);
+	case kTheCrop:
+		return Datum((int)_crop);
+	case kTheLoop:
+		return Datum((int)_looping);
+	case kTheRegPoint:
+		return Datum(getRegistrationOffset());
+	case kTheSound:
+		return Datum((int)_enableSound);
+	default:
+		break;
+	}
+	return CastMember::getField(field);
+}
+
+void FilmLoopCastMember::setField(int field, const Datum &d) {
+	switch (field) {
+	case kTheCenter:
+		_center = d.asInt() != 0;
+		break;
+	case kTheCrop:
+		_crop = d.asInt() != 0;
+		break;
+	case kTheLoop:
+		_looping = d.asInt() != 0;
+		break;
+	case kTheSound:
+		_enableSound = d.asInt() != 0;
+		break;
+	default:
+		CastMember::setField(field, d);
+		return;
+	}
+	setModified(true);
 }
 
 Common::String FilmLoopCastMember::formatInfo() {
@@ -225,9 +303,12 @@ Common::String FilmLoopCastMember::formatInfo() {
 }
 
 void FilmLoopCastMember::resolveCastLib(CastMemberID &id) {
-	// -1 stands for the cast of the film loop itself, empty channels have -2
-	if (id.castLib < 0)
-		id.castLib = id.member ? _cast->_castLibID : 0;
+	// Files before Director 5 have only one cast
+	if (_cast->_version < kFileVer500)
+		return;
+	id.castLib = id.member ? _cast->castLibFromReference(id.castLib) : 0;
+	if (!id.castLib)
+		id.member = 0;
 }
 
 void FilmLoopCastMember::load() {
@@ -235,7 +316,7 @@ void FilmLoopCastMember::load() {
 		return;
 
 	Common::SeekableReadStreamEndian *loop = nullptr;
-	uint16 filmLoopId = 0;
+	uint32 filmLoopId = 0;
 		uint32 tag = 0;
 
 	if (_cast->_version < kFileVer400) {
@@ -294,157 +375,19 @@ Common::Point FilmLoopCastMember::getRegistrationOffset(int16 currentWidth, int1
 }
 
 bool FilmLoopCastMember::canWriteCastData() {
-	return _cast->_version >= kFileVer400 && _cast->_version < kFileVer700;
-}
-
-uint32 FilmLoopCastMember::getCastDataSize() {
-	// We're only reading the _initialRect and _vflags from the Cast Data
-	// _initialRect : 8 bytes + flags : 4 bytes + 2 bytes unk1 + 2 bytes (castType and _flags1 (see Cast::loadCastData() for Director 4 only)
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		// It has been observed that the FilmCastMember has _flags as 0x00
-		return 8 + 4 + 2 + 2;
-	} else if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer700) {
-		return 8 + 4 + 2;
-	}
-
-	warning("FilmLoopCastMember::getCastDataSize(): unhandled or invalid cast version: %d", _cast->_version);
-	return 0;
+	return _cast->_version >= kFileVer400;
 }
 
 void FilmLoopCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
+	uint32 flags = _flags & ~(32 | 8 | 2 | 1);
+	flags |= _looping ? 0 : 32;
+	flags |= _enableSound ? 8 : 0;
+	flags |= _crop ? 0 : 2;
+	flags |= _center ? 1 : 0;
+
 	Movie::writeRect(writeStream, _initialRect);
-
-	uint32 flags = 0;
-	if (_cast->_version >= kFileVer400) {
-		flags |= (_looping) ? 0 : 32;
-		flags |= (_enableSound) ? 8 : 0;
-		flags |= (_crop) ? 0 : 2;
-		flags |= (_center) ? 1 : 0;
-	}
-
-	writeStream->writeUint32LE(flags);
-	writeStream->writeUint16LE(0);		// May need to save proper value in the future, currently ignored
-}
-
-void FilmLoopCastMember::writeSCVWResource(Common::SeekableWriteStream *writeStream, uint32 offset) {
-	// Load it before writing
-	if (!_loaded) {
-		load();
-	}
-	if (!_score) {
-		warning("FilmLoopCastMember::writeSCVWResource: Film loop has no score, skipping");
-		return;
-	}
-
-	uint32 channelSize = 0;
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		channelSize = kSprChannelSizeD4;
-	} else if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer600) {
-		channelSize = kSprChannelSizeD5;
-	} else {
-		warning("FilmLoopCastMember::writeSCVWResource: Writing Director Version 6+ not supported yet");
-		return;
-	}
-
-	// Go to the desired offset put in the memory map
-	writeStream->seek(offset);
-
-	uint32 filmloopSize = getSCVWResourceSize();
-	debugC(5, kDebugSaving, "FilmLoopCastmember::writeSCVWResource: Saving FilmLoop 'SCVW' data of size: %d", filmloopSize);
-
-	writeStream->writeUint32LE(MKTAG('S', 'C', 'V', 'W'));
-	writeStream->writeUint32LE(filmloopSize);	// Size of the resource
-
-	writeStream->writeUint32BE(filmloopSize);
-
-	uint32 frameOffset = 20;							// Should be greater than 20
-	writeStream->writeUint32BE(frameOffset);			// framesOffset
-	writeStream->seek(6, SEEK_CUR);						// Ignored data
-	writeStream->writeUint16BE(channelSize);
-	writeStream->seek(frameOffset - 16, SEEK_CUR);				// Ignored data
-
-	// The structure of the filmloop 'SCVW' data is as follows
-	// The 'SCVW' tag -> the size of the resource ->
-	// frameoffset (This offset is where the frame date actually starts) ->
-	// Some headers which we ignore except the Sprite Channel Size (which we also ignore during loading) ->
-
-	// until there are no more frames
-		// size of the frame ->
-		// until there are no more channels in the frame
-			// width of message (One chunk of data) (This is the size of data for the sprite that needs to be read) ->
-			// order of message (this order tells us the channel we're reading) ->
-			// 1-20 bytes of Sprite data
-
-	for (Frame *frame : _score->_scoreCache) {
-		writeStream->writeUint16BE(frame->_sprites.size() * (channelSize + 4) + 2);					// Frame Size
-
-		for (uint channel = 0; channel < frame->_sprites.size(); ++channel) {
-			// TODO: For now writing the order considering that each sprite will have 20 bytes of data
-			// In the future, for optimization, we can actually calculate the data of each sprite
-			// And write the order accordingly
-			// But for this we'll need a way to find how many data values (out of 20) of a sprite are valid, i.e. determine message width
-			// this means while loading, the channelOffset will always be 0, order will always be multiple of 20
-			// And message width will always be 20
-			// Channel indexes start with 0
-			writeStream->writeUint16BE(channelSize);						// message width
-			writeStream->writeUint16BE(channel * channelSize);
-
-			Sprite *sprite = frame->_sprites[channel];
-
-			if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-				writeSpriteDataD4(writeStream, *sprite);
-			} else if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer600) {
-				writeSpriteDataD5(writeStream, *sprite);
-			}
-		}
-
-	}
-
-	// FIXME: can't dereference SeekableWriteStream
-	/*if (debugChannelSet(7, kDebugSaving)) {
-		// Adding +8 because the stream doesn't include the header and the entry for the size itself
-		byte *dumpData = (byte *)calloc(filmloopSize + 8, sizeof(byte));
-
-		Common::SeekableMemoryWriteStream *dumpStream = new Common::SeekableMemoryWriteStream(dumpData, filmloopSize + 8);
-
-		uint32 currentPos = writeStream->pos();
-		writeStream->seek(offset);
-		dumpStream->write(writeStream, filmloopSize + 8);
-		writeStream->seek(currentPos);
-
-		dumpFile("FilmLoopData", 0, MKTAG('V', 'W', 'C', 'F'), dumpData, filmloopSize);
-		free(dumpData);
-		delete dumpStream;
-	}*/
-}
-
-uint32 FilmLoopCastMember::getSCVWResourceSize() {
-	uint32 channelSize = 0;
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		channelSize = kSprChannelSizeD4;
-	} else if (_cast->_version >= kFileVer500) {
-		channelSize = kSprChannelSizeD5;
-	} else {
-		warning("FilmLoopCastMember::getSCVWResourceSize: Director version unsupported");
-	}
-
-	uint32 framesSize = 0;
-	if (!_score)
-		return 0;
-	for (Frame *frame : _score->_scoreCache) {
-		// Frame size
-		framesSize += 2;
-
-		// message width: 2 bytes
-		// order: 2 bytes
-		// Sprite data: 20 bytes
-		framesSize += (2 + 2 + channelSize) * frame->_sprites.size();
-	}
-
-	// Size: 4 bytes
-	// frameoffset: 4 bytes
-	// Header (Ignored data): 16 bytes
-	return 4 + 4 + 16 + framesSize;
+	writeStream->writeUint32BE(flags);
+	writeStream->writeUint16BE(0);
 }
 
 } // End of namespace Director

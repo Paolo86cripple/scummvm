@@ -86,11 +86,15 @@ public:
 	void updateFrame(Frame *frame);
 	Frame *getFrameData(int frameNum);
 
-	void writeVWSCResource(Common::SeekableWriteStream *writeStream, uint32 offset);
-	uint32 getVWSCResourceSize();
-	bool buildD6Score(Common::MemoryWriteStreamDynamic &out);
+	/* score-saving.cpp */
+	bool isRecorded() const { return _playFromCache; }
+	bool writeFrames(Common::MemoryWriteStreamDynamic &out);
+	void writeLabels(Common::MemoryWriteStreamDynamic &out);
 
 	void loadLabels(Common::SeekableReadStreamEndian &stream);
+	void loadChannelNames(Common::SeekableReadStreamEndian &stream);
+	int getChannelByName(const Common::String &name) const;
+	int getSpriteByName(const Common::String &name) const;
 	void loadActions(Common::SeekableReadStreamEndian &stream);
 	void loadFrameTimes(Common::SeekableReadStreamEndian &stream);
 	void loadLabelsVW(Common::SeekableReadStreamEndian &stream);
@@ -133,6 +137,10 @@ public:
 	void deleteRecordedFrame();
 	void clearRecordedFrame();
 	void setFrameScript(CastMemberID script);
+	bool hasLabel(int frameNum) const;
+	void removeLabel(int frameNum);
+	void setLabel(int frameNum, const Common::String &text);
+	Datum getMarkerList();
 
 	void setPuppetTempo(int16 puppetTempo);
 	void updateStageTempo();
@@ -144,6 +152,7 @@ public:
 	Sprite *getOriginalSpriteById(uint16 id);
 
 	void setSpriteCasts();
+	void applyActionKinds();
 
 	int getPreviousLabelNumber(int referenceFrame);
 	int getCurrentLabelNumber();
@@ -152,6 +161,8 @@ public:
 	uint16 getSpriteIDOfActiveWidget();
 	uint16 getSpriteIDFromPos(Common::Point pos);
 	uint16 getMouseSpriteIDFromPos(Common::Point pos);
+	uint16 getRolloverSpriteIDFromPos(Common::Point pos);	// For mouseEnter, mouseLeave and mouseWithin
+	Common::Array<uint16> getChannelsInFront() const;	// From front to back
 	uint16 getActiveSpriteIDFromPos(Common::Point pos);
 	bool checkSpriteRollOver(uint16 spriteId, Common::Point pos);
 	uint16 getRollOverSpriteIDFromPos(Common::Point pos);
@@ -172,6 +183,7 @@ public:
 	bool isPaletteColorCycling();
 	void renderPaletteCycle(RenderMode mode = kRenderModeNormal);
 	void renderCursor(Common::Point pos, bool forceUpdate = false);
+	bool hidesCursor() const;
 	void updateWidgets(bool hasVideoPlayback, bool isScriptRunning = false);
 
 	void invalidateRectsForMember(CastMember *member);
@@ -184,8 +196,10 @@ public:
 
 	// They live in lingo/lingo-events.cpp
 	void sendScriptChannelEvent(LEvent event);
+	void setSpriteBehaviors(int channelId, const Common::Array<BehaviorElement> &behaviors);
 	void killScriptInstances(int frameNum);
 	void createScriptInstances(int frameNum, bool isNewFrame = false);
+	void updateBehaviorSpriteNums(const Datum &list);
 	Datum createScriptInstance(BehaviorElement *behavior, int channelId);
 
 	// Inside of new, beginSprite and prepareFrame: what Lingo changes counts at once for the
@@ -204,10 +218,7 @@ private:
 	void screenShot();
 	bool checkShotSimilarity(const Graphics::Surface *surface1, const Graphics::Surface *surface2);
 
-	bool processImmediateFrameScript(Common::String s, int id);
 	bool processFrozenScripts(bool recursion = false, int count = 0);
-
-	void writeFrame(Common::SeekableWriteStream *writeStream, Frame frame, uint32 channelSize, uint32 mainChannelSize);
 
 	void findKeyFrames(const Common::Array<uint32> &frameEnds);
 	void seekToMemberInList(int frame);
@@ -220,6 +231,7 @@ private:
 public:
 	Common::Array<Channel *> _channels;
 	Common::SortedArray<Label *> *_labels;
+	Common::HashMap<int, Common::String> _channelNames; // D10+
 	Common::HashMap<uint16, Common::String> _actions;
 	Common::HashMap<Common::String, Common::String, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _menusVW;		// Menus of VideoWorks in the format of Director 2
 	FadeVW _fadeVW;
@@ -227,7 +239,7 @@ public:
 	bool _hasFieldFrameVW = true;
 	uint16 _activeFieldVW = 0;
 	Common::Rect _activeFieldRectVW;
-	Common::HashMap<uint16, bool> _immediateActions;
+	Common::HashMap<uint16, byte> _actionKinds;
 	Datum _scriptChannelScriptInstance;
 
 	Common::Array<Frame *> _scoreCache;
@@ -278,6 +290,10 @@ public:
 	uint _lastTimedFrame;
 	int _waitForChannel;
 	int _waitForChannelCue;
+	int _nextCuePoint;	// Set when the wait for the next one begins
+	bool isWaitedCuePassed();
+	bool isWaitedVideoCuePassed();
+	void processVideoCuePoints();
 	int _waitForVideoChannel;
 	bool _waitForClick;
 	bool _waitForClickCursor;

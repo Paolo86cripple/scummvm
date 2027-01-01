@@ -75,6 +75,7 @@
 #include "director/lingo/lingo-the.h"
 
 extern int yylex();
+extern bool isAfterOperator();
 
 using namespace Director;
 
@@ -278,7 +279,7 @@ static Node *dotCmd(Node *node) {
 %token tAFTER tBEFORE tCONCAT tCONTAINS tSTARTS
 %token tCHAR tCHARS tITEM tITEMS tLINE tLINES tWORD tWORDS
 %token tABBREVIATED tABBREV tABBR tLONG tSHORT
-%token tDATE tLAST tMENU tMENUS tMENUITEM tMENUITEMS tNUMBER tTHE tTIME tXTRAS tCASTLIBS
+%token tDATE tLAST tMENU tMENUS tMENUITEM tMENUITEMS tNUMBER tTHE tTIME tXTRAS tCASTLIBS tMEMBERS
 %token tSOUND tSPRITE tINTERSECTS tWITHIN tTELL tPROPERTY
 %token tON tMETHOD tENDIF tENDREPEAT tENDTELL
 %token tASSERTERROR
@@ -592,9 +593,21 @@ proc: CMDID cmdargs '\n'				{ $$ = new CmdNode($CMDID, $cmdargs, g_lingo->_compi
 	| tEXIT '\n'						{ $$ = new ExitNode(); }
 	| tEXIT error '\n'						{ TRIM_GARBAGE($$, new ExitNode()); }
 	| tRETURN '\n'						{ $$ = new ReturnNode(nullptr); }
-	| tRETURN error '\n'						{ TRIM_GARBAGE($$, new ReturnNode(nullptr)); }
+	| tRETURN error '\n'						{
+		if (g_lingo->_compiler->_needOperands) {
+			g_lingo->_compiler->_missingOperand = true;
+			$$ = nullptr;
+			YYABORT;
+		}
+		TRIM_GARBAGE($$, new ReturnNode(nullptr)); }
 	| tRETURN expr '\n'					{ $$ = new ReturnNode($expr); }
-	| tRETURN expr error '\n'					{ TRIM_GARBAGE($$, new ReturnNode($expr)); }
+	| tRETURN expr error '\n'					{
+		if (g_lingo->_compiler->_missingOperand) {
+			delete $expr;
+			$$ = nullptr;
+			YYABORT;
+		}
+		TRIM_GARBAGE($$, new ReturnNode($expr)); }
 	| tDELETE chunk '\n'				{ $$ = new DeleteNode($chunk); }
 	| tDELETE chunk error '\n'				{ TRIM_GARBAGE($$, new DeleteNode($chunk)); }
 	| tHILITE chunk '\n'				{ $$ = new HiliteNode($chunk); }
@@ -1033,6 +1046,8 @@ thenumberof:
 	| tTHE tNUMBER tOF tMENUS					{ $$ = new TheNumberOfNode(kNumberOfMenus, nullptr); }
 	| tTHE tNUMBER tOF tXTRAS					{ $$ = new TheNumberOfNode(kNumberOfXtras, nullptr); } // D5
 	| tTHE tNUMBER tOF tCASTLIBS				{ $$ = new TheNumberOfNode(kNumberOfCastlibs, nullptr); } // D5
+	| tTHE tNUMBER tOF tMEMBERS					{ $$ = new TheNumberOfNode(kNumberOfMembers, nullptr); } // D3
+	| tTHE tNUMBER tOF tMEMBERS tOF simpleexpr	{ $$ = new TheNumberOfNode(kNumberOfMembers, $simpleexpr); } // D5
 	;
 
 inof: tIN | tOF ;
@@ -1046,6 +1061,7 @@ writabletheobj: simpleexpr
 	| tMENUITEM expr_noeq[item] tOF tMENU expr_noeq[menu]	{ $$ = new MenuItemNode($item, $menu); }
 	| tSOUND expr_noeq[arg]				{ $$ = new SoundNode($arg); }
 	| tSPRITE expr_noeq[arg]			{ $$ = new SpriteNode($arg); }
+	| tMEMBERS							{ $$ = new VarNode(new Common::String("castMembers")); }
 	;
 
 list: '[' exprlist ']'			{ $$ = new ListNode($exprlist); }
@@ -1190,6 +1206,10 @@ int yyreport_syntax_error(const yypcontext_t *ctx) {
 	else
 		for (int i = 0; i < n; ++i)
 			msg += Common::String::format("%s %s", i == 0 ? ": expected" : " or", yysymbol_name(expected[i]));
+
+	LingoCompiler *compiler = g_lingo->_compiler;
+	if (compiler->_needOperands && !compiler->_hadError)
+		compiler->_missingOperand = isAfterOperator();
 
 	yyerror(msg.c_str());
 

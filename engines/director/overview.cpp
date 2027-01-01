@@ -25,9 +25,12 @@
 
 #include "common/formats/iff_container.h"
 
+#include "graphics/cursorman.h"
+
 #include "image/pict.h"
 
 #include "director/director.h"
+#include "director/accelerator.h"
 #include "director/archive.h"
 #include "director/cast.h"
 #include "director/channel.h"
@@ -689,6 +692,116 @@ static Common::Point getFirstPosition(const Score *score) {
 			if (sprite->_spriteType != kInactiveSprite)
 				return sprite->_startPoint;
 	return Common::Point();
+}
+
+// It has a window of its own in the middle of the screen, the stage is hidden and the desktop visible around it
+static void drawAcceleratorWindow(Graphics::ManagedSurface *g, const Common::Rect &r) {
+	const uint32 black = g_director->_wm->_colorBlack, white = g_director->_wm->_colorWhite;
+	for (int y = 0; y < g->h; y++)
+		for (int x = 0; x < g->w; x++)
+			g->setPixel(x, y, (x + y) & 1 ? white : black);
+
+	g->frameRect(Common::Rect(r.left - 1, r.top - 1, r.right + 1, r.bottom + 1), black);
+	g->fillRect(Common::Rect(r.right + 1, r.top + 1, r.right + 3, r.bottom + 3), black);
+	g->fillRect(Common::Rect(r.left + 1, r.bottom + 1, r.right + 3, r.bottom + 3), black);
+}
+
+// Plays it on the stage, the script waits until it is over
+void Window::playAccelerator(const Common::Path &path, const AcceleratorOptions &options) {
+	Common::SharedPtr<Archive> archive = g_director->openArchive(path);
+	if (!archive)
+		return;
+
+	Movie *movie = new Movie(this);
+	movie->_isEmbedded = true;		// The stage stays as it is
+	movie->_acceleratorTempo = options.tempo;
+	movie->_acceleratorScreen = Common::Point(_window->getInnerDimensions().width(), _window->getInnerDimensions().height());
+	movie->setArchive(archive);
+	if (!movie->loadArchive()) {
+		warning("Window::playAccelerator(): Cannot load '%s'", path.toString().c_str());
+		delete movie;
+		return;
+	}
+	movie->_isEmbedded = false;
+
+	Movie *stageMovie = _currentMovie;
+	const CastMemberID palette = g_director->_lastPalette;
+	const bool isNew = _newMovieStarted;
+	const bool isPaused = _playbackPaused;
+	Score *score = movie->getScore();
+	const int length = score->getFramesNum() - 1;
+	const bool hasSound = options.hasSound && hasSoundInScore(score);
+	int repeats = options.repeats;
+	bool isOver = false;
+
+	_currentMovie = movie;
+	_newMovieStarted = _playbackPaused = false;
+	score->_haveInteractivity = false;
+	score->setCurrentFrame(1);
+	score->startPlay();
+	const Accelerator *accelerator = movie->getCast()->_accelerator;
+	if (accelerator->_width < movie->_acceleratorScreen.x || accelerator->_height < movie->_acceleratorScreen.y) {
+		Common::Rect rect(accelerator->_width, accelerator->_height);
+		rect.moveTo(accelerator->_position);
+		drawAcceleratorWindow(_window->getWindowSurface(), rect);
+		_window->setDirty(true);
+	}
+	const bool isCursorVisible = CursorMan.showMouse(false);
+	_isPlayingAccelerator = true;
+	_acceleratorTakesKeys = !options.stopsOnClick;
+
+	do {
+		for (int i = 1; i <= length && !isOver; i++) {
+			if (i == 1)
+				score->setCurrentFrame(1);
+			score->step();
+			if (!options.hasSound)
+				score->_currentFrame->_mainChannels.sound1 = score->_currentFrame->_mainChannels.sound2 = CastMemberID();
+			score->renderFrame(i);
+
+			do {
+				// Later the movie on the stage gets the events
+				if (!options.dropsEvents)
+					_currentMovie = stageMovie;
+				const bool isClicked = g_director->processSysEvents(true, options.dropsEvents);
+				_currentMovie = movie;
+
+				if (isClicked && score->_waitForClick)
+					score->_waitForClick = false;
+				else if (isClicked && options.stopsOnClick)
+					isOver = true;
+				if (g_director->shouldQuit() || (!options.stopsOnClick && !_acceleratorTakesKeys) || (options.hasRect && !options.rect.contains(getMousePos())))
+					isOver = true;
+
+				g_director->draw();
+				if (!isOver)
+					g_director->delayMillis(getIdleTime());
+			} while (!isOver && score->isWaitingForNextFrame());
+		}
+	} while (!isOver && (--repeats > 0 || options.isEndless));
+
+	_isPlayingAccelerator = _acceleratorTakesKeys = false;
+	CursorMan.showMouse(isCursorVisible);
+	if (hasSound) {
+		getSoundManager()->stopSound(1);
+		getSoundManager()->stopSound(2);
+	}
+	_currentMovie = stageMovie;
+	if (options.dropsEvents) {		// The release of the click must not find an earlier press
+		stageMovie->_currentMouseDownChannelId = 0;
+		stageMovie->_currentMouseDownCastID = stageMovie->_currentMouseDownSpriteScriptID = CastMemberID();
+	}
+	_newMovieStarted = isNew;
+	_playbackPaused = isPaused;
+	delete movie;
+
+	if (g_director->_lastPalette != palette) {
+		g_director->_lastPalette = palette;
+		if (g_director->hasPalette(palette))
+			g_director->setPalette(palette);
+	}
+	if (options.updatesStage)
+		_resetScreen = true;
 }
 
 void Window::startOverviewClips() {

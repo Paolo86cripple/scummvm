@@ -121,7 +121,9 @@ struct PArray {
 
 struct FArray {
 	bool _sorted;
+	bool _isFilterList = false;	// It only takes filters, and makes copies of them
 	DatumArray arr;
+	bool _isAudioFilterList = false;	// It only takes audio filters
 
 	FArray() : _sorted(false) {}
 
@@ -266,6 +268,7 @@ struct CFrame {	/* proc/func call stack frame */
 	int				paramCount;			/* original number of arguments submitted */
 	Common::Array<Datum> paramList;		/* original argument list */
 	Window			*retWindow = nullptr;	/* window to restore on return */
+	int				retSpriteNum = -1;	/* the currentSpriteNum to restore on return */
 	bool			ignoreErrors = false;	/* an error only ends this frame, its value is VOID */
 };
 
@@ -282,6 +285,7 @@ struct LingoEvent {
 	AbstractObject *scriptInstance;
 	uint16 key = 0;	// Of a key event, more keys can follow before it is processed
 	int keyCode = 0;
+	DatumArray args;	// Behind "me", if the script gets it
 
 	LingoEvent(LEvent e, int ei, ScriptType st, bool pass, CastMemberID si = CastMemberID(), Common::Point mp = Common::Point(-1, -1), int bi = -1) {
 		event = e;
@@ -337,6 +341,7 @@ struct LingoArchive {
 
 	void addCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr, uint32 preprocFlags = kLPPNone);
 	void patchCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr, uint32 preprocFlags = kLPPNone);
+	void copyCode(ScriptType type, uint16 id, LingoArchive &source, uint16 sourceId);
 	void removeCode(ScriptType type, uint16 id);
 	void setSourceVW(ScriptType type, uint16 id, const Common::String &source);
 	void replaceCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName = nullptr);
@@ -362,6 +367,7 @@ struct LingoState {
 	StackData stack;
 	int currentChannelId = 0;
 	ScriptType currentScriptType = kNoneScript;
+	uint currentSpriteNum = 0;				// the currentSpriteNum while this is frozen
 	MovieReference playReturn;				// where "play done" returned to, reused by further "play" calls
 
 	~LingoState();
@@ -418,6 +424,7 @@ public:
 	Common::String normalizeXLibName(Common::String name);
 	void openXLib(Common::String name, ObjectType type, const Common::Path &path);
 	void closeXLib(Common::String name);
+	bool openXtraWithHandler(const Common::String &handler);
 	void closeOpenXLibs();
 	void reloadOpenXLibs();
 
@@ -426,7 +433,7 @@ public:
 	// lingo-events.cpp
 private:
 	void initEventHandlerTypes();
-	bool processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int channelId = -1, AbstractObject *obj = nullptr);
+	bool processEvent(LEvent event, ScriptType st, CastMemberID scriptId, int channelId = -1, AbstractObject *obj = nullptr, const DatumArray *args = nullptr);
 
 public:
 	ScriptType event2script(LEvent ev);
@@ -492,6 +499,7 @@ public:
 	void func_gotoloop();
 	void func_gotonext();
 	void func_gotoprevious();
+	void leaveFrame(Score *score);
 	void func_play(Datum &frame, Datum &movie);
 	void func_playdone();
 	void func_cursor(Datum cursorDatum);
@@ -508,6 +516,7 @@ public:
 	// global kTheEntity
 	Datum _actorList;
 	Datum _alertHook;	// The object with the handler for errors, or 0
+	Common::HashMap<Common::String, Datum, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _xcmdCallBacks;	// The factories of setCallBack
 	Datum _rendererServices;	// A RendererServicesObject, once it is used
 	Common::u32char_type_t _itemDelimiter;
 	bool _exitLock;
@@ -541,6 +550,7 @@ public:
 	void getObjectProp(Datum &obj, Common::String &propName, bool asRef = false);
 	void setObjectProp(Datum &obj, Common::String &propName, Datum &d);
 	Datum getTheDate(int field);
+	Datum getTheEnvironment();
 	Datum getTheTime(int field);
 	Datum getTheDeskTopRectList();
 
@@ -564,6 +574,7 @@ public:
 	Common::String _errorForHook;	// Until the scripts have ended
 
 	TheEntityHash _theEntities;
+	Common::HashMap<Common::String, int> _coreSettings;	// Of the core objects of D10+
 	bool _switchColorDepth = false;
 	bool _paletteMapping = false;
 	bool _safePlayer = false;
@@ -586,6 +597,13 @@ public:
 	OpenXLibsStateHash _openXLibsState;
 	Common::StringArray _openXtras;
 	Common::Array<Datum> _openXtraObjects;
+	struct IdleCall {
+		Datum object;
+		Window *window;
+	};
+	Common::Array<IdleCall> _idleCalls;
+	void callIdle(AbstractObject *object);
+	void processIdleObjects();
 	OpenXLibsStateHash _openXtrasState;
 
 
@@ -618,6 +636,7 @@ public:
 
 	// events
 	bool _passEvent;
+	bool _passCalled = false;
 	Datum _perFrameHook;
 
 	Datum _windowList;
@@ -629,7 +648,6 @@ public:
 	} _exec;
 
 public:
-	void executeImmediateScripts(Frame *frame);
 	void executePerFrameHook(int frame, int subframe, bool stepFrame = true);
 
 	void addBreakpoint(Breakpoint &bp);

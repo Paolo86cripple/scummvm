@@ -60,7 +60,7 @@ W3DRendererOpenGL::~W3DRendererOpenGL() {
 		deleteTextures();
 }
 
-bool W3DRendererOpenGL::start(const W3DWorld &world, int width, int height) {
+bool W3DRendererOpenGL::start(uint faces, int width, int height) {
 	if (!isAvailable())
 		return false;
 	GLint limit = 0;
@@ -166,6 +166,14 @@ void W3DRendererOpenGL::fill(const Common::Rect &rect, const Math::Vector3d &col
 	glScissor(rect.left, _height - rect.bottom, rect.width(), rect.height());
 	glClearColor(color.x(), color.y(), color.z(), 1);
 	glClear(GL_COLOR_BUFFER_BIT);
+}
+
+void W3DRendererOpenGL::drawPicture(const Graphics::Surface &picture) {
+	const float scale[2] = { _overlayScale[0], _overlayScale[1] };
+	_overlayScale[0] = _overlayScale[1] = 1;
+	drawOverlay(W3DOverlay(), picture, false, Common::Rect(_width, _height));
+	_overlayScale[0] = scale[0];
+	_overlayScale[1] = scale[1];
 }
 
 uint W3DRendererOpenGL::createTexture(const byte *pixels, int width, int height, bool isSmooth) {

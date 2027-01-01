@@ -22,6 +22,7 @@
 #include "director/director.h"
 #include "director/cast.h"
 #include "director/movie.h"
+#include "director/lingo/xtras-cast/transitionxtra.h"
 #include "director/castmember/transition.h"
 #include "director/lingo/lingo-the.h"
 
@@ -40,21 +41,40 @@ TransitionCastMember::TransitionCastMember(Cast *cast, uint16 castId, Common::Se
 	if (debugChannelSet(5, kDebugLoading)) {
 		stream.hexdump(stream.size());
 	}
-	if (_cast->_version < kFileVer1100) {
-		_transTime = stream.readByte();
-		_chunkSize = stream.readByte();
-		_transType = static_cast<TransitionType>(stream.readByte());
-		_flags = stream.readByte();
-		_area = !(_flags & 1);
-		_durationMillis = stream.readUint16BE();
-		debugC(3, kDebugLoading, "  TransitionCastMember: transTime: %d, transType: %d, durationMillis: %d, flags: %d, chunkSize: %d, area: %d", _transTime, _transType, _durationMillis, _flags, _chunkSize, _area);
-	} else {
-		warning("STUB: TransitionCastMember::TransitionCastMember(): Transitions not yet supported for version v%d (%d)", humanVersion(_cast->_version), _cast->_version);
+	_transTime = stream.readByte();
+	_chunkSize = stream.readByte();
+	_transType = static_cast<TransitionType>(stream.readByte());
+	_flags = stream.readByte();
+	_area = !(_flags & kTransitionEntireStage);
+	_durationMillis = stream.readUint16BE();
+	if (version >= kFileVer500 && !(_flags & kTransitionBuiltIn) && stream.size() - stream.pos() >= 8) {
+		uint32 len = stream.readUint32BE();
+		_xtra.symbol = stream.readString(0, MIN<int64>(len, stream.size() - stream.pos()));
+		len = stream.readUint32BE();
+		_xtra.data.resize(MIN<int64>(len, stream.size() - stream.pos()));
+		stream.read(_xtra.data.data(), _xtra.data.size());
+		if (!findTransitionXtra(_xtra.symbol))
+			warning("STUB: TransitionCastMember::TransitionCastMember(): Transition Xtra '%s' of cast member %d is not supported", _xtra.symbol.c_str(), castId);
 	}
+	debugC(3, kDebugLoading, "  TransitionCastMember: transTime: %d, transType: %d, durationMillis: %d, flags: %d, chunkSize: %d, area: %d", _transTime, _transType, _durationMillis, _flags, _chunkSize, _area);
+}
+
+TransitionCastMember::TransitionCastMember(Cast *cast, uint16 castId)
+		: CastMember(cast, castId) {
+	_type = kCastTransition;
+	_loaded = true;
+
+	_transType = kTransWipeRight;
+	_transTime = 0;
+	_durationMillis = 0;
+	_chunkSize = 0;
+	_flags = kTransitionEntireStage | kTransitionBuiltIn;
+	_area = false;
 }
 
 TransitionCastMember::TransitionCastMember(Cast *cast, uint16 castId, TransitionCastMember &source)
 		: CastMember(cast, castId) {
+	_type = kCastTransition;
 	_transType = source._transType;
 	_loaded = source._loaded;
 
@@ -63,6 +83,19 @@ TransitionCastMember::TransitionCastMember(Cast *cast, uint16 castId, Transition
 	_flags = source._flags;
 	_chunkSize = source._chunkSize;
 	_area = source._area;
+	_xtra = source._xtra;
+}
+
+CastMember *TransitionCastMember::createFromXtra(Cast *cast, uint16 castId, const Common::String &symbol) {
+	const TransitionXtraProto *proto = findTransitionXtra(symbol);
+	if (!proto)
+		return nullptr;
+	TransitionCastMember *member = new TransitionCastMember(cast, castId);
+	member->_xtra.symbol = proto->symbol;
+	member->_transType = kTransNone;
+	member->_area = true;
+	member->_flags = 0;
+	return member;
 }
 
 bool TransitionCastMember::hasField(int field) {
@@ -82,6 +115,13 @@ Datum TransitionCastMember::getField(int field) {
 	Datum d;
 
 	switch (field) {
+	case kTheCastType:
+	case kTheType:
+		if (_xtra.symbol.empty())
+			return CastMember::getField(field);
+		d = _xtra.symbol;
+		d.type = SYMBOL;
+		break;
 	case kTheChangeArea:
 		d = Datum((int)_area);
 		break;
@@ -103,18 +143,33 @@ Datum TransitionCastMember::getField(int field) {
 }
 
 void TransitionCastMember::setField(int field, const Datum &d) {
+	const bool isOwnField = field == kTheChangeArea || field == kTheChunkSize || field == kTheDuration || field == kTheTransitionType;
+	if (isOwnField && !d.isNumeric()) {
+		g_lingo->lingoError("Integer expected");
+		return;
+	}
+	// Larger numbers lose their high bits before the check since Director 7
+	const bool isCut = g_director->getVersion() >= 700;
 	switch (field) {
 	case kTheChangeArea:
 		_area = (bool)d.asInt();
+		if (_area)
+			_flags &= ~kTransitionEntireStage;
+		else
+			_flags |= kTransitionEntireStage;
+		setModified(true);
 		return;
 	case kTheChunkSize:
-		_chunkSize = d.asInt();
+		_chunkSize = CLIP<int>(isCut ? (byte)d.asInt() : d.asInt(), 1, 128);
+		setModified(true);
 		return;
 	case kTheDuration:
-		_durationMillis = d.asInt();
+		_durationMillis = CLIP<int>(isCut ? (int16)d.asInt() : d.asInt(), 0, 32000);
+		setModified(true);
 		return;
 	case kTheTransitionType:
-		_transType = (TransitionType)d.asInt();
+		_transType = (TransitionType)(int8)d.asInt();
+		setModified(true);
 		return;
 	default:
 		break;
@@ -124,34 +179,26 @@ void TransitionCastMember::setField(int field, const Datum &d) {
 }
 
 Common::String TransitionCastMember::formatInfo() {
-	return Common::String::format("transType: %d, transTime: %d, durationMillis: %d, flags: %d, chunkSize: %d, area: %d", _transType, _transTime, _durationMillis, _flags, _chunkSize, _area);
+	return Common::String::format("xtra: '%s', transType: %d, transTime: %d, durationMillis: %d, flags: %d, chunkSize: %d, area: %d", _xtra.symbol.c_str(), _transType, _transTime, _durationMillis, _flags, _chunkSize, _area);
 }
 
 bool TransitionCastMember::canWriteCastData() {
-	return _cast->_version >= kFileVer500 && _cast->_version < kFileVer1100;
-}
-
-uint32 TransitionCastMember::getCastDataSize() {
-	if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1100) {
-		// Ignored 1 byte
-		// _chunkSize 1 byte
-		// _transType 1 byte
-		// _flags 1 byte
-		// _durationMillis 2 bytes
-		return 6;
-	} else {
-		warning("TransitionCastMember()::getCastDataSize(): CastMember version invalid or not handled");
-		return 0;
-	}
+	return _cast->_version >= kFileVer500;
 }
 
 void TransitionCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer1100) {
+	if (_cast->_version >= kFileVer400) {
 		writeStream->writeByte(_transTime);
 		writeStream->writeByte(_chunkSize);
 		writeStream->writeByte((uint8)_transType);
 		writeStream->writeByte(_flags);
 		writeStream->writeUint16BE(_durationMillis);
+		if (!_xtra.symbol.empty()) {
+			writeStream->writeUint32BE(_xtra.symbol.size());
+			writeStream->writeString(_xtra.symbol);
+			writeStream->writeUint32BE(_xtra.data.size());
+			writeStream->write(_xtra.data.data(), _xtra.data.size());
+		}
 	} else {
 		warning("TransitionCastMember()::writeCastData(): CastMember version invalid or not handled");
 	}

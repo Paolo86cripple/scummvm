@@ -505,7 +505,8 @@ private:
 		decomposeColor(p->d->_wm, src, r, g, b);
 		decomposeColor(p->d->_wm, isInverted ? p->backColor : p->foreColor, rFore, gFore, bFore);
 		decomposeColor(p->d->_wm, isInverted ? p->foreColor : p->backColor, rBack, gBack, bBack);
-		return p->findColor(lerpByte(rBack, rFore, 255 - r, 255), lerpByte(gBack, gFore, 255 - g, 255), lerpByte(bBack, bFore, 255 - b, 255));
+		// Like QuickDraw: the white bits become those of the background color, the black ones those of the foreground color
+		return p->findColor((r & rBack) | (~r & rFore), (g & gBack) | (~g & gFore), (b & bBack) | (~b & bFore));
 	}
 
 	// The black bits of src become the ones of color, the white bits leave dst. For palette indexes black is 1.
@@ -842,10 +843,13 @@ void DirectorPlotData::setApplyColor() {
 		break;
 	case kInkTypeTransparent:
 	case kInkTypeNotTrans:
-	case kInkTypeBackgndTrans:
 	case kInkTypeGhost:
 	case kInkTypeNotGhost:
 		applyColor = !((foreColor == colorBlack) && (backColor == colorWhite));
+		break;
+	case kInkTypeBackgndTrans:
+		// Without a blend, the background color alone is only the transparent one
+		applyColor = foreColor != colorBlack || (alpha && backColor != colorWhite);
 		break;
 	case kInkTypeBlend:
 		applyColor = !inkLimitations && sprite == kBitmapSprite && ((foreColor != colorBlack) || (backColor != colorWhite));
@@ -905,6 +909,42 @@ int getMacOvalStart(int width, int height, int y) {
 			return x;
 	}
 	return width;
+}
+
+// The pixels from left to right - 1 which a line of QuickDraw has in row y
+bool getMacLineSpan(Common::Point from, Common::Point to, int penWidth, int penHeight, int y, int &left, int &right) {
+	if (from.y > to.y)
+		SWAP(from, to);
+	if (penWidth <= 0 || penHeight <= 0 || y < from.y || y >= to.y + penHeight)
+		return false;
+
+	const int minX = MIN(from.x, to.x), maxX = MAX(from.x, to.x) + penWidth;
+	left = minX;
+	right = maxX;
+	if (from.x == to.x || from.y == to.y)
+		return true;
+
+	// Both edges start in the middle of the pixel and move by the slope, with 16 bits after the point
+	const int64 one = 65536;
+	const int64 slope = (to.x - from.x) * one / (to.y - from.y);
+	int64 start = from.x * one + one / 2 + (slope >> 1) + slope * (y - from.y);
+	int64 end = start + penWidth * one;
+	if (slope >= 0) {
+		start -= slope * penHeight;
+		if (slope < one)
+			start += slope;
+		else
+			end -= one;
+	} else {
+		end -= slope * penHeight;
+		if (slope >= -one)
+			end += slope;
+		else
+			start += one;
+	}
+	left = MAX<int>(start >> 16, minX);
+	right = MIN<int>(end >> 16, maxX);
+	return left < right;
 }
 
 // Draws an oval or round rectangle, or its border
@@ -1011,11 +1051,21 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 			drawRound(primitives, kImageShapeOval, srcRect, ms->lineSize, true, ms->foreColor, this);
 		break;
 	case kLineTopBottomSprite:
-		primitives->drawLine(strokeRect.left, strokeRect.top, strokeRect.right, strokeRect.bottom, ms->foreColor, this);
+	case kLineBottomTopSprite: {
+		Common::Point from(strokeRect.left, strokeRect.top), to(strokeRect.right, strokeRect.bottom);
+		if (ms->spriteType == kLineBottomTopSprite)
+			SWAP(from.y, to.y);
+		if (isMac && ms->lineSize > 0) {
+			plotStroke.thickness = Common::Point(1, 1);
+			int left, right;
+			for (int y = strokeRect.top; y < strokeRect.bottom + ms->lineSize; y++)
+				if (getMacLineSpan(from, to, ms->lineSize, ms->lineSize, y, left, right))
+					primitives->drawHLine(left, right - 1, y, ms->foreColor, this);
+		} else {
+			primitives->drawLine(from.x, from.y, to.x, to.y, ms->foreColor, this);
+		}
 		break;
-	case kLineBottomTopSprite:
-		primitives->drawLine(strokeRect.left, strokeRect.bottom, strokeRect.right, strokeRect.top, ms->foreColor, this);
-		break;
+	}
 	default:
 		warning("DirectorPlotData::inkBlitShape: Expected shape type but got type %d", ms->spriteType);
 	}
@@ -1107,7 +1157,7 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 	// Director 4 and 5 for Windows combine the pixels under a mask with the background color
 	isMaskColored = mask && ink == kInkTypeMask && d->getPlatform() == Common::kPlatformWindows && d->getVersion() < 600;
 
-	const bool hasLevels = mask && ink == kInkTypeMask;
+	const bool hasLevels = mask && (ink == kInkTypeMask || isMaskAlpha);
 
 	srcPoint.y = abs(srcRect.top - destRect.top);
 	for (int i = 0; i < destRect.height(); i++, srcPoint.y++) {
@@ -1148,16 +1198,7 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 			const uint32 old = isOpaque ? 0 : dst->getPixel(dstPoint.x, dstPoint.y);
 
 			if (!(mask || srfMask) || hasLevels || (msk && (*msk++))) {
-				if (d->_wm->_pixelformat.bytesPerPixel == 1) {
-					primitives->drawPoint(destRect.left + j, destRect.top + i,
-										preprocessColor(*((byte *)srf->getBasePtr(srcPoint.x, srcPoint.y))), this);
-				} else if (d->_wm->_pixelformat.bytesPerPixel == 2) {
-					primitives->drawPoint(destRect.left + j, destRect.top + i,
-										preprocessColor(*((uint16 *)srf->getBasePtr(srcPoint.x, srcPoint.y))), this);
-				} else {
-					primitives->drawPoint(destRect.left + j, destRect.top + i,
-										preprocessColor(*((uint32 *)srf->getBasePtr(srcPoint.x, srcPoint.y))), this);
-				}
+				primitives->drawPoint(dstPoint.x, dstPoint.y, preprocessColor(srf->getPixel(srcPoint.x, srcPoint.y)), this);
 
 				if (!isOpaque)
 					dst->setPixel(dstPoint.x, dstPoint.y, mixColors(old, dst->getPixel(dstPoint.x, dstPoint.y), levels));

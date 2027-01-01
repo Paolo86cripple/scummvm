@@ -26,6 +26,7 @@ MODULE_OBJS = \
 	rte.o \
 	score.o \
 	score-recording.o \
+	score-saving.o \
 	shape-mask.o \
 	sound.o \
 	sprite.o \
@@ -58,16 +59,20 @@ MODULE_OBJS = \
 	deskacc/kerry.o \
 	deskacc/lesson.o \
 	lingo/lingo.o \
+	lingo/lingo-audiofilter.o \
 	lingo/lingo-builtins.o \
 	lingo/lingo-bytecode.o \
 	lingo/lingo-code.o \
 	lingo/lingo-codegen.o \
 	lingo/lingo-events.o \
+	lingo/lingo-filter.o \
+	lingo/lingo-filter-image.o \
 	lingo/lingo-funcs.o \
 	lingo/lingo-gr.o \
 	lingo/lingo-image.o \
 	lingo/lingo-image-shapes.o \
 	lingo/lingo-lex.o \
+	lingo/lingo-matrix.o \
 	lingo/lingo-mci.o \
 	lingo/lingo-object.o \
 	lingo/lingo-patcher.o \
@@ -75,6 +80,7 @@ MODULE_OBJS = \
 	lingo/lingo-profiler.o \
 	lingo/lingo-the.o \
 	lingo/lingo-sound.o \
+	lingo/lingo-timeout.o \
 	lingo/lingo-values.o \
 	lingo/lingodec/ast.o \
 	lingo/lingodec/context.o \
@@ -95,6 +101,7 @@ MODULE_OBJS = \
 	lingo/xlibs/c/closebleedwindowxcmd.o \
 	lingo/xlibs/c/colorcursorxobj.o \
 	lingo/xlibs/c/colorxobj.o \
+	lingo/xlibs/c/commport.o \
 	lingo/xlibs/c/consumer.o \
 	lingo/xlibs/c/cursorxobj.o \
 	lingo/xlibs/d/darkenscreen.o \
@@ -102,6 +109,7 @@ MODULE_OBJS = \
 	lingo/xlibs/d/developerStack.o \
 	lingo/xlibs/d/dialogsxobj.o \
 	lingo/xlibs/d/dirutil.o \
+	lingo/xlibs/d/dolist.o \
 	lingo/xlibs/d/dllglue.o \
 	lingo/xlibs/d/dpwavi.o \
 	lingo/xlibs/d/dpwqtw.o \
@@ -127,6 +135,7 @@ MODULE_OBJS = \
 	lingo/xlibs/f/fsutil.o \
 	lingo/xlibs/g/genutils.o \
 	lingo/xlibs/g/getpath.o \
+	lingo/xlibs/g/getpreffolderpath.o \
 	lingo/xlibs/g/getscreenrectsxfcn.o \
 	lingo/xlibs/g/getscreensizexfcn.o \
 	lingo/xlibs/g/getsoundinlevel.o \
@@ -165,6 +174,7 @@ MODULE_OBJS = \
 	lingo/xlibs/p/paco.o \
 	lingo/xlibs/p/palxobj.o \
 	lingo/xlibs/p/panel.o \
+	lingo/xlibs/p/panomovie.o \
 	lingo/xlibs/p/pharaohs.o \
 	lingo/xlibs/p/playsoundmoviexobj.o \
 	lingo/xlibs/p/popupmenuxobj.o \
@@ -181,6 +191,7 @@ MODULE_OBJS = \
 	lingo/xlibs/q/quicktime.o \
 	lingo/xlibs/r/registercomponent.o \
 	lingo/xlibs/r/remixxcmd.o \
+	lingo/xlibs/r/runninginforeground.o \
 	lingo/xlibs/s/savenrestorexobj.o \
 	lingo/xlibs/s/serialportxobj.o \
 	lingo/xlibs/s/smallutil.o \
@@ -211,36 +222,64 @@ MODULE_OBJS = \
 	lingo/xlibs/x/xsoundxfcn.o \
 	lingo/xlibs/x/xwin.o \
 	lingo/xlibs/y/yasix.o \
+	lingo/xtras-cast/animgifxtra.o \
+	lingo/xtras-cast/assetxtra.o \
 	lingo/xtras-cast/cursorxtra.o \
+	lingo/xtras-cast/flashxtra.o \
+	lingo/xtras-cast/fontxtra.o \
+	lingo/xtras-cast/mixerxtra.o \
 	lingo/xtras-cast/shockwave3dservices.o \
+	lingo/xtras-cast/swaxtra.o \
 	lingo/xtras-cast/textformats.o \
 	lingo/xtras-cast/textxtra.o \
+	lingo/xtras-cast/transitionxtra.o \
+	lingo/xtras-cast/vectorshapextra.o \
+	lingo/xtras/a/actimectrl.o \
+	lingo/xtras/a/actionscriptobjects.o \
+	lingo/xtras/a/activex.o \
+	lingo/xtras/a/actkey.o \
+	lingo/xtras/a/amplitude.o \
 	lingo/xtras/a/audio.o \
 	lingo/xtras/b/border.o \
 	lingo/xtras/b/budapi.o \
 	lingo/xtras/d/datetime.o \
+	lingo/xtras/d/directos.o \
 	lingo/xtras/d/directsound.o \
 	lingo/xtras/d/displayres.o \
+	lingo/xtras/d/dmfade.o \
+	lingo/xtras/d/dmpack1.o \
+	lingo/xtras/d/dmpack2.o \
+	lingo/xtras/d/dmstars.o \
+	lingo/xtras/d/dmwaves.o \
+	lingo/xtras/d/dmxtremepack.o \
 	lingo/xtras/f/fileflex.o \
+	lingo/xtras/f/fileio.o \
 	lingo/xtras/f/fileutil.o \
 	lingo/xtras/f/filextra.o \
 	lingo/xtras/f/filextra4.o \
+	lingo/xtras/f/freeregedit.o \
 	lingo/xtras/g/getdir.o \
 	lingo/xtras/g/glu32.o \
+	lingo/xtras/j/joystick.o \
 	lingo/xtras/k/keypoll.o \
+	lingo/xtras/l/leechprotectionremovalhelp.o \
 	lingo/xtras/m/masterapp.o \
 	lingo/xtras/m/mbox.o \
 	lingo/xtras/m/mui.o \
+	lingo/xtras/m/multiuser.o \
 	lingo/xtras/n/netlingo.o \
 	lingo/xtras/o/openurl.o \
 	lingo/xtras/o/oscheck.o \
 	lingo/xtras/p/paintx.o \
 	lingo/xtras/q/qtvrxtra.o \
+	lingo/xtras/r/realmediasupport.o \
 	lingo/xtras/r/registryreader.o \
+	lingo/xtras/r/resx.o \
 	lingo/xtras/r/rtk.o \
 	lingo/xtras/s/scrnutil.o \
 	lingo/xtras/s/setmouse.o \
 	lingo/xtras/s/smacker.o \
+	lingo/xtras/s/speechxtra.o \
 	lingo/xtras/s/staytoonedball.o \
 	lingo/xtras/s/staytoonedglop.o \
 	lingo/xtras/s/staytoonedhall.o \
@@ -248,6 +287,9 @@ MODULE_OBJS = \
 	lingo/xtras/s/staytoonedober.o \
 	lingo/xtras/s/staytoonedtoon.o \
 	lingo/xtras/t/timextra.o \
+	lingo/xtras/u/unzipxtra.o \
+	lingo/xtras/v/vlist.o \
+	lingo/xtras/x/xmlparser.o \
 	lingo/xtras/x/xsound.o
 
 # Shockwave 3D needs a renderer. The same condition is in types.h

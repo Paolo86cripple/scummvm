@@ -42,6 +42,8 @@ public:
 	Graphics::MacWidget *createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) override;
 
 	Graphics::MacText *getWidget();
+	Graphics::MacText *getStyledText(Common::SharedPtr<Graphics::MacText> &layout);
+	void storeStyles(Graphics::MacText *text);
 
 	CollisionTest isWithin(const Common::Rect &bbox, const Common::Point &pos, InkType ink) override;
 
@@ -70,6 +72,7 @@ public:
 	int getLineHeight(int line);
 
 	int getTextHeight();
+	int getTextHeight(int start);
 
 	Common::String getTextFont();
 	Common::String getTextFont(int start, int end);
@@ -102,18 +105,16 @@ public:
 	void unload() override;
 
 	void writeCastData(Common::SeekableWriteStream *writeStream) override;
-	uint32 getCastDataSize() override;			// This is the size of the data in the 'CASt' resource
 	bool canWriteCastData() override;
-
-	uint32 getSTXTResourceSize();
-	uint32 writeSTXTResource(Common::SeekableWriteStream *writeStream, uint32 offset);
-	uint8 getFormattingCount();
+	bool isMediaChanged() override;
+	void writeMedia(Common::Array<SavedChunk> &media) override;
 
 	uint8 _borderSize;
 	uint8 _gutterSize;
 	uint8 _boxShadow;
 	uint16 _maxHeight;
 	uint16 _textHeight;
+	uint16 _loadedTextHeight = 0;	// Director 2: from the first text set by Lingo on
 
 	uint32 _fontId;
 	uint16 _emptyFontId = 0;	// Font for text set by Lingo, if the field was empty in the file
@@ -143,12 +144,24 @@ public:
 	void setRawText(const Common::String &text);
 
 private:
+	bool hasFixedHeight() const;
+	void setSavedFont(FontStyle &style, const Common::Array<FontStyle> &fileStyles);
+	Common::U32String getFormatting() const;
 	Common::SharedPtr<Graphics::MacText> layoutText(Graphics::TextAlign align);
 	Graphics::MacWidget *createWindowOrWidget(Common::Rect &bbox, Common::Rect dims, Graphics::MacFont *macFont);
 
 	uint32 _bgcolor;
 	uint32 _fgcolor;
 	bool _bgColorSet;
+
+	// The colors which Lingo set as rgb(), the palette may not have them
+	struct ExactColor {
+		bool isSet = false;
+		byte r = 0, g = 0, b = 0;
+	};
+	ExactColor _exactColors[2];	// Foreground, background
+	Datum getColor(bool isBack);
+	void setColor(bool isBack, const Datum &value);
 };
 
 } // End of namespace Director

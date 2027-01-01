@@ -59,6 +59,19 @@ Common::Path findAudioPath(const Common::String &path, bool currentFolder = true
 
 Common::String getFileNameFromModal(bool save, const Common::String &suggested, const Common::String &title, const char *ext = "txt");
 Common::String savePrefix();
+Common::String getSavedFileName(const Common::String &path);
+
+// Returns the number of the button which was clicked
+uint showMessageBox(const Common::String &message, const Common::StringArray &buttons);
+
+// Keys by the numbers of Windows (VK_...), which are also the buttons of the mouse
+bool isWindowsKeyDown(int vkCode);
+// The movie gets these as if the user did it
+void injectWindowsKey(int vkCode, bool down);
+void injectMouse(Common::EventType type);
+
+// The modes of the screen as Windows lists them, false after the last one. All have 60 Hz.
+bool getDisplayMode(uint number, int &width, int &height, int &depth);
 
 bool hasExtension(Common::String filename);
 
@@ -81,11 +94,12 @@ uint32 macTimeSeed();
 class RandomState {
 public:
 	uint32 _seed;
+	uint32 _state;	///< Of the generator before Director 7, which leaves the seed alone
 	uint32 _mask;
 	uint32 _len;
 
 	RandomState() {
-		_seed = _mask = _len = 0;
+		_seed = _state = _mask = _len = 0;
 	}
 
 	void setSeed(uint32 seed, bool runInit = true);
@@ -95,6 +109,7 @@ public:
 private:
 	void init(int len);
 	int32 genNextRandom();
+	int32 getOldRandom();
 	int32 perlin(int32 val);
 };
 

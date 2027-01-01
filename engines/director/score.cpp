@@ -30,6 +30,7 @@
 
 #include "audio/audiostream.h"
 
+#include "graphics/cursorman.h"
 #include "graphics/macgui/mactext.h"
 
 #ifdef USE_PNG
@@ -46,6 +47,7 @@
 #include "director/channel.h"
 #include "director/sprite.h"
 #include "director/window.h"
+#include "director/lingo/lingo-timeout.h"
 #include "director/castmember/castmember.h"
 #include "director/castmember/digitalvideo.h"
 #include "director/castmember/filmloop.h"
@@ -86,6 +88,7 @@ Score::Score(Movie *movie, bool haveInteractivity) {
 	_lastTimedFrame = 0;
 	_waitForChannel = 0;
 	_waitForChannelCue = 0;
+	_nextCuePoint = 0;
 	_waitForVideoChannel = 0;
 	_cursorDirty = false;
 	_waitForClick = false;
@@ -190,17 +193,6 @@ CastMemberID Score::getCurrentPalette() {
 	return _puppetPalette ? _vm->_lastPuppetPalette : _vm->_lastPalette;
 }
 
-bool Score::processImmediateFrameScript(Common::String s, int id) {
-	s.trim();
-
-	// In D2/D3 this specifies immediately the sprite/field properties
-	if (!s.compareToIgnoreCase("moveableSprite") || !s.compareToIgnoreCase("editableText") || !s.compareToIgnoreCase("editableSprite")) {
-		_immediateActions[id] = true;
-	}
-
-	return false;
-}
-
 bool Score::processFrozenScripts(bool recursion, int count) {
 	if (!_haveInteractivity)
 		return true;
@@ -216,7 +208,11 @@ bool Score::processFrozenScripts(bool recursion, int count) {
 		if (state && !state->callstack.empty())
 			currentScript = state->callstack.front()->sp;
 		g_lingo->switchStateFromWindow();
+		const uint spriteNum = _movie->_currentSpriteNum;
+		if (state)
+			_movie->_currentSpriteNum = state->currentSpriteNum;
 		bool completed = g_lingo->execute();
+		_movie->_currentSpriteNum = spriteNum;
 		if (!completed || (recursion ? _window->frozenLingoRecursionCount() : _window->frozenLingoStateCount()) >= remainCount) {
 			debugC(3, kDebugLingoExec, "Score::processFrozenScripts(): State froze again mid-thaw, interrupting");
 			// Workaround for if a state gets moved to to the play state
@@ -254,6 +250,8 @@ uint16 Score::getLabel(Common::String &label) {
 
 Common::String *Score::getLabelList() {
 	Common::String *res = new Common::String;
+	if (!_labels)
+		return res;
 
 	for (auto &i : *_labels) {
 		*res += i->name;
@@ -398,6 +396,11 @@ void Score::step() {
 	bool hasJump = (_nextFrame != 0) || !_window->_nextMovie.movie.empty();
 
 	if (_haveInteractivity && !hasJump) {
+		// Not while the delay command is in effect
+		if (_version >= kFileVer800 && !_window->_newMovieStarted && !_nextFrameDelay && !_window->frozenLingoStateCount())
+			LingoTimeout::checkTimeouts();
+		if (!_window->_newMovieStarted && !_nextFrameDelay && !_window->frozenLingoStateCount())
+			_lingo->processIdleObjects();
 		if (!_movie->_inputEventQueue.empty() && !_window->frozenLingoStateCount()) {
 			_lingo->processEvents(_movie->_inputEventQueue, true);
 		}
@@ -407,13 +410,20 @@ void Score::step() {
 			// can be overtaken by a re-entrant idle before it resumes.
 			if (!_skipIdle && !_window->frozenLingoStateCount())
 				_movie->processEvent(kEventIdle);
+			_movie->processRollovers();
+			_soundManager->processIdleSounds();
 
 			if (_version >= kFileVer600) {
 				if (_movie->_currentHoveredSpriteId) {
 					_movie->processEvent(kEventMouseWithin, _movie->_currentHoveredSpriteId);
 				}
 
-				_soundManager->processCuePoints();
+				// From D8 on the frame goes on before the event of its cue point is sent
+				if (g_director->getVersion() < 800 || !isWaitedCuePassed())
+					_soundManager->processCuePoints();
+				else if (g_director->getVersion() < 850)
+					_soundManager->updateMostRecentCuePoint(_waitForChannel);
+				processVideoCuePoints();
 				_soundManager->processPlayLists();
 			} else 	if (_version >= kFileVer500) {
 				// In D5, these events are only generated if a mouse button is pressed
@@ -448,6 +458,10 @@ void Score::stopPlay() {
 	_stopPlayCalled = true;
 
 	if (_haveInteractivity) {
+		if (_version >= kFileVer800) {
+			LingoTimeout::sendEvent("stopMovie");
+			LingoTimeout::clearTimeouts();
+		}
 		if (_version >= kFileVer300)
 			_movie->processEvent(kEventStopMovie);
 
@@ -469,6 +483,73 @@ void Score::setCurrentFrame(uint16 frameId) {
 	_nextFrame = frameId;
 }
 
+// Whether the cue point of a sound is reached for which the tempo channel waits
+bool Score::isWaitedCuePassed() {
+	if (!_waitForChannel || _waitForChannelCue == 0 || _waitForChannelCue == kWaitForEnd)
+		return false;
+
+	const uint16 version = g_director->getVersion();
+	int cuePoint = _waitForChannelCue;
+	if (cuePoint == kWaitForNextCuePoint) {
+		// D8.0 waits for the end of the sound instead
+		if (version >= 800 && version < 850)
+			return false;
+		if (!_nextCuePoint)
+			_nextCuePoint = version >= 850 ? _soundManager->getMostRecentCuePoint(_waitForChannel) + 1 : _soundManager->getNextCuePoint(_waitForChannel);
+		cuePoint = _nextCuePoint;
+	} else if (version < 700 && !_soundManager->isScoreSound(_waitForChannel)) {
+		// D6 only knows the numbers in sounds of the score
+		return true;
+	}
+	return _soundManager->isPastCuePoint(_waitForChannel, Datum(cuePoint));
+}
+
+// The same for a video
+bool Score::isWaitedVideoCuePassed() {
+	if (_waitForChannelCue == 0 || _waitForChannelCue == kWaitForEnd)
+		return false;
+	CastMember *cast = _channels[_waitForVideoChannel]->_sprite->_cast;
+	if (!cast || cast->_type != kCastDigitalVideo)
+		return false;
+
+	DigitalVideoCastMember *video = static_cast<DigitalVideoCastMember *>(cast);
+	const int time = video->getMovieCurrentTimeMillis();
+	const uint16 version = g_director->getVersion();
+	int cuePoint = _waitForChannelCue;
+	if (cuePoint == kWaitForNextCuePoint) {
+		// D7 and D8.0 wait for the end of the video instead, and from D8.5 on it is always the first one
+		if (version >= 700 && version < 850)
+			return false;
+		if (!_nextCuePoint) {
+			_nextCuePoint = 1;
+			const Common::Array<CuePoint> &cuePoints = video->getCuePoints();
+			while (version < 700 && _nextCuePoint <= (int)cuePoints.size() && cuePoints[_nextCuePoint - 1].time <= time)
+				_nextCuePoint++;
+		}
+		cuePoint = _nextCuePoint;
+	}
+	return isPastCuePoint(video->getCuePoints(), Datum(cuePoint), 0, time, false);
+}
+
+void Score::processVideoCuePoints() {
+	for (uint i = 1; i < _channels.size(); i++) {
+		CastMember *cast = _channels[i]->_sprite->_cast;
+		if (!cast || cast->_type != kCastDigitalVideo)
+			continue;
+		DigitalVideoCastMember *video = static_cast<DigitalVideoCastMember *>(cast);
+		if (video->_channel != _channels[i])
+			continue;
+
+		const Common::Array<int> passed = video->processCuePoints();
+		if (passed.empty())
+			continue;
+		// The handlers can remove the video
+		const Common::Array<CuePoint> cuePoints = video->getCuePoints();
+		for (int number : passed)
+			_movie->sendCuePassed(Datum((int)i), number, cuePoints[number - 1].name);
+	}
+}
+
 bool Score::isWaitingForNextFrame() {
 	bool keepWaiting = false;
 	debugC(8, kDebugEvents, "Score::isWaitingForNextFrame(): nextFrameTime: %d, time: %d, sound: %d, click: %d, video: %d", _nextFrameTime, g_system->getMillis(false), _waitForChannel, _waitForClick, _waitForVideoChannel);
@@ -476,12 +557,10 @@ bool Score::isWaitingForNextFrame() {
 	bool goingTo = _nextFrame && _nextFrame != _curFrameNumber;
 
 	if (_waitForChannel) {
-		if (_waitForChannelCue != 0 && _waitForChannelCue != -2) {
-			 // -1: next, -2: end, else specific cue point
-			 warning("STUB: Implement waiting for sound channel %d cue point %d", _waitForChannel, _waitForChannelCue);
-		}
+		if (_waitForChannelCue == kWaitForEnd && g_director->getVersion() >= 850)
+			_soundManager->endLoopOf(_waitForChannel);
 
-		if (_soundManager->isChannelActive(_waitForChannel) && !goingTo) {
+		if (_soundManager->isChannelActive(_waitForChannel) && !goingTo && !isWaitedCuePassed()) {
 			keepWaiting = true;
 		} else {
 			_waitForChannel = 0;
@@ -497,7 +576,7 @@ bool Score::isWaitingForNextFrame() {
 		}
 	} else if (_waitForVideoChannel) {
 		Channel *movieChannel = _channels[_waitForVideoChannel];
-		if (movieChannel->isActiveVideo() && movieChannel->_movieRate != 0.0 && !goingTo) {
+		if (movieChannel->isActiveVideo() && movieChannel->_movieRate != 0.0 && !goingTo && !isWaitedVideoCuePassed()) {
 			keepWaiting = true;
 		} else {
 			_waitForVideoChannel = 0;
@@ -593,7 +672,7 @@ void Score::updateCurrentFrame() {
 			loadFrame(nextFrameNumberToLoad, true);
 
 		for (uint ch = 0; ch < _channels.size(); ch++)
-			_channels[ch]->_sprite->releaseAutoPuppet(_currentFrame->_sprites[ch]->_copyBackMask);
+			_channels[ch]->endAutoPuppet(_currentFrame->_sprites[ch], _curFrameNumber, startsOver);
 
 		if (startsOver)
 			clearAutoPuppets();
@@ -690,7 +769,8 @@ void Score::updateNextFrameTime() {
 	}
 
 	if (!tempo || frameRate) {
-		_nextFrameTime = _frameStartTime + getFrameRateDelay();
+		// Frames which are not shown do not take time
+		_nextFrameTime = _frameStartTime + (_movie->_updateLock ? 0 : getFrameRateDelay());
 		debugC(5, kDebugEvents, "Score::updateNextFrameTime(): setting _nextFrameTime to %d based on a framerate of %d", _nextFrameTime, _currentFrameRate);
 	} else {
 		if (_version < kFileVer600) {
@@ -737,13 +817,15 @@ void Score::updateNextFrameTime() {
 			if (tempo == 255) {
 				// Wait for sound channel 1
 				_waitForChannel = 1;
-				_waitForChannelCue = tempoCuePoint; // -1: next, -2: end, else specific cue point
+				_waitForChannelCue = tempoCuePoint;
+				_nextCuePoint = 0;
 				debugC(5, kDebugEvents, "Score::updateNextFrameTime(): waiting for sound channel 1, cue point %d before next frame", _waitForChannelCue);
 				_nextFrameTime = g_system->getMillis();
 			} else if (tempo == 254) {
 				// Wait for sound channel 2
 				_waitForChannel = 2;
 				_waitForChannelCue = tempoCuePoint;
+				_nextCuePoint = 0;
 				debugC(5, kDebugEvents, "Score::updateNextFrameTime(): waiting for sound channel 2, cue point %d before next frame", _waitForChannelCue);
 				_nextFrameTime = g_system->getMillis();
 			} else if (tempo == 248) {
@@ -759,6 +841,8 @@ void Score::updateNextFrameTime() {
 			} else {
 				// Wait for a digital video in a channel to finish playing
 				_waitForVideoChannel = tempo;
+				_waitForChannelCue = tempoCuePoint;
+				_nextCuePoint = 0;
 				debugC(5, kDebugEvents, "Score::updateNextFrameTime(): waiting for video in channel %d before next frame", _waitForVideoChannel);
 				_nextFrameTime = g_system->getMillis();
 			}
@@ -813,6 +897,9 @@ void Score::update() {
 		}
 	}
 
+	// The scripts of the frame can place the sprite elsewhere afterwards
+	_movie->dragHeldSprite();
+
 	// For previous frame
 	if (!_window->_newMovieStarted && !_window->_playbackPaused) {
 		// When Lingo::func_goto* is called, _nextFrame is set
@@ -820,6 +907,8 @@ void Score::update() {
 		// exitFrame is not called in this case.
 		if (_haveInteractivity && !_window->_skipFrameAdvance && !_exitFrameCalled) {
 			// Exit the current frame. This can include scopeless ScoreScripts.
+			if (_version >= kFileVer800)
+				LingoTimeout::sendEvent("exitFrame");
 			if (_version >= kFileVer600)
 				_movie->broadcastEvent(kEventExitFrame);
 			else
@@ -912,6 +1001,9 @@ void Score::update() {
 			return;
 		}
 
+		if (_version >= kFileVer800 && !_window->_playbackPaused)
+			LingoTimeout::sendEvent("prepareFrame");
+
 		// Director 5 and above actually check for recursion for the perFrameHook.
 		if (_version >= kFileVer500) {
 			// new frame, first call the perFrameHook (if one exists)
@@ -976,6 +1068,8 @@ void Score::update() {
 	if (_needsStartMovie) {
 		_needsStartMovie = false;
 		count = _window->frozenLingoStateCount();
+		if (_version >= kFileVer800)
+			LingoTimeout::sendEvent("startMovie");
 		_movie->processEvent(kEventStartMovie);
 		if (_window->frozenLingoStateCount() > count || _playState == kPlayStopped)
 			return;
@@ -1009,12 +1103,6 @@ void Score::update() {
 			_movie->processEvent(kEventEnterFrame);
 		}
 	}
-	if (_window->frozenLingoStateCount() > count)
-		return;
-
-	// then execute any immediate scripts, i.e. handlers attached to sprites
-	count = _window->frozenLingoStateCount();
-	_lingo->executeImmediateScripts(_currentFrame);
 	if (_window->frozenLingoStateCount() > count)
 		return;
 
@@ -1086,6 +1174,9 @@ bool Score::renderTransition(uint16 frameId, RenderMode mode) {
 	Frame *currentFrame = _currentFrame;
 	TransParams *tp = _window->_puppetTransition;
 
+	if (_movie->_updateLock)
+		return false;
+
 	if (!_window->_dissolvesVW.empty()) {
 		setLastPalette();
 		return _window->playDissolvesVW(mode);
@@ -1093,7 +1184,7 @@ bool Score::renderTransition(uint16 frameId, RenderMode mode) {
 
 	if (tp) {
 		setLastPalette();
-		_window->playTransition(frameId, mode, tp->duration, tp->area, tp->chunkSize, tp->type, currentFrame->_mainChannels.scoreCachedPaletteId, tp->stepTicks, tp->blinds);
+		_window->playTransition(frameId, mode, tp->duration, tp->area, tp->chunkSize, tp->type, currentFrame->_mainChannels.scoreCachedPaletteId, tp->stepTicks, tp->blinds, &tp->xtra);
 		delete _window->_puppetTransition;
 		_window->_puppetTransition = nullptr;
 		return true;
@@ -1108,7 +1199,7 @@ bool Score::renderTransition(uint16 frameId, RenderMode mode) {
 		if (member && member->_type == kCastTransition) {
 			TransitionCastMember *trans = static_cast<TransitionCastMember *>(member);
 			setLastPalette();
-			_window->playTransition(frameId, mode, trans->_durationMillis, trans->_area, trans->_chunkSize, trans->_transType, currentFrame->_mainChannels.scoreCachedPaletteId);
+			_window->playTransition(frameId, mode, trans->_durationMillis, trans->_area, trans->_chunkSize, trans->_transType, currentFrame->_mainChannels.scoreCachedPaletteId, -1, 12, &trans->_xtra);
 			return true;
 		}
 	}
@@ -1158,7 +1249,7 @@ void Score::incrementFilmLoops() {
 				} else if (it->_filmLoopFrame < (fl->_score->_scoreCache.size() - 1)) {
 					it->_filmLoopFrame += 1;
 				}
-			} else {
+			} else if (!fl->_score) {	// New ones are empty
 				warning("Score::incrementFilmLoops(): invalid film loop in castId %s", it->_sprite->_castId.asString().c_str());
 			}
 		}
@@ -1228,6 +1319,8 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 		if (channel->isActiveVideo()) {
 			channel->updateVideoTime();
 			_movie->_videoPlayback = true;
+		} else if (currentSprite->_cast && currentSprite->_cast->isPlayingInIdle()) {
+			_movie->_videoPlayback = true;
 		}
 
 		// Not every version redraws the sprite then, but nothing may draw the member again
@@ -1241,6 +1334,8 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 		}
 
 		const bool isChanged = channel->isDirty(nextSprite) || widgetRedrawn || _window->_newMovieStarted;
+		const bool isDrawn = channel->_isDirtyDrawn && !widgetRedrawn && currentSprite && currentSprite->_puppet &&
+			!(currentSprite->_cast && currentSprite->_cast->isModified());
 		if (isChanged || mode == kRenderForceUpdate) {
 			// Only clean out the channel if we're moving to a different frame
 			if (withClean)
@@ -1250,8 +1345,10 @@ void Score::updateSprites(RenderMode mode, bool withClean) {
 			if (channel->isActiveVideo())
 				_movie->_videoPlayback = true;
 
-			// flag channel for drawing
-			channel->setNeedsDraw(isChanged);
+			// flag channel for drawing, unless updateStage has already drawn all changes of a puppet.
+			// Pictures which were left on top of it since then stay
+			if (mode == kRenderForceUpdate || !isDrawn)
+				channel->setNeedsDraw(isChanged);
 
 			if (currentSprite) {
 				Common::Rect bbox = channel->getBbox();
@@ -1708,6 +1805,25 @@ void Score::renderPaletteCycle(RenderMode mode) {
 	}
 }
 
+// Director 2 and 3 for Mac hide the pointer while there is nothing to click and no menu
+bool Score::hidesCursor() const {
+	if (_window->_isPlayingAccelerator || _vm->_isCursorObscured)
+		return true;
+
+	if (_vm->getPlatform() != Common::kPlatformMacintosh || _vm->getVersion() < 200 || _vm->getVersion() >= 400)
+		return false;
+
+	if (_playState == kPlayStopped || _waitForClick || _vm->_wm->getMenu() || Director::DT::isMouseInputIgnored())
+		return false;
+
+	for (const Channel *channel : _channels) {
+		// The script of an editable field is no code
+		if (channel->_sprite->_scriptId.member || channel->_sprite->isActive())
+			return false;
+	}
+	return true;
+}
+
 void Score::renderCursor(Common::Point pos, bool forceUpdate) {
 	if (Director::DT::isMouseInputIgnored()) {
 		pos = _movie->_lastMousePos;
@@ -1718,6 +1834,11 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
 		return;
 	}
 
+	if (_vm->_isCursorHidden != hidesCursor()) {
+		_vm->_isCursorHidden = !_vm->_isCursorHidden;
+		CursorMan.showMouse(!_vm->_isCursorHidden);
+	}
+
 	if (_waitForClick) {
 		_vm->setCursor(_waitForClickCursor ? kCursorMouseDown : kCursorMouseUp);
 		return;
@@ -1726,7 +1847,7 @@ void Score::renderCursor(Common::Point pos, bool forceUpdate) {
 	if (!_channels.empty() && _playState != kPlayStopped) {
 		uint spriteId = 0;
 
-		for (int i = _channels.size() - 1; i >= 0; i--) {
+		for (uint16 i : getChannelsInFront()) {
 			CollisionTest test = _channels[i]->isMouseIn(pos);
 			if (test == kCollisionYes && !_channels[i]->_cursor.isEmpty()) {
 				spriteId = i;
@@ -1770,9 +1891,12 @@ void Score::updateWidgets(bool hasVideoPlayback, bool isScriptRunning) {
 			continue;
 		if (cast && (cast->_type != kCastDigitalVideo || hasVideoPlayback)) {
 			const bool isShared = modified.begin(i);
-			if (cast->isModified()) {
+			if (cast->isModified() || channel->hasOldShape() || channel->needsNewWidget()) {
 				channel->replaceWidget();
 				channel->setNeedsDraw();
+				// The next frame draws buttons again, by then with a checkBoxType which the script sets later
+				if (isScriptRunning && channel->_widget && channel->_sprite->isButton())
+					channel->_widget->setDirty(true);
 				if (isScriptRunning && cast->_type == kCastDigitalVideo && ((DigitalVideoCastMember *)cast)->hasOwnWindow())
 					playing.push_back(cast);
 			}
@@ -1946,8 +2070,21 @@ uint16 Score::getSpriteIDOfActiveWidget() {
 	return 0;
 }
 
-uint16 Score::getSpriteIDFromPos(Common::Point pos) {
+// Sorted by the locZ, channels with the same one by their number
+Common::Array<uint16> Score::getChannelsInFront() const {
+	Common::Array<uint16> order;
+	order.reserve(_channels.size());
 	for (int i = _channels.size() - 1; i >= 0; i--) {
+		uint pos = order.size();
+		while (pos > 0 && _channels[order[pos - 1]]->_priority < _channels[i]->_priority)
+			pos--;
+		order.insert_at(pos, i);
+	}
+	return order;
+}
+
+uint16 Score::getSpriteIDFromPos(Common::Point pos) {
+	for (uint16 i : getChannelsInFront()) {
 		CollisionTest test = _channels[i]->isMouseIn(pos);
 		if (test == kCollisionYes)
 			return i;
@@ -1959,9 +2096,29 @@ uint16 Score::getSpriteIDFromPos(Common::Point pos) {
 }
 
 uint16 Score::getMouseSpriteIDFromPos(Common::Point pos) {
-	for (int i = _channels.size() - 1; i >= 0; i--) {
+	const bool isD6 = g_director->getVersion() >= 600;
+	for (uint16 i : getChannelsInFront()) {
+		if (isD6 && !_channels[i]->_sprite->_cast)
+			continue;
 		CollisionTest test = _channels[i]->isMouseIn(pos);
-		if (test == kCollisionYes && _channels[i]->_sprite->respondsToMouse())
+		if (test == kCollisionYes && (_channels[i]->_sprite->respondsToMouse() || (isD6 && _channels[i]->hasMouseBehavior(false))))
+			return i;
+		else if (test == kCollisionHole)
+			break;
+	}
+
+	return 0;
+}
+
+uint16 Score::getRolloverSpriteIDFromPos(Common::Point pos) {
+	if (g_director->getVersion() < 600)
+		return getMouseSpriteIDFromPos(pos);
+
+	for (uint16 i : getChannelsInFront()) {
+		if (!_channels[i]->_sprite->_cast)
+			continue;
+		CollisionTest test = _channels[i]->isMouseIn(pos);
+		if (test == kCollisionYes && (_channels[i]->_sprite->respondsToRollover() || _channels[i]->hasMouseBehavior(true)))
 			return i;
 		else if (test == kCollisionHole)
 			break;
@@ -1971,7 +2128,7 @@ uint16 Score::getMouseSpriteIDFromPos(Common::Point pos) {
 }
 
 uint16 Score::getActiveSpriteIDFromPos(Common::Point pos) {
-	for (int i = _channels.size() - 1; i >= 0; i--) {
+	for (uint16 i : getChannelsInFront()) {
 		CollisionTest test = _channels[i]->isMouseIn(pos);
 		if (test == kCollisionYes && _channels[i]->_sprite->isActive())
 			return i;
@@ -1989,7 +2146,7 @@ bool Score::checkSpriteRollOver(uint16 spriteId, Common::Point pos) {
 }
 
 uint16 Score::getRollOverSpriteIDFromPos(Common::Point pos) {
-	for (int i = _channels.size() - 1; i >= 0; i--) {
+	for (uint16 i : getChannelsInFront()) {
 		// Up to D6 an emptied sprite is still found
 		if (_channels[i]->_visible && _channels[i]->_rollOverBbox.contains(pos) && (g_director->getVersion() < 700 || !_channels[i]->_drawnEmpty))
 			return i;
@@ -2003,8 +2160,10 @@ Common::Array<Channel *> Score::getSpriteIntersections(const Common::Rect &r) {
 	Common::Array<Channel *> intersections;
 	Common::Array<Channel *> appendix;
 
-	for (uint i = 0; i < _channels.size(); i++) {
-		if (!_channels[i]->isEmpty() && !r.findIntersectingRect(_channels[i]->getBbox()).isEmpty()) {
+	const Common::Array<uint16> order = getChannelsInFront();
+	for (int n = order.size() - 1; n >= 0; n--) {
+		const uint16 i = order[n];
+		if (!_channels[i]->isEmpty() && !r.findIntersectingRect(_channels[i]->getDrawRect()).isEmpty()) {
 			// Editable text sprites will (more or less) always be rendered in front of other sprites,
 			// regardless of their order in the channel list.
 			if (_channels[i]->getEditable()) {
@@ -2039,7 +2198,7 @@ Common::Rect Score::getChannelDirtyRectBounds() {
 		if (it->_needsDraw) {
 			if (!it->_lastRenderedBbox.isEmpty())
 				dirtyRects.push_back(it->_lastRenderedBbox);
-			Common::Rect bbox = it->getBbox();
+			Common::Rect bbox = it->getDrawRect();
 			if (!bbox.isEmpty())
 				dirtyRects.push_back(bbox);
 		}
@@ -2269,9 +2428,10 @@ void Score::loadFrames(Common::SeekableReadStreamEndian &stream, uint16 version,
 		}
 
 		// The index stores numEntries+1 offsets: the trailing one is an
-		// end-of-data sentinel, needed to size the last detail entry
+		// end-of-data sentinel, needed to size the last detail entry.
+		// Since Director 11 there is room for more
 		if (numEntries > 0) {
-			if (listSize == numEntries + 1) {
+			if (listSize > numEntries) {
 				uint32 endOff = _framesStream->readUint32();
 				_spriteDetailOffsets.push_back(_frameDataOffset + endOff);
 				_spriteDetailAccessed.push_back(true);
@@ -2432,6 +2592,7 @@ void Score::loadFrameSpriteDetails(bool skipLog) {
 	for (uint i = 0; i < _currentFrame->_sprites.size(); i++) {
 		Sprite *sprite = _currentFrame->_sprites[i];
 		sprite->_behaviors.clear();
+		sprite->_spriteInfo = SpriteInfo();
 		if (sprite->_spriteListIdx) {
 			if (!skipLog)
 				debugC(2, kDebugLoading, "Sprite %d", i);
@@ -2451,6 +2612,7 @@ void Score::loadFrameSpriteDetails(bool skipLog) {
 
 	// Script channel
 	_currentFrame->_mainChannels.behaviors.clear();
+	_currentFrame->_mainChannels.scriptSpriteInfo = SpriteInfo();
 	if (_currentFrame->_mainChannels.scriptSpriteListIdx) {
 		if (!skipLog)
 			debugC(2, kDebugLoading, "Script channel");
@@ -2610,6 +2772,7 @@ bool Score::loadFrame(int frameNum, bool loadCast) {
 
 	// We have read the frame, now update current frame number
 	_curFrameNumber = targetFrame;
+	_currentFrame->_sourceFrame = targetFrame;
 
 	if (loadCast) {
 		// Load frame cast
@@ -2709,15 +2872,30 @@ void Score::setSpriteCasts() {
 			_channels.push_back(new Channel(this, _currentFrame->_sprites[i], i));
 		}
 	}
+
+	applyActionKinds();
 }
 
-void Score::loadLabels(Common::SeekableReadStreamEndian &stream) {
-	if (debugChannelSet(5, kDebugLoading)) {
-		debug("Score::loadLabels()");
-		stream.hexdump(stream.size());
-	}
+void Score::applyActionKinds() {
+	if (_actionKinds.empty())
+		return;
 
-	_labels = new Common::SortedArray<Label *>(compareLabels);
+	// Before D4 the script of a sprite makes it editable or moveable, also if it is a puppet
+	for (uint i = 0; i < _currentFrame->_sprites.size(); i++) {
+		Sprite *sprite = _currentFrame->_sprites[i];
+		const byte kind = _actionKinds.getValOrDefault(sprite->_scriptId.member);
+		sprite->_editable = kind == 2;
+		sprite->_moveable = kind == 5;
+		sprite->_copyBackMask |= kSCBMoveable;
+		if (i < _channels.size() && _channels[i]->_sprite->_puppet) {
+			_channels[i]->_sprite->_editable = sprite->_editable;
+			_channels[i]->_sprite->_moveable = sprite->_moveable;
+		}
+	}
+}
+
+static Common::Array<Label> readLabels(Common::SeekableReadStreamEndian &stream, Cast *cast) {
+	Common::Array<Label> result;
 	uint16 count = stream.readUint16() + 1;
 	uint32 offset = count * 4 + 2;
 
@@ -2752,14 +2930,26 @@ void Score::loadLabels(Common::SeekableReadStreamEndian &stream) {
 			comment += ch;
 		}
 
-		label = _movie->getCast()->decodeString(label).encode(Common::kUtf8);
+		label = cast->decodeString(label).encode(Common::kUtf8);
 
-		_labels->insert(new Label(label, frame, comment));
+		result.push_back(Label(label, frame, comment));
 		stream.seek(streamPos);
 
 		frame = nextFrame;
 		stringPos = nextStringPos;
 	}
+	return result;
+}
+
+void Score::loadLabels(Common::SeekableReadStreamEndian &stream) {
+	if (debugChannelSet(5, kDebugLoading)) {
+		debug("Score::loadLabels()");
+		stream.hexdump(stream.size());
+	}
+
+	_labels = new Common::SortedArray<Label *>(compareLabels);
+	for (auto &it : readLabels(stream, _movie->getCast()))
+		_labels->insert(new Label(it));
 
 	debugC(2, kDebugLoading, "****** Loading labels");
 	for (auto &j : *_labels) {
@@ -2779,6 +2969,31 @@ void Score::loadFrameTimes(Common::SeekableReadStreamEndian &stream) {
 		_frameTimes.push_back(stream.readUint16());
 }
 
+// They have the same format as the labels, with channels in place of frames
+void Score::loadChannelNames(Common::SeekableReadStreamEndian &stream) {
+	for (auto &it : readLabels(stream, _movie->getCast())) {
+		debugC(2, kDebugLoading, "Channel %d, Name '%s'", it.number, utf8ToPrintable(it.name).c_str());
+		_channelNames[it.number] = it.name;
+	}
+}
+
+int Score::getChannelByName(const Common::String &name) const {
+	int result = 0;
+	for (auto &it : _channelNames) {
+		if (it._value.equalsIgnoreCase(name) && (!result || it._key < result))
+			result = it._key;
+	}
+	return result;
+}
+
+int Score::getSpriteByName(const Common::String &name) const {
+	for (uint i = 1; _currentFrame && i < _currentFrame->_sprites.size(); i++) {
+		if (_currentFrame->_sprites[i]->_spriteInfo.name.equalsIgnoreCase(name))
+			return i;
+	}
+	return 0;
+}
+
 void Score::loadActions(Common::SeekableReadStreamEndian &stream) {
 	debugC(2, kDebugLoading, "****** Loading Actions VWAC");
 
@@ -2787,7 +3002,7 @@ void Score::loadActions(Common::SeekableReadStreamEndian &stream) {
 
 	byte id = stream.readByte();
 
-	byte subId = stream.readByte(); // I couldn't find how it used in continuity (except print). Frame actionId = 1 byte.
+	byte subId = stream.readByte();	// The kind of the script: 1 runs on a click, 2 editableText, 3 pause, 5 moveableSprite
 	uint32 stringPos = stream.readUint16() + offset;
 
 	for (uint16 i = 1; i <= count; i++) {
@@ -2800,6 +3015,7 @@ void Score::loadActions(Common::SeekableReadStreamEndian &stream) {
 
 		Common::String script = stream.readString(0, nextStringPos - stringPos);
 		_actions[i] = _movie->getCast()->decodeString(script).encode(Common::kUtf8);
+		_actionKinds[i] = subId;
 
 		debugC(3, kDebugLoading, "Action index: %d id: %d nextId: %d subId: %d, code: %s", i, id, nextId, subId, _actions[i].c_str());
 
@@ -2814,6 +3030,7 @@ void Score::loadActions(Common::SeekableReadStreamEndian &stream) {
 	}
 
 	compileActions();
+	applyActionKinds();	// The first frame is loaded already
 }
 
 void Score::compileActions() {
@@ -2823,8 +3040,6 @@ void Score::compileActions() {
 				_movie->getCast()->dumpScript(j._value.c_str(), kScoreScript, j._key);
 
 			_movie->getMainLingoArch()->addCode(j._value, kScoreScript, j._key, nullptr, kLPPTrimGarbage);
-
-			processImmediateFrameScript(j._value, j._key);
 		}
 	}
 }
@@ -2879,269 +3094,6 @@ Common::String Score::formatChannelInfo() {
 
 	return result;
 
-}
-
-// Serializes the D6+ VWSC wrapper: 12-byte header, sprite-detail offset
-// index, entry 0 (the frames stream, re-serialized as one full frame
-// followed by channel deltas) and the remaining detail entries copied
-// from the retained stream. Returns false when the loaded index isn't
-// usable (the caller then keeps the original bytes).
-bool Score::buildD6Score(Common::MemoryWriteStreamDynamic &out) {
-	// The detail offsets include the trailing end-of-data sentinel
-	if (!_framesStream || !_spriteDetailIndexValid || _spriteDetailOffsets.size() < 2 || _scoreCache.empty())
-		return false;
-
-	// Validate the retained offsets: monotonic and within the stream
-	for (uint i = 1; i < _spriteDetailOffsets.size(); i++)
-		if (_spriteDetailOffsets[i] < _spriteDetailOffsets[i - 1] || _spriteDetailOffsets[i] > (uint32)_framesStream->size())
-			return false;
-
-	uint32 channelSize, mainChannelSize;
-	if (_version >= kFileVer600 && _version < kFileVer700) {
-		channelSize = kSprChannelSizeD6;
-		mainChannelSize = kMainChannelSizeD6;
-	} else if (_version >= kFileVer700 && _version < kFileVer1000) {
-		channelSize = kSprChannelSizeD7;
-		mainChannelSize = kMainChannelSizeD7;
-	} else {
-		return false;
-	}
-
-	uint32 numEntries = _spriteDetailOffsets.size() - 1;
-
-	// Serialize each frame's channels; emit a full first frame, then only
-	// the channels that changed (the chunk format readOneFrame() consumes)
-	Common::MemoryWriteStreamDynamic frames(DisposeAfterUse::YES);
-	Common::Array<byte> prev;
-	for (uint f = 0; f < _scoreCache.size(); f++) {
-		Frame &frame = *_scoreCache[f];
-		uint numSprites = frame._sprites.size();
-
-		// Serialize the frame's whole channel buffer
-		Common::MemoryWriteStreamDynamic cur(DisposeAfterUse::YES);
-		frame.writeMainChannels(&cur, _version);
-		for (uint ch = 1; ch < numSprites; ch++) {
-			if (_version < kFileVer700)
-				writeSpriteDataD6(&cur, *frame._sprites[ch]);
-			else
-				writeSpriteDataD7(&cur, *frame._sprites[ch]);
-		}
-
-		// The chunk offsets below assume exactly this layout; a mismatch
-		// means a channel writer is out of sync with its reader
-		if ((uint32)cur.size() != mainChannelSize + (numSprites - 1) * channelSize) {
-			warning("Score::buildD6Score(): channel buffer is %d bytes, expected %d; falling back",
-				(int)cur.size(), mainChannelSize + (numSprites - 1) * channelSize);
-			return false;
-		}
-
-		// Collect the chunks that differ from the previous frame
-		struct Chunk { uint32 offset, size; };
-		Common::Array<Chunk> chunks;
-		const byte *data = cur.getData();
-		if (prev.empty()) {
-			chunks.push_back({0, (uint32)cur.size()});
-		} else {
-			for (uint ch = 0; ch < numSprites; ch++) {
-				uint32 off = ch ? mainChannelSize + (ch - 1) * channelSize : 0;
-				uint32 size = ch ? channelSize : mainChannelSize;
-				if (off + size > (uint32)cur.size() || off + size > prev.size() ||
-						memcmp(data + off, prev.data() + off, size))
-					chunks.push_back({off, size});
-			}
-		}
-
-		uint32 frameSize = 2;
-		for (auto &c : chunks)
-			frameSize += 4 + c.size;
-		// All the on-disk fields are 16-bit
-		if (frameSize > 0xFFFF || (chunks.size() && chunks[chunks.size() - 1].offset > 0xFFFF))
-			return false;
-		frames.writeUint16BE(frameSize);
-		for (auto &c : chunks) {
-			frames.writeUint16BE(c.size);
-			frames.writeUint16BE(c.offset);
-			frames.write(data + c.offset, c.size);
-		}
-
-		prev.resize(cur.size());
-		memcpy(prev.data(), data, cur.size());
-	}
-
-	// entry 0 = 20-byte frames header + the frame data
-	uint32 entry0Size = 20 + frames.size();
-
-	Common::Array<uint32> offsets(numEntries + 1);
-	offsets[0] = 0;
-	offsets[1] = entry0Size;
-	for (uint i = 1; i < numEntries; i++)
-		offsets[i + 1] = offsets[i] + (_spriteDetailOffsets[i + 1] - _spriteDetailOffsets[i]);
-
-	uint32 dataLen = offsets[numEntries];
-	uint32 total = 12 + 12 + (numEntries + 1) * 4 + dataLen;
-
-	out.writeUint32BE(total);
-	out.writeSint32BE(_scoreWrapperVer);
-	out.writeUint32BE(12);					// the index follows this header
-
-	out.writeSint32BE(numEntries);
-	out.writeSint32BE(numEntries + 1);
-	out.writeUint32BE(dataLen);
-	for (uint i = 0; i <= numEntries; i++)
-		out.writeUint32BE(offsets[i]);
-
-	out.writeUint32BE(entry0Size);
-	out.writeSint32BE(20);					// frame data follows this header
-	out.writeUint32BE(_scoreCache.size());	// the loader recomputes this anyway
-	out.writeUint16BE(_framesVersion);
-	out.writeUint16BE(_spriteRecordSize);
-	out.writeUint16BE(_numChannels);
-	out.writeUint16BE(_numChannelsDisplayed);
-	out.write(frames.getData(), frames.size());
-
-	// The remaining detail entries (sprite info, behaviors, names) can't
-	// change at runtime; copy them from the retained stream
-	for (uint i = 1; i < numEntries; i++) {
-		uint32 size = _spriteDetailOffsets[i + 1] - _spriteDetailOffsets[i];
-		if (!size)
-			continue;
-		byte *buf = (byte *)malloc(size);
-		_framesStream->seek(_spriteDetailOffsets[i], SEEK_SET);
-		if (_framesStream->read(buf, size) != size) {
-			free(buf);
-			return false;
-		}
-		out.write(buf, size);
-		free(buf);
-	}
-
-	return true;
-}
-
-void Score::writeVWSCResource(Common::SeekableWriteStream *writeStream, uint32 offset) {
-	uint32 channelSize = 0;
-	uint32 mainChannelSize = 0;
-	if (_version >= kFileVer400 && _version < kFileVer500) {
-		channelSize = kSprChannelSizeD4;
-		mainChannelSize = kMainChannelSizeD4;
-	} else if (_version >= kFileVer500 && _version < kFileVer600) {
-		channelSize = kSprChannelSizeD5;
-		mainChannelSize = kMainChannelSizeD5;
-	} else if (_version >= kFileVer600 && _version < kFileVer1000) {
-		Common::MemoryWriteStreamDynamic buf(DisposeAfterUse::YES);
-		if (!buildD6Score(buf)) {
-			warning("Score::writeVWSCResource: Could not serialize the D6+ score");
-			return;
-		}
-		writeStream->seek(offset);
-		writeStream->writeUint32LE(MKTAG('V', 'W', 'S', 'C'));
-		writeStream->writeUint32LE(buf.size());
-		writeStream->write(buf.getData(), buf.size());
-		return;
-	} else {
-		warning("Score::writeVWSCResource: Writing this Director version is not supported yet");
-		return;
-	}
-
-	writeStream->seek(offset);
-
-	uint32 scoreSize = getVWSCResourceSize();
-
-	writeStream->writeUint32LE(MKTAG('V', 'W', 'S', 'C'));
-	writeStream->writeUint32LE(scoreSize);
-
-	// The format of a score is similar to that of FilmLoopCastMember, or rather its vice-verca
-	writeStream->writeUint32BE(scoreSize);
-
-	// Headers
-	writeStream->writeUint32BE(0);		// frame10Offset
-	writeStream->writeUint32BE(0);		// numOfFrames
-	writeStream->writeUint16BE(_framesVersion);
-	writeStream->writeUint16BE(_spriteRecordSize);
-	writeStream->writeUint16BE(_numChannels);
-
-	writeStream->writeUint16BE(_numChannelsDisplayed);		// Ignored while loading before version 13
-
-	// until there are no more frames
-		// size of the frame ->
-		// until there are no more channels in the frame
-			// width of message (One chunk of data) (This is the size of data for the sprite that needs to be read) ->
-			// order of message (this order tells us the channel we're reading) ->
-			// 1-20 bytes of Sprite data
-
-	for (uint it = 0; it < _scoreCache.size(); it ++) {
-		Frame frame = *(_scoreCache[it]);
-
-		// The frame._sprites had an empty 0th index
-		writeStream->writeUint16BE((mainChannelSize + 4) + (frame._sprites.size() - 1) * (channelSize + 4) + 2);		// frameSize
-
-		// It's not necessary to make this code this modular, but for the sake of paralleling loading code
-		// dividing this writing function into different parts
-		// writeFrame is parallel to the combination of (loadFrame() and readOneFrame())
-		writeFrame(writeStream, frame, channelSize, mainChannelSize);
-	}
-}
-
-void Score::writeFrame(Common::SeekableWriteStream *writeStream, Frame frame, uint32 channelSize, uint32 mainChannelSize) {
-	// The first sprite is the main channel
-	writeStream->writeUint16BE(mainChannelSize);
-	// the offset for the main channel should be 0 since we're writing all the 40/48 bytes
-	writeStream->writeUint16BE(0);
-	frame.writeMainChannels(writeStream, _version);
-
-	for (uint it = 1; it < frame._sprites.size(); it++) {
-		Sprite sprite = *(frame._sprites[it]);
-
-		writeStream->writeUint16BE(channelSize);
-		writeStream->writeUint16BE(((it - 1) * channelSize) + mainChannelSize);
-
-		if (_version >= kFileVer400 && _version < kFileVer500) {
-			writeSpriteDataD4(writeStream, sprite);
-		} else if (_version >= kFileVer500 && _version < kFileVer600) {
-			writeSpriteDataD5(writeStream, sprite);
-		} else if (_version >= kFileVer600 && _version < kFileVer700) {
-			writeSpriteDataD6(writeStream, sprite);
-		} else if (_version >= kFileVer700 && _version < kFileVer1000) {
-			writeSpriteDataD7(writeStream, sprite);
-		}
-	}
-}
-
-uint32 Score::getVWSCResourceSize() {
-	uint32 channelSize = 0;
-	uint32 mainChannelSize = 0;
-	if (_version >= kFileVer400 && _version < kFileVer500) {
-		channelSize = kSprChannelSizeD4;
-		mainChannelSize = kMainChannelSizeD4;
-	} else if (_version >= kFileVer500 && _version < kFileVer600) {
-		channelSize = kSprChannelSizeD5;
-		mainChannelSize = kMainChannelSizeD5;
-	} else if (_version >= kFileVer600 && _version < kFileVer1000) {
-		Common::MemoryWriteStreamDynamic buf(DisposeAfterUse::YES);
-		if (!buildD6Score(buf))
-			return 0;	// keep the original bytes
-		return buf.size();
-	} else {
-		warning("Score::getVWSCResourceSize: Director version unsupported");
-		return 0;
-	}
-
-	uint32 framesSize = 0;
-	for (Frame *frame : _scoreCache) {
-		// Frame size
-		framesSize += 2;
-
-		framesSize += (2 + 2 + mainChannelSize);
-		for (uint it = 1; it < frame->_sprites.size(); it++) {
-			// message width: 2 bytes
-			// order: 2 bytes
-			// Sprite data: 20 bytes
-			framesSize += 2 + 2 + channelSize;
-		}
-	}
-	// _firstFramePosition is the header size
-	// header + frames (main channel + sprite channels) (20 bytes)
-	return _firstFramePosition + framesSize;
 }
 
 Common::MemoryReadStreamEndian *Score::getSpriteDetailsStream(int spriteIdx) {

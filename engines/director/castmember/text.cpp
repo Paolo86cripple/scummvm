@@ -34,7 +34,9 @@
 #include "director/sprite.h"
 #include "director/window.h"
 #include "director/castmember/text.h"
+#include "director/lingo/lingo.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/lingo-values.h"
 
 namespace Director {
 
@@ -65,7 +67,7 @@ TextCastMember::TextCastMember(Cast *cast, uint16 castId, Common::SeekableReadSt
 	_textShadow = 0;
 	_textSlant = 0;
 	_bgpalinfo1 = _bgpalinfo2 = _bgpalinfo3 = 0;
-	_fgpalinfo1 = _fgpalinfo2 = _fgpalinfo3 = 0xff;
+	_fgpalinfo1 = _fgpalinfo2 = _fgpalinfo3 = 0;
 
 	// seems like the line spacing is default to 1 in D4
 	_lineSpacing = g_director->getVersion() >= 400 ? 1 : 0;
@@ -123,7 +125,7 @@ TextCastMember::TextCastMember(Cast *cast, uint16 castId, Common::SeekableReadSt
 		if (debugChannelSet(2, kDebugLoading)) {
 			_initialRect.debugPrint(2, "TextCastMember(): rect:");
 		}
-	} else if (version >= kFileVer400 && version < kFileVer1100) {
+	} else if (version >= kFileVer400) {
 		_flags1 = flags1;
 		_borderSize = stream.readByte();
 		_gutterSize = stream.readByte();
@@ -150,8 +152,6 @@ TextCastMember::TextCastMember(Cast *cast, uint16 castId, Common::SeekableReadSt
 		debugC(2, kDebugLoading, "TextCastMember(): background rgb: 0x%04x 0x%04x 0x%04x, shadow: %d flags: %d textHeight: %d",
 				_bgpalinfo1, _bgpalinfo2, _bgpalinfo3, _textShadow, _textFlags, _textHeight);
 		debugC(2, kDebugLoading, "TextCastMember(): rect: [%s]", _initialRect.toString().c_str());
-	} else {
-		warning("STUB: Text/ButtonCastMember: Text not yet supported for version v%d (%d)", humanVersion(_cast->_version), _cast->_version);
 	}
 
 	if (asButton) {
@@ -180,6 +180,7 @@ TextCastMember::TextCastMember(Cast *cast, uint16 castId, TextCastMember &source
 	_gutterSize = source._gutterSize;
 	_boxShadow = source._boxShadow;
 	_maxHeight = source._maxHeight;
+	_loadedTextHeight = source._loadedTextHeight;
 	_textHeight = source._textHeight;
 
 	_fontId = source._fontId;
@@ -208,24 +209,66 @@ TextCastMember::TextCastMember(Cast *cast, uint16 castId, TextCastMember &source
 	_bgcolor = source._bgcolor;
 	_bgColorSet = source._bgColorSet;
 	_fgcolor = source._fgcolor;
+	for (int i = 0; i < 2; i++)
+		_exactColors[i] = source._exactColors[i];
+}
+
+static Datum decomposeColor(uint32 color) {
+	if (g_director->_wm->_pixelformat.bytesPerPixel == 1) {
+		const byte *rgb = g_director->getPalette() + 3 * color;
+		return Datum(new ColorObject(rgb[0], rgb[1], rgb[2]));
+	}
+	byte r, g, b;
+	g_director->_wm->_pixelformat.colorToRGB(color, r, g, b);
+	return Datum(new ColorObject(r, g, b));
+}
+
+Datum TextCastMember::getColor(bool isBack) {
+	const ExactColor &exact = _exactColors[isBack];
+	if (exact.isSet)
+		return Datum(new ColorObject(exact.r, exact.g, exact.b));
+	return decomposeColor(isBack ? getBackColor() : getForeColor(0, 1));
+}
+
+void TextCastMember::setColor(bool isBack, const Datum &value) {
+	const ColorObject *color = LingoValues::toColor(value);
+	if (!color) {
+		g_lingo->lingoError("Color expected");
+		return;
+	}
+
+	if (color->getPaletteIndex() >= 0) {
+		setField(isBack ? kTheBackColor : kTheForeColor, color->getPaletteIndex());
+		return;
+	}
+	ExactColor exact;
+	exact.isSet = true;
+	color->getRGB(exact.r, exact.g, exact.b);
+	uint32 nearest = g_director->_wm->findBestColor(exact.r, exact.g, exact.b);
+	setColors(isBack ? nullptr : &nearest, isBack ? &nearest : nullptr);
+	_exactColors[isBack] = exact;
 }
 
 void TextCastMember::setColors(uint32 *fgcolor, uint32 *bgcolor) {
-	if (fgcolor)
+	if (fgcolor) {
 		_fgcolor = *fgcolor;
+		_exactColors[0].isSet = false;
+	}
 
 	if (bgcolor) {
 		_bgcolor = *bgcolor;
 		_bgColorSet = true;
+		_exactColors[1].isSet = false;
 	}
 
-	// if we want to keep the format unchanged, then we need to modify _ftext as well
-	Graphics::MacText *target = getWidget();
-	if (target) {
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	if (!layout || fgcolor)
 		target->setColors(_fgcolor, _bgcolor);
-	} else {
+	if (fgcolor)
+		storeStyles(target);
+	else if (layout)
 		_modified = true;
-	}
 }
 
 Graphics::TextAlign TextCastMember::getAlignment() {
@@ -241,6 +284,7 @@ Graphics::TextAlign TextCastMember::getAlignment() {
 }
 
 void TextCastMember::setBackColor(uint32 bgCol) {
+	_exactColors[1].isSet = false;
 	_bgcolor = bgCol;
 	_bgColorSet = true;
 	_modified = true;
@@ -253,30 +297,28 @@ uint32 TextCastMember::getBackColor() {
 }
 
 uint32 TextCastMember::getForeColor(int start, int end) {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		return target->getTextColor(start, end);
-	}
-	return _fgcolor;
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	return target->getTextColor(start, end);
 }
 
 void TextCastMember::setForeColor(uint32 fgCol) {
+	_exactColors[0].isSet = false;
 	_fgcolor = fgCol;
 	_modified = true;
 }
 
 void TextCastMember::setForeColor(uint32 fgCol, int start, int end) {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		if (target->_wm->_pixelformat.isCLUT8()) {
-			byte r, g, b;
-			target->_wm->getPaletteEntry(fgCol, r, g, b);
-			fgCol = target->_wm->findBestColor(r, g, b);
-		}
-
-		return target->setTextColor(fgCol, start, end);
+	_exactColors[0].isSet = false;
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	if (target->_wm->_pixelformat.isCLUT8()) {
+		byte r, g, b;
+		target->_wm->getPaletteEntry(fgCol, r, g, b);
+		fgCol = target->_wm->findBestColor(r, g, b);
 	}
-	_modified = true;
+	target->setTextColor(fgCol, start, end);
+	storeStyles(target);
 }
 
 
@@ -362,11 +404,16 @@ Graphics::MacWidget *TextCastMember::createWindowOrWidget(Common::Rect &bbox, Co
 		lineSpacing = g_director->_wm->_fontMan->getFont(Graphics::MacFont(_fontId, _fontSize))->getFontHeight();
 	}
 	int maxWidth = textWidth + _borderSize * 2 + _gutterSize * 2 + _boxShadow;
-	const bool fixedDims = isVideoWorks || _textType == kTextTypeFixed || _textType == kTextTypeScrolling || (_textType == kTextTypeLimit && g_director->getVersion() >= 400);
+	const bool fixedDims = isVideoWorks || (hasFixedHeight() && _type == kCastText) || _textType == kTextTypeFixed || _textType == kTextTypeScrolling || (_textType == kTextTypeLimit && g_director->getVersion() >= 400);
 	widget = new Graphics::MacText(g_director->getCurrentWindow()->getMacWindow(), bbox.left, bbox.top, width, height, g_director->_wm, _ftext, macFont, getForeColor(), getBackColor(), maxWidth, getAlignment(), lineSpacing, _borderSize, _gutterSize, _boxShadow, _textShadow, fixedDims, _textType == kTextTypeScrolling);
 	widget->setWordWrap(!(_textFlags & kTextFlagDoNotWrap));
+	// Director 2 does not make a field higher while something is typed
+	if (g_director->getVersion() < 300)
+		widget->setFixDims(true);
 	widget->setSelRange(g_director->getCurrentMovie()->_selStart, g_director->getCurrentMovie()->_selEnd);
 	widget->setScrollToLastLine(g_director->getVersion() < 700);
+	widget->setWindowsScrollBar(g_director->getVersion() >= 700 && g_director->getPlatform() == Common::kPlatformWindows);
+	widget->setScrollOnRelease(g_director->getVersion() < 700 && g_director->getPlatform() == Common::kPlatformMacintosh);
 	widget->setCursorBehindBlank(g_director->getVersion() < 700 && g_director->getPlatform() == Common::kPlatformMacintosh);
 	if (_textType != kTextTypeAdjustToFit)
 		widget->setScrollPos(_scroll);
@@ -398,7 +445,7 @@ Graphics::MacWidget *TextCastMember::createWidget(Common::Rect &bbox, Channel *c
 			if (_ptext.empty())
 				break;
 		} else if (_textType == kTextTypeAdjustToFit) {
-			if (g_director->getVersion() >= 400) {	// The place in the score does not count
+			if (hasFixedHeight() || g_director->getVersion() >= 400) {	// The place in the score does not count
 				dims.setWidth(_initialRect.width());
 				dims.setHeight(_initialRect.height());
 			} else {
@@ -487,6 +534,22 @@ Graphics::MacText *TextCastMember::getWidget() {
 	return (Graphics::MacText *)_widget;
 }
 
+// The text in the sprite, or one laid out for this if no sprite shows the member
+Graphics::MacText *TextCastMember::getStyledText(Common::SharedPtr<Graphics::MacText> &layout) {
+	Graphics::MacText *text = getWidget();
+	if (!text) {
+		layout = layoutText(getAlignment());
+		text = layout.get();
+	}
+	return text;
+}
+
+void TextCastMember::storeStyles(Graphics::MacText *text) {
+	_ftext = text->getTextChunk(0, 0, -1, -1, true);
+	updateHeight();
+	_modified = true;
+}
+
 CollisionTest TextCastMember::isWithin(const Common::Rect &bbox, const Common::Point &pos, InkType ink) {
 	if (!bbox.contains(pos))
 		return kCollisionNo;
@@ -510,9 +573,16 @@ void TextCastMember::importRTE(byte *text) {
 }
 
 void TextCastMember::setRawText(const Common::String &text) {
+	setEdited();
 	// Do nothing if text did not change
 	if (_ptext.equals(Common::U32String(text)))
 		return;
+
+	// Director 2 makes the field as high as the text it had at first, not as the new one
+	if (hasFixedHeight() && _type == kCastText && !_loadedTextHeight) {
+		_loadedTextHeight = getFullHeight();
+		_initialRect.setHeight(_loadedTextHeight);
+	}
 
 	const Common::U32String oldText = _ptext;
 	_rtext = text;
@@ -524,8 +594,7 @@ void TextCastMember::setRawText(const Common::String &text) {
 	}
 
 	// If text has changed, use the cached formatting from first STXT in this castmember.
-	Common::U32String formatting = Common::String::format("\001\016%04x%02x%04x%04x%04x%04x", _fontId, _textSlant, _fontSize, _fgpalinfo1, _fgpalinfo2, _fgpalinfo3);
-	_ftext = formatting + _ptext;
+	_ftext = getFormatting() + _ptext;
 	updateHeight();
 	_modified = true;
 
@@ -577,11 +646,16 @@ int TextCastMember::getLineHeight(int line) {
 
 // D4 dictionary book said this is line spacing
 int TextCastMember::getTextHeight() {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		return target->getLineSpacing();
-	}
-	return _lineSpacing;
+	// D5 and D6 tell a 0 which was set, later versions the height of the letters
+	const int version = g_director->getVersion();
+	if (_lineSpacing > 1 || (_lineSpacing == 0 && version >= 500 && version < 700))
+		return _lineSpacing;
+	return getTextHeight(0);
+}
+
+int TextCastMember::getTextHeight(int start) {
+	Common::SharedPtr<Graphics::MacText> layout;
+	return getStyledText(layout)->getTextLineHeight(start, start + 1);
 }
 
 Common::String TextCastMember::getTextFont() {
@@ -594,42 +668,43 @@ Common::String TextCastMember::getTextFont() {
 }
 
 Common::String TextCastMember::getTextFont(int start, int end) {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		int fontId = target->getTextFont(start, end);
-		return g_director->_wm->_fontMan->getFontName(fontId);
-	}
-	return g_director->_wm->_fontMan->getFontName(_fontId);
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	return g_director->_wm->_fontMan->getFontName(target->getTextFont(start, end));
 }
 
-static uint16 getFontId(const Common::String &fontName) {
+static uint16 getFontId(const Cast *cast, const Common::String &fontName) {
 	Graphics::MacFontManager *fontMan = g_director->_wm->_fontMan;
-	int id = -1;
-	if (g_director->getPlatform() == Common::kPlatformWindows && g_director->getVersion() >= 400)
-		id = fontMan->registerWindowsFont(fontName, "System");	// Unlike in the font map
-	return id != -1 ? id : fontMan->getFontIdByName(fontName);
+	if (g_director->getVersion() < 400)
+		return fontMan->getFontIdByName(fontName);
+
+	// Only the name is mapped, not the size and the letters
+	FontMapEntry entry;
+	const Common::String name = g_director->getVersion() >= 700 ? cast->mapFontName(Common::kPlatformUnknown, fontName, entry) : fontName;
+	if (g_director->getPlatform() == Common::kPlatformWindows) {
+		int id = fontMan->registerWindowsFont(name, "System");	// Unlike in the font map
+		return id != -1 ? id : fontMan->getFontIdByName(name);
+	}
+	if (fontMan->hasEmbeddedFont(name))
+		return fontMan->registerFontName(name);
+	const int macFont = getMacFont(name);
+	return macFont != -1 ? macFont : Graphics::kMacFontChicago;
 }
 
 void TextCastMember::setTextFont(const Common::String &fontName) {
-	Graphics::MacText *target = getWidget();
-	if (!target)
-		return;
-	_fontId = getFontId(fontName);
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	_fontId = getFontId(_cast, fontName);
 	_emptyFontId = 0;
 	target->enforceTextFont(_fontId);
-	_ftext = target->getTextChunk(0, 0, -1, -1, true);
-	updateHeight();
-	_modified = true;
+	storeStyles(target);
 }
 
 void TextCastMember::setTextFont(const Common::String &fontName, int start, int end) {
-	Graphics::MacText *target = getWidget();
-	if (!target)
-		return;
-	target->setTextFont(getFontId(fontName), start, end);
-	_ftext = target->getTextChunk(0, 0, -1, -1, true);
-	updateHeight();
-	_modified = true;
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	target->setTextFont(getFontId(_cast, fontName), start, end);
+	storeStyles(target);
 }
 
 Common::U32String TextCastMember::getText() {
@@ -650,35 +725,28 @@ int TextCastMember::getTextSize() {
 }
 
 int TextCastMember::getTextSize(int start, int end) {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		return target->getTextSize(start, end);
-	}
-
-	return _fontSize;
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	return target->getTextSize(start, end);
 }
 
 void TextCastMember::setTextSize(int textSize) {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		target->setTextSize(textSize);
-		_ftext = target->getTextChunk(0, 0, -1, -1, true);
-		updateHeight();
-		target->draw();
-	}
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	target->setTextSize(textSize);
 	_fontSize = textSize;
-	_modified = true;
+	storeStyles(target);
+	if (!layout)
+		target->draw();
 }
 
 void TextCastMember::setTextSize(int textSize, int start, int end) {
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		target->setTextSize(textSize, start, end);
-		_ftext = target->getTextChunk(0, 0, -1, -1, true);
-		updateHeight();
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	target->setTextSize(textSize, start, end);
+	storeStyles(target);
+	if (!layout)
 		target->draw();
-	}
-	_modified = true;
 }
 
 Common::String TextCastMember::getTextStyle() {
@@ -691,25 +759,19 @@ Common::String TextCastMember::getTextStyle() {
 }
 
 Common::String TextCastMember::getTextStyle(int start, int end) {
-	int slantVal = _textSlant;
-	Graphics::MacText *target = getWidget();
-	if (target) {
-		slantVal = target->getTextSlant(start, end);
-	}
-	return g_director->_wm->_fontMan->getNameFromSlant(slantVal);
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	return g_director->_wm->_fontMan->getNameFromSlant(target->getTextSlant(start, end));
 }
 
 void TextCastMember::setTextStyle(const Common::String &textStyle) {
-	Graphics::MacText *target = getWidget();
-	int slant = g_director->_wm->_fontMan->parseSlantFromName(textStyle);
-	if (target) {
-		target->enforceTextSlant(slant);
-		_textSlant = target->getTextSlant(0, 0);
-		_ftext = target->getTextChunk(0, 0, -1, -1, true);
-		updateHeight();
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	target->enforceTextSlant(g_director->_wm->_fontMan->parseSlantFromName(textStyle));
+	_textSlant = target->getTextSlant(0, 0);
+	storeStyles(target);
+	if (!layout)
 		target->draw();
-	}
-	_modified = true;
 }
 
 void TextCastMember::scrollByLine(int count) {
@@ -726,16 +788,26 @@ void TextCastMember::scrollByPage(int count) {
 
 // The height of the text itself, which can be higher than its box
 // The text without its frame and not scrolled
+Common::U32String TextCastMember::getFormatting() const {
+	return Common::String::format("\001\016%04x%02x%04x%04x%04x%04x", _fontId, _textSlant, _fontSize, _fgpalinfo1, _fgpalinfo2, _fgpalinfo3);
+}
+
 Common::SharedPtr<Graphics::MacText> TextCastMember::layoutText(Graphics::TextAlign align) {
 	load();
 	Graphics::MacFont macFont(_fontId, _fontSize, _textSlant);
-	Common::SharedPtr<Graphics::MacText> text(new Graphics::MacText(_ftext, g_director->_wm, &macFont, 0, 0, _initialRect.width(), align, _lineSpacing));
+	// A new field has no formatting yet, but also one line
+	Common::SharedPtr<Graphics::MacText> text(new Graphics::MacText(_ftext.empty() ? getFormatting() : _ftext, g_director->_wm, &macFont, 0, 0, _initialRect.width(), align, _lineSpacing));
 	text->setWordWrap(!(_textFlags & kTextFlagDoNotWrap));
 	return text;
 }
 
 int TextCastMember::getFullHeight() {
 	return layoutText(getAlignment())->getTextHeight();
+}
+
+// Director 2 never makes a field higher to show its text, the rest of it is cut off
+bool TextCastMember::hasFixedHeight() const {
+	return _textType == kTextTypeAdjustToFit && g_director->getVersion() >= 200 && g_director->getVersion() < 300;
 }
 
 // shortcut: not measured before Director 4
@@ -804,15 +876,12 @@ int TextCastMember::getLineAt(int y) {
 }
 
 void TextCastMember::setTextStyle(const Common::String &textStyle, int start, int end) {
-	Graphics::MacText *target = getWidget();
-	int slant = g_director->_wm->_fontMan->parseSlantFromName(textStyle);
-	if (target) {
-		target->setTextSlant(slant, start, end);
-		_ftext = target->getTextChunk(0, 0, -1, -1, true);
-		updateHeight();
+	Common::SharedPtr<Graphics::MacText> layout;
+	Graphics::MacText *target = getStyledText(layout);
+	target->setTextSlant(g_director->_wm->_fontMan->parseSlantFromName(textStyle), start, end);
+	storeStyles(target);
+	if (!layout)
 		target->draw();
-	}
-	_modified = true;
 }
 
 void TextCastMember::updateFromWidget(Graphics::MacWidget *widget, bool spriteEditable) {
@@ -824,6 +893,7 @@ void TextCastMember::updateFromWidget(Graphics::MacWidget *widget, bool spriteEd
 		if (_ptext == Common::U32String(content))
 			return;
 		_ptext = content;
+		setEdited();
 
 		// This string will be formatted with the default formatting
 		Common::String format = Common::String::format("\001\016%04x%02x%04x%04x%04x%04x", _fontId, _textSlant, _fontSize, _fgpalinfo1, _fgpalinfo2, _fgpalinfo3);
@@ -891,6 +961,9 @@ void TextCastMember::unload() {
 
 bool TextCastMember::hasField(int field) {
 	switch (field) {
+	case kTheBgColor:
+	case kTheColor:
+		return g_director->getVersion() >= 700;
 	case kTheText:
 	case kTheTextAlign:
 	case kTheTextFont:
@@ -922,6 +995,18 @@ Datum TextCastMember::getField(int field) {
 	Datum d;
 
 	switch (field) {
+	case kTheBgColor:
+	case kTheColor:
+		d = getColor(field == kTheBgColor);
+		break;
+	case kTheForeColor:
+		if (_exactColors[0].isSet) {
+			d = g_director->findColorIndex(_exactColors[0].r, _exactColors[0].g, _exactColors[0].b);
+			break;
+		}
+		// D6+ tells the color of the first character
+		d = g_director->getColorIndex(g_director->getVersion() >= 600 ? getForeColor(0, 1) : getForeColor());
+		break;
 	case kTheText:
 		d = getText().encode(Common::kUtf8);
 		break;
@@ -1031,6 +1116,10 @@ Datum TextCastMember::getField(int field) {
 
 void TextCastMember::setField(int field, const Datum &d) {
 	switch (field) {
+	case kTheBgColor:
+	case kTheColor:
+		setColor(field == kTheBgColor, d);
+		return;
 	case kTheBackColor:
 		{
 			uint32 color = g_director->transformColor(d.asInt());
@@ -1181,6 +1270,7 @@ void TextCastMember::setField(int field, const Datum &d) {
 
 bool TextCastMember::hasChunkField(int field) {
 	switch (field) {
+	case kTheColor:
 	case kTheForeColor:
 	case kTheTextFont:
 	case kTheTextHeight:
@@ -1197,6 +1287,9 @@ Datum TextCastMember::getChunkField(int field, int start, int end) {
 	Datum d;
 
 	switch (field) {
+	case kTheColor:
+		d = decomposeColor(getForeColor(start, end));
+		break;
 	case kTheForeColor:
 		d = g_director->getColorIndex(getForeColor(start, end));
 		break;
@@ -1204,8 +1297,7 @@ Datum TextCastMember::getChunkField(int field, int start, int end) {
 		d = getTextFont(start, end);
 		break;
 	case kTheTextHeight:
-		warning("TextCastMember::getChunkField(): getting text height(line spacing) is not implemented yet, returning the default one");
-		d = (int)_lineSpacing;
+		d = getTextHeight(start);
 		break;
 	case kTheTextSize:
 		d = getTextSize(start, end);
@@ -1221,8 +1313,19 @@ Datum TextCastMember::getChunkField(int field, int start, int end) {
 }
 
 bool TextCastMember::setChunkField(int field, int start, int end, const Datum &d) {
+	setEdited();
 
 	switch (field) {
+	case kTheColor:
+		if (const ColorObject *color = LingoValues::toColor(d)) {
+			// shortcut: an rgb() is only kept as the nearest color of the palette
+			byte r, g, b;
+			color->getRGB(r, g, b);
+			setForeColor(g_director->_wm->findBestColor(r, g, b), start, end);
+		} else {
+			g_lingo->lingoError("Color expected");
+		}
+		return true;
 	case kTheForeColor:
 		setForeColor(g_director->transformColor(d.asInt()), start, end);
 		return true;
@@ -1246,20 +1349,37 @@ bool TextCastMember::setChunkField(int field, int start, int end, const Datum &d
 }
 
 void TextCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
+	if (_index == -1 && !_textHeight) {
+		// A new one
+		if (!_initialRect.height())
+			_initialRect.setHeight(getFullHeight());
+		_textHeight = _initialRect.height();
+		if (!_maxHeight)
+			_maxHeight = _textHeight;
+	}
+
 	writeStream->writeByte(_borderSize);	// 1 byte
 	writeStream->writeByte(_gutterSize);	// 2 bytes
 	writeStream->writeByte(_boxShadow);		// 3 bytes
 	writeStream->writeByte(_textType);		// 4 bytes
 	writeStream->writeSint16BE(_textAlign);		// 6 bytes
-	writeStream->writeUint16BE(_bgpalinfo1);	// 8 bytes
-	writeStream->writeUint16BE(_bgpalinfo2);	// 10 bytes
-	writeStream->writeUint16BE(_bgpalinfo3);	// 12 bytes
+	if (_exactColors[1].isSet || _bgColorSet) {
+		byte r, g, b;
+		LingoValues::toColor(getColor(true))->getRGB(r, g, b);
+		writeStream->writeUint16BE(r * 0x101);	// 8 bytes
+		writeStream->writeUint16BE(g * 0x101);	// 10 bytes
+		writeStream->writeUint16BE(b * 0x101);	// 12 bytes
+	} else {
+		writeStream->writeUint16BE(_bgpalinfo1);
+		writeStream->writeUint16BE(_bgpalinfo2);
+		writeStream->writeUint16BE(_bgpalinfo3);
+	}
 	writeStream->writeUint16BE(_scroll);		// 14 bytes
 
 	Movie::writeRect(writeStream, _initialRect);	// (+8) 22 bytes
 	writeStream->writeUint16BE(_maxHeight);			// 24 bytes
 	writeStream->writeByte(_textShadow);			// 25 bytes
-	writeStream->writeByte(_textFlags);				// 26 bytes
+	writeStream->writeByte((_textFlags & ~1) | (_editable ? 1 : 0));				// 26 bytes
 
 	writeStream->writeUint16BE(_textHeight);		// 28 bytes
 
@@ -1273,151 +1393,123 @@ bool TextCastMember::canWriteCastData() {
 	return _cast->_version >= kFileVer400;
 }
 
-uint32 TextCastMember::getCastDataSize() {
-	// In total 30 bytes for text and 28 for button
-	uint32 size = (_type == kCastButton) ? 30 : 28;
-
-	// See Cast::loadCastData
-	size += (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) ? 2 : 0;
-	return size;
+bool TextCastMember::isMediaChanged() {
+	if (!_loaded)
+		return false;
+	if (_lineSpacing != (g_director->getVersion() >= 400 ? 1 : 0))
+		return true;
+	for (const auto &it : _children) {
+		if (it.tag != MKTAG('S', 'T', 'X', 'T') || !_cast->_loadedStxts.contains(it.index))
+			continue;
+		const Stxt *stxt = _cast->_loadedStxts.getVal(it.index);
+		return _ftext != stxt->_ftext && !(_ptext.empty() && stxt->_ptext.empty());
+	}
+	return isEdited() || _index == -1;
 }
 
-uint32 TextCastMember::writeSTXTResource(Common::SeekableWriteStream *writeStream, uint32 offset) {
-	// Load it before writing
-	if (!_loaded) {
-		load();
+static Common::Array<FontStyle> readFileStyles(Cast *cast, const Common::Array<Resource> &children) {
+	Common::Array<FontStyle> styles;
+	for (const auto &it : children) {
+		if (it.tag != MKTAG('S', 'T', 'X', 'T'))
+			continue;
+		Common::SeekableReadStreamEndian *stream = cast->getResource(it.tag, it.index);
+		if (!stream)
+			continue;
+		stream->skip(4);
+		stream->seek(12 + stream->readUint32BE());
+		for (int i = stream->readUint16BE(); i > 0 && stream->pos() + 20 <= stream->size(); i--) {
+			FontStyle style;
+			style.read(*stream, cast);
+			styles.push_back(style);
+		}
+		delete stream;
+	}
+	return styles;
+}
+
+void TextCastMember::setSavedFont(FontStyle &style, const Common::Array<FontStyle> &fileStyles) {
+	int oldId = -1;
+	for (const auto &it : fileStyles) {
+		if (it.fontId != style.fontId)
+			continue;
+		if (oldId == -1)
+			oldId = it.fileFontId;
+		if (it.fontSize == style.fontSize && it.textSlant == style.textSlant) {
+			oldId = it.fileFontId;
+			style.height = it.height;
+			style.ascent = it.ascent;
+			break;
+		}
 	}
 
-	debugC(3, kDebugSaving, "writeSTXTResource(): _ptext: %s\n_ftext = %s\n_rtext: %s",
-		_ptext.encode().c_str(), Common::toPrintable(_ftext).encode().c_str(), Common::toPrintable(_rtext).c_str());
+	if (!style.height) {
+		Graphics::MacFont macFont(style.fontId, style.fontSize, style.textSlant);
+		if (const Graphics::Font *font = g_director->_wm->_fontMan->getFont(&macFont)) {
+			style.height = font->getFontHeight();
+			style.ascent = font->getFontAscent();
+		}
+	}
+	if (_lineSpacing > 1)
+		style.height = _lineSpacing;
+	style.fileFontId = _cast->getFileFont(style.fontId, style.fontSize, oldId);
+}
 
-	uint32 stxtSize = getSTXTResourceSize() + 8;
+void TextCastMember::writeMedia(Common::Array<SavedChunk> &media) {
+	load();
 
-	writeStream->seek(offset);
-
-	writeStream->writeUint32LE(MKTAG('S', 'T', 'X', 'T'));
-	writeStream->writeUint32LE(getSTXTResourceSize());						// Size of the STXT resource without the header and size
-
-	writeStream->writeUint32BE(12);							// This is the offset, if it's not 12, we throw an error, other offsets are not handled
-
-	int8 formatting = getFormattingCount();
-
-	writeStream->writeUint32BE(_ptext.size());		// Length of the string
-	// Encode only in one format, original may be encoded in multiple formats
-	// Size of one Font Style is 20 + The number of encodings takes 2 bytes
-	writeStream->writeUint32BE(20 * formatting + 2);				// Data Length
-
-	uint64 textPos = writeStream->pos();
-	writeStream->seek(_ptext.size(), SEEK_CUR);
-	writeStream->writeUint16BE(formatting);
-
+	const Common::Array<FontStyle> fileStyles = readFileStyles(_cast, _children);
+	Common::Array<FontStyle> styles;
+	Common::String text;
+	Common::U32String part;
 	FontStyle style;
-	Common::String rawText;
 
-	uint32 it = 0;
-	uint32 pIndex = 0;
-
-	if (!_ftext.empty()) {
-		while (it < _ftext.size() - 1) {
-			if (_ftext[it] == '\001' && _ftext[it + 1] == '\016') {
-				// Styling header found
-				debugC(3, kDebugSaving, "Format start offset: %d, text: %s", style.formatStartOffset,
-					Common::toPrintable(_ptext.substr(style.formatStartOffset, pIndex - style.formatStartOffset)).encode().c_str());
-
-				Common::CodePage encoding = detectFontEncoding(_cast->_platform, style.fontId);
-				rawText += _ptext.substr(style.formatStartOffset, pIndex - style.formatStartOffset).encode(encoding);
-
-				debugC(3, kDebugSaving, "Formatting: %s", Common::toPrintable(_ftext.substr(it, 22)).encode().c_str());
-				it += 2;
-
-				if (it + 22 > _ftext.size()) {
-					warning("TextCastMember::writeSTXTResource: incorrect format sequence");
-					break;
-				}
-
-				// Ignoring height and ascent for now from FontStyle
-				uint16 temp;
-				style.formatStartOffset = pIndex;
-				Common::U32String data = _ftext.substr(it, 22);
-				const Common::u32char_type_t *s = data.c_str();
-
-				s = Graphics::readHex(&style.fontId, s, 4);
-				s = Graphics::readHex(&temp, s, 2);
-				s = Graphics::readHex(&style.fontSize, s, 4);
-				s = Graphics::readHex(&style.r, s, 4);
-				s = Graphics::readHex(&style.g, s, 4);
-				s = Graphics::readHex(&style.b, s, 4);
-				style.textSlant = temp;
-				style.height = _height;
-				style.ascent = _ascent;
-
-				style.write(writeStream);
-				it += 22;
-				continue;
-			}
-
-			pIndex += 1;
-			it++;
+	for (uint i = 0; i < _ftext.size(); i++) {
+		if (_ftext[i] != '\001' || i + 1 >= _ftext.size()) {
+			part += _ftext[i] == '\n' ? '\r' : _ftext[i];
+			continue;
 		}
-		// Because we iterate over _ftext.size() - 1
-		pIndex += 1;
-	} else {
-		pIndex = _ptext.size() - 1;
-	}
-
-	debugC(3, kDebugSaving, "format start offset: %d, text: %s", style.formatStartOffset,
-		Common::toPrintable(_ptext.substr(style.formatStartOffset, pIndex - style.formatStartOffset)).encode().c_str());
-
-	Common::CodePage encoding = detectFontEncoding(_cast->_platform, style.fontId);
-	_ptext.substr(style.formatStartOffset, pIndex - style.formatStartOffset).encode(encoding);
-	rawText += _ptext.substr(style.formatStartOffset, pIndex - style.formatStartOffset).encode(encoding);
-
-	uint64 currentPos = writeStream->pos();
-	writeStream->seek(textPos);
-	writeStream->writeString(rawText);
-	writeStream->seek(currentPos);
-
-	// FIXME: can't dereference SeekableWriteStream
-	/*if (debugChannelSet(7, kDebugSaving)) {
-		byte *dumpData = nullptr;
-		dumpData = (byte *)calloc(stxtSize, sizeof(byte));
-		Common::MemoryWriteStream *dumpStream = new Common::SeekableMemoryWriteStream(dumpData, stxtSize);
-
-		currentPos = writeStream->pos();
-		writeStream->seek(offset);
-		dumpStream->write(writeStream, stxtSize);
-		writeStream->seek(currentPos);
-
-		dumpFile("TextData", _castId, MKTAG('S', 'T', 'X', 'T'), dumpData, getSTXTResourceSize() + 8);
-		free(dumpData);
-		delete dumpStream;
-	}*/
-
-	return stxtSize + 8;
-}
-
-uint32 TextCastMember::getSTXTResourceSize() {
-	// Header (offset, string length, data length) + text string + data (FontStyle)
-	return 12 + _ptext.size() + getFormattingCount() * 20 + 2;
-}
-
-uint8 TextCastMember::getFormattingCount() {
-	if (_ftext.c_str() == nullptr) {
-		warning("TextCastMember::getFormattingCount(): The Text cast member has invalid formatted text");
-		return 0;
-	}
-
-	if (_ftext.empty()) {
-		return 0;
-	}
-
-	uint8 count = 0;
-	for (uint32 i = 0; i < _ftext.size() - 1; i++) {
-		if (_ftext[i] == '\001' && _ftext[i + 1] == '\016') {
-			count++;
+		if (_ftext[i + 1] != '\016' || i + 24 > _ftext.size()) {
+			// Two of them stand for the character
+			part += _ftext[i++];
+			continue;
 		}
+
+		text += _cast->encodeFontText(part, style.fileFontId, style.fontId);
+		part.clear();
+
+		uint16 slant;
+		const Common::U32String data = _ftext.substr(i + 2, 22);
+		const Common::u32char_type_t *s = data.c_str();
+		s = Graphics::readHex(&style.fontId, s, 4);
+		s = Graphics::readHex(&slant, s, 2);
+		s = Graphics::readHex(&style.fontSize, s, 4);
+		s = Graphics::readHex(&style.r, s, 4);
+		s = Graphics::readHex(&style.g, s, 4);
+		s = Graphics::readHex(&style.b, s, 4);
+		style.textSlant = slant;
+		style.formatStartOffset = text.size();
+
+		FontStyle saved = style;
+		saved.height = saved.ascent = 0;
+		setSavedFont(saved, fileStyles);
+		style.fileFontId = saved.fileFontId;
+		// Director does not read a text with two styles at the same position
+		if (!styles.empty() && styles.back().formatStartOffset == saved.formatStartOffset)
+			styles.pop_back();
+		styles.push_back(saved);
+		i += 23;
 	}
-	return count;
+	text += _cast->encodeFontText(part, style.fileFontId, style.fontId);
+
+	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES);
+	stream.writeUint32BE(12);	// Size of the header
+	stream.writeUint32BE(text.size());
+	stream.writeUint32BE(styles.size() * 20 + 2);
+	stream.writeString(text);
+	stream.writeUint16BE(styles.size());
+	for (auto &it : styles)
+		it.write(&stream);
+	media.push_back(SavedChunk(MKTAG('S', 'T', 'X', 'T'), stream));
 }
 
 }	// End of namespace Director

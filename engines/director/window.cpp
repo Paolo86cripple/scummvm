@@ -33,6 +33,8 @@
 #include "director/debugger.h"
 #include "director/lingo/lingo.h"
 #include "director/lingo/lingo-profiler.h"
+#include "director/lingo/lingo-timeout.h"
+#include "director/lingo/lingo-values.h"
 #include "director/movie.h"
 #include "director/overview.h"
 #include "director/window.h"
@@ -57,6 +59,8 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 	_vm = vm;
 	_wm = wm;
 	_isStage = isStage;
+	_timeoutList.type = ARRAY;
+	_timeoutList.u.farr = new FArray;
 	_stageColor = _wm->_colorBlack;
 	_puppetTransition = nullptr;
 	_soundManager = new DirectorSound(this);
@@ -84,6 +88,7 @@ Window::Window(int id, bool scrollable, bool resizable, bool editable, Graphics:
 
 	_window->setCallback(commandsWindowCallback, this);
 
+	initOptions();
 	updateBorderType();
 }
 
@@ -93,6 +98,7 @@ Window::~Window() {
 	if (_lingoPlayState)
 		delete _lingoPlayState;
 	delete _soundManager;
+	_soundManager = nullptr;	// The cast members of the movie ask for it
 	delete _currentMovie;
 	delete _movieSurface;
 	for (auto &it : _overviews)
@@ -211,7 +217,7 @@ void Window::renderChannel(Channel *channel, const Common::Rect &rect, Graphics:
 	}
 
 	size_t startIdx = 0;
-	if ((channel->isTrail() && !erase) || (channel->isDirectToStage() && channel->_widget && rect == channel->getBbox())) {
+	if ((channel->isTrail() && !erase) || (channel->isDirectToStage() && channel->_widget && rect == channel->getDrawRect())) {
 		// don't redraw anything stationary below the target
 		for (size_t i = 0; i < dirtyChannels.size(); i++) {
 			if (dirtyChannels[i] == channel) {
@@ -282,6 +288,14 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 		return false;
 	}
 
+	// Scripts may build or walk through the score without showing it. Everything is painted afterwards
+	if (_currentMovie->_updateLock && !blitTo) {
+		for (auto &it : _currentMovie->getScore()->_channels)
+			it->updateDrawnBbox();
+		_resetScreen = true;
+		return false;
+	}
+
 	// shortcut: transitions still draw the movie at its natural place
 	const bool isMapped = !blitTo && !_drawRect.isEmpty();
 	if (isMapped) {
@@ -335,9 +349,9 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 				continue;
 			// Still at its old place, even if a script has moved it
 			const Common::Point pos = chan->getPosition();
-			const Common::Rect bbox = chan->getBbox();
+			const Common::Rect bbox = chan->getDrawRect();
 			chan->setPosition(pos.x + chan->_lastRenderedBbox.left - bbox.left, pos.y + chan->_lastRenderedBbox.top - bbox.top);
-			const Common::Rect drawn = chan->getBbox();
+			const Common::Rect drawn = chan->getDrawRect();
 			if (!chan->_lastTrail)
 				renderChannel(chan, chan->_lastRenderedBbox, blitTo, chan == hiliteChannel);
 			renderChannel(chan, drawn, blitTo, chan == hiliteChannel);
@@ -348,9 +362,10 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 			continue;
 		}
 		chan->updateDrawnBbox();
+		chan->updateFilters();
 		if (!chan->_needsDraw && !forceRedraw)
 			continue;
-		Common::Rect bbox = chan->getBbox();
+		Common::Rect bbox = chan->getDrawRect();
 
 		debugC(7, kDebugImages, "Window::render(): drawing channel %d", (int)i);
 
@@ -364,6 +379,7 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 			renderChannel(chan, bbox, blitTo, chan == hiliteChannel);
 		chan->_needsDraw = false;
 		chan->_isChanged = false;
+		chan->_isDirtyDrawn = true;
 		chan->_lastRenderedBbox = bbox;
 		chan->_lastRenderedCastId = chan->_sprite->_castId;
 		chan->_lastTrail = chan->isTrail();
@@ -371,7 +387,7 @@ bool Window::render(bool forceRedraw, Graphics::ManagedSurface *blitTo, CastMemb
 
 	// Changed sprites with trails are painted last, also over the sprites above them
 	for (auto &chan : trails) {
-		Common::Rect r = chan->getBbox();
+		Common::Rect r = chan->getDrawRect();
 		r.clip(blitTo->getBounds());
 		if (r.isEmpty() || !chan->_visible || chan->_hideFromStage)
 			continue;
@@ -461,12 +477,21 @@ static const int kSizeBoxSize = 15;
 
 bool Window::hasSizeBox() const {
 	const Common::Platform platform = g_director->getPlatform();
-	return !_isStage && (platform == Common::kPlatformMacintosh || platform == Common::kPlatformWindows) && g_director->getVersion() >= 500 &&
-			_window->isTitleVisible() && (_windowType == -1 || _windowType == 0 || _windowType == 8);
+	return (platform == Common::kPlatformMacintosh || platform == Common::kPlatformWindows) && g_director->getVersion() >= 500 && isResizable();
+}
+
+bool Window::isMacDirector7() const {
+	return g_director->getPlatform() == Common::kPlatformMacintosh && g_director->getVersion() >= 700 && g_director->getVersion() < 800;
+}
+
+bool Window::isResizable() const {
+	return !_isStage && _window->isTitleVisible() && (_windowType == -1 || _windowType == 0 || _windowType == 8) &&
+			(_options.empty() || getOption("resizable"));
 }
 
 void Window::drawSizeBox() {
-	if (!hasSizeBox())
+	// It is a part of the border in Mac OS 9
+	if (_window->isMacOS9Border() || !hasSizeBox() || _window->getSurface()->w < kSizeBoxSize || _window->getSurface()->h < kSizeBoxSize)
 		return;
 
 	const Common::Platform platform = g_director->getPlatform();
@@ -516,6 +541,18 @@ void Window::setStageColor(uint32 stageColor, bool forceReset) {
 		reset();
 		_window->markAllDirty();
 	}
+	_isStageColorRGB = false;
+}
+
+void Window::setBgColor(const ColorObject &color) {
+	if (color.getPaletteIndex() >= 0) {
+		setStageColor(g_director->transformColor(color.getPaletteIndex()));
+		return;
+	}
+	byte *rgb = _stageColorRGB;
+	color.getRGB(rgb[0], rgb[1], rgb[2]);
+	setStageColor(_wm->findBestColor(rgb[0], rgb[1], rgb[2]));
+	_isStageColorRGB = true;
 }
 
 void Window::setTitleVisible(bool titleVisible) {
@@ -575,6 +612,7 @@ Common::Point Window::getAbsolutePos() {
 }
 
 void Window::setTitle(const Common::String &title) {
+	_title = title;
 	_window->setTitle(title);
 }
 
@@ -682,6 +720,7 @@ void Window::setFileName(Common::String filename) {
 		_nextMovie.movie.clear();
 		return;
 	}
+	_takesOptions = true;
 
 	ensureMovieIsLoaded();
 }
@@ -694,6 +733,11 @@ void Window::reset() {
 }
 
 void Window::inkBlitFrom(Channel *channel, Common::Rect destRect, Graphics::ManagedSurface *blitTo) {
+	if (channel->hasFilters()) {
+		channel->drawFiltered(destRect, blitTo);
+		return;
+	}
+
 	Common::Rect srcRect = channel->getBbox();
 	destRect.clip(srcRect);
 
@@ -774,10 +818,34 @@ void Window::setVisible(bool visible, bool silent) {
 	if (!visible && _isModal)
 		setModal(false);
 
+	_minimized = false;
 	_window->setVisible(visible);
 
 	if (visible)
 		_wm->setActiveWindow(getId());
+}
+
+bool Window::isShown() const {
+	return _minimized || _window->isVisible();
+}
+
+// shortcut: there is no taskbar, only a script can bring the window back
+void Window::setMinimized(bool minimized) {
+	if (_isStage)
+		return;
+	if (minimized)
+		setVisible(false);
+	else if (_minimized)
+		setVisible(true);
+	_minimized = minimized;
+}
+
+void Window::setMaximized(bool maximized) {
+	if (_isStage)
+		return;
+	setVisible(true);
+	if (_window->isZoomed() != maximized)
+		_window->toggleZoom();
 }
 
 void Window::ensureMovieIsLoaded() {
@@ -832,6 +900,18 @@ bool Window::setNextMovie(Common::String &movieFilenameRaw) {
 
 // shortcut: only the types -1 and 5 were compared, in D4 and D5
 int Window::getWindowsBorderType() const {
+	if (!_options.empty()) {
+		if (getOption("visible")) {
+			// shortcut: a resizable window without buttons has the thinner frame too
+			if (!getOption("closebox"))
+				return Graphics::kWindowBorderWindowsFixedNoClose;
+			return getOption("resizable") ? Graphics::kWindowBorderWindowsSizeable : Graphics::kWindowBorderWindowsFixed;
+		}
+		if (getOption("resizable"))
+			return Graphics::kWindowBorderWindowsNoTitle;
+		return _options.getValOrDefault("border").asString() == "line" ? (int)Graphics::kWindowBorderWindowsLine : 3;
+	}
+
 	const bool isOld = g_director->getVersion() < 600;
 	if (_windowType == -1 && !_window->isTitleVisible())
 		return isOld ? Graphics::kWindowBorderWindowsLine : Graphics::kWindowBorderWindowsNoTitle;
@@ -854,6 +934,9 @@ int Window::getWindowsBorderType() const {
 }
 
 void Window::updateBorderType() {
+	if (!_options.empty())
+		_window->setTitleVisible(getOption("visible"));
+
 	if (_isStage) {
 		_window->setBorderType(3);
 	} else if (g_director->getPlatform() == Common::kPlatformWindows) {
@@ -861,12 +944,19 @@ void Window::updateBorderType() {
 	} else if (!_window->isTitleVisible()) {
 		_window->setBorderType(2);
 	} else {
-		_window->setBorderType(MAX(0, MIN(_windowType, 16)));
+		int type = MAX(0, MIN(_windowType, 16));
+		// The types 4 and 12 look the same but have no size box
+		if ((type == 0 || type == 8) && (g_director->_wmMode & Graphics::kWMModeMacOS9) && !hasSizeBox())
+			type += 4;
+		_window->setBorderType(type);
 	}
 
 	// shortcut: the frames of Windows can only be resized with the size box
-	_window->setSizeBox(hasSizeBox() ? kSizeBoxSize : 0);
-	_window->setZoomable(!_isStage && (_window->isTitleVisible() || g_director->getPlatform() == Common::kPlatformWindows) && (_windowType == 8 || _windowType == 12));
+	// Director 4 for Mac does not draw the size box, but its place works
+	const bool isMac4 = g_director->getPlatform() == Common::kPlatformMacintosh && g_director->getVersion() < 500;
+	_window->setSizeBox(hasSizeBox() || (isMac4 && isResizable()) ? kSizeBoxSize : 0);
+	_window->setResizeDistance(isMacDirector7() ? 3 : -1);
+	_window->setZoomable(!_isStage && (_window->isTitleVisible() || g_director->getPlatform() == Common::kPlatformWindows) && (_windowType == 8 || _windowType == 12 || getOption("maximizebox")));
 }
 
 void Window::loadNewSharedCast(Cast *previousSharedCast) {
@@ -1083,6 +1173,8 @@ bool Window::step() {
 				debug(0, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
 
 				bool goodMovie = _currentMovie->loadArchive();
+				if (goodMovie)
+					takeOptions(_currentMovie);
 				// If we've just started, switch to the default palette
 				if (g_director->_firstMovie)
 					g_director->setPalette(_currentMovie->getCast()->_defaultPalette);
@@ -1127,6 +1219,8 @@ bool Window::step() {
 					_currentMovie->getScore()->_disableGoPlayUpdateStage = true;
 					for (auto &it : _currentMovie->getScore()->_channels)
 						it->updateDrawnBbox();
+					if (_vm->getVersion() >= 800)
+						LingoTimeout::sendEvent("prepareMovie");
 					_currentMovie->processEvent(kEventPrepareMovie);
 					_currentMovie->getScore()->_disableGoPlayUpdateStage = false;
 				}

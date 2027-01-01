@@ -25,6 +25,7 @@
 // meanwhile at the end. From the first recording on the score is played from _scoreCache.
 
 #include "director/director.h"
+#include "director/cast.h"
 #include "director/channel.h"
 #include "director/frame.h"
 #include "director/movie.h"
@@ -87,8 +88,7 @@ void Score::reloadFrame(int frameNum) {
 void Score::moveToFrame(int frameNum) {
 	reloadFrame(frameNum);
 
-	if (!_movie->_updateLock)
-		_movie->getWindow()->render();
+	_movie->getWindow()->render();
 }
 
 void Score::beginRecording() {
@@ -106,6 +106,9 @@ void Score::beginRecording() {
 
 void Score::recordFrame() {
 	Frame *frame = new Frame(*_currentFrame);
+	// See loadCachedFrame()
+	if (frame->_sourceFrame && !frame->_mainChannels.tempo && _curFrameNumber <= _scoreCache.size())
+		frame->_mainChannels.tempo = _scoreCache[_curFrameNumber - 1]->_mainChannels.tempo;
 
 	for (uint i = 0; i < _channels.size() && i < frame->_sprites.size(); i++) {
 		const CastMemberID oldScript = frame->_sprites[i]->_scriptId;
@@ -151,16 +154,7 @@ void Score::deleteRecordedFrame() {
 		return;
 
 	const int position = getRecordedPosition();
-	if (_labels) {
-		for (auto it = _labels->begin(); it != _labels->end();) {
-			if ((*it)->number == position) {
-				delete *it;
-				it = _labels->erase(it);
-			} else {
-				it++;
-			}
-		}
-	}
+	removeLabel(position);
 	shiftLabels(position, -1);
 
 	_replacedFrames++;
@@ -231,6 +225,61 @@ void Score::setFrameScript(CastMemberID script) {
 	}
 }
 
+bool Score::hasLabel(int frameNum) const {
+	if (_labels)
+		for (const auto &label : *_labels)
+			if (label->number == frameNum)
+				return true;
+	return false;
+}
+
+void Score::removeLabel(int frameNum) {
+	if (!_labels)
+		return;
+
+	for (auto it = _labels->begin(); it != _labels->end();) {
+		if ((*it)->number == frameNum) {
+			delete *it;
+			it = _labels->erase(it);
+		} else {
+			it++;
+		}
+	}
+}
+
+// The first line is the name, the others are a comment
+void Score::setLabel(int frameNum, const Common::String &text) {
+	if (!_labels)
+		_labels = new Common::SortedArray<Label *>(compareLabels);
+
+	const size_t end = text.findFirstOf('\r');
+	Common::String comment;
+	if (end != Common::String::npos)
+		comment = _movie->getCast()->encodeString(text.substr(end + 1));
+	comment.replace('\r', '\n');
+
+	removeLabel(frameNum);
+	_labels->insert(new Label(text.substr(0, end), frameNum, comment));
+}
+
+Datum Score::getMarkerList() {
+	Datum list;
+	list.type = PARRAY;
+	list.u.parr = new PArray;
+	if (!_labels)
+		return list;
+
+	for (auto &label : *_labels) {
+		Common::String text = label->name;
+		if (!label->comment.empty()) {
+			text += '\r' + _movie->getCast()->decodeString(label->comment).encode(Common::kUtf8);
+			text.replace('\n', '\r');
+		}
+		list.u.parr->arr.push_back(PCell((int)label->number, text));
+	}
+	return list;
+}
+
 void Score::shiftLabels(int position, int offset) {
 	if (!_labels)
 		return;
@@ -238,6 +287,26 @@ void Score::shiftLabels(int position, int offset) {
 	for (auto &label : *_labels) {
 		if (label->number > position)
 			label->number += offset;
+	}
+}
+
+// Changes the behaviors of a sprite in all frames of its span
+void Score::setSpriteBehaviors(int channelId, const Common::Array<BehaviorElement> &behaviors) {
+	Channel *channel = _channels[channelId];
+	channel->_sprite->_behaviors = behaviors;
+	_currentFrame->_sprites[channelId]->_behaviors = behaviors;
+
+	_playFromCache = true;
+	const SpriteInfo &span = _currentFrame->_sprites[channelId]->_spriteInfo;
+	for (int i = MAX<int>(span.startFrame, 1); i <= span.endFrame && i <= (int)_scoreCache.size(); i++) {
+		if (channelId < (int)_scoreCache[i - 1]->_sprites.size())
+			_scoreCache[i - 1]->_sprites[channelId]->_behaviors = behaviors;
+	}
+
+	// The new behaviors start with the next visit of the sprite
+	if (channel->_scriptInstanceList.isVoid() && channel->_startFrame > 0) {
+		channel->_scriptInstanceList.type = ARRAY;
+		channel->_scriptInstanceList.u.farr = new FArray;
 	}
 }
 

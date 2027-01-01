@@ -47,11 +47,15 @@ public:
 	bool isModified() override;
 	void createMatte(const Common::Rect &bbox);
 	Graphics::Surface *getMatte(const Common::Rect &bbox);
+	// Its alpha channel is used, since D7
+	bool usesAlpha() const;
+	const Graphics::Surface *getAlphaMask(const Common::Rect &bbox, bool isAveraged);
 	Graphics::Surface *getDitherImg();
 
 	bool hasProp(const Common::String &propName) override;
 	Datum getProp(const Common::String &propName) override;
 	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+	void setImageQuality(bool isCompression, const Datum &value);
 	// The part without the white border, empty if all of it is white
 	static Common::Rect getNonWhiteRect(const Graphics::Surface &surface);
 	bool hasField(int field) override;
@@ -68,6 +72,9 @@ public:
 	PictureReference *getPicture();
 	void setPicture(PictureReference &picture);
 	void trimPicture();
+	void trimPicture(const Common::Rect &rect);
+	// For the types of files which Director 7 has added, by their first bytes
+	static Image::ImageDecoder *createWebDecoder(uint32 fileType);
 	void fitToPicture();
 	void convertToStage();
 	void setPicture(Image::ImageDecoder &image, bool adjustSize);
@@ -77,6 +84,10 @@ public:
 	Graphics::Surface *getImageSurface();
 	void setImage(const ImageObject &image);
 	void setImageModified();	// After changing its pixels
+	Common::SharedPtr<Graphics::Surface> _alphaMask;	// In the size of the last sprite
+	bool _isAlphaAveraged = false;
+	void setAlphaModified();	// After changing how its alpha channel is used
+	bool loadJPEG();
 
 	Common::Point getLingoOrigin() const;
 	Common::Point getRegistrationOffset() override;
@@ -85,11 +96,10 @@ public:
 	CollisionTest isWithin(const Common::Rect &bbox, const Common::Point &pos, InkType ink) override;
 
 	void writeCastData(Common::SeekableWriteStream *writeStream) override;
-	uint32 writeBITDResource(Common::SeekableWriteStream *writeStream, uint32 offset);
 
-	uint32 getCastDataSize() override;			// This is the size of the data in the 'CASt' resource
 	bool canWriteCastData() override;
-	uint32 getBITDResourceSize();
+	bool isMediaChanged() override { return _isPictureChanged; }
+	void writeMedia(Common::Array<SavedChunk> &media) override;
 
 	Picture *_picture = nullptr;
 	Graphics::Surface *_ditheredImg;
@@ -105,6 +115,9 @@ public:
 	uint32 _tag;
 	bool _noMatte;
 	bool _external;
+	bool _isPictureChanged = false;	// Since it was loaded
+	int getSavedDepth() const;
+	int getSavedPitch() const;
 
 	// D4 stucture:
 	// uint16 _pitch;

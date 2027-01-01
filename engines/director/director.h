@@ -210,11 +210,14 @@ public:
 	void setCurrentWindow(Window *window);
 	Window *getCursorWindow() const { return _cursorWindow; }
 	void setCursorWindow(Window *window) { _cursorWindow = window; }
+	bool _isCursorHidden = false;
+	bool _isCursorObscured = false;	// By typing, until the mouse moves
 	Movie *getCurrentMovie() const;
 	void setCurrentMovie(Movie *movie);
 	Common::SharedPtr<Archive> getMainArchive() const { return _mainArchive; }
 	void setMainArchive(Common::SharedPtr<Archive> archive) { _mainArchive = archive; }
 	Common::String getCurrentPath() const;
+	Common::String getRootPrefix() const;	// What scripts see as the folder of the game
 	Common::String getCurrentAbsolutePath();
 	Common::Path getStartupPath() const;
 
@@ -275,6 +278,7 @@ public:
 
 	// events.cpp
 	bool pollEvent(Common::Event &event);
+	bool flushInputEvents();
 	bool processSysEvents(bool captureClick = false, bool skipWindowManager = false);
 	void processEventQUIT();
 	int getMacTicks();
@@ -340,8 +344,10 @@ public:
 	int _fileIOType;
 	bool _vfwPaletteHack;
 
-	uint16 _key;
+	uint16 _key; // Of the key event which was handled last
 	int _keyCode;
+	uint16 _pressedKey; // Of the last key pressed, its event may still wait
+	int _pressedKeyCode;
 	Common::KeyCode _heldKey; // Nothing if it is released again
 	Common::HashMap<int, bool> _pressedKeys; // By Common::KeyCode, also modifiers
 	byte _keyFlags;
@@ -410,6 +416,7 @@ struct DirectorPlotData {
 	uint32 colorWhite;
 	uint32 colorBlack;
 	int alpha = 0;
+	bool isMaskAlpha = false;	// The mask is the alpha channel of the bitmap
 
 	uint32 backColor;
 	uint32 foreColor;
@@ -434,7 +441,7 @@ struct DirectorPlotData {
 	}
 
 	DirectorPlotData(const DirectorPlotData &old) : d(old.d), sprite(old.sprite),
-	                                                ink(old.ink), alpha(old.alpha),
+	                                                ink(old.ink), alpha(old.alpha), isMaskAlpha(old.isMaskAlpha),
 	                                                backColor(old.backColor), foreColor(old.foreColor),
 	                                                srf(old.srf), dst(old.dst),
 	                                                destRect(old.destRect), srcPoint(old.srcPoint),
@@ -458,6 +465,7 @@ struct DirectorPlotData {
 
 // The first pixel of a row of an oval drawn by QuickDraw, or the width if the row is empty
 int getMacOvalStart(int width, int height, int y);
+bool getMacLineSpan(Common::Point from, Common::Point to, int penWidth, int penHeight, int y, int &left, int &right);
 
 extern DirectorEngine *g_director;
 extern Debugger *g_debugger;

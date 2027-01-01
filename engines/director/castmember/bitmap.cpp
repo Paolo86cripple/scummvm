@@ -20,6 +20,8 @@
  */
 
 #include "common/config-manager.h"
+#include "common/formats/iff_container.h"
+#include "common/ptr.h"
 #include "common/stream.h"
 #include "common/macresman.h"
 #include "graphics/surface.h"
@@ -46,6 +48,7 @@
 #include "director/castmember/bitmap.h"
 #include "director/lingo/lingo-the.h"
 #include "director/lingo/lingo-values.h"
+#include "director/lingo/xtras-cast/animgifxtra.h"
 
 namespace Director {
 
@@ -150,10 +153,8 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 			if (clutId <= 0) // builtin palette
 				_clut = CastMemberID(clutId - 1, -1);
 			else if (clutId > 0) {
-				if (clutCastLib == -1) {
-					clutCastLib = _cast->_castLibID;
-				}
-				_clut = CastMemberID(clutId, clutCastLib);
+				const int castLib = _cast->castLibFromReference(clutCastLib);
+				_clut = castLib ? CastMemberID(clutId, castLib) : CastMemberID();
 			}
 			if (stream.pos() < stream.size()) {
 				// castSize > 26 bytes on D4, > 28 bytes on D5
@@ -182,7 +183,7 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 				Common::hexdump(buf, tail);
 			}
 		}
-	} else if (version >= kFileVer600 && version < kFileVer1100) {
+	} else if (version >= kFileVer600) {
 		_flags1 = flags1;
 		_pitch = stream.readUint16();
 
@@ -203,9 +204,10 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 		_regY = stream.readUint16();
 		_regX = stream.readUint16();
 
-		_updateFlags = stream.readByte();
+		// Files of Director 6 leave this byte out when the bitmap has only one bit
+		if (stream.pos() < stream.size())
+			_updateFlags = stream.readByte();
 
-		// 22 bytes
 		// This is color image flag
 		if (_pitch & 0x8000) {
 			_pitch &= 0x3fff;
@@ -221,10 +223,8 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 			if (clutId <= 0) // builtin palette
 				_clut = CastMemberID(clutId - 1, -1);
 			else if (clutId > 0) {
-				if (clutCastLib == -1) {
-					clutCastLib = _cast->_castLibID;
-				}
-				_clut = CastMemberID(clutId, clutCastLib);
+				const int castLib = _cast->castLibFromReference(clutCastLib);
+				_clut = castLib ? CastMemberID(clutId, castLib) : CastMemberID();
 			}
 		} else {
 			_bitsPerPixel = 1;
@@ -241,8 +241,6 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Common::SeekableRe
 				Common::hexdump(buf, tail);
 			}
 		}
-	} else {
-		warning("STUB: BitmapCastMember::BitmapCastMember(): Bitmaps not yet supported for version v%d (%d)", humanVersion(version), version);
 	}
 
 	debugC(3, kDebugLoading, "  BitmapCastMember: %s", formatInfo().c_str());
@@ -284,6 +282,7 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, Image::ImageDecode
 	if (img != nullptr) {
 		_picture = new Picture(*img);
 	}
+	_isPictureChanged = true;
 	_ditheredImg = nullptr;
 	_clut = CastMemberID(0, 0);
 	_ditheredTargetClut = CastMemberID(0, 0);
@@ -311,6 +310,7 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, BitmapCastMember &
 
 	_initialRect = source._initialRect;
 	_boundingRect = source._boundingRect;
+	_sourceType = source._sourceType;
 	if (cast == source._cast)
 		_children = source._children;
 
@@ -327,6 +327,7 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, BitmapCastMember &
 	_ditheredTargetClut = source._ditheredTargetClut;
 	_editVersion = source._editVersion;
 	_updateFlags = source._updateFlags;
+	_alphaThreshold = source._alphaThreshold;
 	_scrollPoint = source._scrollPoint;
 
 	_bitsPerPixel = source._bitsPerPixel;
@@ -335,6 +336,7 @@ BitmapCastMember::BitmapCastMember(Cast *cast, uint16 castId, BitmapCastMember &
 	_matte = nullptr;
 	_noMatte = false;
 	_external = source._external;
+	_isPictureChanged = source._isPictureChanged;
 
 	_version = source._version;
 
@@ -454,6 +456,9 @@ Graphics::MacWidget *BitmapCastMember::createWidget(Common::Rect &bbox, Channel 
 	const byte *pal = _picture->_palette;
 	bool previouslyDithered = _ditheredImg != nullptr;
 
+	// The inks compare colors, so the alpha channel is only in the mask
+	const bool isOpaque = g_director->getVersion() < 700 || _picture->_surface.detectAlpha() == Graphics::ALPHA_OPAQUE;
+
 	// _ditheredImg should contain a cached copy of the bitmap after any expensive
 	// colourspace transformations (e.g. palette remapping or dithering).
 
@@ -486,7 +491,12 @@ Graphics::MacWidget *BitmapCastMember::createWidget(Common::Rect &bbox, Channel 
 
 			} else if (srcBpp == 1) {
 				_ditheredImg = getDitherImg();
+			} else if (!isOpaque) {
+				_ditheredImg = new Graphics::Surface();
+				_ditheredImg->copyFrom(_picture->_surface);
 			}
+			if (!isOpaque && _ditheredImg && dstFmt.aBits())
+				_ditheredImg->setAlpha(255);
 		}
 
 		Movie *movie = g_director->getCurrentMovie();
@@ -685,13 +695,62 @@ bool BitmapCastMember::isModified() {
 	return false;
 }
 
+bool BitmapCastMember::usesAlpha() const {
+	return _bitsPerPixel == 32 && (_updateFlags & kFlagFollowAlpha) && g_director->getVersion() >= 700 && _picture && _picture->_surface.format.aBits();
+}
+
+const Graphics::Surface *BitmapCastMember::getAlphaMask(const Common::Rect &bbox, bool isAveraged) {
+	const int w = bbox.width(), h = bbox.height();
+	if (_alphaMask && _alphaMask->w == w && _alphaMask->h == h && _isAlphaAveraged == isAveraged)
+		return _alphaMask.get();
+
+	const Graphics::Surface &surface = _picture->_surface;
+	_alphaMask = Common::SharedPtr<Graphics::Surface>(new Graphics::Surface(), Graphics::SurfaceDeleter());
+	_alphaMask->create(w, h, Graphics::PixelFormat::createFormatCLUT8());
+	_isAlphaAveraged = isAveraged;
+	for (int y = 0; y < h; y++) {
+		const int top = y * surface.h / h, bottom = isAveraged ? MAX(top + 1, (y + 1) * surface.h / h) : top + 1;
+		for (int x = 0; x < w; x++) {
+			const int left = x * surface.w / w, right = isAveraged ? MAX(left + 1, (x + 1) * surface.w / w) : left + 1;
+			uint sum = 0;
+			for (int srcY = top; srcY < bottom; srcY++) {
+				for (int srcX = left; srcX < right; srcX++) {
+					byte a, r, g, b;
+					surface.format.colorToARGB(surface.getPixel(srcX, srcY), a, r, g, b);
+					sum += a;
+				}
+			}
+			_alphaMask->setPixel(x, y, sum / ((right - left) * (bottom - top)));
+		}
+	}
+	return _alphaMask.get();
+}
+
 void BitmapCastMember::createMatte(const Common::Rect &bbox) {
 	// Like background trans, but all white pixels NOT ENCLOSED by coloured pixels
 	// are transparent
+	if (usesAlpha()) {
+		// Only the mouse needs it
+		if (_matte) {
+			_matte->free();
+			delete _matte;
+		}
+		_matte = new Graphics::Surface();
+		_matte->copyFrom(*getAlphaMask(bbox, false));
+		for (int y = 0; y < _matte->h; y++) {
+			for (int x = 0; x < _matte->w; x++)
+				_matte->setPixel(x, y, _matte->getPixel(x, y) >= _alphaThreshold ? 0xff : 0x00);
+		}
+		return;
+	}
+
 	Graphics::Surface tmp;
 	tmp.create(bbox.width(), bbox.height(), g_director->_pixelformat);
 
 	copyStretchBitmap(&_picture->_surface, _picture->_surface, &tmp, _initialRect, bbox, nullptr, _bitsPerPixel == 1);
+
+	if (tmp.format.aBits())
+		tmp.setAlpha(255);
 
 	_noMatte = true;
 
@@ -812,6 +871,53 @@ Common::String BitmapCastMember::formatInfo() {
 	}
 }
 
+// Movies for the web can have JPEG pictures, with the alpha channel in a resource of its own
+bool BitmapCastMember::loadJPEG() {
+	Common::ScopedPtr<Common::SeekableReadStream> jpeg, alpha;
+	for (auto &it : _children) {
+		if (it.tag == MKTAG('e', 'd', 'i', 'M'))
+			jpeg.reset(_cast->getResource(it.tag, it.index));
+		else if (it.tag == MKTAG('A', 'L', 'F', 'A'))
+			alpha.reset(_cast->getResource(it.tag, it.index));
+	}
+	if (!jpeg || jpeg->size() < 2)
+		return false;
+	const bool isJPEG = jpeg->readUint16BE() == 0xffd8;
+	jpeg->seek(0);
+	if (!isJPEG) {
+		warning("STUB: BitmapCastMember::loadJPEG(): Unknown format of the picture of cast member %d", _castId);
+		return false;
+	}
+
+	Image::JPEGDecoder decoder;
+	if (!decoder.loadStream(*jpeg)) {
+		warning("BitmapCastMember::loadJPEG(): Unable to load the picture of cast member %d", _castId);
+		return false;
+	}
+	const bool wasChanged = _isChanged, wasPictureChanged = _isPictureChanged;
+	setPicture(decoder, true);
+	_isChanged = wasChanged;
+	_isPictureChanged = wasPictureChanged;
+
+	Graphics::Surface &surface = _picture->_surface;
+	surface.convertToInPlace(Graphics::PixelFormat::createFormatRGBA32());
+	if (alpha && alpha->size()) {
+		// The lines have an even length
+		const int pitch = (surface.w + 1) & ~1;
+		Common::Array<byte> levels(pitch * surface.h, 255);
+		Common::PackBitsReadStream(*alpha).read(levels.data(), levels.size());
+		for (int y = 0; y < surface.h; y++) {
+			for (int x = 0; x < surface.w; x++) {
+				byte r, g, b;
+				surface.format.colorToRGB(surface.getPixel(x, y), r, g, b);
+				surface.setPixel(x, y, surface.format.ARGBToColor(levels[y * pitch + x], r, g, b));
+			}
+		}
+	}
+	_loaded = true;
+	return true;
+}
+
 void BitmapCastMember::load() {
 	if (_loaded && !_needsReload)
 		return;
@@ -825,8 +931,8 @@ void BitmapCastMember::load() {
 	_needsReload = false;
 
 	uint32 tag = _tag;
-	uint16 imgId = _castId;
-	uint16 realId = 0;
+	uint32 imgId = _castId;
+	uint32 realId = 0;
 
 	Image::ImageDecoder *img = nullptr;
 	Common::SeekableReadStream *pic = nullptr;
@@ -841,6 +947,9 @@ void BitmapCastMember::load() {
 				break;
 			}
 		}
+
+		if (!pic && loadJPEG())
+			return;
 
 		Common::String imageFilename = _cast->getLinkedPath(_castId);
 
@@ -862,7 +971,7 @@ void BitmapCastMember::load() {
 				} else if ((fileType == 0xffd8ffe0) || (fileType == 0xffd8ffe1) || (fileType == 0xffd8ffe2)) {
 					// JPEG file
 					decoder = new Image::JPEGDecoder();
-				} else {
+				} else if ((decoder = createWebDecoder(fileType)) == nullptr) {
 					// Well... Director allowed someone to add it, so it must be a PICT. No further questions!
 					Image::PICTDecoder *pict = new Image::PICTDecoder();
 					pict->setFontManager(g_director->_wm->_fontMan);
@@ -873,7 +982,10 @@ void BitmapCastMember::load() {
 				delete file;
 
 				if (res) {
+					const bool wasChanged = _isChanged, wasPictureChanged = _isPictureChanged;
 					setPicture(*decoder, decoder->hasPalette());
+					_isChanged = wasChanged;
+					_isPictureChanged = wasPictureChanged;
 					_external = true;
 
 					// The size of the member may be without the white border
@@ -913,8 +1025,8 @@ void BitmapCastMember::load() {
 			} else {
 				warning("BitmapCastMember::load(): cannot open external picture '%s'", location.toString(Common::Path::kNativeSeparator).c_str());
 			}
-		} else if ((!pic || (pic->size() == 0)) && (_initialRect.width() == 0) && (_initialRect.height() == 0)) {
-			// If an image is 0x0, it doesn't matter if we don't have any data.
+		} else if (_initialRect.width() == 0 && _initialRect.height() == 0) {
+			// If an image is 0x0, it doesn't matter if we have any data. Some files keep the old ones.
 			_picture->_surface.create(0, 0, g_director->_wm->_pixelformat);
 			delete pic;
 			_loaded = true;
@@ -923,6 +1035,13 @@ void BitmapCastMember::load() {
 	} else {
 		realId = imgId + _cast->_castIDoffset;
 		pic = _cast->getResource(tag, realId);
+	}
+
+	if (pic == nullptr && _sourceType == kCastOLE) {
+		// Only the object itself is in the file, its presentation is a metafile
+		warning("STUB: BitmapCastMember::load(): The object of the OLE cast member %d is not drawn", _castId);
+		_loaded = true;
+		return;
 	}
 
 	if (pic == nullptr) {
@@ -969,13 +1088,12 @@ void BitmapCastMember::load() {
 		return;
 	}
 
-	// dumpFile("LoadedBitmap", _castId, MKTAG('B', 'I', 'T', 'D'), (byte *)img->getSurface()->getPixels(), img->getSurface()->h * img->getSurface()->w);
-
 	// setPicture() marks us dirty so the renderer refreshes, but loading
 	// itself is not a runtime change: restore the change-tracking state
-	bool wasChanged = _isChanged;
+	const bool wasChanged = _isChanged, wasPictureChanged = _isPictureChanged;
 	setPicture(*img, true);
 	_isChanged = wasChanged;
+	_isPictureChanged = wasPictureChanged;
 
 	if (ConfMan.getBool("dump_scripts")) {
 
@@ -1062,6 +1180,7 @@ void BitmapCastMember::convertToStage() {
 	if (_clut.isNull())
 		_clut = movie->_defaultPalette;
 	_external = false;
+	_loaded = true;	// Nothing to read it from again
 
 	Graphics::Surface &surface = _picture->_surface;
 	if (!surface.getPixels())
@@ -1090,7 +1209,10 @@ void BitmapCastMember::convertToStage() {
 
 // Director cuts off the white border of assigned and imported pictures
 void BitmapCastMember::trimPicture() {
-	const Common::Rect rect = getNonWhiteRect(_picture->_surface);
+	trimPicture(getNonWhiteRect(_picture->_surface));
+}
+
+void BitmapCastMember::trimPicture(const Common::Rect &rect) {
 	if (rect != Common::Rect(_picture->_surface.w, _picture->_surface.h)) {
 		Graphics::Surface trimmed;
 		trimmed.copyFrom(_picture->_surface.getSubArea(rect));
@@ -1099,12 +1221,26 @@ void BitmapCastMember::trimPicture() {
 	}
 }
 
+Image::ImageDecoder *BitmapCastMember::createWebDecoder(uint32 fileType) {
+	if (g_director->getVersion() < 700)
+		return nullptr;
+	if ((fileType >> 16) == 0xffd8)
+		return new Image::JPEGDecoder();
+	if (fileType == MKTAG(0x89, 'P', 'N', 'G'))
+		return new Image::PNGDecoder();
+	if (fileType == MKTAG('G', 'I', 'F', '8'))
+		return new AssetXtra::GifDecoder();
+	return nullptr;
+}
+
 void BitmapCastMember::setPicture(PictureReference &picture) {
 	delete _picture;
 	_picture = new Picture(*picture._picture);
+	_alphaMask.reset();
 	convertToStage();
 
-	trimPicture();
+	if (_sourceType != kCastPicture)
+		trimPicture();
 
 	// Force redither
 	if (_ditheredImg) {
@@ -1113,6 +1249,7 @@ void BitmapCastMember::setPicture(PictureReference &picture) {
 		_ditheredImg = nullptr;
 	}
 
+	_isPictureChanged = true;
 	// Make sure we get redrawn
 	setModified(true);
 }
@@ -1120,10 +1257,12 @@ void BitmapCastMember::setPicture(PictureReference &picture) {
 void BitmapCastMember::setPicture(Image::ImageDecoder &image, bool adjustSize) {
 	delete _picture;
 	_picture = new Picture(image);
+	_alphaMask.reset();
 	if (adjustSize) {
 		auto surf = image.getSurface();
 		_size = surf->pitch * surf->h + _picture->getPaletteSize();
 	}
+	_isPictureChanged = true;
 	// Make sure we get redrawn
 	setModified(true);
 }
@@ -1204,6 +1343,12 @@ void BitmapCastMember::setImage(const ImageObject &image) {
 	setImageModified();
 }
 
+void BitmapCastMember::setAlphaModified() {
+	const bool wasPictureChanged = _isPictureChanged;
+	setImageModified();
+	_isPictureChanged = wasPictureChanged;
+}
+
 void BitmapCastMember::setImageModified() {
 	// These were made from the old pixels
 	if (_ditheredImg) {
@@ -1217,6 +1362,8 @@ void BitmapCastMember::setImageModified() {
 		_matte = nullptr;
 	}
 	_noMatte = false;
+	_alphaMask.reset();
+	_isPictureChanged = true;
 
 	// The first sprite which is drawn resets the modified flag
 	setModified(true);
@@ -1261,7 +1408,7 @@ static const struct {
 };
 
 bool BitmapCastMember::hasProp(const Common::String &propName) {
-	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image"))
+	if (g_director->getVersion() >= 800 && (propName.equalsIgnoreCase("image") || propName.equalsIgnoreCase("imageCompression") || propName.equalsIgnoreCase("imageQuality")))
 		return true;
 	if (g_director->getVersion() >= 700) {
 		if (propName.equalsIgnoreCase("alphaThreshold"))
@@ -1276,6 +1423,15 @@ bool BitmapCastMember::hasProp(const Common::String &propName) {
 Datum BitmapCastMember::getProp(const Common::String &propName) {
 	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image"))
 		return Datum(new ImageObject(CastMemberID(_castId, _cast->_castLibID)));
+	if (g_director->getVersion() >= 800 && (propName.equalsIgnoreCase("imageCompression") || propName.equalsIgnoreCase("imageQuality"))) {
+		const CastMemberInfo *info = getInfo();
+		const uint32 value = info ? info->imageQuality : (uint32)CastMemberInfo::kDefaultImageQuality;
+		if (propName.equalsIgnoreCase("imageQuality"))
+			return Datum((int)(value >> 16 & 0xff));
+		Datum d(Common::String(value >> 24 == kImageCompressionJpeg ? "jpeg" : value >> 24 == kImageCompressionStandard ? "standard" : "movieSetting"));
+		d.type = SYMBOL;
+		return d;
+	}
 	if (g_director->getVersion() >= 700) {
 		if (propName.equalsIgnoreCase("alphaThreshold"))
 			return Datum((int)_alphaThreshold);
@@ -1286,6 +1442,24 @@ Datum BitmapCastMember::getProp(const Common::String &propName) {
 	return CastMember::getProp(propName);
 }
 
+// Only kept for saving
+void BitmapCastMember::setImageQuality(bool isCompression, const Datum &value) {
+	int number = value.type == INT || value.type == FLOAT ? value.asInt() : -1;
+	bool isValid = number >= 0 && number <= 100;
+	if (isCompression) {
+		const Common::String name = value.type == SYMBOL ? *value.u.s : Common::String();
+		number = name.equalsIgnoreCase("jpeg") ? kImageCompressionJpeg : name.equalsIgnoreCase("standard") ? kImageCompressionStandard : kImageCompressionMovie;
+		isValid = number != kImageCompressionMovie || name.equalsIgnoreCase("movieSetting");
+	}
+	CastMemberInfo *info = getInfo();
+	if (!isValid || !info) {
+		g_lingo->lingoError("Value out of range");
+		return;
+	}
+	info->imageQuality = isCompression ? (info->imageQuality & 0xffffff) | (uint32)number << 24 : (info->imageQuality & 0xff00ffff) | (uint32)number << 16;
+	setEdited();
+}
+
 void BitmapCastMember::setProp(const Common::String &propName, const Datum &value, bool force) {
 	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image")) {
 		if (const ImageObject *image = LingoValues::toImage(value))
@@ -1294,10 +1468,14 @@ void BitmapCastMember::setProp(const Common::String &propName, const Datum &valu
 			g_lingo->lingoError("Image expected");
 		return;
 	}
+	if (g_director->getVersion() >= 800 && (propName.equalsIgnoreCase("imageCompression") || propName.equalsIgnoreCase("imageQuality"))) {
+		setImageQuality(propName.equalsIgnoreCase("imageCompression"), value);
+		return;
+	}
 	if (g_director->getVersion() >= 700) {
 		if (propName.equalsIgnoreCase("alphaThreshold")) {
 			_alphaThreshold = value.asInt();
-			setModified(true);
+			setAlphaModified();
 			return;
 		}
 		for (auto &it : bitmapFlags) {
@@ -1306,7 +1484,10 @@ void BitmapCastMember::setProp(const Common::String &propName, const Datum &valu
 					_updateFlags |= it.flag;
 				else
 					_updateFlags &= ~it.flag;
-				setModified(true);
+				if (it.flag == kFlagFollowAlpha)
+					setAlphaModified();
+				else
+					setModified(true);
 				return;
 			}
 		}
@@ -1315,6 +1496,9 @@ void BitmapCastMember::setProp(const Common::String &propName, const Datum &valu
 }
 
 bool BitmapCastMember::hasField(int field) {
+	if (_sourceType == kCastPicture && (field == kTheDepth || field == kThePalette || field == kThePaletteRef))
+		return false;
+
 	switch (field) {
 	case kTheDepth:
 	case kTheRegPoint:
@@ -1363,7 +1547,17 @@ Datum BitmapCastMember::getField(int field) {
 	case kThePaletteRef:
 		d = getPaletteRef(_clut);
 		break;
+	case kTheCastType:
+	case kTheType:
+		// Pictures and OLE objects are shown like bitmaps
+		d = Common::String(castType2str(_sourceType == kCastPicture || _sourceType == kCastOLE ? _sourceType : _type));
+		d.type = SYMBOL;
+		break;
 	case kThePicture:
+		if (g_director->getVersion() >= 850 && _picture && _picture->_surface.w == 0) {
+			d = Datum(0);
+			break;
+		}
 		d.type = PICTUREREF;
 		d.u.picture = getPicture();
 		break;
@@ -1431,10 +1625,16 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 		}
 		return;
 	case kThePicture:
+		if (_sourceType == kCastOLE) {
+			warning("STUB: BitmapCastMember::setField(): The picture of the OLE cast member %d cannot be set", _castId);
+			return;
+		}
 		if (d.type == PICTUREREF && d.u.picture != nullptr) {
 			setPicture(*d.u.picture);
 			_pitch = _picture->_surface.pitch;
 			fitToPicture();
+			if (_sourceType == kCastPicture)
+				_regX = _regY = 0;
 		} else {
 			warning("BitmapCastMember::setField(): Wrong Datum type %d for kThePicture (or nullptr)", d.type);
 		}
@@ -1446,169 +1646,97 @@ void BitmapCastMember::setField(int field, const Datum &d) {
 	CastMember::setField(field, d);
 }
 
-uint32 BitmapCastMember::getCastDataSize() {
-	// _pitch : 2 bytes
-	// _initialRect : 8 bytes
-	// _boundingRect : 8 bytes
-	// _regY : 2 bytes
-	// _regX : 2 bytes
-	// Total: 22 bytes
-	// For Director 4 : 2 byte extra for casttype and flags (See Cast::loadCastData())
-	uint32 dataSize = 22 + 2;
-
-	if (_bitsPerPixel != 0) {
-		dataSize += 4;
-		// if (_cast->_version >= kFileVer500) {
-		// 	dataSize += 2;		// Added two bytes for _clut.member
-		// 	dataSize -= 2;		// Removed two bytes for _castType and _flags (See Cast::loadCastData())
-		// }
-
-		if (_flags2 != 0) {
-			dataSize += 16;
-		}
-	}
-	return dataSize;
+bool BitmapCastMember::canWriteCastData() {
+	// The pictures of the others are not bitmaps
+	return _cast->_version >= kFileVer400 && (_sourceType == kCastTypeNull || _sourceType == kCastBitmap || !_isPictureChanged);
 }
 
-bool BitmapCastMember::canWriteCastData() {
-	// writeCastData() only knows the D4/D5 layout
-	return _cast->_version >= kFileVer400 && _cast->_version < kFileVer600;
+// Of the changed picture as it will be in the file
+int BitmapCastMember::getSavedDepth() const {
+	if (_picture->_surface.format.bytesPerPixel > 1)
+		return _bitsPerPixel == 16 ? 16 : 32;
+	return _bitsPerPixel >= 1 && _bitsPerPixel <= 8 ? _bitsPerPixel : 8;
+}
+
+int BitmapCastMember::getSavedPitch() const {
+	return (_picture->_surface.w * getSavedDepth() + 15) / 16 * 2;
 }
 
 void BitmapCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
-	writeStream->writeUint16BE(_pitch);
-
-	Movie::writeRect(writeStream, _initialRect);
-	Movie::writeRect(writeStream, _boundingRect);
-
-	writeStream->writeUint16BE(_regY);
-	writeStream->writeUint16BE(_regX);
-
-	if (_bitsPerPixel != 0) {
-		writeStream->writeByte(0);		// Skip one byte (not stored)
-		writeStream->writeByte(_bitsPerPixel);
-
-		if (_cast->_version >= kFileVer500) {
-			if (_clut.castLib == _cast->_castLibID) {
-				writeStream->writeSint16BE(-1);
-			} else {
-				writeStream->writeSint16BE(_clut.castLib);
-			}
-		}
-
-		if (_clut.member > 0) {
-			writeStream->writeSint16BE(_clut.member);
-		} else {	// builtin palette
-			writeStream->writeSint16BE(_clut.member + 1);
-		}
-
-		if (_flags2 != 0) {
-			// Skipping 14 bytes because they are not stored in ScummVM Director
-			// May need to save in the future, see BitCastMember::BitCastMember constructor
-			writeStream->writeUint64BE(0);
-			writeStream->writeUint32BE(0);
-			writeStream->writeUint16BE(0);
-			writeStream->writeUint16BE(_flags2);
-		}
-	}
-	// Ignoring the tail during loading as well as saving
-}
-
-uint32 BitmapCastMember::writeBITDResource(Common::SeekableWriteStream *writeStream, uint32 offset) {
-	// Load it before writing
-	if (!_loaded) {
+	int depth = _bitsPerPixel, pitch = _pitch;
+	Common::Rect rect = _initialRect;
+	if (_isPictureChanged) {
 		load();
+		depth = getSavedDepth();
+		pitch = getSavedPitch();
+		rect.setWidth(_picture->_surface.w);
+		rect.setHeight(_picture->_surface.h);
 	}
 
-	writeStream->seek(offset);
+	const bool isColor = depth != 1;
+	writeStream->writeUint16BE(pitch | (isColor ? 0x8000 : 0));
+	Movie::writeRect(writeStream, rect);
 
-	writeStream->writeUint32LE(MKTAG('B', 'I', 'T', 'D'));
-	writeStream->writeUint32LE(getBITDResourceSize());
-
-	if (_external) {
-		warning("BitmapCastMember::writeBITDResource: the bitmap is external, ignoring for now");
-		return 8;		// 8 for the tag and size
+	if (_cast->_version < kFileVer600) {
+		Movie::writeRect(writeStream, _boundingRect);
+		writeStream->writeUint16BE(_regY);
+		writeStream->writeUint16BE(_regX);
+		if (!isColor)
+			return;
+		writeStream->writeByte(0);
+	} else {
+		if (_cast->_version >= kFileVer700) {
+			writeStream->writeByte(_alphaThreshold);
+			writeStream->writeByte(0);
+		} else {
+			writeStream->writeUint16BE(0);
+		}
+		writeStream->writeUint16BE(_editVersion);
+		writeStream->writeSint16BE(_scrollPoint.y);
+		writeStream->writeSint16BE(_scrollPoint.x);
+		writeStream->writeUint16BE(_regY);
+		writeStream->writeUint16BE(_regX);
+		writeStream->writeByte(_updateFlags);
+		if (!isColor)
+			return;
 	}
 
-	// No compression for now
-	Graphics::Surface pixels;
-	Graphics::PixelFormat format;
-	format.bytesPerPixel = 1;
-	pixels.create(_pitch, _picture->_surface.h, format);
+	writeStream->writeByte(depth);
+	if (_cast->_version >= kFileVer500)
+		writeStream->writeSint16BE(_clut.member > 0 ? _cast->castLibToReference(_clut.castLib) : -1);
+	writeStream->writeSint16BE(_clut.member > 0 ? _clut.member : _clut.member + 1);	// Built-in ones
+}
 
-	debugC(5, kDebugSaving, "BitmapCastMember::writeBITDResource: Saving 'BITD' Resource: bitsPerPixel: %d, castId: %d", _bitsPerPixel, _castId);
-	for (int y = 0; y < _picture->_surface.h; y++) {
-		byte *ptr = (byte *)pixels.getBasePtr(0, y);
+// Without compression, Director knows it by the size
+void BitmapCastMember::writeMedia(Common::Array<SavedChunk> &media) {
+	if (!_isPictureChanged)
+		return;
+	load();
 
-		for (int x = 0; x < _picture->_surface.w;) {
-			uint32 color = 0;
+	const Graphics::Surface &surface = _picture->_surface;
+	const int depth = getSavedDepth(), pitch = getSavedPitch();
+	SavedChunk chunk;
+	chunk.tag = MKTAG('B', 'I', 'T', 'D');
+	chunk.data.resize(pitch * surface.h);
 
-			switch (_bitsPerPixel) {
-			case 1:
-				for (int c = 0; c < 8 && x < _picture->_surface.w; c++, x++) {
-					color += (*((byte *)_picture->_surface.getBasePtr(x, y))) & (1 << (7 - c));
-				}
-				*ptr = color; ptr++;
-				break;
-
-			case 2:
-				for (int c = 0; c < 4 && x < _picture->_surface.w; c++, x++) {
-					color += (*((byte *)_picture->_surface.getBasePtr(x, y)) & 0x3) << (2 * (3 - c));
-				}
-				*ptr = color; ptr++;
-				break;
-
-			case 4:
-				for (int c = 0; c < 2 && x < _picture->_surface.w; c++, x++) {
-					color += (*((byte *)_picture->_surface.getBasePtr(x, y)) & 0xF) << (4 * (1 - c));
-				}
-				*ptr = color; ptr++;
-				break;
-
-			case 8:
-				*ptr = *((byte *)_picture->_surface.getBasePtr(x, y));
-				ptr++; x++;
-				break;
-
-			case 16:
-				color = *((uint16 *)_picture->_surface.getBasePtr(x, y));
-				*ptr = color >> 8; ptr++;
-				*ptr = color & 0xFF; ptr++;
-				x++;
-				break;
-
-			case 32:
-				color = *((uint32 *)_picture->_surface.getBasePtr(x, y));
-				ptr++;		// Ignore the Alpha value
-				*ptr = (color >> 16) & 0xFF; ptr++;
-				*ptr = (color >> 8) & 0xFF; ptr++;
-				*ptr = color & 0xFF; ptr++;
-				x++;
-				break;
-
-			default:
-				x++;
-				break;
+	for (int y = 0; y < surface.h; y++) {
+		byte *row = &chunk.data[y * pitch];
+		for (int x = 0; x < surface.w; x++) {
+			const uint32 color = surface.getPixel(x, y);
+			if (depth <= 8) {
+				row[x * depth / 8] |= (color & ((1 << depth) - 1)) << (8 - depth - x * depth % 8);
+				continue;
+			}
+			byte a, r, g, b;
+			surface.format.colorToARGB(color, a, r, g, b);
+			if (depth == 16) {
+				WRITE_BE_UINT16(&row[x * 2], (r >> 3) << 10 | (g >> 3) << 5 | b >> 3);
+			} else {
+				WRITE_BE_UINT32(&row[x * 4], (uint32)a << 24 | r << 16 | g << 8 | b);
 			}
 		}
 	}
-
-	writeStream->write(pixels.getPixels(), _picture->_surface.h * _pitch);
-
-	if (debugChannelSet(7, kDebugSaving)) {
-		dumpFile("BitmapData", _castId, MKTAG('B', 'I', 'T', 'D'), (byte *)pixels.getPixels(), _picture->_surface.h * _pitch);
-	}
-	pixels.free();
-	return 0;
-}
-
-uint32 BitmapCastMember::getBITDResourceSize() {
-	if (_external) {
-		return 0;
-	}
-
-	// No compression for now
-	return _pitch * _picture->_surface.h;
+	media.push_back(chunk);
 }
 
 } // End of namespace Director

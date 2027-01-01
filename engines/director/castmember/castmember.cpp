@@ -28,6 +28,7 @@
 #include "director/castmember/castmember.h"
 #include "director/castmember/script.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/lingo-values.h"
 #include "director/util.h"
 
 namespace Director {
@@ -41,14 +42,6 @@ void EditInfo::read(Common::ReadStreamEndian *stream) {
 	// We're ignoring 2 bytes here
 	valid = true;
 	debugC(3, kDebugLoading, "  EditInfo: rect: [%s],  selStart: %d,  selEnd: %d,  version: %d,  rulerFlag: %d", rect.toString().c_str(), selStart, selEnd, version, rulerFlag);
-}
-
-void EditInfo::write(Common::WriteStream *stream) {
-	Movie::writeRect(stream, rect);
-	stream->writeUint32BE(selStart);
-	stream->writeUint32BE(selEnd);
-	stream->writeByte(version);
-	stream->writeByte(rulerFlag);
 }
 
 CastMember::CastMember(Cast *cast, uint16 castId, Common::SeekableReadStreamEndian &stream) : Object<CastMember>("CastMember") {
@@ -97,6 +90,13 @@ CastMember *CastMember::duplicate(Cast *cast, uint16 castId) {
 	return nullptr;
 }
 
+void CastMember::setEdited() {
+	_isEdited = true;
+	CastMemberInfo *info = g_director->getVersion() >= 800 && _cast ? getInfo() : nullptr;
+	if (info)
+		info->modifiedTime = LingoValues::getSystemTime();
+}
+
 void CastMember::setModified(bool modified) {
 	_modified = modified;
 	if (modified)
@@ -106,6 +106,9 @@ void CastMember::setModified(bool modified) {
 // Rounded to the nearest pixel
 Common::Point CastMember::scaleRegistrationOffset(int16 width, int16 height) {
 	const Common::Point offset = getRegistrationOffset();
+	if (width == _initialRect.width() && height == _initialRect.height())	// Also without any area
+		return offset;
+
 	const int srcW = MAX<int>(1, _initialRect.width()), srcH = MAX<int>(1, _initialRect.height());
 	const int x = offset.x * width, y = offset.y * height;
 
@@ -143,7 +146,7 @@ bool CastMember::hasProp(const Common::String &propName) {
 Datum CastMember::getProp(const Common::String &propName) {
 	if (g_director->getVersion() >= 700 && propName.equalsIgnoreCase("linked")) {
 		CastMemberInfo *info = _cast ? getInfo() : nullptr;
-		return Datum(info && !info->fileName.empty() ? 1 : 0);
+		return Datum(info && info->isLinked() ? 1 : 0);
 	}
 	if (g_director->getVersion() >= 700 && propName.equalsIgnoreCase("regPoint") && !hasField(kTheRegPoint))
 		return Datum(getRegistrationOffset());
@@ -172,12 +175,16 @@ bool CastMember::hasField(int field) {
 	case kTheCastLibNum:
 	case kTheCastType:
 	case kTheFileName:
+	case kTheComments:
+	case kTheCreationDate:
 	case kTheForeColor:
 	case kTheHeight:
 	case kTheHilite:
 	case kTheLoaded:
 	case kTheMediaReady:
 	case kTheModified:
+	case kTheModifiedBy:
+	case kTheModifiedDate:
 	case kTheMemberNum:
 	case kTheName:
 	case kTheNumber:
@@ -220,7 +227,7 @@ Datum CastMember::getField(int field) {
 		break;
 	case kTheFileName:
 		if (castInfo)
-			d = castInfo->fileName.empty() ? Common::String() : castInfo->directory + g_director->_dirSeparator + castInfo->fileName;
+			d = castInfo->isLinked() ? castInfo->directory + g_director->_dirSeparator + castInfo->fileName : Common::String();
 		break;
 	case kTheForeColor:
 		d = g_director->getColorIndex(getForeColor());
@@ -239,6 +246,20 @@ Datum CastMember::getField(int field) {
 		break;
 	case kTheModified:
 		d = (int)_isChanged;
+		break;
+	case kTheModifiedBy:
+		d = castInfo ? castInfo->modifiedBy : Common::String();
+		break;
+	case kTheComments:
+		d = castInfo ? castInfo->comments : Common::String();
+		break;
+	case kTheCreationDate:
+	case kTheModifiedDate:
+		if (castInfo) {
+			const uint32 time = field == kTheCreationDate ? castInfo->creationTime : castInfo->modifiedTime;
+			if (time)
+				d = LingoValues::getDate(time);
+		}
 		break;
 	case kTheName:
 		if (castInfo)
@@ -290,6 +311,8 @@ Datum CastMember::getField(int field) {
 
 void CastMember::setField(int field, const Datum &d) {
 	CastMemberInfo *castInfo = _cast->getCastMemberInfo(_castId);
+	if (!castInfo)
+		castInfo = _cast->addCastMemberInfo(_castId);
 
 	switch (field) {
 	case kTheBackColor:
@@ -300,13 +323,11 @@ void CastMember::setField(int field, const Datum &d) {
 		warning("BUILDBOT: CastMember::setField(): Attempt to set read-only field %s of cast %d", g_lingo->entity2str(field), _castId);
 		return;
 	case kTheFileName:
-		if (!castInfo) {
-			warning("CastMember::setField(): CastMember info for %d not found", _castId);
-			return;
-		} else {
+		{
 			Common::String rawPath = d.asString();
 			Common::String filename = getFileName(rawPath);
 			castInfo->fileName = filename;
+			castInfo->isImported = false;
 			castInfo->directory = rawPath.substr(0, MAX((uint)0, rawPath.size() - filename.size() - 1));
 			_needsReload = true;
 			setModified(true);
@@ -323,10 +344,6 @@ void CastMember::setField(int field, const Datum &d) {
 		setModified(true);
 		return;
 	case kTheName:
-		if (!castInfo) {
-			warning("CastMember::setField(): CastMember info for %d not found", _castId);
-			return;
-		}
 		castInfo->name = d.asString();
 		setModified(true);
 		_cast->rebuildCastNameCache();
@@ -343,10 +360,6 @@ void CastMember::setField(int field, const Datum &d) {
 		_purgePriority = CLIP<int>(d.asInt(), 0, 3);
 		return;
 	case kTheScriptText:
-		if (!castInfo) {
-			warning("CastMember::setField(): CastMember info for %d not found", _castId);
-			return;
-		}
 		{
 			ScriptType scriptType = kCastScript;
 			if (_type == kCastLingoScript)
@@ -354,7 +367,21 @@ void CastMember::setField(int field, const Datum &d) {
 			_cast->_lingoArchive->replaceCode(*d.u.s, scriptType, _castId);
 		}
 		castInfo->script = d.asString();
+		// The compiled one in the file is of the old text
+		castInfo->flags |= kCastInfoScriptChanged;
+		castInfo->scriptId = 0;
 		setModified(true);
+		return;
+	case kTheComments:
+		if (d.type != STRING)
+			g_lingo->lingoError("CastMember::setField(): String expected");
+		else if (castInfo)
+			castInfo->comments = d.asString();
+		return;
+	case kTheCreationDate:
+	case kTheModifiedBy:
+	case kTheModifiedDate:
+		g_lingo->lingoError("CastMember::setField(): Cannot set the %s", g_lingo->field2str(field));
 		return;
 	case kTheWidth:
 		warning("BUILDBOT: CastMember::setField(): Attempt to set read-only field \"%s\" of cast %d", g_lingo->field2str(field), _castId);
@@ -387,79 +414,78 @@ void CastMember::unload() {
 // Whereas _info_ is metadata (size, name, flags, etc.)
 // Some cast members have their _data_ as well as _info_ in this very 'CASt' resource, e.g. TextCastMember
 // Whereas some other have their _info_ in a 'CASt' resource and _data_ in a dedicated resource (e.g. PaletteCastMember has 'CLUT' resource)
-uint32 CastMember::writeCAStResource(Common::SeekableWriteStream *writeStream) {
-	uint32 castResourceSize = getCastResourceSize();
-
-	writeStream->writeUint32LE(MKTAG('C', 'A', 'S', 't'));
-	writeStream->writeUint32LE(castResourceSize);		// this is excluding the 'CASt' header and the size itself (- 8 bytes)
-
-	uint32 castDataToWrite = getCastDataSize();
-	uint32 castInfoToWrite = getCastInfoSize();
-
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		writeStream->writeUint16BE(castDataToWrite);
-		writeStream->writeUint32BE(castInfoToWrite);
-		writeStream->writeByte((uint8)_type);
-		castDataToWrite -= 1;
-
-		if (_flags1 != 0xFF) {					// In case of TextCastMember, this should be true
-			writeStream->writeByte(_flags1);
-			castDataToWrite -= 1;
-		}
-
-		// For cast members with dedicated resources for data, the castDataToWrite is zero
-		if (castDataToWrite) {
-			writeCastData(writeStream);
-		}
-
-		if (castInfoToWrite) {
-			_cast->writeCastInfo(writeStream, _castId);
-		}
-	} else if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1200) {
-		writeStream->writeUint32BE((uint32)_type);
-		writeStream->writeUint32BE(castInfoToWrite);
-		writeStream->writeUint32BE(castDataToWrite);
-
-		if (castInfoToWrite) {
-			_cast->writeCastInfo(writeStream, _castId);
-		}
-
-		// For cast members with dedicated resources for data, the castDataToWrite is zero
-		if (castDataToWrite) {
-			writeCastData(writeStream);
-		}
-	}
-	return 0;
+void CastMember::keepCastData(const byte *data, uint32 size) {
+	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES);
+	writeCastData(&stream);
+	_fileCastData = Common::Array<byte>(data, size);
+	_parsedCastData = Common::Array<byte>(stream.getData(), stream.size());
 }
 
-uint32 CastMember::getCastDataSize() {
-	return 0;
+// For duplicates. Those in other files need the file for as long as they are not saved
+void CastMember::copyMediaSource(const CastMember &source) {
+	if (_cast && source._cast && _cast->_version == source._cast->_version) {
+		_fileCastData = source._fileCastData;
+		_parsedCastData = source._parsedCastData;
+	}
+	_isEdited |= source.isEdited();
+	_mediaArchive = source._mediaArchive;
+	_mediaChildren = source._mediaChildren;
+	if (!_mediaArchive && source._cast) {
+		_mediaArchive = source._cast->getArchive();
+		_mediaChildren = source._children;
+	}
+}
+
+// The copy belongs to no cast library
+CastMember *CastMember::copyMedia() {
+	load();
+	CastMember *copy = duplicate(nullptr, 0);
+	if (copy)
+		copy->copyMediaSource(*this);
+	return copy;
+}
+
+void CastMember::writeCAStResource(Common::SeekableWriteStream *writeStream) {
+	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES), info(DisposeAfterUse::YES);
+	writeCastData(&stream);
+	Common::Array<byte> data(stream.getData(), stream.size());
+	if (data == _parsedCastData && !_fileCastData.empty()) {
+		data = _fileCastData;
+	} else if (data.size() == _parsedCastData.size()) {
+		// Only change what is different
+		for (uint i = 0; i < data.size() && i < _fileCastData.size(); i++) {
+			if (data[i] == _parsedCastData[i])
+				data[i] = _fileCastData[i];
+		}
+		for (uint i = data.size(); i < _fileCastData.size(); i++)
+			data.push_back(_fileCastData[i]);
+	}
+	_cast->writeCastInfo(&info, _castId);
+
+	const uint32 type = _sourceType != kCastTypeNull ? _sourceType : _type;
+	if (_cast->_version < kFileVer500) {
+		// The type and the flags belong to the data
+		const bool hasFlags = _flags1 != 0xFF || data.size();
+		writeStream->writeUint16BE(data.size() + 1 + hasFlags);
+		writeStream->writeUint32BE(info.size());
+		writeStream->writeByte(type);
+		if (hasFlags)
+			writeStream->writeByte(_flags1);
+		if (!data.empty())
+			writeStream->write(data.data(), data.size());
+		writeStream->write(info.getData(), info.size());
+	} else {
+		writeStream->writeUint32BE(type);
+		writeStream->writeUint32BE(info.size());
+		writeStream->writeUint32BE(data.size());
+		writeStream->write(info.getData(), info.size());
+		if (!data.empty())
+			writeStream->write(data.data(), data.size());
+	}
 }
 
 void CastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
 	warning("CastMember::writeCastData(): no writer for %s cast member %d", castType2str(_type), _castId);
-}
-
-// This is the info that is inside the 'CASt' resource
-uint32 CastMember::getCastInfoSize() {
-	return _cast->getCastInfoSize(_castId);
-}
-
-// getCastResourceSize only returns the size of the resource without the header
-uint32 CastMember::getCastResourceSize() {
-	uint32 headerSize = 0;
-
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		// Header size for director version 4
-		headerSize = 7;			// see Cast::loadCastData() for director version 4
-		if (_flags1 != 0xFF) {
-			headerSize += 1;
-		}
-	} else if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1200) {
-		headerSize = 12;		// See Cast::loadCastData() for director version 5
-	}
-
-	return headerSize + getCastInfoSize() + getCastDataSize();
 }
 
 } // End of namespace Director

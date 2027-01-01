@@ -55,6 +55,30 @@ bool DirectorEngine::pollEvent(Common::Event &event) {
 	return g_system->getEventManager()->pollEvent(event);
 }
 
+// Drops waiting input of the user. Tells if there was some for the scripts.
+bool DirectorEngine::flushInputEvents() {
+	Common::Array<Common::Event> others;
+	Common::Event event;
+	while (pollEvent(event)) {
+		if (event.type == Common::EVENT_KEYDOWN) {
+			_pressedKeys[event.kbd.keycode] = true;
+		} else if (event.type == Common::EVENT_KEYUP) {
+			_pressedKeys.erase(event.kbd.keycode);
+			if (_heldKey == event.kbd.keycode)
+				_heldKey = Common::KEYCODE_INVALID;
+		} else if (!Common::isMouseEvent(event)) {
+			others.push_back(event);
+		}
+	}
+	_injectedEvents = others;
+
+	bool result = _stage->getCurrentMovie() && _stage->getCurrentMovie()->flushInputEvents();
+	for (auto &it : _windowList)
+		if (it->getCurrentMovie() && it->getCurrentMovie()->flushInputEvents())
+			result = true;
+	return result;
+}
+
 bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager) {
 	debugC(9, kDebugEvents, "\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@");
 	debugC(9, kDebugEvents, "@@@@   Processing events");
@@ -100,6 +124,9 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
 
 		// We want to handle these events regardless.
 		switch (event.type) {
+		case Common::EVENT_MOUSEMOVE:
+			_isCursorObscured = false;
+			break;
 		case Common::EVENT_QUIT:
 			processEventQUIT();
 			if (captureClick)
@@ -165,10 +192,10 @@ bool Movie::processControlBar(const Common::Event &event) {
 	Common::Rect bar;
 	const Common::Array<Channel *> &channels = _score->_channels;
 
-	if (event.type == Common::EVENT_LBUTTONDOWN) {
+	if (event.type == Common::EVENT_LBUTTONDOWN && !_vm->_wm->isActivatingClick()) {
 		for (int i = (int)channels.size() - 1; i >= 0; i--) {
 			DigitalVideoCastMember *video = channels[i]->getControlBar(bar);
-			if (video && bar.contains(event.mouse)) {
+			if (video && bar.contains(event.mouse) && !video->ignoresControlBar(channels[i])) {
 				video->setChannel(channels[i]);
 				_controlBarChannel = i;
 				_controlBarDragged = video->clickControlBar(event.mouse.x - bar.left, bar.width());
@@ -213,11 +240,47 @@ bool Movie::leaveField() {
 	return true;
 }
 
+// Before Director 7 a held sprite goes to the mouse in every frame, also if that rests
+void Movie::dragHeldSprite() {
+	if (_vm->getVersion() >= 200 && _vm->getVersion() < 700 && _currentDraggedChannel && _currentDraggedChannel->_sprite->_moveable)
+		dragSprite(_window->getMousePos());
+}
+
 void Movie::dragSprite(const Common::Point &mousePos) {
 	const Common::Point pos = _currentDraggedChannel->constrainPosition(_draggingSpriteOffset + mousePos);
 	_currentDraggedChannel->setPosition(pos.x, pos.y);
 	_currentDraggedChannel->_sprite->_isDragged = true;
 	_currentDraggedChannel->setDirty();
+}
+
+void Movie::processRollovers() {
+	if (g_director->getVersion() < 500)
+		return;
+
+	if (g_director->getVersion() < 600) {
+		// In D5, these events are only generated if a mouse button is pressed
+		if (DT::isMouseInputIgnored() || g_system->getEventManager()->getButtonState() == 0)
+			return;
+	} else if (_lastMousePos != Common::Point(0, 0)) {
+		// Sprites can come to the mouse, too. The position is 0, 0 until the first event
+		_currentHoveredSpriteId = _score->getRolloverSpriteIDFromPos(_lastMousePos);
+	}
+
+	if (_currentHoveredSpriteId == _lastEnteredChannelId)
+		return;
+
+	const uint16 left = _lastEnteredChannelId;
+	_lastEnteredChannelId = _currentHoveredSpriteId;
+	if (left)
+		processEvent(kEventMouseLeave, left);
+	if (_lastEnteredChannelId)
+		processEvent(kEventMouseEnter, _lastEnteredChannelId);
+}
+
+// Since Director 7 also sprites without a text have the keyboard focus
+static uint16 getKeySprite() {
+	const uint16 active = g_director->getCurrentMovie()->getScore()->getSpriteIDOfActiveWidget();
+	return active || g_director->getVersion() < 700 ? active : MAX(TextXtra::getKeyboardFocus(), 0);
 }
 
 bool Movie::processSysEvent(Common::Event &event) {
@@ -240,7 +303,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 		else
 			spriteId = _score->getMouseSpriteIDFromPos(event.mouse);
 
-		_currentHoveredSpriteId = spriteId;
+		_currentHoveredSpriteId = g_director->getVersion() < 600 ? spriteId : _score->getRolloverSpriteIDFromPos(event.mouse);
 		_lastMousePos = event.mouse;
 	}
 
@@ -291,31 +354,6 @@ bool Movie::processSysEvent(Common::Event &event) {
 			}
 		}
 
-		// TODO: In the original, these events are generated only
-		// along with the kEventIdle event, see Window::isIdleDue()
-		if (g_director->getVersion() >= 500) {
-
-			// In D5, these events are only generated if a mouse button is pressed
-			if (g_director->getVersion() < 600)
-				if (g_system->getEventManager()->getButtonState() == 0)
-					return true;
-
-			if (spriteId > 0) {
-				if (spriteId != _lastEnteredChannelId) {
-					if (_lastEnteredChannelId) {
-						processEvent(kEventMouseLeave, _lastEnteredChannelId);
-					}
-
-					_lastEnteredChannelId = spriteId;
-					processEvent(kEventMouseEnter, spriteId);
-				}
-			} else {
-				if (_lastEnteredChannelId) {
-					processEvent(kEventMouseLeave, _lastEnteredChannelId);
-					_lastEnteredChannelId = 0;
-				}
-			}
-		}
 		return result;
 
 	case Common::EVENT_LBUTTONDOWN:
@@ -364,6 +402,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 			result = processInputEvent(ev, 0, pos);
 			if (ev == kEventMouseDown && g_director->getVersion() >= 700)
 				TextXtra::handleMouse(spriteId, pos, true);
+			if (ev == kEventMouseDown && spriteId && sc->_channels[spriteId]->_sprite->_cast)
+				sc->_channels[spriteId]->_sprite->_cast->processMouseDown(sc->_channels[spriteId]);
 
 			// D5 has special behavior here
 			if (g_director->getVersion() >= 500 && g_director->getVersion() < 600) {
@@ -413,26 +453,6 @@ bool Movie::processSysEvent(Common::Event &event) {
 
 	case Common::EVENT_KEYDOWN:
 		_vm->_pressedKeys[event.kbd.keycode] = true;
-		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
-		_vm->_key = event.kbd.keycode == Common::KEYCODE_KP_ENTER ? 3 : event.kbd.ascii;
-		// While most non-letter keys don't affect "the keyPress", there
-		// are some that do and (sadly) we have to account for that.
-		switch (event.kbd.keycode) {
-		case Common::KEYCODE_LEFT:
-			_vm->_key = 28;
-			break;
-		case Common::KEYCODE_RIGHT:
-			_vm->_key = 29;
-			break;
-		case Common::KEYCODE_UP:
-			_vm->_key = 30;
-			break;
-		case Common::KEYCODE_DOWN:
-			_vm->_key = 31;
-			break;
-		default:
-			break;
-		}
 		_vm->_keyFlags = event.kbd.flags;
 
 		if (event.kbd.keycode == Common::KEYCODE_LSHIFT || event.kbd.keycode == Common::KEYCODE_RSHIFT ||
@@ -442,20 +462,49 @@ bool Movie::processSysEvent(Common::Event &event) {
 			// modifier keys don't trigger a KEYDOWN event
 			return true;
 		}
+		_vm->_pressedKeyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+		_vm->_pressedKey = event.kbd.keycode == Common::KEYCODE_KP_ENTER ? 3 : event.kbd.ascii;
+		// While most non-letter keys don't affect "the keyPress", there
+		// are some that do and (sadly) we have to account for that.
+		switch (event.kbd.keycode) {
+		case Common::KEYCODE_LEFT:
+			_vm->_pressedKey = 28;
+			break;
+		case Common::KEYCODE_RIGHT:
+			_vm->_pressedKey = 29;
+			break;
+		case Common::KEYCODE_UP:
+			_vm->_pressedKey = 30;
+			break;
+		case Common::KEYCODE_DOWN:
+			_vm->_pressedKey = 31;
+			break;
+		default:
+			break;
+		}
 		_vm->_heldKey = event.kbd.keycode;
 
-		debugC(1, kDebugEvents, "Movie::processEvent(): movie '%s', keycode: %d", _macName.c_str(), _vm->_keyCode);
+		if (_window->_acceleratorTakesKeys) {
+			if (event.kbd.keycode == Common::KEYCODE_PERIOD && (event.kbd.flags & (Common::KBD_CTRL | Common::KBD_META)))
+				_window->_acceleratorTakesKeys = false;
+			return true;
+		}
+
+		debugC(1, kDebugEvents, "Movie::processEvent(): movie '%s', keycode: %d", _macName.c_str(), _vm->_pressedKeyCode);
 
 		_lastEventTime = g_director->getMacTicks();
 		_lastKeyTime = _lastEventTime;
 		if (_timeOutKeyDown)
 			_lastTimeOut = _lastEventTime;
 
-		result = processInputEvent(kEventKeyDown, sc->getSpriteIDOfActiveWidget());
+		result = processInputEvent(kEventKeyDown, getKeySprite());
 		if (result && event.kbd.keycode == Common::KEYCODE_TAB && leaveField())
 			result = false;
 		if (!sc->_acceptsKeysVW)
 			result = false;
+		// Hidden while text is typed in Director 2 to 4 for Mac, not in 6 and later
+		if (result && _vm->getVersion() < 500 && _vm->getPlatform() == Common::kPlatformMacintosh && _vm->_wm->getActiveWidget() && _vm->_wm->getActiveWidget()->isEditable())
+			_vm->_isCursorObscured = true;
 		g_director->loadSlowdownCooloff();
 		return result;
 
@@ -463,7 +512,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 		_vm->_pressedKeys.erase(event.kbd.keycode);
 		if (_vm->_heldKey == event.kbd.keycode)
 			_vm->_heldKey = Common::KEYCODE_INVALID;
-		result = processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
+		result = processInputEvent(kEventKeyUp, getKeySprite());
 		_vm->_keyFlags = event.kbd.flags;
 		return result;
 
@@ -481,6 +530,17 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 		if (_currentMovie && event.type == Common::EVENT_LBUTTONUP) {
 			_currentMovie->processEvent(kEventCloseWindow, 0);
 			setVisible(false);
+
+			// Later versions leave the other windows inactive
+			if (isMacDirector7()) {
+				const Common::List<Graphics::BaseMacWindow *> &windows = _wm->getWindowStack();
+				for (auto it = windows.reverse_begin(); it != windows.end(); --it) {
+					if ((*it)->isVisible() && *it != _vm->getStage()->getMacWindow()) {
+						_wm->setActiveWindow((*it)->getId());
+						break;
+					}
+				}
+			}
 
 			flag = true;
 		}
@@ -508,6 +568,9 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 			reset();
 			render(true);
 		}
+		return true;	// Not for the movie
+
+	case Graphics::kBorderCollapseButton:
 		return true;	// Not for the movie
 
 	case Graphics::kBorderResized:

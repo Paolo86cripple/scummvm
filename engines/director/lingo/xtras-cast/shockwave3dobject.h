@@ -26,6 +26,8 @@
 
 namespace Director {
 
+class Shockwave3DXtraCastMember;
+
 // Something in a 3D world, for example model("Logo"). Every access makes a new
 // object, they are equal if they stand for the same item.
 class Shockwave3DObject : public ValueObject<Shockwave3DObject> {
@@ -84,6 +86,8 @@ public:
 	static Datum find(const Common::SharedPtr<W3DWorld> &world, Type type, const Datum &id);
 	// An element of a list or another value with parts
 	static Datum getElement(const Datum &list, const Datum &index);
+	// Of a texture made for this. Returns false on errors.
+	static bool renderToTexture(Shockwave3DXtraCastMember &member, const W3DView &view, const Datum &texture);
 
 	// These report an error, and return VOID, if it is not possible
 	static Datum create(const Common::SharedPtr<W3DWorld> &world, Type type, const Common::Array<Datum> &args);
@@ -102,10 +106,19 @@ public:
 	void insertOverlay(bool isBackdrop, int index, const Datum *args);
 	void removeOverlay(bool isBackdrop, uint index);
 
+	struct PickOptions {
+		uint count = UINT_MAX;
+		bool isDetailed = false;
+		float maxDistance = 0;	// 0 for any
+		bool isLimited = false;	// Only the models of the list are found
+		Common::Array<Common::SharedPtr<W3DNode>> models;
+	};
+
 	// A list of models, or with isDetailed of what is known about each hit
-	static Datum makePicks(const Common::SharedPtr<W3DWorld> &world, const Common::Array<W3DPick> &picks, uint count, bool isDetailed);
-	// Gets the optional arguments: maximum number of models, #simple or #detailed
-	static bool getPickOptions(const Common::Array<Datum> &args, uint first, uint &count, bool &isDetailed);
+	static Datum makePicks(const Common::SharedPtr<W3DWorld> &world, const Common::Array<W3DPick> &picks, const PickOptions &options);
+	// Gets the optional arguments: maximum number of models, #simple or #detailed. Since D10 also
+	// a list of models, or a property list with all of them
+	static bool getPickOptions(const Common::Array<Datum> &args, uint first, PickOptions &options);
 	const Common::SharedPtr<W3DWorld> &getWorldPtr() const { return _world; }
 
 	static void initMethods();
@@ -122,6 +135,7 @@ public:
 	bool getListCount(const Common::String &propName, int &count) const;
 	// Returns false if it is not one made by newMesh()
 	bool buildMesh();
+	bool scaleDownTexture();
 	bool generateNormals(bool isSmooth);
 	// Returns false if it is not a face of the modifier meshDeform
 	bool getFaceVertices(Datum &list) const;
@@ -159,6 +173,7 @@ private:
 	Common::Array<Common::String> getModifiers() const;	// Of a model
 	Datum makeObject(Type type, const Common::SharedPtr<W3DItem> &item) const;
 	Datum makeNode(const Common::SharedPtr<W3DNode> &node) const;
+	Common::Array<Datum> getAllShaders() const;	// See _allShadersOf
 	W3DLight *getLight() const;
 	W3DOverlay *getOverlay() const;	// nullptr if it does not exist any more
 	W3DParticles &particles() const { return static_cast<W3DModelResource &>(*_item).particles; }
@@ -194,6 +209,7 @@ private:
 	Common::SharedPtr<W3DWorld> _world;
 	Type _type;
 	Common::SharedPtr<W3DItem> _item;
+	Common::SharedPtr<W3DNode> _allShadersOf;	// The model, if this stands for all of its shaders
 	uint _index = 0;	// Of an overlay, a bone, a face of a mesh or a layer of it, or of a deformed mesh
 	uint _layer = 0;	// Of a face, or a deformed mesh
 	uint _face = 0;		// Of a deformed mesh

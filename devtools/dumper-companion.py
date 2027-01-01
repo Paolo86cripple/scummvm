@@ -18,11 +18,15 @@
 from __future__ import annotations
 
 import argparse
+import bz2
+import codecs
 import hashlib
 import logging
 import os
+import plistlib
 import re
 import sys
+import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "contrib/pycdlib"))
 
@@ -31,11 +35,12 @@ import urllib.request
 import zipfile
 import struct
 from binascii import crc_hqx
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from enum import Enum
 from io import BytesIO, IOBase, StringIO
 from pathlib import Path
 from struct import pack, unpack
+from types import SimpleNamespace
 from typing import Any, Optional, Dict, List
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -95,12 +100,14 @@ decode_map = {
 
 SPECIAL_SYMBOLS = '/":*|\\?%<>\x7f'
 APPLE_PM_SIGNATURE = b"PM"
+MFS_SIGNATURE = b"\xd2\xd7"
 SECTOR_SIZE = 512
 CCD_SECTOR_SIZE = 2352
 CCD_DATA_SIZE = 2048
 CCD_MODE_OFFSET = 15
 CCD_MODE1_DATA_OFFSET = 16
 CCD_MODE2_DATA_OFFSET = 24
+RAW_SECTOR_SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
 BUFFERLEN = 102400
 SIZE_OF_BLOCK = 2048
 DIR_HEAD_TYPE = ">IIIII"
@@ -364,6 +371,7 @@ def probe_iso(args: argparse.Namespace) -> None:
     args.log = "INFO"
     args.nopunycode = False
     args.japanese = False
+    args.file = None
     if fs in [FileSystem.hybrid, FileSystem.iso9660]:
         args.extension = check_extension(args)
         print("Detected extension:", args.extension.value)
@@ -395,16 +403,144 @@ def check_japanese(args: argparse.Namespace) -> bool:
         return False
 
 
+ISO_NAMES: Dict[str, bytes] = {}
+
+
+def decode_iso_japanese(name: bytes, errors: str = "strict") -> tuple[str, int]:
+    """Shift-JIS, or MacJapanese for the characters which only the Macintosh has"""
+    name = bytes(name)
+    try:
+        text = name.decode("shift_jis")
+    except UnicodeDecodeError:
+        text = decode_macjapanese(name)
+    # pycdlib finds a file by its encoded name
+    ISO_NAMES[text] = name
+    return text, len(name)
+
+
+def encode_iso_japanese(text: str, errors: str = "strict") -> tuple[bytes, int]:
+    return ISO_NAMES.get(text) or text.encode("shift_jis"), len(text)
+
+
+codecs.register(
+    lambda name: codecs.CodecInfo(encode_iso_japanese, decode_iso_japanese, name=name)
+    if name == "iso_japanese"
+    else None
+)
+
+
+class SessionFile:
+    """
+    ISO9660 image of a later session of a disc
+
+    Its addresses count from the beginning of the disc, but the file only
+    starts with the session.
+    """
+
+    def __init__(self, f: IOBase, first_sector: int) -> None:
+        self.f = f
+        self.start = first_sector * SIZE_OF_BLOCK
+        # The volume descriptors are read from their place in the file
+        self.shift = 0
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        if whence == os.SEEK_SET:
+            self.shift = self.start if offset >= self.start else 0
+            offset -= self.shift
+        elif whence == os.SEEK_END:
+            self.shift = self.start
+        return self.f.seek(offset, whence) + self.shift
+
+    def tell(self) -> int:
+        return self.f.tell() + self.shift
+
+    def read(self, size: int = -1) -> bytes:
+        return self.f.read(size)
+
+
+def find_session_start(f: IOBase) -> int:
+    """First sector of the session in an ISO9660 image, 0 for a whole disc"""
+    f.seek(16 * SIZE_OF_BLOCK)
+    descriptor = f.read(SIZE_OF_BLOCK)
+    if descriptor[:6] != b"\x01CD001":
+        return 0
+    path_table = unpack("<I", descriptor[140:144])[0]
+    # The path table begins with the root directory
+    record = b"\x01\x00" + descriptor[158:162] + b"\x01\x00"
+    for sector in [path_table, *range(16, min(path_table, 512))]:
+        f.seek(sector * SIZE_OF_BLOCK)
+        if f.read(len(record)) == record:
+            return path_table - sector
+    return 0
+
+
+def open_iso(iso: pycdlib.PyCdlib, f: IOBase) -> IOBase | SessionFile:
+    """Open the ISO9660 image, and return the file for direct access to its sectors"""
+    start = find_session_start(f)
+    volume = SessionFile(f, start) if start else f
+    iso.open_fp(volume)
+    return volume
+
+
+def find_associated_files(
+    volume: IOBase | SessionFile, directory: Any
+) -> Dict[bytes, machfs.File]:
+    """
+    Resource forks in an ISO9660 directory
+
+    The resource fork of a Macintosh file is an 'associated file': it has the
+    same name and stands directly before the data. Type, creator and flags are
+    in the field AA of the record.
+    """
+    forks: Dict[bytes, machfs.File] = {}
+    volume.seek(directory.extent_location() * SIZE_OF_BLOCK)
+    data = volume.read(directory.get_data_length())
+    position = 0
+    previous = None
+    while position < len(data):
+        length = data[position]
+        if not length:
+            # Records do not cross sectors
+            position += SIZE_OF_BLOCK - position % SIZE_OF_BLOCK
+            continue
+        record = data[position : position + length]
+        position += length
+        name = record[33 : 33 + record[32]]
+        if previous and not record[25] & 4 and previous[0] == name:
+            _, extent, size = previous
+            file = machfs.File()
+            volume.seek(extent * SIZE_OF_BLOCK)
+            file.rsrc = volume.read(size)
+            system_use = record[33 + record[32] + (1 - record[32] % 2) :]
+            if system_use[:4] == b"AA\x0e\x02":
+                # Some discs lack the last byte of the flags
+                info = system_use[4:14].ljust(10, b"\0")
+                file.type, file.creator, file.flags = unpack(">4s4sH", info)
+            forks[name] = file
+        previous = None
+        if record[25] & 4 and not record[25] & 0x82:
+            extent, size = unpack("<I4xI", record[2:14])
+            if size:
+                previous = (name, extent + record[1], size)
+    return forks
+
+
 def check_extension(args: argparse.Namespace) -> Extension:
     iso = pycdlib.PyCdlib()  # type: ignore
-    try:
-        iso.open(args.src)
-    except Exception:
-        return Extension.none
-    udf = iso.has_udf()
-    rr = iso.has_rock_ridge()
-    joliet = iso.has_joliet()
-    iso.close()
+    with open(args.src, "rb") as f:
+        try:
+            open_iso(iso, f)
+        except Exception:
+            return Extension.none
+        udf = iso.has_udf()
+        # Discs written by Mac OS X are marked as Rock Ridge, but have no such names
+        rr = iso.has_rock_ridge() and all(
+            child.rock_ridge and child.rock_ridge.name()
+            for child in iso.list_children(iso_path="/")
+            if not child.is_dot() and not child.is_dotdot()
+        )
+        joliet = iso.has_joliet()
+        iso.close()
     if udf:
         return Extension.udf
     if rr:
@@ -511,7 +647,9 @@ def check_fs(iso: str) -> FileSystem:
 
     # ISO Primary Volume Descriptor
     f.seek(64 * SECTOR_SIZE)
-    if f.read(6) == b"\x01CD001":
+    descriptor = f.read(140)
+    # Some Macintosh discs have an empty volume without a path table
+    if descriptor[:6] == b"\x01CD001" and any(descriptor[132:140]):
         # print("Found ISO PVD")
         disk_formats.append(FileSystem.iso9660)
 
@@ -542,7 +680,7 @@ def check_fs(iso: str) -> FileSystem:
                 break
 
     # Mac-only disc
-    elif mac_3 == b"BD" or mac_1 == b"ER":
+    elif mac_3 in (b"BD", MFS_SIGNATURE) or mac_1 == b"ER":
         # (mac_1 == b"LK" and mac_3 == b"BD") is only for bootable volumes
         disk_formats.append(FileSystem.hfs)
     # Mac-only disc
@@ -568,10 +706,16 @@ def convert_ccd_to_iso(img_path: Path, iso_path: Path) -> None:
     The converter strips CloneCD sector headers and writes
     the 2048-byte sector payload expected by ISO9660 tools.
     """
+    os.makedirs(iso_path.parent, exist_ok=True)
     with open(img_path, "rb") as src, open(iso_path, "wb") as dst:
         while chunk := src.read(CCD_SECTOR_SIZE):
             if len(chunk) != CCD_SECTOR_SIZE:
                 raise ValueError("Incomplete CCD sector")
+            if not chunk.startswith(RAW_SECTOR_SYNC):
+                # Audio tracks can stand before or after the data
+                if dst.tell():
+                    break
+                continue
             mode = chunk[CCD_MODE_OFFSET]
 
             if mode == 1:
@@ -592,6 +736,9 @@ def convert_ccd_to_iso(img_path: Path, iso_path: Path) -> None:
                 raise ValueError(
                     "Session marker found; only first session is supported"
                 )
+            elif mode & 0xE0:
+                # Run-in and run-out blocks between two recordings
+                dst.write(bytes(CCD_DATA_SIZE))
             else:
                 raise ValueError(
                     f"Unsupported sector mode {mode}"
@@ -682,9 +829,17 @@ def convert_cue_to_iso(cue_path: Path, iso_path: Path) -> None:
     print(f"Parsed {len(tracks)} tracks from CUE")
     os.makedirs(iso_path.parent, exist_ok=True)
     data_track_extracted = False
+    hidden_track = None
+    one_file = len({track.file for track in tracks}) == 1
 
     for i, track in enumerate(tracks):
         bin_path = cue_path.parent / track.file
+        if not bin_path.exists() and one_file:
+            # Both files were renamed, but not the name in the CUE sheet
+            for suffix in (bin_path.suffix, ".bin", ".img", ".iso"):
+                if cue_path.with_suffix(suffix).exists():
+                    bin_path = cue_path.with_suffix(suffix)
+                    break
 
         if not bin_path.exists():
             logging.warning(f"Associated BIN file not found: {bin_path}")
@@ -732,6 +887,11 @@ def convert_cue_to_iso(cue_path: Path, iso_path: Path) -> None:
             payload_size = 2352
             out_path = iso_path.parent / f"{cue_path.stem}_track_{track.number:02d}.wav"
             is_audio = True
+            if i == 0 and start_sector:
+                # Some enhanced CDs hide the data in the pause before the first track
+                with open(bin_path, "rb") as src:
+                    if src.read(len(RAW_SECTOR_SYNC)) == RAW_SECTOR_SYNC:
+                        hidden_track = (bin_path, start_sector * sector_size)
         else:
             logging.warning(f"Skipping unsupported track type: {track.type}")
             continue
@@ -770,6 +930,11 @@ def convert_cue_to_iso(cue_path: Path, iso_path: Path) -> None:
 
                 payload = chunk[data_offset : data_offset + payload_size]
                 dst.write(payload)
+    if not data_track_extracted and hidden_track:
+        print(f"Extracting the data before the first track -> {iso_path.name}")
+        convert_track_to_iso(hidden_track[0], iso_path, 0, hidden_track[1], 2352)
+    elif not data_track_extracted:
+        raise ValueError(f"No data track found with {cue_path}")
     print("Done")
 
 @dataclass
@@ -1100,6 +1265,284 @@ def convert_mds_to_iso(mds_path: Path, iso_path: Path) -> None:
     print("Done")
 
 
+def find_macbinary_forks(
+    head: bytes, size: int
+) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+    """Start and end of the data and of the resource fork in a MacBinary file"""
+    if len(head) < 128 or head[0] or head[74] or head[82] or not 0 < head[1] < 64:
+        return None
+    data_size, rsrc_size = unpack(">II", head[83:91])
+    rsrc = 128 + data_size + -data_size % 128
+    if not data_size + rsrc_size or max(128 + data_size, rsrc + rsrc_size) > size:
+        return None
+    return (128, 128 + data_size), (rsrc, rsrc + rsrc_size)
+
+
+def find_ndif_table(path: Path) -> Optional[tuple[int, bytes]]:
+    """
+    Start of the data and table of blocks of a DiskCopy 6 image (NDIF)
+
+    The table is the resource 'bcem', in the resource fork of the file.
+    """
+    with open(path, "rb") as f:
+        size = f.seek(0, 2)
+        f.seek(0)
+        if forks := find_macbinary_forks(f.read(128), size):
+            start = forks[0][0]
+            f.seek(forks[1][0])
+            rsrc = f.read(forks[1][1] - forks[1][0])
+        elif has_resource_fork(os.fsencode(path.parent), os.fsencode(path.name)):
+            start = 0
+            rsrc = (path / "..namedfork/rsrc").read_bytes()
+        else:
+            return None
+    if len(rsrc) < 16:
+        return None
+    data_offset, map_offset = unpack(">II", rsrc[:8])
+    types = map_offset + unpack(">H", rsrc[map_offset + 24 : map_offset + 26])[0]
+    for i in range((unpack(">H", rsrc[types : types + 2])[0] + 1) & 0xFFFF):
+        kind, _, references = unpack(">4sHH", rsrc[types + 2 + 8 * i : types + 10 + 8 * i])
+        if kind == b"bcem":
+            reference = types + references
+            offset = unpack(">I", rsrc[reference + 4 : reference + 8])[0] & 0xFFFFFF
+            table = data_offset + offset
+            length = unpack(">I", rsrc[table : table + 4])[0]
+            return start, rsrc[table + 4 : table + 4 + length]
+    return None
+
+
+def decompress_adc(data: bytes) -> bytes:
+    """Apple Data Compression"""
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        code = data[i]
+        if code & 0x80:
+            length = (code & 0x7F) + 1
+            out += data[i + 1 : i + 1 + length]
+            i += 1 + length
+            continue
+        if code & 0x40:
+            length = (code & 0x3F) + 4
+            start = len(out) - 1 - (data[i + 1] << 8 | data[i + 2])
+            i += 3
+        else:
+            length = (code >> 2) + 3
+            start = len(out) - 1 - ((code & 3) << 8 | data[i + 1])
+            i += 2
+        if start < 0:
+            raise ValueError("Damaged data in a compressed image")
+        # The copy may overlap with its own output
+        chunk = out[start : start + length]
+        while len(chunk) < length:
+            chunk += chunk[: length - len(chunk)]
+        out += chunk
+    return bytes(out)
+
+
+def convert_ndif_to_iso(
+    image_path: Path, iso_path: Path, start: int, table: bytes
+) -> None:
+    """Unpack a compressed image of DiskCopy 6"""
+    os.makedirs(iso_path.parent, exist_ok=True)
+    blocks = list(struct.iter_unpack(">IIi", table[128:]))
+    data_offset = unpack(">I", table[76:80])[0]
+    with open(image_path, "rb") as src, open(iso_path, "wb") as dst:
+        for (sector, offset, size), following in zip(blocks, blocks[1:]):
+            kind = sector & 0xFF
+            length = ((following[0] >> 8) - (sector >> 8)) * SECTOR_SIZE
+            src.seek(start + data_offset + offset)
+            if kind == 0:
+                data = bytes(length)
+            elif kind == 2:
+                data = src.read(length)
+            elif kind == 0x83:
+                data = decompress_adc(src.read(size))
+            else:
+                raise ValueError(f"Unsupported compression {kind:x} in {image_path}")
+            if len(data) != length:
+                raise ValueError(f"Damaged block at sector {sector >> 8} in {image_path}")
+            dst.write(data)
+
+
+def find_nero_track(f: IOBase, size: int) -> Optional[tuple[int, int, int]]:
+    """
+    Start, end and sector size of the first data track in a Nero image
+
+    The chunks with the description of the tracks are at the end of the file.
+    """
+    f.seek(size - 12)
+    footer = f.read(12)
+    if footer[:4] == b"NER5":
+        f.seek(unpack(">Q", footer[4:])[0])
+    elif footer[4:8] == b"NERO":
+        f.seek(unpack(">I", footer[8:])[0])
+    else:
+        return None
+
+    while len(head := f.read(8)) == 8 and head[:4] != b"END!":
+        name, length = unpack(">4sI", head)
+        data = f.read(length)
+        if name in (b"DAOX", b"DAOI"):  # disc at once
+            layout = ">12xHB3xQQQ" if name == b"DAOX" else ">12xHB3xIII"
+            data = data[22:]
+        elif name in (b"ETN2", b"ETNF"):  # track at once
+            layout = ">QQ3xB12x" if name == b"ETN2" else ">II3xB8x"
+        else:
+            continue
+        record = struct.calcsize(layout)
+        for track in struct.iter_unpack(layout, data[: len(data) // record * record]):
+            if name in (b"DAOX", b"DAOI"):
+                sector_size, mode, _, start, end = track
+            else:
+                start, length, mode = track
+                sector_size = {0: 2048, 2: 2048, 3: 2336, 15: 2448, 17: 2448}.get(
+                    mode, 2352
+                )
+                end = start + length
+            if mode not in (7, 16):  # audio
+                return start, end, sector_size
+    raise ValueError("No data track found in the Nero image")
+
+
+def find_data_track(path: Path) -> Optional[tuple[int, int, int]]:
+    """
+    Start, end and sector size of the data in an image without a description
+
+    Returns None when the file is not an image with raw sectors or a header.
+    """
+    with open(path, "rb") as f:
+        size = f.seek(0, 2)
+        if size < SIZE_OF_BLOCK * 17:
+            return None
+        if track := find_nero_track(f, size):
+            return track
+
+        f.seek(0)
+        head = f.read(8192)
+        start = 0
+        if head[:17] == b"MEDIA DESCRIPTOR\x02":  # MDX, MDS and MDF in one file
+            start, size = 64, min(unpack("<Q", head[48:56])[0], size)
+        elif forks := find_macbinary_forks(head, size):
+            start, size = forks[0]
+        disk_copy = unpack(">II8x2xH", head[64:84])  # Apple DiskCopy 4.2
+        if head[0] < 64 and disk_copy[2] == 0x100 and sum(disk_copy[:2]) + 84 == size:
+            return 84, 84 + disk_copy[0], SIZE_OF_BLOCK
+        if head[start : start + 12] == RAW_SECTOR_SYNC:
+            # Subchannel data makes the sectors longer
+            sector_size = head.find(RAW_SECTOR_SYNC, start + 12) - start
+            if sector_size not in (2352, 2368, 2448):
+                raise ValueError(f"Unsupported size of raw sectors in {path}")
+            return start, size, sector_size
+        return (start, size, SIZE_OF_BLOCK) if start else None
+
+
+def convert_track_to_iso(
+    path: Path, iso_path: Path, start: int, end: int, sector_size: int
+) -> None:
+    """Write the 2048-byte payload of all sectors of a data track into an ISO image"""
+    os.makedirs(iso_path.parent, exist_ok=True)
+    with open(path, "rb") as src, open(iso_path, "wb") as dst:
+        src.seek(start)
+        if sector_size == SIZE_OF_BLOCK:
+            while chunk := src.read(min(BUFFERLEN, end - src.tell())):
+                dst.write(chunk)
+            return
+        for _ in range((end - start) // sector_size):
+            chunk = src.read(sector_size)
+            if len(chunk) < sector_size:
+                logging.warning(f"Reached early EOF on {path}")
+                break
+            if sector_size == 2336:
+                offset = CCD_MODE2_DATA_OFFSET - CCD_MODE1_DATA_OFFSET
+            elif chunk[CCD_MODE_OFFSET] == 2:
+                offset = CCD_MODE2_DATA_OFFSET
+            else:
+                offset = CCD_MODE1_DATA_OFFSET
+            dst.write(chunk[offset : offset + CCD_DATA_SIZE])
+
+
+def convert_isz_to_iso(isz_path: Path, iso_path: Path) -> None:
+    """Unpack a compressed ISO image of UltraISO"""
+    os.makedirs(iso_path.parent, exist_ok=True)
+    with open(isz_path, "rb") as src, open(iso_path, "wb") as dst:
+        header = unpack("<4sBBIHIBqIIBBIII", src.read(47))
+        sector_size, sectors, encryption, segment_size = header[4:8]
+        blocks, block_size, pointer_size, _, pointers, _, data = header[8:]
+        if encryption:
+            raise ValueError(f"{isz_path} is encrypted")
+        if segment_size:
+            raise ValueError(f"{isz_path} is split into several files")
+        if not pointers:
+            raise ValueError(f"No table of blocks in {isz_path}")
+
+        src.seek(pointers)
+        table = src.read(blocks * pointer_size)
+        # The table is stored with an exclusive or
+        table = bytes(b ^ b"\xb6\x8c\xa5\xde"[i % 4] for i, b in enumerate(table))
+        left = sector_size * sectors
+        src.seek(data)
+        for i in range(blocks):
+            pointer = int.from_bytes(
+                table[i * pointer_size : (i + 1) * pointer_size], "little"
+            )
+            kind = pointer >> (pointer_size * 8 - 2)
+            length = pointer & ((1 << (pointer_size * 8 - 2)) - 1)
+            size = min(block_size, left)
+            block = src.read(length) if kind else bytes(size)
+            if kind == 2:
+                block = zlib.decompress(block)
+            elif kind == 3:
+                # The signature of bzip2 is changed
+                block = bz2.decompress(b"BZh" + block[3:])
+            if len(block) != size:
+                raise ValueError(f"Damaged block {i} in {isz_path}")
+            dst.write(block)
+            left -= size
+
+
+def is_dmg(path: Path) -> bool:
+    """Check for the trailer of Apple's compressed disk images"""
+    with open(path, "rb") as f:
+        if f.seek(0, 2) < SECTOR_SIZE:
+            return False
+        f.seek(-SECTOR_SIZE, 2)
+        return f.read(4) == b"koly"
+
+
+def convert_dmg_to_iso(dmg_path: Path, iso_path: Path) -> None:
+    """Unpack a disk image (UDIF) of Mac OS X"""
+    os.makedirs(iso_path.parent, exist_ok=True)
+    with open(dmg_path, "rb") as src, open(iso_path, "wb") as dst:
+        src.seek(-SECTOR_SIZE, 2)
+        trailer = src.read(SECTOR_SIZE)
+        data_fork = unpack(">Q", trailer[24:32])[0]
+        xml_offset, xml_size = unpack(">QQ", trailer[216:232])
+        if not xml_size:
+            raise ValueError(f"No table of blocks in {dmg_path}")
+        src.seek(xml_offset)
+        tables = plistlib.loads(src.read(xml_size))["resource-fork"]["blkx"]
+        for table in (entry["Data"] for entry in tables):
+            first_sector, _, data_offset = unpack(">QQQ", table[8:32])
+            for kind, sector, sectors, offset, size in struct.iter_unpack(
+                ">I4xQQQQ", table[204:]
+            ):
+                src.seek(data_fork + data_offset + offset)
+                dst.seek((first_sector + sector) * SECTOR_SIZE)
+                if kind in (0, 2):  # zeroes
+                    dst.write(bytes(sectors * SECTOR_SIZE))
+                elif kind == 1:
+                    dst.write(src.read(size))
+                elif kind == 0x80000004:
+                    dst.write(decompress_adc(src.read(size)))
+                elif kind == 0x80000005:
+                    dst.write(zlib.decompress(src.read(size)))
+                elif kind == 0x80000006:
+                    dst.write(bz2.decompress(src.read(size)))
+                elif kind not in (0x7FFFFFFE, 0xFFFFFFFF):  # comment, end
+                    raise ValueError(f"Unsupported compression {kind:x} in {dmg_path}")
+
+
 def extract_iso(args: argparse.Namespace) -> None:
     temp_iso = None
     try:
@@ -1135,6 +1578,45 @@ def extract_iso(args: argparse.Namespace) -> None:
             convert_mds_to_iso(
                 args.src,
                 temp_iso
+            )
+
+            args.src = temp_iso
+        elif args.src.suffix.lower() == ".isz":
+            temp_iso = args.dir / f"{args.src.name}.iso"
+
+            convert_isz_to_iso(
+                args.src,
+                temp_iso
+            )
+
+            args.src = temp_iso
+        elif is_dmg(args.src):
+            temp_iso = args.dir / f"{args.src.name}.iso"
+
+            convert_dmg_to_iso(
+                args.src,
+                temp_iso
+            )
+
+            args.src = temp_iso
+        elif ndif := find_ndif_table(args.src):
+            temp_iso = args.dir / f"{args.src.name}.iso"
+
+            convert_ndif_to_iso(
+                args.src,
+                temp_iso,
+                *ndif
+            )
+
+            args.src = temp_iso
+        elif track := find_data_track(args.src):
+            # The image itself may end with .iso, so keep its extension
+            temp_iso = args.dir / f"{args.src.name}.iso"
+
+            convert_track_to_iso(
+                args.src,
+                temp_iso,
+                *track
             )
 
             args.src = temp_iso
@@ -1187,6 +1669,43 @@ def extract_iso(args: argparse.Namespace) -> None:
             and temp_iso.exists()
         ):
             temp_iso.unlink()
+
+
+def read_mfs(vol: machfs.Volume, data: bytes) -> None:
+    """Read an MFS volume, the file system before HFS. It has no real folders"""
+    directory, sectors, blocks, block_size, _, first = unpack(">HHHIIH", data[1038:1054])
+    # 12 bits for each block: the next one, or 1 at the end of the file
+    table = data[1024 + 64 :]
+
+    def read_fork(block: int, size: int) -> bytes:
+        fork = b""
+        while len(fork) < size:
+            if not 2 <= block < blocks + 2:
+                raise ValueError("Broken file in an MFS volume")
+            start = first * SECTOR_SIZE + (block - 2) * block_size
+            fork += data[start : start + block_size]
+            position = (block - 2) * 3 // 2
+            entry = unpack(">H", table[position : position + 2])[0]
+            block = entry & 0xFFF if block & 1 else entry >> 4
+        return fork[:size]
+
+    position = directory * SECTOR_SIZE
+    end = position + sectors * SECTOR_SIZE
+    while position < end:
+        if not data[position] & 0x80:
+            # Entries do not cross sectors
+            position += SECTOR_SIZE - position % SECTOR_SIZE
+            continue
+        file = machfs.File()
+        file.type, file.creator, file.flags = unpack(">4s4sH", data[position + 2 : position + 12])
+        block, size = unpack(">HI", data[position + 22 : position + 28])
+        file.data = read_fork(block, size)
+        block, size = unpack(">HI", data[position + 32 : position + 38])
+        file.rsrc = read_fork(block, size)
+        file.crdate, file.mddate = unpack(">II", data[position + 42 : position + 50])
+        length = data[position + 50]
+        vol[data[position + 51 : position + 51 + length].decode("mac_roman")] = file
+        position += (51 + length + 1) & ~1
 
 
 def extract_volume_hfs(args: argparse.Namespace) -> None:
@@ -1246,8 +1765,48 @@ def extract_volume_hfs(args: argparse.Namespace) -> None:
                 extract_partition(args, vol)
         else:
             f.seek(0)
-            vol.read(f.read())
+            data = f.read()
+            if data[1024:1026] == MFS_SIGNATURE:
+                read_mfs(vol, data)
+            else:
+                vol.read(data)
             extract_partition(args, vol)
+
+
+def get_record_time(record: Any) -> float:
+    """Modification time of a file or directory in ISO9660 or UDF"""
+    if hasattr(record, "mod_time"):  # UDF
+        date = record.mod_time
+        zone = 0 if date.tz == -2047 else date.tz  # not specified
+        fields = (date.year, date.month, date.day)
+    else:
+        date = record.date
+        zone = date.gmtoffset * 15
+        fields = (date.years_since_1900 + 1900, date.month, date.day_of_month)
+    stamp = datetime(*fields, date.hour, date.minute, date.second, tzinfo=timezone.utc)
+    return stamp.timestamp() - zone * 60
+
+
+def replace_slashes(directory: Any) -> bool:
+    """
+    Replace the slashes in the names below an ISO9660 directory by colons
+
+    Names from a Macintosh can have slashes but no colons. pycdlib would take
+    a slash for the end of a directory name.
+    """
+    found = False
+    for child in directory.children:
+        if child.is_dot() or child.is_dotdot():
+            continue
+        if b"/" in child.file_ident:
+            child.file_ident = child.file_ident.replace(b"/", b":")
+            child._printable_name = child.file_ident
+            found = True
+        if child.is_dir() and replace_slashes(child):
+            found = True
+    if found:
+        directory.children.sort()
+    return found
 
 
 def extract_volume_iso(args: argparse.Namespace) -> None:
@@ -1267,7 +1826,8 @@ def extract_volume_iso(args: argparse.Namespace) -> None:
         logging.info(f"Loading {source_volume} ...")
 
     iso = pycdlib.PyCdlib()  # type: ignore
-    iso.open(source_volume)
+    image = open(source_volume, "rb")
+    volume = open_iso(iso, image)
 
     output_dir = str(args.dir)
 
@@ -1280,29 +1840,53 @@ def extract_volume_iso(args: argparse.Namespace) -> None:
     else:
         path_type = "udf_path"
 
-    arg = {path_type: "/"}
+    # The HFS volume of a hybrid disc has the resource forks anyway
+    want_forks = check_fs(source_volume) == FileSystem.iso9660 and path_type != "udf_path"
 
-    if japanese:
-        arg["encoding"] = "shift_jis"
+    arg = {path_type: "/"}
+    slashes = path_type == "iso_path" and replace_slashes(iso.get_record(**arg))
+
+    def encode_name(name: str) -> str:
+        return punyencode(name.replace(":", "/") if slashes else name)
+
+    # Joliet and UDF have Unicode names
+    if path_type in ("iso_path", "rr_path"):
+        if japanese:
+            arg["encoding"] = "iso_japanese"
+        else:
+            try:
+                for _ in iso.walk(**arg):
+                    pass
+            except UnicodeDecodeError:
+                # Mastered on a Macintosh without converting the names
+                arg["encoding"] = "mac_roman"
 
     for dirname, dirlist, filelist in iso.walk(**arg):
-        if punyencode:
-            pwd = output_dir + punyencode_filename(dirname)
+        if dopunycode:
+            pwd = os.path.join(output_dir, *map(encode_name, filter(None, dirname.split("/"))))
         else:
             pwd = output_dir + dirname
 
         for dir in dirlist:
             if dopunycode:
-                dir = punyencode(dir)
+                dir = encode_name(dir)
 
             joined_path = os.path.join(pwd, dir)
             if not dryrun:
                 os.makedirs(joined_path, exist_ok=True)
 
+        forks = {}
+        if want_forks and not dryrun:
+            arg[path_type] = dirname
+            forks = find_associated_files(volume, iso.get_record(**arg))
+
         for file in filelist:
             filename = file.split(";")[0]
+            if path_type in ("iso_path", "joliet_path"):
+                # The dot is always there, even without an extension
+                filename = filename.rstrip(".") or filename
             if dopunycode:
-                filename = punyencode(filename)
+                filename = encode_name(filename)
 
             iso_file_path = os.path.join(dirname, file).replace("\\", "/")
             out_file_path = os.path.join(pwd, filename)
@@ -1321,39 +1905,55 @@ def extract_volume_iso(args: argparse.Namespace) -> None:
             with open(os.path.join(pwd, filename), "wb") as f:
                 arg[path_type] = iso_file_path
                 iso.get_file_from_iso_fp(outfp=f, **arg)
+                # pycdlib only shortens the inode of a file beyond the end of the image
+                if getattr(iso.get_record(**arg), "data_length", 0) > f.tell():
+                    logging.warning(f"Reached early EOF on {iso_file_path}")
 
-                rec = iso.get_record(**arg).date
-                stamp = datetime(rec.years_since_1900 + 1900, rec.month, rec.day_of_month,
-                                 rec.hour, rec.minute, rec.second, tzinfo=timezone.utc).timestamp() - timedelta(minutes=rec.gmtoffset * 15).total_seconds()
+                stamp = get_record_time(iso.get_record(**arg))
 
                 f.close()
 
+                ident = iso.get_record(**arg).file_identifier()
+                if fork := forks.get(ident.replace(b":", b"/") if slashes else ident):
+                    with open(out_file_path, "rb") as f:
+                        fork.data = f.read()
+                    if args.addmacbinaryext:
+                        os.remove(out_file_path)
+                        filename += ".bin"
+                    fork.crdate = fork.mddate = int(stamp) + 2082844800
+                    name = file.split(";")[0].encode("mac_roman", "replace")[:63]
+                    if slashes:
+                        name = name.replace(b":", b"/")
+                    with open(os.path.join(pwd, filename), "wb") as f:
+                        file_to_macbin(f, fork, name)
+
                 os.utime(os.path.join(pwd, filename), (stamp, stamp))
 
-    print("Fixing directory timestamps...")
+    if not silent:
+        print("Fixing directory timestamps...")
 
     arg[path_type] = "/"
     for dirname, dirlist, filelist in iso.walk(**arg):
-        if punyencode:
-            pwd = output_dir + punyencode_filename(dirname)
+        if dopunycode:
+            pwd = os.path.join(output_dir, *map(encode_name, filter(None, dirname.split("/"))))
         else:
             pwd = output_dir + dirname
         # Set the modified time for directories
         for dir in dirlist:
             dirorig = dir
             if dopunycode:
-                dir = punyencode(dir)
+                dir = encode_name(dir)
 
             joined_path = os.path.join(pwd, dir)
             if not dryrun:
-                print(joined_path)
+                if not silent:
+                    print(joined_path)
                 arg[path_type] = os.path.join(dirname, dirorig)
-                rec = iso.get_record(**arg).date
-                stamp = datetime(rec.years_since_1900 + 1900, rec.month, rec.day_of_month,
-                                 rec.hour, rec.minute, rec.second, tzinfo=timezone.utc).timestamp() - timedelta(minutes=rec.gmtoffset * 15).total_seconds()
+                stamp = get_record_time(iso.get_record(**arg))
                 os.utime(joined_path, (stamp, stamp))
 
     iso.close()
+    image.close()
 
 
 class UdfVolume:
@@ -2000,7 +2600,7 @@ def create_macfonts(args: argparse.Namespace) -> int:
 
 
 def search_encoding_parameter(s: str) -> bool:
-    return bool(re.search(r"^ encoding - ", s, re.MULTILINE))
+    return bool(re.search(r"^\s+encoding - ", s, re.MULTILINE))
 
 
 def check_pycdlib_version() -> bool:
@@ -2361,6 +2961,537 @@ def test_extract_selected_files(tmp_path):
     assert extract("Folder:Four") == 1
 
 
+def test_check_pycdlib_version():
+    # Python 3.13 strips the common indentation of docstrings
+    for doc in [" encoding - The", "Args:\n         encoding - The"]:
+        assert search_encoding_parameter(doc)
+    assert not search_encoding_parameter("Args:\n         path - The encoding - ")
+
+
+def test_convert_renamed_cue(tmp_path):
+    import pytest
+
+    cue = tmp_path / "new name.cue"
+    cue.write_text('FILE "OLD.BIN" BINARY\n TRACK 01 MODE1/2352\n  INDEX 01 00:00:00\n')
+    with pytest.raises(ValueError):
+        convert_cue_to_iso(cue, tmp_path / "out.iso")
+    sector = RAW_SECTOR_SYNC + bytes(4) + b"data" * 512 + bytes(288)
+    (tmp_path / "new name.bin").write_bytes(sector)
+    convert_cue_to_iso(cue, tmp_path / "out.iso")
+    assert (tmp_path / "out.iso").read_bytes() == b"data" * 512
+
+
+def test_extract_associated_files(tmp_path):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_directory("/DIR")
+    iso.add_fp(BytesIO(b"rsrc"), 4, "/DIR/A.DIR;1")
+    iso.add_fp(BytesIO(b"data"), 4, "/DIR/B.DIR;1")
+    iso.add_fp(BytesIO(b"other"), 5, "/DIR/C.DIR;1")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    data = bytearray(out.getvalue())
+    data[data.index(b"B.DIR;1")] = ord("A")
+    data[data.index(b"A.DIR;1") - 8] = 4  # associated file
+    src = tmp_path / "test.iso"
+    src.write_bytes(data)
+
+    call_test_parser(["iso", str(src), str(tmp_path / "out"), "--silent"])
+    macbin = (tmp_path / "out" / "DIR" / "A.DIR").read_bytes()
+    data_fork, rsrc_fork = find_macbinary_forks(macbin, len(macbin))
+    assert macbin[2:7] == b"A.DIR"
+    assert macbin[slice(*data_fork)] == b"data"
+    assert macbin[slice(*rsrc_fork)] == b"rsrc"
+    assert (tmp_path / "out" / "DIR" / "C.DIR").read_bytes() == b"other"
+
+
+def test_associated_file_short_flags():
+    def record(flags: int, extent: int) -> bytes:
+        entry = pack("<BI4xI4x", 0, extent, 4) + bytes(7) + pack("B", flags) + bytes(6)
+        entry += b"\x02AB\x00AA\x0e\x02APPLPJ93\x01"
+        return bytes([len(entry) + 1]) + entry
+
+    class Directory:
+        extent_location = staticmethod(lambda: 0)
+        get_data_length = staticmethod(lambda: SIZE_OF_BLOCK)
+
+    records = record(4, 1) + record(0, 2)
+    volume = BytesIO(records.ljust(SIZE_OF_BLOCK, b"\0") + b"rsrc")
+    fork = find_associated_files(volume, Directory())[b"AB"]
+    assert (fork.rsrc, fork.type, fork.creator, fork.flags) == (b"rsrc", b"APPL", b"PJ93", 0x100)
+
+
+def test_extract_truncated_iso(tmp_path, caplog):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(BytesIO(b"1" * 2048), 2048, "/A.DIR;1")
+    iso.add_fp(BytesIO(b"2" * 4096), 4096, "/B.DIR;1")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    src = tmp_path / "test.iso"
+    data = out.getvalue()
+    src.write_bytes(data[: data.index(b"2" * 4096) + 2048])
+
+    call_test_parser(["iso", str(src), str(tmp_path / "out"), "--silent"])
+    assert (tmp_path / "out" / "A.DIR").read_bytes() == b"1" * 2048
+    assert [r.getMessage() for r in caplog.records] == ["Reached early EOF on /B.DIR;1"]
+
+
+def test_open_iso_wrong_header():
+    import pytest
+
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+    iso.add_fp(BytesIO(b"data"), 4, "/A.DIR;1", joliet_path="/a.dir")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+
+    # Big-endian volume sequence number, file structure version of the Joliet volume
+    for position, refused in ((16 * SIZE_OF_BLOCK + 127, 2), (17 * SIZE_OF_BLOCK + 881, 3)):
+        data = bytearray(out.getvalue())
+        assert data[position] == 1
+        data[position] = 0
+        iso = pycdlib.PyCdlib()
+        open_iso(iso, BytesIO(data))
+        file = BytesIO()
+        iso.get_file_from_iso_fp(outfp=file, joliet_path="/a.dir")
+        assert file.getvalue() == b"data"
+
+        data[position] = refused
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO):
+            open_iso(pycdlib.PyCdlib(), BytesIO(data))
+
+
+def test_open_iso_broken_path_tables():
+    import pytest
+
+    iso = pycdlib.PyCdlib()
+    iso.new(joliet=3)
+    for name in ("/ONE", "/ONE/TWO", "/THREE"):
+        iso.add_directory(name, joliet_path=name.lower())
+    iso.add_fp(BytesIO(b"data"), 4, "/ONE/TWO/A.DIR;1", joliet_path="/one/two/a.dir")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    # Volume descriptors, and their little and big-endian path tables
+    primary, joliet = 16 * SIZE_OF_BLOCK, 17 * SIZE_OF_BLOCK
+    image = out.getvalue()
+    little = unpack("<I", image[primary + 140 : primary + 144])[0] * SIZE_OF_BLOCK
+    big = unpack(">I", image[primary + 148 : primary + 152])[0] * SIZE_OF_BLOCK
+    joliet_little = unpack("<I", image[joliet + 140 : joliet + 144])[0] * SIZE_OF_BLOCK
+
+    def check(*changes):
+        data = bytearray(image)
+        for position, value in changes:
+            assert data[position : position + len(value)] != value
+            data[position : position + len(value)] = value
+        iso = pycdlib.PyCdlib()
+        open_iso(iso, BytesIO(data))
+        for path in ({"iso_path": "/ONE/TWO/A.DIR;1"}, {"joliet_path": "/one/two/a.dir"}):
+            file = BytesIO()
+            iso.get_file_from_iso_fp(outfp=file, **path)
+            assert file.getvalue() == b"data"
+
+    broken = (big, b"\x22\0" * 24)
+    check(broken)
+    check((primary + 148, bytes(4)))
+    check((primary + 148, b"\xff" * 4))
+    check((joliet + 148, bytes(4)))
+    # Neither of the tables
+    check((joliet + 140, bytes(4)), (joliet + 148, bytes(4)))
+
+    # The first records are 10 and 12 bytes long
+    for refused in (
+        [(little + 2, b"\xff")],
+        [(little + 2, b"\xff"), broken],
+        [(little + 12, b"\xff"), broken],
+        [(little + 16, b"\2"), broken],
+        [(little + 18, b"X"), broken],
+        [(primary + 132, b"\x0a\0\0\0\0\0\0\x0a"), broken],
+        [(primary + 140, bytes(4)), (primary + 148, bytes(4))],
+        [(joliet + 140, bytes(4))],
+        [(joliet_little + 2, b"\xff"), (joliet + 148, bytes(4))],
+    ):
+        with pytest.raises(pycdlib.pycdlibexception.PyCdlibInvalidISO):
+            check(*refused)
+
+
+def test_extract_iso_japanese(tmp_path):
+    # Joliet names are Unicode, the others are in the encoding of the Macintosh
+    for joliet, expected in ((None, "日本™"), (3, "日本")):
+        iso = pycdlib.PyCdlib()
+        iso.new(joliet=joliet)
+        iso.add_fp(BytesIO(b"1"), 1, "/AAAAA.;1", joliet_path="/日本" if joliet else None)
+        out = BytesIO()
+        iso.write_fp(out)
+        iso.close()
+        src = tmp_path / f"{joliet}.iso"
+        src.write_bytes(out.getvalue().replace(b"AAAAA.", "日本".encode("shift_jis") + b"\xfe."))
+
+        dest = tmp_path / str(joliet)
+        call_test_parser(["iso", str(src), str(dest), "--silent", "--nopunycode", "--japanese"])
+        assert {p.name: p.read_bytes() for p in dest.iterdir()} == {expected: b"1"}
+
+
+def test_extract_iso_mac_names(tmp_path):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_directory("/BBBBB")
+    iso.add_fp(BytesIO(b"1"), 1, "/BBBBB/AAAAA.;1")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    for encoding in ("mac_roman", "utf-8"):
+        data = out.getvalue()
+        for old, new in ((b"BBBBB", "•é"), (b"AAAAA.", "é•")):
+            name = new.encode(encoding)
+            data = data.replace(old, name.ljust(len(old), b"-"))
+        src = tmp_path / f"{encoding}.iso"
+        src.write_bytes(data)
+        dest = tmp_path / encoding
+        call_test_parser(["iso", str(src), str(dest), "--silent", "--nopunycode"])
+        names = [str(p.relative_to(dest)).rstrip("-") for p in dest.rglob("*") if p.is_file()]
+        assert [n.replace("-", "") for n in names] == ["•é/é•"]
+
+
+def test_extract_iso_short_path_table(tmp_path):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(BytesIO(b"1"), 1, "/A.;1")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    data = bytearray(out.getvalue())
+    position = 16 * SIZE_OF_BLOCK + 132
+    assert data[position : position + 8] == pack("<I", 10) + pack(">I", 10)
+    data[position : position + 8] = pack("<I", 6) + pack(">I", 6)
+    src = tmp_path / "test.iso"
+    src.write_bytes(data)
+    call_test_parser(["iso", str(src), str(tmp_path / "out"), "--silent"])
+    assert (tmp_path / "out" / "A").read_bytes() == b"1"
+
+
+def test_extract_iso_slashes(tmp_path):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_directory("/B_B")
+    for name in ("/A_A.;1", "/A0.;1", "/B_B/C_C.;1"):
+        iso.add_fp(BytesIO(b"1"), 1, name)
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    data = out.getvalue()
+    for name in (b"A_A", b"B_B", b"C_C"):
+        data = data.replace(name, name.replace(b"_", b"/"))
+    src = tmp_path / "test.iso"
+    src.write_bytes(data)
+
+    encoded = {punyencode("A/A"), "A0", punyencode("B/B") + "/" + punyencode("C/C")}
+    for options, expected in (([], encoded), (["--nopunycode"], {"A:A", "A0", "B:B/C:C"})):
+        dest = tmp_path / str(len(options))
+        call_test_parser(["iso", str(src), str(dest), "--silent", *options])
+        files = {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()}
+        assert files == expected
+
+
+def test_extract_mfs(tmp_path):
+    data = bytearray(20 * SECTOR_SIZE)
+    data[1024:1026] = MFS_SIGNATURE
+    data[1038:1054] = pack(">HHHIIH", 4, 2, 5, 1024, 0, 6)
+    # The data fork is in the blocks 2 and 4, the resource fork in block 3
+    data[1024 + 64 : 1024 + 69] = bytes([0x00, 0x40, 0x01, 0x00, 0x10])
+    entry = b"\x80\0" + b"VWSCMMVW" + bytes(8) + pack(">I", 1)
+    entry += pack(">HIIHII", 2, 1030, 2048, 3, 4, 1024) + pack(">II", 0x9B000000, 0x9B000000)
+    # The second sector of the directory has another entry
+    for position, name in ((4 * SECTOR_SIZE, b"\x05Movie"), (5 * SECTOR_SIZE, b"\x01B")):
+        data[position : position + 50 + len(name)] = entry + name
+    data[6 * SECTOR_SIZE : 6 * SECTOR_SIZE + 5120] = b"1" * 1024 + b"2" * 1024 + b"3" * 3072
+    src = tmp_path / "test.dsk"
+    src.write_bytes(data)
+
+    call_test_parser(["iso", str(src), str(tmp_path / "out"), "--silent"])
+    for name in ("Movie", "B"):
+        macbin = (tmp_path / "out" / name).read_bytes()
+        data_fork, rsrc_fork = find_macbinary_forks(macbin, len(macbin))
+        assert macbin[65:73] == b"VWSCMMVW"
+        assert macbin[slice(*data_fork)] == b"1" * 1024 + b"3" * 6
+        assert macbin[slice(*rsrc_fork)] == b"2222"
+
+
+def test_check_fs_empty_iso(tmp_path):
+    data = bytearray(40 * SIZE_OF_BLOCK)
+    data[1024:1026] = b"BD"
+    data[32768:32774] = b"\x01CD001"
+    src = tmp_path / "test.iso"
+    src.write_bytes(data)
+    assert check_fs(src) == FileSystem.hfs
+    data[32768 + 132] = 10
+    src.write_bytes(data)
+    assert check_fs(src) == FileSystem.hybrid
+
+
+def test_extract_later_session(tmp_path):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_directory("/DIR")
+    iso.add_fp(BytesIO(b"data"), 4, "/DIR/A.B;1")
+    out = BytesIO()
+    iso.write_fp(out)
+    data = bytearray(out.getvalue())
+    root = iso.get_record(iso_path="/")
+    subdir = iso.get_record(iso_path="/DIR")
+    extents = [record.extent_location() for record in (root, subdir)]
+    path_table = unpack("<I", data[0x808C:0x8090])[0]
+    file_extent = iso.get_record(iso_path="/DIR/A.B;1").extent_location()
+    iso.close()
+
+    # Move all addresses behind an audio session
+    start = 80000
+    for extent in [*extents, path_table, file_extent]:
+        for form in ("<I", ">I"):
+            old, new = pack(form, extent), pack(form, extent + start)
+            position = 0x8000
+            while (position := data.find(old, position)) >= 0:
+                data[position : position + 4] = new
+                position += 4
+    src = tmp_path / "session.iso"
+    src.write_bytes(data)
+    call_test_parser(["iso", str(src), str(tmp_path / "out"), "--silent"])
+    assert (tmp_path / "out" / "DIR" / "A.B").read_bytes() == b"data"
+
+
+def test_extract_disk_copy(tmp_path):
+    vol = machfs.Volume()
+    vol["File"] = machfs.File()
+    vol["File"].data = b"data"
+    data = vol.write(800 * 1024)
+    tags = bytes(1600 * 12)
+    src = tmp_path / "floppy.image"
+    src.write_bytes(
+        pack(">64pII8xBBH", b"Floppy", len(data), len(tags), 1, 0x22, 0x100) + data + tags
+    )
+    call_test_parser(["iso", str(src), str(tmp_path / "out"), "--silent"])
+    assert (tmp_path / "out" / "File").read_bytes() == b"data"
+
+
+def test_extract_macbinary_images(tmp_path):
+    vol = machfs.Volume()
+    vol["File"] = machfs.File()
+    vol["File"].data = b"data"
+    data = vol.write(800 * 1024)
+
+    file = machfs.File()
+    file.data = data
+    with open(tmp_path / "plain.bin", "wb") as f:
+        file_to_macbin(f, file, b"plain")
+
+    # Letters, then copies of 32 and 8 bytes
+    assert decompress_adc(b"\x83abcd\x5c\x00\x03\x14\x03") == b"abcd" * 11
+    literals = b"".join(
+        bytes([0x80 | len(part) - 1]) + part
+        for part in (data[i : i + 128] for i in range(1024, 4096, 128))
+    )
+    assert not any(data[:1024]) and any(data[4096:])
+    table = bytearray(128)
+    for sector, kind, offset, size in [
+        (0, 0, 0, 0),
+        (2, 0x83, 0, len(literals)),
+        (8, 2, len(literals), len(data) - 4096),
+        (len(data) // 512, 0xFF, 0, 0),
+    ]:
+        table += pack(">III", sector << 8 | kind, offset, size)
+    resource = pack(">I", len(table)) + table
+    rsrc = pack(">IIII", 16, 16 + len(resource), len(resource), 50) + resource
+    rsrc += bytes(24) + pack(">HHH4sHHhHII", 28, 50, 0, b"bcem", 0, 10, 128, 0xFFFF, 0, 0)
+    file.data = literals + data[4096:]
+    file.rsrc = rsrc
+    with open(tmp_path / "ndif.bin", "wb") as f:
+        file_to_macbin(f, file, b"ndif")
+
+    for name in ("plain", "ndif"):
+        dest = tmp_path / name
+        call_test_parser(["iso", str(tmp_path / f"{name}.bin"), str(dest), "--silent"])
+        assert (dest / "File").read_bytes() == b"data", name
+
+
+def test_convert_ccd(tmp_path):
+    img = tmp_path / "test.img"
+    img.write_bytes(
+        b"".join(
+            RAW_SECTOR_SYNC + bytes([0, 2, 0, mode]) + bytes(skip) + b"data" * 512 + bytes(tail)
+            for mode, skip, tail in [(1, 0, 288), (2, 8, 280)]
+        )
+    )
+    out = tmp_path / "new folder" / "test.iso"
+    convert_ccd_to_iso(img, out)
+    assert out.read_bytes() == b"data" * 1024
+
+    # Blocks between two recordings have no data
+    img.write_bytes(img.read_bytes() + RAW_SECTOR_SYNC + b"\0\2\0\x60" + b"?" * 2336)
+    convert_ccd_to_iso(img, out)
+    assert out.read_bytes() == b"data" * 1024 + bytes(2048)
+
+    # Audio tracks are left out
+    audio = b"\1\0" * 1176
+    img.write_bytes(audio + img.read_bytes() + audio)
+    convert_ccd_to_iso(img, out)
+    assert out.read_bytes() == b"data" * 1024 + bytes(2048)
+
+
+def test_convert_hidden_track(tmp_path):
+    cue = tmp_path / "test.cue"
+    cue.write_text(
+        'FILE "test.bin" BINARY\n TRACK 01 AUDIO\n  INDEX 00 00:00:00\n  INDEX 01 00:00:01\n'
+    )
+    sector = RAW_SECTOR_SYNC + bytes([0, 2, 0, 1]) + b"data" * 512 + bytes(288)
+    (tmp_path / "test.bin").write_bytes(sector + b"wave" * 588)
+    convert_cue_to_iso(cue, tmp_path / "out.iso")
+    assert (tmp_path / "out.iso").read_bytes() == b"data" * 512
+    assert (tmp_path / "test_track_01.wav").read_bytes()[44:] == b"wave" * 588
+
+
+def test_probe(tmp_path, capsys):
+    vol = machfs.Volume()
+    vol["File"] = machfs.File()
+    src = tmp_path / "hfs.img"
+    src.write_bytes(vol.write(800 * 1024))
+
+    call_test_parser(["probe", str(src)])
+    captured = capsys.readouterr()
+    assert captured.out == "Detected file system: hfs\nJapanese detected: False\n"
+
+
+def test_check_extension_without_names(tmp_path):
+    src = tmp_path / "test.iso"
+    for is_damaged in (False, True):
+        iso = pycdlib.PyCdlib()
+        iso.new(rock_ridge="1.09", joliet=3)
+        iso.add_fp(BytesIO(b"data"), 4, "/A.DIR;1", rr_name="a.dir", joliet_path="/a.dir")
+        out = BytesIO()
+        iso.write_fp(out)
+        iso.close()
+        data = bytearray(out.getvalue())
+        if is_damaged:
+            # Only the root directory keeps its Rock Ridge fields
+            record = data.index(b"A.DIR;1") - 33
+            data[record + 40 : record + data[record]] = bytes(data[record] - 40)
+        src.write_bytes(data)
+        args = argparse.Namespace(src=src)
+        assert check_extension(args) == (Extension.joliet if is_damaged else Extension.rr)
+
+
+def test_extract_iso_nopunycode(tmp_path, capsys):
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=4)
+    iso.add_directory("/A?")
+    iso.add_fp(BytesIO(b"data"), 4, "/A?/B?")
+    src = tmp_path / "test.iso"
+    iso.write(str(src))
+    iso.close()
+
+    args = ["iso", str(src), str(tmp_path / "out"), "--fs", "iso9660"]
+    call_test_parser(args + ["--silent", "--nopunycode"])
+    assert (tmp_path / "out" / "A?" / "B?").read_bytes() == b"data"
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["A?"]
+
+
+def test_extract_images_without_description(tmp_path):
+    iso = pycdlib.PyCdlib()
+    iso.new()
+    iso.add_fp(BytesIO(b"data"), 4, "/A.;1")
+    out = BytesIO()
+    iso.write_fp(out)
+    iso.close()
+    data = out.getvalue()
+    sectors = [data[i : i + 2048] for i in range(0, len(data), 2048)]
+
+    def raw(mode, start, tail):
+        head = RAW_SECTOR_SYNC + bytes(3) + bytes([mode]) + bytes(start - 16)
+        return b"".join(head + sector + bytes(tail) for sector in sectors)
+
+    pregap = bytes(150 * 2048)
+    end = len(pregap) + len(data)
+    dao = bytes(22) + pack(">12xHB3xQQQ", 2048, 0, 0, len(pregap), end)
+    tao = pack(">II3xB8x", 0, len(sectors) * 2336, 3)
+    images = {
+        "mode1.bin": raw(1, 16, 288),
+        "mode2.img": raw(2, 24, 280),
+        "subchannel.mdf": raw(1, 16, 288 + 96),
+        "dao.nrg": pregap
+        + data
+        + pack(">4sI", b"DAOX", len(dao))
+        + dao
+        + pack(">4sI4sQ", b"END!", 0, b"NER5", end),
+        "tao.nrg": b"".join(bytes(8) + sector + bytes(280) for sector in sectors)
+        + pack(">4sI", b"ETNF", len(tao))
+        + tao
+        + pack(">4sI4sI", b"END!", 0, b"NERO", len(sectors) * 2336),
+        "test.mdx": pack("<17s31xQ8x", b"MEDIA DESCRIPTOR\x02", 64 + len(data))
+        + data
+        + b"description",
+    }
+    for name, image in images.items():
+        src = tmp_path / name
+        src.write_bytes(image)
+        dest = tmp_path / src.stem
+        call_test_parser(["iso", str(src), str(dest), "--silent"])
+        assert [p.name for p in dest.iterdir()] == ["A"], name
+        assert (dest / "A").read_bytes() == b"data", name
+
+
+def test_convert_compressed_images(tmp_path):
+    zeroes, plain, packed, last = [bytes([i]) * 4096 for i in range(4)]
+    data = zeroes + plain + packed + last
+    bzip = bz2.compress(last)
+    out = tmp_path / "out.iso"
+
+    blocks = [(0, b""), (1, plain), (2, zlib.compress(packed)), (3, b"xxx" + bzip[3:])]
+    table = b"".join(
+        (kind << 22 | len(block)).to_bytes(3, "little") for kind, block in blocks
+    )
+    header = pack(
+        "<4sBBIHIBqIIBBIII", b"IsZ!", 64, 1, 0, 2048, 8, 0, 0, 4, 4096, 3, 0, 64, 0, 76
+    )
+    src = tmp_path / "test.isz"
+    src.write_bytes(
+        header.ljust(64, b"\x00")
+        + bytes(b ^ b"\xb6\x8c\xa5\xde"[i % 4] for i, b in enumerate(table))
+        + b"".join(block for _, block in blocks)
+    )
+    convert_isz_to_iso(src, out)
+    assert out.read_bytes() == data
+
+    body = b""
+    table = bytes(204)
+    kinds = [(2, b""), (1, plain), (0x80000005, zlib.compress(packed)), (0x80000006, bzip)]
+    for i, (kind, block) in enumerate(kinds):
+        table += pack(">I4xQQQQ", kind, i * 8, 8, len(body), len(block))
+        body += block
+    table += pack(">I4xQQQQ", 0xFFFFFFFF, 32, 0, len(body), 0)
+    xml = plistlib.dumps({"resource-fork": {"blkx": [{"Data": table}]}})
+    trailer = bytearray(512)
+    trailer[:4] = b"koly"
+    trailer[216:232] = pack(">QQ", len(body), len(xml))
+    src = tmp_path / "test.dmg"
+    src.write_bytes(body + xml + trailer)
+    assert is_dmg(src)
+    convert_dmg_to_iso(src, out)
+    assert out.read_bytes() == data
+
+
+def test_get_record_time():
+    time = {"month": 1, "hour": 11, "minute": 0, "second": 5}
+    iso = SimpleNamespace(years_since_1900=70, day_of_month=1, gmtoffset=44, **time)
+    udf = SimpleNamespace(year=1970, day=1, tz=660, **time)
+    assert get_record_time(SimpleNamespace(date=iso)) == 5
+    assert get_record_time(SimpleNamespace(mod_time=udf)) == 5
+    udf.tz = -2047
+    assert get_record_time(SimpleNamespace(mod_time=udf)) == 11 * 3600 + 5
+
+
 def test_extract_udf(tmp_path):
     import pytest
 
@@ -2372,6 +3503,11 @@ def test_extract_udf(tmp_path):
     out = BytesIO()
     iso.write_fp(out)
     iso.close()
+
+    src = tmp_path / "bridge.iso"
+    src.write_bytes(out.getvalue())
+    call_test_parser(["iso", str(src), str(tmp_path / "bridge"), "--silent"])
+    assert (tmp_path / "bridge" / "dir" / "a file").read_bytes() == data
 
     # Without the ISO9660 descriptors, only UDF is left
     src = tmp_path / "udf.iso"

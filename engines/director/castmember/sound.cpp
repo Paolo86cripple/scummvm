@@ -38,7 +38,7 @@ SoundCastMember::SoundCastMember(Cast *cast, uint16 castId, Common::SeekableRead
 		: CastMember(cast, castId, stream) {
 	_type = kCastSound;
 	_audio = nullptr;
-	_looping = 0;
+	_looping = version >= kFileVer400;	// Members without info are looped
 }
 
 SoundCastMember::SoundCastMember(Cast *cast, uint16 castId, SoundCastMember &source)
@@ -70,10 +70,11 @@ void SoundCastMember::load() {
 	_needsReload = false;
 	delete _audio;
 	_audio = nullptr;
+	_playsOnce = false;
 	_cuePoints.clear();
 
 	uint32 tag = 0;
-	uint16 sndId = 0;
+	uint32 sndId = 0;
 
 	MoaSoundFormatDecoder *sndFormat = nullptr;
 
@@ -93,7 +94,7 @@ void SoundCastMember::load() {
 			tag = MKTAG('S', 'N', 'D', ' ');
 			sndId = (uint16)(_castId + _cast->_castIDoffset);
 		}
-	} else if (_cast->_version >= kFileVer600 && _cast->_version < kFileVer1100) {
+	} else if (_cast->_version >= kFileVer600) {
 		for (auto &it : _children) {
 			if (it.tag == MKTAG('s', 'n', 'd', ' ')) {
 				sndId = it.index;
@@ -144,8 +145,6 @@ void SoundCastMember::load() {
 			}
 		}
 
-	} else {
-		warning("STUB: SoundCastMember::load(): Sounds not yet supported for version v%d (%d)", humanVersion(_cast->_version), _cast->_version);
 	}
 
 
@@ -157,6 +156,7 @@ void SoundCastMember::load() {
 
 	if (sndFormat) {
 		_audio = sndFormat;
+		cleanLoop();
 		_loaded = true;
 		return;
 	}
@@ -175,6 +175,10 @@ void SoundCastMember::load() {
 			debugC(2, kDebugLoading, "****** Loading file '%s', cast id: %d", res.c_str(), sndId);
 			AudioFileDecoder *audio = new AudioFileDecoder(res);
 			_audio = audio;
+			if (g_director->getVersion() >= 600 && !audio->readCuePoints(_cuePoints)) {
+				delete _audio;
+				_audio = nullptr;
+			}
 
 			// Linked sound files always have the loop flag disabled
 			_looping = 0;
@@ -194,26 +198,19 @@ void SoundCastMember::load() {
 				_goesOn = audio->checkEarlyLoop();
 			_looping = audio->hasLoopBounds();
 		} else {
-			// Some sound cast members at version kFileVer400 have looping=true with
-			// invalid loop bounds (bigger than sample size or non-consecutive).
-			// Resetting loop bounds to sample bounds and disabling looping similar
-			// to how D4 playback seems to work.
-			if (!audio->hasValidLoopBounds()) {
-				// only emit a warning for files > kFileVer400 as it's only kFileVer400 files that should be affected
-				if (_cast->_version > kFileVer400) {
-					warning("Sound::load(): Invalid loop bounds detected. Disabling looping for cast member id %d, sndId %d", _castId, sndId);
-				} else {
-					debugC(2, "Sound::load(): Invalid loop bounds detected. Disabling looping for cast member id %d, sndId %d", _castId, sndId);
-				}
-				_looping = false;
-				audio->resetLoopBounds();
-			}
+			cleanLoop();
 		}
 	}
 	if (sndData)
 		delete sndData;
 
 	_loaded = true;
+}
+
+void SoundCastMember::cleanLoop() {
+	_playsOnce = !_audio->cleanLoopBounds();
+	if (_playsOnce)
+		debugC(2, kDebugLoading, "SoundCastMember::cleanLoop(): cast member %d plays once because of its loop bounds", _castId);
 }
 
 void SoundCastMember::unload() {
@@ -289,8 +286,7 @@ void SoundCastMember::setField(int field, const Datum &d) {
 		return;
 	case kTheLoop:
 		_looping = bool(d.asInt());
-		warning("STUB: SoundCastMember::setField(): Set looping to %d for cast %d", _looping, _castId);
-		break;
+		return;
 	default:
 		break;
 	}
@@ -299,26 +295,11 @@ void SoundCastMember::setField(int field, const Datum &d) {
 }
 
 bool SoundCastMember::canWriteCastData() {
-	// D5-D6 legitimately have no 'CASt' data (it lives in 'snd '/'sndH')
-	return _cast->_version >= kFileVer400 && _cast->_version < kFileVer700;
-}
-
-// Similar to PaletteCastMember, SoundCastMember has no data in the 'CASt' resource or is ignored
-// This is the data in 'CASt' resource
-uint32 SoundCastMember::getCastDataSize() {
-	if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer700) {
-		// D5+  sound lives in snd/sndH children
-		return 0;
-	} else if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		// (castType (see Cast::loadCastData() for Director 4 only) 1 byte
-		return 1;		// Since SoundCastMember doesn't have any flags
-	}
-	return 0;
+	return _cast->_version >= kFileVer400;
 }
 
 void SoundCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
-	// This should never get triggered
-	// since there is no data to write
+	// It is all in other chunks, and the loop is in the info
 }
 
 } // End of namespace Director

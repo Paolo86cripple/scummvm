@@ -76,7 +76,8 @@ void Sprite::reset() {
 	_thickness = 0;
 	_width = 0;
 	_height = 0;
-	_setDims = Common::Rect();
+	_hasSetDims = false;
+	_hasTextDims = false;
 	_moveable = false;
 	_isDragged = false;
 	_editable = false;
@@ -137,7 +138,9 @@ Sprite& Sprite::operator=(const Sprite &sprite) {
 	_startPoint = sprite._startPoint;
 	_width = sprite._width;
 	_setDims = sprite._setDims;
+	_hasSetDims = sprite._hasSetDims;
 	_textDims = sprite._textDims;
+	_hasTextDims = sprite._hasTextDims;
 	_height = sprite._height;
 	_moveable = sprite._moveable;
 	_isDragged = sprite._isDragged;
@@ -287,7 +290,7 @@ MacShape *Sprite::getShape() {
 
 	if (g_director->getVersion() >= 300 && shape->spriteType == kCastMemberSprite) {
 		if (!_cast) {
-			warning("Sprite::getShape(): kCastMemberSprite has no cast defined");
+			// Lingo can take the member away, nothing is drawn then
 			delete shape;
 			return nullptr;
 		}
@@ -357,27 +360,46 @@ bool Sprite::isAutoTab() const {
 	return _editable || (_cast && _cast->_type == kCastText && static_cast<TextCastMember *>(_cast)->isAutoTab());
 }
 
+// Clicks and the pointer go through sprites without handlers for them
+bool Sprite::hasMouseHandler(const ScriptContext *script, bool isRollover) {
+	if (!script)
+		return false;
+	// Before Director 7 empty scripts keep the clicks away from the sprites below
+	if (!isRollover && g_director->getVersion() < 700 && script->_eventHandlers.empty() && script->_functionHandlers.empty())
+		return true;
+
+	static const LEvent clicks[] = { kEventMouseDown, kEventMouseUp, kEventRightMouseDown, kEventRightMouseUp };
+	static const LEvent rollovers[] = { kEventMouseEnter, kEventMouseLeave, kEventMouseWithin };
+	for (int i = 0; i < (isRollover ? ARRAYSIZE(rollovers) : ARRAYSIZE(clicks)); i++)
+		if (script->_eventHandlers.contains(isRollover ? rollovers[i] : clicks[i]))
+			return true;
+	return false;
+}
+
+bool Sprite::respondsToRollover() {
+	if (_cast && _cast->_type == kCastMovie && ((MovieCastMember *)_cast)->_enableScripts)
+		return true;
+	return hasMouseHandler(_movie->getScriptContext(kCastScript, _castId), true);
+}
+
 bool Sprite::respondsToMouse() {
 	if (_moveable)
 		return true;
 
-	if (_cast && _cast->_type == kCastButton)
+	if (isButton())
 		return true;
 
 	// A movie cast member is interactive only when its scripts are enabled:
 	// its embedded movie may then have mouse handlers to route clicks into.
-	if (_cast && _cast->_type == kCastMovie)
+	if (_cast && _cast->_type == kCastMovie && (((MovieCastMember *)_cast)->_enableScripts || g_director->getVersion() < 600))
 		return ((MovieCastMember *)_cast)->_enableScripts;
 
 	const TextXtraCastMember *text = dynamic_cast<TextXtraCastMember *>(_cast);
 	if (text && (!text->_links.empty() || getEditable() || text->hasScrollBar()))
 		return true;
 
-	// TODO: Check if we need to check against individual events like below
-	if (g_director->getVersion() >= 600) {
-		if (_behaviors.size() > 0)
-			return true;
-	}
+	if (g_director->getVersion() >= 600)
+		return hasMouseHandler(_movie->getScriptContext(kCastScript, _castId), false);
 
 	ScriptContext *spriteScript = _movie->getScriptContext(kScoreScript, _scriptId);
 	if (spriteScript && (spriteScript->_eventHandlers.contains(kEventGeneric)
@@ -397,11 +419,17 @@ bool Sprite::isActive() {
 	if (_moveable)
 		return true;
 
-	if (_cast && _cast->_type == kCastButton)
+	if (isButton())
 		return true;
 
 	return (_movie->getScriptContext(kScoreScript, _scriptId) != nullptr)
 		|| (_movie->getScriptContext(kCastScript, _castId) != nullptr);
+}
+
+bool Sprite::isButton() {
+	if (!_cast)
+		return false;
+	return _cast->_type == kCastButton || (_cast->_type == kCastText && isButtonSprite(_spriteType) && g_director->getVersion() >= 100);
 }
 
 bool Sprite::shouldHilite() {
@@ -495,32 +523,14 @@ bool Sprite::getAutoPuppet(AutoPuppetProperty property) {
 	return (_autoPuppet & (1 << property)) != 0;
 }
 
-// Predicates mirror the auto-puppet checks in replaceFrom().
-void Sprite::releaseAutoPuppet(uint32 copyBackMask) {
-	static const struct { AutoPuppetProperty property; uint32 mask; } releases[] = {
-		{ kAPInk,       kSCBInk },
-		{ kAPForeColor, kSCBForeColor },
-		{ kAPBackColor, kSCBBackColor },
-		{ kAPCast,      kSCBCastId },
-		{ kAPLoc,       kSCBStartPoint },
-		{ kAPHeight,    kSCBCastId | kSCBHeight },
-		{ kAPWidth,     kSCBCastId | kSCBWidth },
-		{ kAPMoveable,  kSCBMoveable }
-	};
-
-	for (auto &release : releases)
-		if (copyBackMask & release.mask)
-			setAutoPuppet(release.property, false);
-}
-
 // Switching the stretch off does not forget the size that was set before
 void Sprite::restoreSetDims() {
-	if (_setDims.isEmpty())
+	if (!_hasSetDims)
 		return;
 
 	_width = _setDims.width();
 	_height = _setDims.height();
-	_setDims = Common::Rect();
+	_hasSetDims = false;
 }
 
 void Sprite::setWidth(int w) {
@@ -530,6 +540,7 @@ void Sprite::setWidth(int w) {
 
 	// Based on Director in a Nutshell, page 15
 	setAutoPuppet(kAPWidth, true);
+	setAutoPuppet(kAPStretch, true);
 }
 
 void Sprite::setHeight(int h) {
@@ -539,6 +550,7 @@ void Sprite::setHeight(int h) {
 
 	// Based on Director in a Nutshell, page 15
 	setAutoPuppet(kAPHeight, true);
+	setAutoPuppet(kAPStretch, true);
 }
 
 bool Sprite::placeMask(Common::Rect &bbox, Common::Rect &picture, Common::Rect &mask) const {
@@ -577,7 +589,7 @@ bool Sprite::placeMask(Common::Rect &bbox, Common::Rect &picture, Common::Rect &
 }
 
 Common::Rect Sprite::getBbox(bool unstretched) {
-	if (_cast && !_textDims.isEmpty() && (_cast->_type == kCastText || _cast->_type == kCastButton)) {
+	if (_cast && _hasTextDims && (_cast->_type == kCastText || _cast->_type == kCastButton)) {
 		Common::Rect dims(_textDims);
 		dims.translate(_startPoint.x, _startPoint.y);
 		return dims;
@@ -617,8 +629,7 @@ void Sprite::getAngles(int &rotation, int &skew) const {
 }
 
 bool Sprite::isDistorted() const {
-	// shortcut: xtras can support it as well, needed for Flash and vector shapes
-	if (g_director->getVersion() < 700 || !_cast || _cast->_type != kCastBitmap)
+	if (g_director->getVersion() < 700 || !_cast || (_cast->_type != kCastBitmap && !_cast->canBeTurned()))
 		return false;
 
 	int rotation, skew;
@@ -627,7 +638,9 @@ bool Sprite::isDistorted() const {
 }
 
 static void turnRect(const Common::Rect &rect, const Common::Point &center, int rotation, int skew, double *quad) {
-	const double turn = rotation * M_PI / 18000, turnY = (rotation + skew) * M_PI / 18000;
+	// Half a turn is a bit less than pi in Director, which decides how the bounds are rounded
+	const double scale = 5729.577951308233;
+	const double turn = rotation / scale, turnY = turn + skew / scale;
 	for (int i = 0; i < 4; i++) {
 		const int x = (i == 1 || i == 2 ? rect.right : rect.left) - center.x, y = (i >= 2 ? rect.bottom : rect.top) - center.y;
 		quad[i * 2] = x * cos(turn) - y * sin(turnY) + center.x;
@@ -664,10 +677,8 @@ Common::Rect Sprite::getQuadBounds(const double *quad) {
 		top = MIN(top, quad[i + 1]);
 		bottom = MAX(bottom, quad[i + 1]);
 	}
-	// Half turns are not exact
-	const double e = 1e-6;
-	return Common::Rect((int16)CLIP(floor(left + e), -32000.0, 32000.0), (int16)CLIP(floor(top + e), -32000.0, 32000.0),
-		(int16)CLIP(ceil(right - e), -32000.0, 32000.0), (int16)CLIP(ceil(bottom - e), -32000.0, 32000.0));
+	return Common::Rect((int16)CLIP(floor(left), -32000.0, 32000.0), (int16)CLIP(floor(top), -32000.0, 32000.0),
+		(int16)CLIP(ceil(right), -32000.0, 32000.0), (int16)CLIP(ceil(bottom), -32000.0, 32000.0));
 }
 
 static double getAngle(double x, double y, double &length) {
@@ -709,11 +720,16 @@ void Sprite::scaleToBbox(const Common::Rect &rect) {
 }
 
 void Sprite::setBbox(int l, int t, int r, int b) {
-	_setDims = Common::Rect();
+	// Based on Director in a Nutshell, page 15
+	setAutoPuppet(kAPLoc, true);
+	setAutoPuppet(kAPWidth, true);
+	setAutoPuppet(kAPHeight, true);
+	setAutoPuppet(kAPStretch, true);
+
+	_hasSetDims = false;
 	_stretch = true;
 	if (_width && _height && isDistorted() && (_angleRot || _angleSkew || _thickness & kTFlip)) {
 		scaleToBbox(Common::Rect(l, t, MAX(l, r), MAX(t, b)));
-		setAutoPuppet(kAPBbox, true);
 		return;
 	}
 
@@ -729,9 +745,6 @@ void Sprite::setBbox(int l, int t, int r, int b) {
 
 	if (_width <= 0 || _height <= 0)
 		_width = _height = 0;
-
-	// Based on Director in a Nutshell, page 15
-	setAutoPuppet(kAPBbox, true);
 }
 
 Common::Point Sprite::getPosition() {
@@ -759,6 +772,39 @@ bool Sprite::checkSpriteType() {
 		return false;
 	}
 	return true;
+}
+
+void Sprite::setTypeOfCast(SpriteType textType) {
+	// Set the sprite type to be more specific ONLY for bitmap or text.
+	// Others just use the generic kCastMemberSprite in D4.
+	switch (_cast->_type) {
+	case kCastBitmap:
+		_spriteType = kBitmapSprite;
+		break;
+	case kCastText:
+		_spriteType = textType;
+		break;
+	case kCastButton:
+		{
+			TextCastMember *text = (TextCastMember *)_cast;
+			switch (text->_buttonType) {
+			case kTypeButton:
+				_spriteType = kButtonSprite;
+				break;
+			case kTypeCheckBox:
+				_spriteType = kCheckboxSprite;
+				break;
+			case kTypeRadio:
+				_spriteType = kRadioButtonSprite;
+				break;
+			default:
+				break;
+			}
+			break;
+		}
+	default:
+		break;
+	}
 }
 
 void Sprite::setCast(CastMemberID memberID, bool replaceDims) {
@@ -790,38 +836,8 @@ void Sprite::setCast(CastMemberID memberID, bool replaceDims) {
 
 	if (_cast) {
 		_cast->incRefCount();
-		if (g_director->getVersion() >= 400) {
-			// Set the sprite type to be more specific ONLY for bitmap or text.
-			// Others just use the generic kCastMemberSprite in D4.
-			switch (_cast->_type) {
-			case kCastBitmap:
-				_spriteType = kBitmapSprite;
-				break;
-			case kCastText:
-				_spriteType = textType;
-				break;
-			case kCastButton:
-				{
-					TextCastMember *text = (TextCastMember *)_cast;
-					switch (text->_buttonType) {
-					case kTypeButton:
-						_spriteType = kButtonSprite;
-						break;
-					case kTypeCheckBox:
-						_spriteType = kCheckboxSprite;
-						break;
-					case kTypeRadio:
-						_spriteType = kRadioButtonSprite;
-						break;
-					default:
-						break;
-					}
-					break;
-				}
-			default:
-				break;
-			}
-		}
+		if (g_director->getVersion() >= 400)
+			setTypeOfCast(textType);
 
 		if (replaceDims) {
 			Common::Rect dims = _cast->getInitialRect();
@@ -830,10 +846,8 @@ void Sprite::setCast(CastMemberID memberID, bool replaceDims) {
 			case kCastText:
 				break;
 			case kCastDigitalVideo:
-				// Only sound: its control bar has the width of the sprite
-				if (dims.isEmpty())
-					break;
-				// fall through
+				((DigitalVideoCastMember *)_cast)->getSpriteSize(_width, _height);
+				break;
 			case kCastBitmap:
 			default:
 				_width = dims.width();
@@ -930,20 +944,24 @@ bool Sprite::keepsPosition(const Sprite *nextSprite) {
 	return g_director->getVersion() >= 700 || (_isDragged && nextSprite->_startPoint == _scorePoint);
 }
 
+// The span and its behaviors belong to the score, also for puppets
+void Sprite::replaceSpan(Sprite *nextSprite) {
+	// The quad set by Lingo ends with the sprite
+	if (nextSprite->_spriteListIdx != _spriteListIdx && (nextSprite->_copyBackMask & kSCBSpriteListIdx))
+		_hasQuad = false;
+	_behaviors = nextSprite->_behaviors;
+	_spriteInfo = nextSprite->_spriteInfo;
+	if (nextSprite->_copyBackMask & kSCBSpriteListIdx)
+		_spriteListIdx = nextSprite->_spriteListIdx;
+}
+
 void Sprite::replaceFrom(Sprite *nextSprite) {
 	if (!nextSprite)
 		return;
 
 	if (nextSprite->_copyBackMask & kSCBScriptId)
 		_scriptId = nextSprite->_scriptId;
-	// The quad set by Lingo ends with the sprite
-	if (nextSprite->_spriteListIdx != _spriteListIdx && (nextSprite->_copyBackMask & kSCBSpriteListIdx))
-		_hasQuad = false;
-	// Copy all the behavior scripts
-	_behaviors = nextSprite->_behaviors;
-	_spriteInfo = nextSprite->_spriteInfo;
-	if (nextSprite->_copyBackMask & kSCBSpriteListIdx)
-		_spriteListIdx = nextSprite->_spriteListIdx;
+	replaceSpan(nextSprite);
 
 	if (_puppet) {
 		// Whole sprite is in puppet mode.
@@ -951,14 +969,18 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 		return;
 	}
 
-	bool editable = nextSprite->_editable;
-
 	bool immediate = _immediate;
 
 	// Copy over all the sprite fields from one to another.
 	// For D6+, exclude individual fields with autopuppet switched on
-	if (nextSprite->_copyBackMask & kSCBSpriteType)
+	if (nextSprite->_copyBackMask & kSCBSpriteType) {
 		_spriteType = nextSprite->_spriteType;
+		// The score only says whether there is a sprite, the member can be another one than there
+		if (getAutoPuppet(kAPCast) && _spriteType != kInactiveSprite && _cast) {
+			_spriteType = kCastMemberSprite;
+			setTypeOfCast(kTextSprite);
+		}
+	}
 
 	if (nextSprite->_copyBackMask & kSCBEnabled)
 		_enabled = nextSprite->_enabled;
@@ -966,9 +988,11 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 	if (!getAutoPuppet(kAPInk) && (nextSprite->_copyBackMask & kSCBInk)) {
 		_inkData = nextSprite->_inkData;
 		_ink = nextSprite->_ink;
-		_trails = nextSprite->_trails;
-		_stretch = nextSprite->_stretch;
 	}
+	if (!getAutoPuppet(kAPTrails) && (nextSprite->_copyBackMask & kSCBInk))
+		_trails = nextSprite->_trails;
+	if (!getAutoPuppet(kAPStretch) && (nextSprite->_copyBackMask & kSCBInk))
+		_stretch = nextSprite->_stretch;
 	if (!getAutoPuppet(kAPForeColor) && (nextSprite->_copyBackMask & kSCBForeColor)) {
 		_foreColor = nextSprite->_foreColor;
 		_fgColorR = nextSprite->_fgColorR;
@@ -992,48 +1016,45 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 			if (_cast)
 				_cast->incRefCount();
 		}
-		if (nextSprite->_copyBackMask & kSCBSpriteListIdx)
-			_spriteListIdx = nextSprite->_spriteListIdx;
 	}
+	// shortcut: locH and locV set by Lingo belong together here, the original keeps them apart
 	if (!getAutoPuppet(kAPLoc) && !keepsPosition(nextSprite) && (nextSprite->_copyBackMask & kSCBStartPoint)) {
 		_startPoint = _scorePoint = nextSprite->_startPoint;
 		_isDragged = false;
 	}
+	// Without the stretch, a member set by Lingo has its own size
+	const bool hasOwnSize = getAutoPuppet(kAPCast) && !_stretch && _cast && _cast->_type != kCastShape && _cast->_type != kCastText;
 	// height and width seem to be copied back if the cast ID changes (e.g. intro of sabotenman)
-	if (!getAutoPuppet(kAPHeight) && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBHeight))) {
+	if (!getAutoPuppet(kAPHeight) && !hasOwnSize && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBHeight))) {
 		_height = nextSprite->_height;
-		_setDims = Common::Rect();
+		_hasSetDims = false;
 	}
-	if (!getAutoPuppet(kAPWidth) && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBWidth))) {
+	if (!getAutoPuppet(kAPWidth) && !hasOwnSize && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBWidth))) {
 		_width = nextSprite->_width;
-		_setDims = Common::Rect();
+		_hasSetDims = false;
 	}
 	if (!getAutoPuppet(kAPMoveable) && (nextSprite->_copyBackMask & kSCBMoveable)) {
 		// These belong to the colors, which may be puppets
 		const byte colorFlags = kForeColorIsRGB | kBackColorIsRGB;
 		_colorcode = (nextSprite->_colorcode & ~colorFlags) | (_colorcode & colorFlags);
-		_editable = nextSprite->_editable;
 		_moveable = nextSprite->_moveable;
 	}
-	if (nextSprite->_copyBackMask & kSCBBlendAmount)
+	if (!getAutoPuppet(kAPBlend) && (nextSprite->_copyBackMask & kSCBBlendAmount))
 		_blendAmount = nextSprite->_blendAmount;
-	if (nextSprite->_copyBackMask & kSCBThickness) {
-		// The flips are in here, but belong to Lingo once it has set them
-		const byte kept = getAutoPuppet(kAPThickness) ? _thickness & kTFlip : nextSprite->_thickness & kTFlip;
-		_thickness = (nextSprite->_thickness & ~kTFlip) | kept;
-	}
+	if (!getAutoPuppet(kAPThickness) && (nextSprite->_copyBackMask & kSCBThickness))
+		_thickness = nextSprite->_thickness;
 	if (!getAutoPuppet(kAPRotation) && (nextSprite->_copyBackMask & kSCBAngle))
 		_angleRot = nextSprite->_angleRot;
 	if (!getAutoPuppet(kAPSkew) && (nextSprite->_copyBackMask & kSCBAngle))
 		_angleSkew = nextSprite->_angleSkew;
-	if (nextSprite->_copyBackMask & kSCBPattern)
+	if (!getAutoPuppet(kAPPattern) && (nextSprite->_copyBackMask & kSCBPattern))
 		_pattern = nextSprite->_pattern;
 
 	// Persist the immediate flag
 	_immediate = immediate;
 
-	_editable = editable;
-
+	if (!getAutoPuppet(kAPEditable))
+		_editable = nextSprite->_editable;
 }
 
 

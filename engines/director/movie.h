@@ -72,7 +72,6 @@ struct InfoEntry {
 	}
 
 	Common::String readString(bool pascal = true);
-	void writeString(Common::String string, bool pascal = true);
 };
 
 struct InfoEntries {
@@ -80,6 +79,7 @@ struct InfoEntries {
 	uint32 unk2;
 	uint32 flags;
 	uint32 scriptId;
+	Common::Array<byte> unknown;	// The rest of the header
 	Common::Array<InfoEntry> strings;
 
 	InfoEntries() : unk1(0), unk2(0), flags(0), scriptId(0) {}
@@ -105,13 +105,13 @@ public:
 
 	static Common::Rect readRect(Common::ReadStreamEndian &stream);
 	static InfoEntries loadInfoEntries(Common::SeekableReadStreamEndian &stream, uint16 version);
-	static void saveInfoEntries(Common::SeekableWriteStream *writeStream, InfoEntries info);
 
 	static void writeRect(Common::WriteStream *writeStream, Common::Rect rect);
 
 	void loadCastLibMapping(Common::SeekableReadStreamEndian &stream);
 	bool loadArchive();
 	int getInvertStyleVW() const;
+	void dragHeldSprite();
 	void setArchive(Common::SharedPtr<Archive> archive);
 	Common::SharedPtr<Archive> getArchive() const { return _movieArchive; };
 	Common::String getMacName() const { return _macName; }
@@ -154,12 +154,16 @@ public:
 
 	// lingo/lingo-events.cpp
 	bool processSysEvent(Common::Event &event);
+	void processRollovers();	// mouseEnter and mouseLeave, sent when the movie is idle
 	void broadcastEvent(LEvent event);
 
 	// lingo/lingo-events.cpp
 	void setPrimaryEventHandler(LEvent event, const Common::String &code);
+	void flipButton(uint16 channelId);
 	void resolveScriptEvent(LingoEvent &event);
-	void processEvent(LEvent event, int targetId = 0);
+	void processEvent(LEvent event, int targetId = 0, const DatumArray *args = nullptr);
+	void sendCuePassed(const Datum &channel, int number, const Common::String &name);
+	bool flushInputEvents();
 	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
 	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
 
@@ -167,6 +171,7 @@ public:
 
 private:
 	void loadFileInfo(Common::SeekableReadStreamEndian &stream);
+	void loadXtraList(Common::SeekableReadStreamEndian &stream);
 
 	void queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
 	void queueSpriteEvent(Common::Queue<LingoEvent> &queue, LEvent event, int eventId, int spriteId);
@@ -203,19 +208,29 @@ public:
 	uint32 _stageColor;
 	Cast *_sharedCast;
 	bool _allowOutdatedLingo;
+	bool _hasChangedScripts = false;	// Changed ones, which are not compiled
 	bool _useFastQuads = false;	// D7+
 	bool _remapPalettesWhenNeeded;
 	bool _updateMovieEnabled;
+	bool _executionStyle10; // D10+: missing members, windows etc. are VOID
 	bool _preLoadEventAbort; // no-op, everything is always preloaded
 	Common::String _createdBy;
 	Common::String _changedBy;
 	Common::String _origDirectory;
+	Common::String _copyrightInfo, _aboutInfo;	// D7+
+	bool _hasCopyrightInfo = false, _hasAboutInfo = false;
+	int _imageCompression = kImageCompressionStandard;	// D8+
+	int _imageQuality = 80;
+	Common::String _windowTitle, _windowTrayTooltip;	// D10+
+	bool _isWindowTitleChanged = false;
 	CastMemberID _defaultPalette;
 
 	bool _videoPlayback;
-	bool _updateLock = false;	// score recording does not show the frames
+	bool _updateLock = false;	// nothing is painted
 
 	int _nextEventId;
+	int _consumedEventId = 0;	// The last one which a behavior did not pass on
+	int _inputEventId = 0;	// The one which runs now or ran last
 	Common::Queue<LingoEvent> _inputEventQueue;
 
 	int _selStart;
@@ -243,6 +258,10 @@ public:
 
 	// An embedded movie whose channels are drawn above those of the stage, see overview.cpp
 	bool _isClip = false;
+
+	// In place of the one in the file, see accelerator.cpp
+	int _acceleratorTempo = 0;
+	Common::Point _acceleratorScreen;	// Size of the area to center it in, 0 if it is at the upper left
 
 	// For an embedded movie, the movie that hosts it. Its scripts share the
 	// host's handler scope, so getHandler() falls back to the parent.

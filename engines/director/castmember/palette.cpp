@@ -46,6 +46,7 @@ PaletteCastMember::PaletteCastMember(Cast *cast, uint16 castId, PaletteCastMembe
 		byte *colors = new byte[source._palette->length * 3];
 		memcpy(colors, source._palette->palette, source._palette->length * 3);
 		_palette = new PaletteV4(source._palette->id, colors, source._palette->length);
+		registerPalette();
 	} else {
 		_palette = nullptr;
 	}
@@ -56,6 +57,30 @@ PaletteCastMember::PaletteCastMember(Cast *cast, uint16 castId, byte *paletteDat
 	_type = kCastPalette;
 	_palette = new PaletteV4(pal->id, paletteData, pal->length);
 	_loaded = true;
+}
+
+PaletteCastMember::PaletteCastMember(Cast *cast, uint16 castId)
+	: CastMember(cast, castId) {
+	_type = kCastPalette;
+	_palette = nullptr;
+	_loaded = true;
+
+	int systemPalette = kClutSystemMac;
+	if (g_director->getPlatform() == Common::kPlatformWindows)
+		systemPalette = kClutSystemWinD5;
+	const PaletteV4 *source = g_director->getPalette(CastMemberID(systemPalette, -1));
+	byte *colors = new byte[source->length * 3];
+	memcpy(colors, source->palette, source->length * 3);
+	_palette = new PaletteV4(source->id, colors, source->length);
+	registerPalette();
+}
+
+// Makes it available for bitmaps and the stage. Not for a copy outside of a cast (the media).
+void PaletteCastMember::registerPalette() {
+	if (!_cast)
+		return;
+	_palette->id = CastMemberID(_castId, _cast->_castLibID);
+	g_director->addPalette(_palette->id, _palette->palette, _palette->length);
 }
 
 CastMember *PaletteCastMember::duplicate(Cast *cast, uint16 castId) {
@@ -100,7 +125,7 @@ void PaletteCastMember::load() {
 	if (_cast->_version < kFileVer400) {
 		// For D3 and below, palette IDs are stored in the CLUT resource as cast ID + 1024
 		paletteId = _castId + _cast->_castIDoffset;
-	} else if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer1100) {
+	} else if (_cast->_version >= kFileVer400) {
 		for (auto &it : _children) {
 			if (it.tag == MKTAG('C', 'L', 'U', 'T')) {
 				paletteId = it.index;
@@ -110,8 +135,6 @@ void PaletteCastMember::load() {
 		if (!paletteId) {
 			warning("PaletteCastMember::load(): No CLUT resource found in %d children", _children.size());
 		}
-	} else {
-		warning("STUB: PaletteCastMember::load(): Palettes not yet supported for version v%d (%d)", humanVersion(_cast->_version), _cast->_version);
 	}
 	if (paletteId) {
 
@@ -140,71 +163,21 @@ void PaletteCastMember::unload() {
 // PaletteCastMember has no data in the 'CASt' resource or is ignored
 bool PaletteCastMember::canWriteCastData() {
 	// D5-D10 legitimately have no 'CASt' data (it lives in 'CLUT')
-	return _cast->_version >= kFileVer400 && _cast->_version < kFileVer1100;
-}
-
-// This is the data in 'CASt' resource
-uint32 PaletteCastMember::getCastDataSize() {
-	if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1100) {
-		// D5 onward palette lives in the CLUT resources
-		return 0;
-	} else if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		// (castType (see Cast::loadCastData() for Director 4 only) 1 byte
-		return 1;			// Since SoundCastMember doesn't have any flags
-	}
-	return 0;
+	return _cast->_version >= kFileVer400;
 }
 
 void PaletteCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
-	// This should never get triggered
-	// Since there is no data to write
+	// It is all in the CLUT
 }
 
-uint32 PaletteCastMember::getPaletteDataSize() {
-	// This is the actual Palette data, in the 'CLUT' resource
-	// PaletteCastMembers data stored in the 'CLUT' resource does not change in size (may change in content) (need to verify)
-	// Hence their original size can be written
-	// This is the length of the 'CLUT' resource without the header and size
-	return _palette->length * 6;
-}
-
-void PaletteCastMember::writePaletteData(Common::SeekableWriteStream *writeStream, uint32 offset) {
-	// Load it before writing
-	if (!_loaded) {
-		load();
-	}
-
-	uint32 castSize = getPaletteDataSize();
-
-	writeStream->seek(offset);
-	writeStream->writeUint32LE(MKTAG('C', 'L', 'U', 'T'));
-	writeStream->writeUint32LE(castSize);
-
-	const byte *pal = _palette->palette;
-
-	for (int i = 0; i < _palette->length; i++) {
-		// Duplicating the data to convert to 16-bit
-		// The palette data is converted to 8-bit at the time of loading
-		writeStream->writeUint16BE(pal[3 * i] << 8);
-		writeStream->writeUint16BE(pal[3 * i + 1] << 8);
-		writeStream->writeUint16BE(pal[3 * i + 2] << 8);
-	}
-
-	// FIXME: can't dereference SeekableWriteStream
-	/* if (debugChannelSet(7, kDebugSaving)) {
-		byte *dumpData = nullptr;
-		dumpData = (byte *)calloc(castSize, sizeof(byte));
-		auto dumpStream = new Common::SeekableMemoryWriteStream(dumpData, castSize + 8);
-
-		uint32 currentPos = writeStream->pos();
-		writeStream->seek(offset);
-		dumpStream->write(writeStream, castSize);
-		writeStream->seek(currentPos);
-
-		dumpFile("PaletteData", _castId, MKTAG('C', 'L', 'U', 'T'), dumpData, castSize);
-		free(dumpData);
-		delete dumpStream;
-	}*/
+void PaletteCastMember::writeMedia(Common::Array<SavedChunk> &media) {
+	load();
+	if (!_palette)
+		return;
+	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES);
+	for (int i = 0; i < _palette->length * 3; i++)
+		stream.writeUint16BE(_palette->palette[i] * 0x101);
+	media.push_back(SavedChunk(MKTAG('C', 'L', 'U', 'T'), stream));
 }
 
 }	// End of namespace Director

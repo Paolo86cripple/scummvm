@@ -37,6 +37,8 @@ class FilmLoopCastMember : public CastMember {
 public:
 	FilmLoopCastMember(Cast *cast, uint16 castId, Common::SeekableReadStreamEndian &stream, uint16 version);
 	FilmLoopCastMember(Cast *cast, uint16 castId, FilmLoopCastMember &source);
+	// A new one without frames, as large as the stage
+	FilmLoopCastMember(Cast *cast, uint16 castId);
 	~FilmLoopCastMember();
 
 	CastMember *duplicate(Cast *cast, uint16 castId) override { return (CastMember *)(new FilmLoopCastMember(cast, castId, *this)); }
@@ -53,6 +55,10 @@ public:
 	void loadFilmLoopDataD5(Common::SeekableReadStreamEndian &stream);
 	void loadFilmLoopDataD6(Common::SeekableReadStreamEndian &stream);
 
+	bool hasField(int field) override;
+	Datum getField(int field) override;
+	void setField(int field, const Datum &value) override;
+
 	Common::String formatInfo() override;
 
 	void load() override;
@@ -61,12 +67,8 @@ public:
 	Common::Point getRegistrationOffset() override;
 	Common::Point getRegistrationOffset(int16 currentWidth, int16 currentHeight) override;
 
-	uint32 getCastDataSize() override;
 	void writeCastData(Common::SeekableWriteStream *writeStream) override;
 	bool canWriteCastData() override;
-
-	void writeSCVWResource(Common::SeekableWriteStream *writeStream, uint32 offset);
-	uint32 getSCVWResourceSize();
 
 	// raw CASt flag word; MovieCastMember reads its enableScripts bit (0x10)
 	uint32 _flags;

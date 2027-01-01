@@ -21,740 +21,601 @@
 
 #include "common/memstream.h"
 #include "common/savefile.h"
-#include "common/config-manager.h"
 
 #include "director/director.h"
 #include "director/archive.h"
 #include "director/cast.h"
 #include "director/movie.h"
 #include "director/score.h"
-#include "director/window.h"
-#include "director/sprite.h"
 #include "director/util.h"
 
 #include "director/castmember/castmember.h"
-#include "director/castmember/bitmap.h"
-#include "director/castmember/text.h"
-#include "director/castmember/palette.h"
-#include "director/castmember/filmloop.h"
-
 
 namespace Director {
 
-bool RIFXArchive::writeToFile(Common::String filename, Movie *movie) {
+static const uint32 kMovieChunkId = 1024;	// The owner of the chunks of the movie, but there can also be a chunk with this number
+
+struct SavedKey {
+	uint32 child;
+	uint32 parent;
+	uint32 tag;
+};
+
+// The original looks them up by a binary search
+static bool compareKeys(const SavedKey &a, const SavedKey &b) {
+	if (a.parent != b.parent)
+		return a.parent < b.parent;
+	if (a.tag != b.tag)
+		return a.tag < b.tag;
+	return a.child < b.child;
+}
+
+static bool isMediaOfMember(uint32 tag) {
+	switch (tag) {
+	case MKTAG('A', 'L', 'F', 'A'):
+	case MKTAG('B', 'I', 'T', 'D'):
+	case MKTAG('C', 'L', 'U', 'T'):
+	case MKTAG('D', 'I', 'B', ' '):
+	case MKTAG('P', 'I', 'C', 'T'):
+	case MKTAG('R', 'T', 'E', '0'):
+	case MKTAG('R', 'T', 'E', '1'):
+	case MKTAG('R', 'T', 'E', '2'):
+	case MKTAG('S', 'C', 'V', 'W'):
+	case MKTAG('S', 'T', 'X', 'T'):
+	case MKTAG('T', 'h', 'u', 'm'):
+	case MKTAG('X', 'M', 'E', 'D'):
+	case MKTAG('c', 'u', 'p', 't'):
+	case MKTAG('e', 'd', 'i', 'M'):
+	case MKTAG('s', 'n', 'd', ' '):
+	case MKTAG('s', 'n', 'd', 'H'):
+	case MKTAG('s', 'n', 'd', 'S'):
+		return true;
+	default:
+		return false;
+	}
+}
+
+// The contents of a movie or cast file while it is saved. The places of the chunks
+// do not change, because some chunks contain the numbers of others.
+struct SavedFile {
+	Common::Array<SavedChunk> chunks;
+	Common::Array<SavedKey> keys;
+
+	uint32 addChunk(const SavedChunk &chunk) {
+		if (chunks.size() == kMovieChunkId)
+			chunks.push_back(SavedChunk());
+		chunks.push_back(chunk);
+		return chunks.size() - 1;
+	}
+
+	void addChild(uint32 parent, const SavedChunk &chunk) {
+		SavedKey key = { addChunk(chunk), parent, chunk.tag };
+		keys.push_back(key);
+	}
+
+	// 0 if there is none
+	uint32 findChild(uint32 parent, uint32 tag) const {
+		for (const auto &key : keys)
+			if (key.parent == parent && key.tag == tag)
+				return key.child;
+		return 0;
+	}
+
+	// Without a member all of its chunks
+	void removeMedia(uint32 parent, CastMember *member = nullptr) {
+		for (uint i = 0; i < keys.size();) {
+			const SavedKey key = keys[i];
+			const bool isOwn = parent != kMovieChunkId || isMediaOfMember(key.tag);
+			if (key.parent == parent && isOwn && (!member || member->isMediaTag(key.tag) || key.tag == MKTAG('T', 'h', 'u', 'm'))) {
+				chunks[key.child] = SavedChunk();
+				keys.remove_at(i);
+			} else {
+				i++;
+			}
+		}
+	}
+
+	Common::Array<byte> getData(uint32 index) const {
+		const SavedChunk &chunk = chunks[index];
+		if (!chunk.source)
+			return chunk.data;
+		Common::SeekableReadStreamEndian *stream = chunk.source->getResource(chunk.tag, chunk.sourceIndex);
+		Common::Array<byte> data(stream->size());
+		stream->read(data.data(), data.size());
+		delete stream;
+		return data;
+	}
+
+	void setData(uint32 index, const Common::Array<byte> &data) {
+		chunks[index].source = nullptr;
+		chunks[index].data = data;
+	}
+};
+
+// Sets the numbers of the first and the last member in the list of the cast libraries
+static bool setCastRange(Common::Array<byte> &list, uint castLib, uint16 first, uint16 last) {
+	if (list.size() < 10)
+		return false;
+	const uint32 tableStart = READ_BE_UINT32(&list[0]);
+	const uint32 item = (castLib - 1) * READ_BE_UINT16(&list[8]) + 4;
+	if (tableStart + 2 > list.size())
+		return false;
+	const uint32 count = READ_BE_UINT16(&list[tableStart]);
+	if (item >= count || tableStart + 6 + count * 4 > list.size())
+		return false;
+	const uint32 pos = tableStart + 6 + count * 4 + READ_BE_UINT32(&list[tableStart + 2 + item * 4]);
+	if (pos + 4 > list.size())
+		return false;
+	WRITE_BE_UINT16(&list[pos], first);
+	WRITE_BE_UINT16(&list[pos + 2], last);
+	return true;
+}
+
+static void insertUint32(Common::Array<byte> &data, uint32 pos, uint32 value) {
+	byte bytes[4];
+	WRITE_BE_UINT32(bytes, value);
+	data.insert_at(pos, Common::Array<byte>(bytes, 4));
+}
+
+// A list with the number, platform and place of the name of each font, then the names
+// Before D7 the names have to be sorted
+static bool addFont(Common::Array<byte> &map, uint16 id, uint16 platform, const Common::String &name, bool isSorted) {
+	const uint32 kHeaderSize = 36, kNamesHeaderSize = 18;
+	if (map.empty()) {
+		map.resize(kHeaderSize + kNamesHeaderSize);
+		WRITE_BE_UINT32(&map[0], kHeaderSize - 8);
+		WRITE_BE_UINT32(&map[4], kNamesHeaderSize);
+		WRITE_BE_UINT32(&map[kHeaderSize + 8], kNamesHeaderSize);
+		WRITE_BE_UINT32(&map[kHeaderSize + 12], kNamesHeaderSize);
+	}
+	if (map.size() < kHeaderSize)
+		return false;
+	uint32 namesStart = 8 + READ_BE_UINT32(&map[0]);
+	const uint32 used = READ_BE_UINT32(&map[16]), total = READ_BE_UINT32(&map[20]);
+	if (used > total || kHeaderSize + total * 8 > namesStart || namesStart + kNamesHeaderSize > map.size())
+		return false;
+
+	if (used == total) {
+		insertUint32(map, namesStart, 0);
+		insertUint32(map, namesStart, 0);
+		namesStart += 8;
+		WRITE_BE_UINT32(&map[0], namesStart - 8);
+		WRITE_BE_UINT32(&map[20], total + 1);
+	}
+
+	uint32 offset = READ_BE_UINT32(&map[namesStart + 8]);
+	if (namesStart + offset > map.size() || offset < kNamesHeaderSize)
+		return false;
+	uint32 index = used;
+	for (; isSorted && index > 0; index--) {
+		const uint32 other = namesStart + READ_BE_UINT32(&map[kHeaderSize + (index - 1) * 8]);
+		if (other + 4 > map.size() || READ_BE_UINT32(&map[other]) > map.size() - other - 4)
+			return false;
+		if (Common::String((const char *)&map[other] + 4, READ_BE_UINT32(&map[other])).compareToIgnoreCase(name) <= 0)
+			break;
+	}
+	WRITE_BE_UINT32(&map[16], used + 1);
+	byte *entry = &map[kHeaderSize + index * 8];
+	memmove(entry + 8, entry, (used - index) * 8);
+	WRITE_BE_UINT32(entry, offset);
+	WRITE_BE_UINT16(entry + 4, platform);
+	WRITE_BE_UINT16(entry + 6, id);
+
+	map.resize(namesStart + offset);
+	insertUint32(map, map.size(), name.size());
+	for (uint i = 0; i < ((name.size() + 3) & ~3); i++)
+		map.push_back(i < name.size() ? name[i] : 0);
+	offset = map.size() - namesStart;
+	WRITE_BE_UINT32(&map[4], offset);
+	WRITE_BE_UINT32(&map[namesStart + 8], offset);
+	WRITE_BE_UINT32(&map[namesStart + 12], offset);
+	return true;
+}
+
+bool Archive::writeToFile(Common::String filename, Movie *movie, Cast *cast) {
+	warning("STUB: Archive::writeToFile(): Only files since Director 4 can be saved, not '%s'", getFileName().c_str());
+	return false;
+}
+
+bool RIFXArchive::writeToFile(Common::String filename, Movie *movie, Cast *cast) {
 	if (_rifxType == MKTAG('F', 'G', 'D', 'M') || _rifxType == MKTAG('F', 'G', 'D', 'C')) {
-		warning("STUB: RIFXArchive::writeToFile(): saving Afterburner movies is not supported");
+		// Neither can Director
+		warning("RIFXArchive::writeToFile(): '%s' is compressed and cannot be saved", getFileName().c_str());
 		return false;
 	}
 
-	// Refuse rather than silently lose runtime changes to members whose
-	// writer can't re-serialize them for this version
+	if (filename.empty())
+		filename = cast ? getFileName() : movie->getMacName();
+
+	// Rather nothing than a movie without some of the changes
 	for (auto &it : *movie->getCasts()) {
 		if (it._value->getArchive().get() == this && it._value->hasUnsavableChanges()) {
-			warning("RIFXArchive::writeToFile(): not saving '%s': modified cast members would lose their changes", movie->getMacName().c_str());
+			warning("RIFXArchive::writeToFile(): not saving '%s': modified cast members would lose their changes", filename.c_str());
 			return false;
 		}
 	}
 
-	// If the filename is empty, we save the movie with the name of the current movie
-	if (filename.empty()) {
-		filename = movie->getMacName();
+	SavedFile file;
+	collectChunks(file);
+	for (auto &it : *movie->getCasts()) {
+		if (it._value->getArchive().get() == this)
+			saveCast(file, it._value);
 	}
+	if (movie->getArchive().get() == this)
+		saveSettings(file, movie);
+	if (!cast && !saveScore(file, movie->getScore()))
+		return false;
 
-	// Normalise the name the same way the movie loader does, so the key 
+	// Normalise the name the same way the movie loader does, so the key
 	// the save is stored under matches the one used when the movie is later loaded by fileName.
 	// Otherwise e.g. saving "C:\SCORES.DXR" and loading it back (which resolves
 	// to "SCORES.DXR") would not find the saved file.
 	Common::String saveFileName = g_director->getTargetName() + "-" + convertPath(filename);
 	// Don't open the save file as compressed which doesn't support seeking
 	Common::OutSaveFile *saveFile = g_engine->getSaveFileManager()->openForSaving(saveFileName, false);
-
 	if (!saveFile) {
-		warning("RIFXArchive::writeToFile: Failed to open file %s for saving", saveFileName.c_str());
+		warning("RIFXArchive::writeToFile(): Failed to open file %s for saving", saveFileName.c_str());
 		return false;
 	}
 
-	// Update the resources, their sizes and offsets
-	Common::Array<Resource *> builtResources = rebuildResources(movie);
-	// ignoring the startOffset
-	// For RIFX stream, moreoffset = 0, we won't be writing macbinary
-	// Don't need to allocate this much size in case 'junk' and 'free' resources are ignored
-	// Or might need to allocate even more size if extra chunks are written
-	_size = getArchiveSize(builtResources);
-	saveFile->writeUint32LE(_metaTag); // The _metaTag is "RIFX" or "XFIR"
-
-	// We need to recompute the chunk size here, to accommodate any resournce changes
-	saveFile->writeUint32LE(getArchiveSize(builtResources) + 4);
-	saveFile->writeUint32LE(_rifxType);	// e.g. "MV93", "MV95"
-
-	switch (_rifxType) {
-	case MKTAG('M', 'V', '9', '3'):
-	case MKTAG('M', 'C', '9', '5'):
-	case MKTAG('A', 'P', 'P', 'L'):
-		writeMemoryMap(saveFile, builtResources);
-		break;
-
-	default:
-		break;
+	bool result = writeChunks(file, saveFile);
+	saveFile->finalize();
+	result = result && !saveFile->err();
+	delete saveFile;
+	if (!result) {
+		warning("RIFXArchive::writeToFile(): Error saving the file %s", saveFileName.c_str());
+		return false;
 	}
 
-	Cast *cast = movie->getCast();
-	ResourceMap castResMap = _types[MKTAG('C', 'A', 'S', 't')];
-
-	for (auto &it : builtResources) {
-		debugC(5, kDebugSaving, "RIFXArchive::writeToFile: writing resource '%s': index: %d, size: %d, offset = %d, index: %d",
-			tag2str(it->tag), it->index, it->size, it->offset, it->index);
-
-		switch (it->tag) {
-		case MKTAG('R', 'I', 'F', 'X'):
-		case MKTAG('X', 'F', 'I', 'R'):
-			// meta resource
-			break;
-
-		case MKTAG('i', 'm', 'a', 'p'):
-		case MKTAG('m', 'm', 'a', 'p'):
-			// Already written
-			break;
-
-		case MKTAG('K', 'E', 'Y', '*'):
-			writeKeyTable(saveFile, it->offset);
-			break;
-
-		case MKTAG('C', 'A', 'S', '*'):
-			writeCast(saveFile, it->offset, it->libResourceId);
-			break;
-
-		case MKTAG('C', 'A', 'S', 't'):
-			cast = movie->getCastByLibResourceID(it->libResourceId);
-			cast->saveCastData(saveFile, it);
-			break;
-
-		case MKTAG('V', 'W', 'C', 'F'):
-		case MKTAG('D', 'R', 'C', 'F'):
-			// There is only one config resource, that is for the internal cast
-			// The external casts don't have a config
-			// movie->getCast() returns the internal cast
-			cast = movie->getCast();
-			if (cast->getConfigSize() == 0) {
-				// Unsupported version (D10+): keep the original bytes
-				debugC(7, kDebugSaving, "Saving resource %s as it is, without modification", tag2str(it->tag));
-				saveFile->seek(it->offset, SEEK_SET);
-				saveFile->writeUint32LE(it->tag);
-				saveFile->writeUint32LE(it->size);
-				saveFile->writeStream(getResource(it->tag, it->index));
-			} else {
-				cast->saveConfig(saveFile, it->offset, it->tag);
-			}
-			break;
-
-		case MKTAG('V', 'W', 'S', 'C'):
-			if (movie->getScore()->getVWSCResourceSize() == 0) {
-				// The serializer can't handle this score (malformed detail
-				// index or unsupported version); keep the original bytes
-				warning("STUB: RIFXArchive::writeToFile(): score not serializable; keeping the original VWSC bytes");
-				saveFile->seek(it->offset, SEEK_SET);
-				saveFile->writeUint32LE(it->tag);
-				saveFile->writeUint32LE(it->size);
-				saveFile->writeStream(getResource(it->tag, it->index));
-			} else {
-				movie->getScore()->writeVWSCResource(saveFile, it->offset);
-			}
-			break;
-
-		case MKTAG('B', 'I', 'T', 'D'):
-		case MKTAG('S', 'T', 'X', 'T'):
-		case MKTAG('C', 'L', 'U', 'T'):
-		case MKTAG('S', 'C', 'V', 'W'):
-			{
-				CastMember *member = findResourceOwner(movie, it->tag, it->index);
-				// The owner is not always the type the tag implies, e.g. a D4
-				// script cast member owns its source text in an 'STXT'
-				if (member) {
-					if (it->tag == MKTAG('B', 'I', 'T', 'D') && member->_type == kCastBitmap) {
-						((BitmapCastMember *)member)->writeBITDResource(saveFile, it->offset);
-						continue;
-					}
-					if (it->tag == MKTAG('S', 'T', 'X', 'T') && (member->_type == kCastText || member->_type == kCastButton)) {
-						((TextCastMember *)member)->writeSTXTResource(saveFile, it->offset);
-						continue;
-					}
-					if (it->tag == MKTAG('C', 'L', 'U', 'T') && member->_type == kCastPalette) {
-						((PaletteCastMember *)member)->writePaletteData(saveFile, it->offset);
-						continue;
-					}
-					if (it->tag == MKTAG('S', 'C', 'V', 'W') && member->_type == kCastFilmLoop) {
-						((FilmLoopCastMember *)member)->writeSCVWResource(saveFile, it->offset);
-						continue;
-					}
-				}
-			}
-			// fall through
-
-		default:
-			debugC(7, kDebugSaving, "Saving resource %s as it is, without modification", tag2str(it->tag));
-			saveFile->seek(it->offset, SEEK_SET);
-			saveFile->writeUint32LE(it->tag);
-			saveFile->writeUint32LE(it->size);
-			saveFile->writeStream(getResource(it->tag, it->index));
-			break;
-		}
-	}
-
-	Common::DumpFile out;
-
-	// Write the movie out, stored in dumpData
-	if (saveFile) {
-		saveFile->flush();
-		debugC(3, kDebugSaving, "RIFXArchive::writeStream: Saved the movie as file %s", saveFileName.c_str());
-	} else {
-		warning("RIFXArchive::writeStream: Error saving the file %s", saveFileName.c_str());
-	}
+	debugC(3, kDebugSaving, "RIFXArchive::writeToFile(): Saved as file %s", saveFileName.c_str());
 	// Add to search index
 	((SavedArchive *)SearchMan.getArchive(kSavedFilesArchive))->_addFile(saveFileName);
-
-	delete saveFile;
-	for (auto it : builtResources) {
-		delete it;
-	}
 	return true;
 }
 
-bool RIFXArchive::writeMemoryMap(Common::SeekableWriteStream *writeStream, Common::Array<Resource *> resources) {
-	Resource mmap;
+void RIFXArchive::collectChunks(SavedFile &file) {
+	file.chunks.resize(_resources.size());
+	for (const auto &res : _resources) {
+		if (res->tag != MKTAG('f', 'r', 'e', 'e') && res->tag != MKTAG('j', 'u', 'n', 'k'))
+			file.chunks[res->index] = SavedChunk(res->tag, this, res->index);
+	}
 
-	for (auto it : resources) {
-		if (it->tag == MKTAG('m', 'm', 'a', 'p')) {
-			mmap = *it;
+	for (const auto &tag : _keyData) {
+		for (const auto &parent : tag._value) {
+			for (const auto &child : parent._value) {
+				SavedKey key = { child, parent._key, tag._key };
+				if (child < file.chunks.size())
+					file.keys.push_back(key);
+			}
 		}
 	}
-
-	writeStream->writeUint32LE(MKTAG('i', 'm', 'a', 'p')); // The "imap" resource
-	writeStream->writeUint32LE(_imapLength);		// length of "imap" resource
-	writeStream->writeUint32LE(_mapversion);		// "imap" version
-	writeStream->writeUint32LE(mmap.offset);		// offset of the "mmap" resource
-	writeStream->writeUint32LE(_version);
-
-	writeStream->seek(mmap.offset);
-	writeStream->writeUint32LE(MKTAG('m', 'm', 'a', 'p'));
-	writeStream->writeUint32LE(mmap.size);
-
-	writeStream->writeUint16LE(_mmapHeaderSize);
-	writeStream->writeUint16LE(_mmapEntrySize);
-
-	uint32 newResCount = resources.size();
-	writeStream->writeUint32LE(newResCount + _totalCount - _resCount); // _totalCount - _resCount is the number of empty entries
-	writeStream->writeUint32LE(newResCount);
-	writeStream->seek(8, SEEK_CUR);		// In the original file, these 8 bytes are all 0xFF, so this will produce a diff
-
-	// ID of the first 'free' resource, we don't make use of it
-	writeStream->writeUint32LE(0);
-
-	for (auto &it : resources) {
-		debugC(3, kDebugSaving, "RIFXArchive::writeMemoryMap: Memory map entry: '%s', size: %d, offset: %08x, flags: %x, unk1: %x, nextFreeResourceID: %d",
-			tag2str(it->tag), it->size, it->offset, it->flags, it->unk1, it->nextFreeResourceID);
-
-		// Write down the tag, the size and offset of the current resource
-		writeStream->writeUint32LE(it->tag);
-		writeStream->writeUint32LE(it->size);
-		writeStream->writeUint32LE(it->offset);
-
-		// Currently ignoring flags, unk1 and nextFreeResourceID
-		writeStream->writeUint16LE(it->flags);
-		writeStream->writeUint16LE(it->unk1);
-		writeStream->writeUint32LE(it->nextFreeResourceID);
-	}
-
-	return true;
 }
 
-bool RIFXArchive::writeAfterBurnerMap(Common::SeekableWriteStream *writeStream) {
-	warning("RIFXArchive::writeAfterBurnerMap: STUB: Incomplete function, needs further changes, AfterBurnerMap not written");
-	return false;
+void RIFXArchive::saveSettings(SavedFile &file, Movie *movie) {
+	Cast *cast = movie->getCast();
+	if (!cast || !cast->_hasChangedSettings)
+		return;
 
-#if 0
-	writeStream->writeUint32LE(MKTAG('F', 'v', 'e', 'r'));
-
-	writeStream->writeUint32LE(_fverLength);
-	uint32 start = writeStream->pos();
-
-	writeStream->writeUint32LE(_afterBurnerVersion);
-	uint32 end = writeStream->pos();
-
-	if (end - start != _fverLength) {
-		warning("RIFXArchive::writeAfterburnerMap(): Expected Fver of length %d but read %d bytes", _fverLength, end - start);
-		writeStream->seek(start + _fverLength);
+	const uint32 config = file.findChild(kMovieChunkId, MKTAG('D', 'R', 'C', 'F'));
+	if (config) {
+		Common::Array<byte> data = file.getData(config);
+		cast->updateSettings(data);
+		file.setData(config, data);
 	}
-
-	writeStream->writeUint32LE(MKTAG('F', 'c', 'd', 'r'));
-	writeStream->writeUint32LE(_fcdrLength);
-	writeStream->seek(_fcdrLength, SEEK_CUR);
-
-	writeStream->writeUint32LE(MKTAG('A', 'B', 'M', 'P'));
-
-	return true;
-#endif
+	if (movie->_isWindowTitleChanged)
+		warning("STUB: RIFXArchive::saveSettings(): The title and the tooltip of the display template are not saved");
 }
 
-bool RIFXArchive::writeKeyTable(Common::SeekableWriteStream *writeStream, uint32 offset) {
-	writeStream->seek(offset);
+void RIFXArchive::saveCast(SavedFile &file, Cast *cast) {
+	if (!cast->_loadedCast || !cast->isEdited())
+		return;
 
-	uint32 numEntries = (getKeyTableResourceSize() - 12) / 12;
-
-	writeStream->writeUint32LE(MKTAG('K', 'E', 'Y', '*'));
-	writeStream->writeUint32LE(getKeyTableResourceSize());
-
-	writeStream->writeUint16LE(_keyTableEntrySize);
-	writeStream->writeUint16LE(_keyTableEntrySize2);
-	writeStream->writeUint32LE(numEntries);
-	writeStream->writeUint32LE(numEntries);
-
-	debugC(3, kDebugSaving, "RIFXArchive::writeKeyTable: writing key table:");
-
-	for (auto &childTag : _keyData) {
-		KeyMap keyMap = childTag._value;
-
-		for (auto &parentIndex : keyMap) {
-			KeyArray keyArray = parentIndex._value;
-
-			for (auto childIndex : keyArray) {
-				debugC(3, kDebugSaving, "_keyData contains tag: %s, parentIndex: %d, childIndex: %d", tag2str(childTag._key), parentIndex._key, childIndex);
-				writeStream->writeUint32LE(childIndex);
-				writeStream->writeUint32LE(parentIndex._key);
-				writeStream->writeUint32LE(childTag._key);
+	const uint32 listTag = MKTAG('C', 'A', 'S', '*');
+	uint32 owner = cast->_libResourceId;
+	uint32 listIndex = file.findChild(owner, listTag);
+	if (cast->_isExternal) {
+		// The only one of its file
+		owner = kMovieChunkId;
+		for (const auto &key : file.keys) {
+			if (key.tag == listTag) {
+				owner = key.parent;
+				listIndex = key.child;
+				break;
 			}
 		}
 	}
 
-	return true;
-}
+	// The numbers of the chunks of all members, 0 for an empty place
+	Common::Array<uint32> members;
+	if (listIndex) {
+		const Common::Array<byte> list = file.getData(listIndex);
+		for (uint i = 0; i + 4 <= list.size(); i += 4)
+			members.push_back(READ_BE_UINT32(&list[i]));
+	}
 
-bool RIFXArchive::writeCast(Common::SeekableWriteStream *writeStream, uint32 offset, uint32 libResourceId) {
-	writeStream->seek(offset);
-	uint32 casSize = getCASResourceSize(libResourceId);
-
-	uint castTag = MKTAG('C', 'A', 'S', 't');
-	writeStream->writeUint32LE(MKTAG('C', 'A', 'S', '*'));
-	writeStream->writeUint32LE(casSize);
-
-	Common::HashMap<uint16, uint16> castIndexes;
-
-	// We can't just write all the 'CASt' indices randomly, we have to sort them by castId
-	// Since the order they appear matters, they are given castIds accordingly
-	uint32 maxCastId = 0;
-	for (auto &it : _types[castTag]) {
-		if (it._value.libResourceId == libResourceId) {
-			castIndexes[it._value.castId] = it._value.index;
-			maxCastId = MAX(maxCastId, it._value.castId);
+	int first = cast->_castArrayStart;
+	int last = first + (int)members.size() - 1;
+	for (const auto &it : *cast->_loadedCast) {
+		if (members.empty()) {
+			first = last = it._key;
+			members.push_back(0);
+		}
+		while (it._key < first) {
+			members.insert_at(0, 0);
+			first--;
+		}
+		while (it._key > last) {
+			members.push_back(0);
+			last++;
 		}
 	}
 
-	debugC(5, kDebugSaving, "RIFXArchive::writeCast: Writing CAS* resource: size: %d, maxCastID: %d, libResourceID: %d", casSize, maxCastId, libResourceId);
-	debugCN(5, kDebugSaving, "'CASt' indexes: [");
-	for (uint32 i = 0; i <= maxCastId; i++) {
-		uint32 castIndex = castIndexes.getValOrDefault(i, 0);
-		// CAS* is a positional array: empty slots are written as 0
-		writeStream->writeUint32BE(castIndex);
-		if (castIndex)
-			debugCN(5, kDebugSaving, (i == 0 ? "%d" : ", %d"), castIndex);
-	}
-	debugC(5, kDebugSaving, "]");
-
-	return true;
-}
-
-Common::Array<Resource *> RIFXArchive::rebuildResources(Movie *movie) {
-	// Currently handled Resource types:
-	// imap		// BITD
-	// mmap		// CLUT
-	// RIFX		// STXT
-	// KEY*		// SCVW (filmloop)
-	// CAS*		// VWCF
-	// CASt
-	// SCVW
-	// 'RTE0', 'RTE1', 'RTE2'
-
-	// First we'll have to update the _types table to include all the newly added
-	// cast members, and their 'CASt' resources
-	Cast *cast = nullptr;
-	ResourceMap &castResMap = _types[MKTAG('C', 'A', 'S', 't')];
-
-	// Iterate over all the casts
-	for (auto it : *(movie->getCasts())) {
-		cast = it._value;
-
-		// Iterate over all the loaded members of the cast to check for new cast members
-		for (auto jt : *(cast->_loadedCast)) {
-			// If the index is -1, that means the cast member is new or duplicated
-			if (jt._value->_index == -1) {
-				Resource *res = nullptr;
-				uint16 targetCastId = jt._value->getID() - cast->_castArrayStart;
-
-				// Checking if the castId already exists in the CASt resources
-				for (auto castRes : castResMap) {
-					if (castRes._value.castId == targetCastId) {
-						res = &castRes._value;
-					}
-				}
-
-				if (!res) {
-					// If the castId is new, create a new resource
-					// Assigning the next available index to the resource
-					uint16 newResIndex = _resources.size();
-					res = &castResMap[newResIndex];
-					res->tag = MKTAG('C', 'A', 'S', 't');
-					res->accessed = true;
-
-					res->libResourceId = cast->_libResourceId;
-					res->index = newResIndex;
-					res->castId = jt._value->getID() - cast->_castArrayStart;
-					_resources.push_back(res);
-
-					// Clone the child resources that are re-serialized from
-					// their owning member's state: the duplicate must not
-					// share them with its source
-					res->children.clear();
-					for (auto child : jt._value->_children) {
-						if (child.tag == MKTAG('S', 'T', 'X', 'T') || child.tag == MKTAG('B', 'I', 'T', 'D') ||
-								child.tag == MKTAG('C', 'L', 'U', 'T') || child.tag == MKTAG('S', 'C', 'V', 'W')) {
-							uint16 childIndex = _resources.size();
-							Resource &newChild = _types[child.tag][childIndex];
-							newChild = child;
-							newChild.index = childIndex;
-							_resources.push_back(&newChild);
-							child.index = childIndex;
-						}
-						res->children.push_back(child);
-					}
-
-					for (const auto &child : res->children) {
-						_keyData[child.tag][res->index].push_back(child.index);
-						_keyTableUsedCount += 1;
-						_keyTableEntryCount += 1;
-					}
-
-					debugC(5, kDebugSaving, "RIFXArchive::rebuildResources(): new 'CASt' resource added");
-				} else {
-					// The castId is not new, overwrite the key data of the previous cast
-					for (const auto &child : res->children) {
-						// Remove the data of the previous (removed) 'CASt'
-						int8 count = _keyData[child.tag][res->index].size();
-						_keyData[child.tag][res->index].clear();
-						_keyTableUsedCount -= count;
-						_keyTableEntryCount -= count;
-					}
-
-					res->children = jt._value->_children;
-
-					for (const auto &child : res->children) {
-						_keyData[child.tag][res->index].push_back(child.index);
-						_keyTableUsedCount += 1;
-						_keyTableEntryCount += 1;
-					}
-				}
-			}
+	for (uint i = 0; i < members.size(); i++) {
+		const int id = first + i;
+		CastMember *member = cast->_loadedCast->getValOrDefault(id, nullptr);
+		if (member) {
+			if (!members[i] || member->_index != (int32)members[i] || member->isEdited())
+				saveMember(file, member, members[i]);
+		} else if (members[i] && cast->_erasedMembers.contains(id)) {
+			file.removeMedia(members[i]);
+			file.chunks[members[i]] = SavedChunk();
+			members[i] = 0;
 		}
 	}
 
-	// TODO: Then we'll need to see if there are any other newly added resources
-	// Now when you use `duplicate`, say BitmapCastMember, the cast member is duplicated
-	// but its children resources are not, meaning the duplicated BitmapCastMember is also loaded from the same 'BITD' resource
-	// So it is not necessary to duplicate the 'BITD' resource
-	// However, in case an entirely new cast member is added, say a filmloop is recorded, then that requires a new 'SCVW' resource
-	// Same goes for if a new cast is added to the movie
-	// Ignoring that for now
+	if (cast->hasUncompiledScripts())
+		warning("STUB: RIFXArchive::saveCast(): Changed scripts are saved without compiled ones: Director compiles them when it plays the movie, a projector cannot");
 
-	// Next step is to recalculate the sizes and the offsets of all the resources
-
-	// Since the first 3 resources are determined (RIFX, imap and mmap)
-	// (the mmap doesn't need to be the third resource, but for simplicity, it's better there)
-	// We'll start writing after that RIFX header, mmap and imap resources
-	// The first 12 bytes are metaTag ('RIFX'), size of file, and RIFX type ('MV93', 'MV95', etc.)
-	// The +8 bytes are to account for the header and size
-	uint32 currentSize = 12 + (getImapSize() + 8) + (getMmapSize() + 8);
-
-	// need to make a new resources array, because we need the old offsets as well as new ones
-	Common::Array<Resource *> builtResources;
-
-	for (auto it: _resources) {
-		builtResources.push_back(new Resource(it));
+	const uint32 fileInfo = file.findChild(kMovieChunkId, MKTAG('V', 'W', 'F', 'I'));
+	if (cast->_version < kFileVer700 && !cast->_isExternal && fileInfo && cast->hasUncompiledScripts()) {
+		Common::Array<byte> data = file.getData(fileInfo);
+		if (data.size() >= 16)
+			WRITE_BE_UINT32(&data[12], READ_BE_UINT32(&data[12]) | kMovieFlagScriptsChanged);
+		file.setData(fileInfo, data);
 	}
 
-	uint32 resSize = 0;
-	for (auto &it : builtResources) {
-		switch (it->tag) {
+	if (!cast->_newFonts.empty()) {
+		const uint32 fontMap = file.findChild(owner, MKTAG('F', 'm', 'a', 'p'));
+		Common::Array<byte> data;
+		if (fontMap)
+			data = file.getData(fontMap);
+		for (const auto &font : cast->_newFonts) {
+			if (!addFont(data, font._key, g_director->getPlatform() == Common::kPlatformWindows ? 2 : 1, font._value, cast->_version < kFileVer700))
+				warning("STUB: RIFXArchive::saveCast(): Cannot add the font '%s' to the file", font._value.c_str());
+		}
+		if (fontMap) {
+			file.setData(fontMap, data);
+		} else {
+			SavedChunk chunk;
+			chunk.tag = MKTAG('F', 'm', 'a', 'p');
+			chunk.data = data;
+			file.addChild(owner, chunk);
+		}
+	}
+
+	Common::Array<byte> list(members.size() * 4);
+	for (uint i = 0; i < members.size(); i++)
+		WRITE_BE_UINT32(&list[i * 4], members[i]);
+	if (listIndex) {
+		file.setData(listIndex, list);
+	} else {
+		SavedChunk chunk;
+		chunk.tag = listTag;
+		chunk.data = list;
+		file.addChild(owner, chunk);
+	}
+
+	// The end of the original can be behind its last member
+	last = MAX<int>(last, cast->_castArrayEnd);
+	if (first == cast->_castArrayStart && last == cast->_castArrayEnd)
+		return;
+
+	if (cast->_isExternal || cast->_castLibID == DEFAULT_CAST_LIB) {
+		uint32 config = file.findChild(kMovieChunkId, MKTAG('D', 'R', 'C', 'F'));
+		if (!config)
+			config = file.findChild(kMovieChunkId, MKTAG('V', 'W', 'C', 'F'));
+		if (config) {
+			Common::Array<byte> data = file.getData(config);
+			cast->updateConfig(data, first, last);
+			file.setData(config, data);
+		}
+	}
+	const uint32 castLibs = cast->_isExternal ? 0 : file.findChild(kMovieChunkId, MKTAG('M', 'C', 's', 'L'));
+	if (castLibs) {
+		Common::Array<byte> data = file.getData(castLibs);
+		if (!setCastRange(data, cast->_castLibID, first, last))
+			warning("RIFXArchive::saveCast(): Cannot change the size of cast library %d", cast->_castLibID);
+		file.setData(castLibs, data);
+	}
+}
+
+void RIFXArchive::saveMember(SavedFile &file, CastMember *member, uint32 &index) {
+	const bool isNew = !index || member->_index != (int32)index;
+	debugC(5, kDebugSaving, "RIFXArchive::saveMember(): %s member %d, chunk %d", castType2str(member->_type), member->getID(), index);
+
+	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES);
+	member->writeCAStResource(&stream);
+	const SavedChunk chunk(MKTAG('C', 'A', 'S', 't'), stream);
+	if (index)
+		file.chunks[index] = chunk;
+	else
+		index = file.addChunk(chunk);
+
+	bool hasMedia = !member->isMediaChanged();
+	if (isNew) {
+		file.removeMedia(index);
+
+		Archive *source = member->_mediaArchive ? member->_mediaArchive.get() : this;
+		const bool isKept = hasMedia;
+		hasMedia = false;
+		for (const auto &child : member->_mediaArchive ? member->_mediaChildren : member->_children) {
+			const bool isMedia = member->isMediaTag(child.tag);
+			if ((isMedia || child.tag == MKTAG('T', 'h', 'u', 'm')) && !isKept)
+				continue;
+			if (!isMediaOfMember(child.tag) || !source->hasResource(child.tag, child.index))
+				continue;
+			hasMedia |= isMedia;
+			file.addChild(index, SavedChunk(child.tag, source, child.index));
+		}
+	} else if (!hasMedia) {
+		file.removeMedia(index, member);
+	}
+
+	if (!hasMedia) {
+		Common::Array<SavedChunk> media;
+		member->writeMedia(media);
+		for (const auto &it : media)
+			file.addChild(index, it);
+	}
+}
+
+bool RIFXArchive::saveScore(SavedFile &file, Score *score) {
+	if (!score->isRecorded())
+		return true;
+
+	Common::MemoryWriteStreamDynamic frames(DisposeAfterUse::YES);
+	if (!score->writeFrames(frames)) {
+		warning("RIFXArchive::saveScore(): Cannot save the recorded score");
+		return false;
+	}
+	Common::MemoryWriteStreamDynamic labels(DisposeAfterUse::YES);
+	score->writeLabels(labels);
+
+	const SavedChunk chunks[] = {
+		SavedChunk(MKTAG('V', 'W', 'S', 'C'), frames),
+		SavedChunk(MKTAG('V', 'W', 'L', 'B'), labels)
+	};
+	for (const auto &chunk : chunks) {
+		const uint32 index = file.findChild(kMovieChunkId, chunk.tag);
+		if (index)
+			file.chunks[index] = chunk;
+		else if (score->_labels && !score->_labels->empty())
+			file.addChild(kMovieChunkId, chunk);
+	}
+	return true;
+}
+
+bool RIFXArchive::writeChunks(SavedFile &file, Common::SeekableWriteStream *stream) {
+	auto write32 = [&](uint32 value) {
+		if (_isBigEndian)
+			stream->writeUint32BE(value);
+		else
+			stream->writeUint32LE(value);
+	};
+	auto write16 = [&](uint16 value) {
+		if (_isBigEndian)
+			stream->writeUint16BE(value);
+		else
+			stream->writeUint16LE(value);
+	};
+
+	const uint32 count = file.chunks.size();
+	if (count > 0xffff) {
+		warning("RIFXArchive::writeChunks(): Too many chunks: %d", count);
+		return false;
+	}
+
+	Common::sort(file.keys.begin(), file.keys.end(), compareKeys);
+
+	const uint32 mapOffset = 12 + 8 + _imapLength;
+	const uint32 mapSize = 24 + 20 * count;
+	Common::Array<uint32> offsets(count), sizes(count);
+
+	// The headers and the map follow at the end
+	for (uint32 i = 0; i < mapOffset + 8 + mapSize; i++)
+		stream->writeByte(0);
+
+	for (uint32 i = 0; i < count; i++) {
+		const SavedChunk &chunk = file.chunks[i];
+		offsets[i] = stream->pos();
+		switch (chunk.tag) {
 		case MKTAG('R', 'I', 'F', 'X'):
-		case MKTAG('X', 'F', 'I', 'R'):
-			// only one resource only
-			// Size will be determined after all other sizes have been calculated
-			it->offset = 0;
-			break;
+		case MKTAG('f', 'r', 'e', 'e'):
+			offsets[i] = 0;
+			continue;
 
 		case MKTAG('i', 'm', 'a', 'p'):
-			// one resource only
-			it->size = getImapSize();
-			it->offset = 12;		// First 12 bytes are reserved for metaTag ('RIFX'), size of file, and RIFX type ('MV93', 'MV95', etc.)
-			break;
+			offsets[i] = 12;
+			sizes[i] = _imapLength;
+			continue;
 
 		case MKTAG('m', 'm', 'a', 'p'):
-			// one resource only
-			it->size = getMmapSize();
-			it->offset = 12 + (getImapSize() + 8);	// The +8 is to account for header and size
-			break;
-
-		case MKTAG('C', 'A', 'S', 't'):
-			{
-				cast = movie->getCastByLibResourceID(it->libResourceId);
-				// The castIds of cast members start from _castArrayStart
-				CastMember *target = cast->getCastMember(it->castId + cast->_castArrayStart);
-
-				if (target && !cast->keepOriginalCastBytes(target)) {
-					resSize = target->getCastResourceSize();
-					it->size = resSize;		// getCastResourceSize returns size without header and size
-				} else {
-					// Members without a version-capable writer keep the original bytes
-					resSize = it->size;
-				}
-				it->offset = currentSize;
-				currentSize += resSize + 8;
-			}
-			break;
-
-		case MKTAG('C', 'A', 'S', '*'):
-			// Currently handling only movies with one 'CAS*' resource, i.e. only one cast
-			resSize = getCASResourceSize(it->libResourceId);	// getCASResourceSize() returns size without header and size
-			it->size = resSize;
-			it->offset = currentSize;
-			currentSize += resSize + 8;
-			break;
+			offsets[i] = mapOffset;
+			sizes[i] = mapSize;
+			continue;
 
 		case MKTAG('K', 'E', 'Y', '*'):
-			resSize = getKeyTableResourceSize();
-			it->size = resSize;
-			it->offset = currentSize;
-			currentSize += resSize + 8;
-			break;
-
-		case MKTAG('V', 'W', 'C', 'F'):
-		case MKTAG('D', 'R', 'C', 'F'):
-			{
-				// Only one config resource per movie
-				// No need to update the key mapping
-				cast = movie->getCast();
-				resSize = cast->getConfigSize();
-
-				it->offset = currentSize;
-
-				if (resSize == 0) {
-					// Unsupported Director version: keep the original size
-					resSize = it->size;
-				} else {
-					it->size = resSize;
-				}
-
-				currentSize += resSize + 8;			// getConfigSize() doesn't include header and size
+			sizes[i] = 12 + 12 * file.keys.size();
+			write32(chunk.tag);
+			write32(sizes[i]);
+			write16(12);
+			write16(12);
+			write32(file.keys.size());
+			write32(file.keys.size());
+			for (const auto &key : file.keys) {
+				write32(key.child);
+				write32(key.parent);
+				write32(key.tag);
 			}
 			break;
 
-		case MKTAG('S', 'T', 'X', 'T'):
-			{
-				CastMember *member = findResourceOwner(movie, it->tag, it->index);
-				if (member && (member->_type == kCastText || member->_type == kCastButton)) {
-					resSize = ((TextCastMember *)member)->getSTXTResourceSize();
-					it->size = resSize;
-				} else {
-					// Kept verbatim; see the matching case in writeToFile()
-					resSize = it->size;
-				}
-
-				it->offset = currentSize;
-				currentSize += resSize + 8;
+		default: {
+				const Common::Array<byte> data = file.getData(i);
+				sizes[i] = data.size();
+				write32(chunk.tag);
+				write32(sizes[i]);
+				if (!data.empty())
+					stream->write(data.data(), data.size());
 			}
 			break;
-
-		case MKTAG('C', 'L', 'U', 'T'):
-			{
-				CastMember *member = findResourceOwner(movie, it->tag, it->index);
-				if (member && member->_type == kCastPalette) {
-					resSize = ((PaletteCastMember *)member)->getPaletteDataSize();
-					it->size = resSize;
-				} else {
-					resSize = it->size;
-				}
-
-				it->offset = currentSize;
-				currentSize += resSize + 8;
-			}
-			break;
-
-		case MKTAG('B', 'I', 'T', 'D'):
-			{
-				CastMember *member = findResourceOwner(movie, it->tag, it->index);
-				if (member && member->_type == kCastBitmap) {
-					resSize = ((BitmapCastMember *)member)->getBITDResourceSize();
-					it->size = resSize;
-				} else {
-					resSize = it->size;
-				}
-
-				it->offset = currentSize;
-				currentSize += resSize + 8;
-			}
-			break;
-
-		case MKTAG('S', 'C', 'V', 'W'):
-			{
-				CastMember *member = findResourceOwner(movie, it->tag, it->index);
-				if (member && member->_type == kCastFilmLoop) {
-					resSize = ((FilmLoopCastMember *)member)->getSCVWResourceSize();
-					it->size = resSize;
-				} else {
-					resSize = it->size;
-				}
-
-				it->offset = currentSize;
-				currentSize += resSize + 8;
-			}
-			break;
-
-		case MKTAG('V', 'W', 'S', 'C'):
-			resSize = movie->getScore()->getVWSCResourceSize();
-			if (resSize == 0) {
-				// Not serializable; the original bytes are kept (see writeToFile())
-				resSize = it->size;
-			}
-			it->size = resSize;
-			it->offset = currentSize;
-			currentSize += resSize + 8;		// The size doesn't include the header and the size entry
-			break;
-
-		case MKTAG('f', 'r', 'e', 'e'):
-		case MKTAG('j', 'u', 'n', 'k'):
-			// These resources do not hold any data
-			it->size = 0;
-
-			// We could just ignore these and not write them at all
-			it->offset = currentSize;
-			currentSize += 8;
-			break;
-
-		default:
-			it->offset = currentSize;
-			currentSize += it->size + 8;		// This size doesn't include the header and size entry
-			break;
-
 		}
-		debugC(3, kDebugSaving, "Rebuild RIFX resource index %d: '%s', %d bytes @ 0x%08x (%d), flags: %x unk1: %x nextFreeResourceId: %d",
-			it->index, tag2str(it->tag), it->size, it->offset, it->offset, it->flags, it->unk1, it->nextFreeResourceID);
+		// Odd offsets are an error in the original
+		if (stream->pos() & 1)
+			stream->writeByte(0);
 	}
 
-	// Now that all sizes have been updated, we can safely calculate the overall archive size
-	for (auto &it : builtResources) {
-		if (it->tag == MKTAG('R', 'I', 'F', 'X') || it->tag == MKTAG('X', 'F', 'I', 'R')) {
-			it->size = getArchiveSize(builtResources) + 4;
+	const uint32 size = stream->pos() - 8;
+	stream->seek(0);
+	write32(MKTAG('R', 'I', 'F', 'X'));
+	write32(size);
+	write32(_rifxType);
+
+	write32(MKTAG('i', 'm', 'a', 'p'));
+	write32(_imapLength);
+	write32(_mapversion);
+	write32(mapOffset);
+	write32(_version);
+
+	// The free places are a list
+	Common::Array<int32> nextFree(count);
+	int32 firstFree = -1;
+	for (int i = count - 1; i >= 0; i--) {
+		if (file.chunks[i].tag == MKTAG('f', 'r', 'e', 'e')) {
+			nextFree[i] = firstFree;
+			firstFree = i;
 		}
 	}
 
-	return builtResources;
-}
-
-uint32 RIFXArchive::getImapSize() {
-	// The length of imap doesn't change
-	// This is the length without header and size
-	return _imapLength;
-}
-
-uint32 RIFXArchive::getMmapSize() {
-	// The headers: 24 bytes and and 20 bytes per resources
-	return 24 + 20 * _resources.size();
-}
-
-uint32 RIFXArchive::getArchiveSize(Common::Array<Resource *> resources) {
-	// This will be called after updating the size of all the resources
-	uint32 size = 0;
-
-	for (auto it : resources) {
-		if (it->tag != MKTAG('R', 'I', 'F', 'X') && it->tag != MKTAG('X', 'F', 'I', 'R')) {
-			size += it->size + 8;		// The 8 is to account for the header and size
-		}
+	stream->seek(mapOffset);
+	write32(MKTAG('m', 'm', 'a', 'p'));
+	write32(mapSize);
+	write16(24);
+	write16(20);
+	write32(count);
+	write32(count);
+	write32(0xffffffff);	// No junk
+	write32(0xffffffff);	// No older map
+	write32(firstFree);
+	for (uint32 i = 0; i < count; i++) {
+		const uint32 tag = file.chunks[i].tag;
+		write32(tag);
+		write32(tag == MKTAG('R', 'I', 'F', 'X') ? size : sizes[i]);
+		write32(offsets[i]);
+		write16(tag == MKTAG('R', 'I', 'F', 'X') ? 1 : tag == MKTAG('f', 'r', 'e', 'e') ? 12 : 0);
+		write16(0);
+		write32(nextFree[i]);
 	}
-	return size;
-}
-
-uint32 RIFXArchive::getCASResourceSize(uint32 libResourceID) {
-	uint castTag = MKTAG('C', 'A', 'S', 't');
-	uint32 maxCastId = 0;
-
-	// maxCastId is the basically the number of cast members present in the cast
-	// This is the number of entries present in the 'CAS*' resource
-	for (auto &it : _types[castTag]) {
-		if (it._value.libResourceId == libResourceID) {
-			maxCastId = MAX(maxCastId, it._value.castId);
-		}
-	}
-
-	return (maxCastId + 1) * 4;
-}
-
-uint32 RIFXArchive::getKeyTableResourceSize() {
-	// 12 bytes of header + 12 * number of entries
-	uint32 size = 0;
-	for (auto &childTag : _keyData) {
-		KeyMap keyMap = childTag._value;
-
-		for (auto &parentIndex : keyMap) {
-			KeyArray keyArray = parentIndex._value;
-
-			size += keyArray.size() * 12u;
-		}
-	}
-	return size + 12u;
-}
-
-void dumpFile(Common::String fileName, uint32 id, uint32 tag, byte *dumpData, uint32 dumpSize) {
-	debug("dumpFile():: dumping file %s, resource: %s (id: %d)", fileName.c_str(), tag2str(tag), id);
-	Common::DumpFile out;
-	Common::String fname = Common::String::format("./dumps/%d-%s-%s", id, tag2str(tag), fileName.c_str());
-
-	// Write the movie out, stored in dumpData
-	if (out.open(Common::Path(fname), true)) {
-		out.write(dumpData, dumpSize);
-		out.flush();
-		out.close();
-	} else {
-		warning("RIFXArchive::writeStream: Error saving the file %s", fname.c_str());
-	}
-}
-
-uint32 RIFXArchive::findParentIndex(uint32 tag, uint16 index) {
-	// We have to find the parent
-	// Look into the keyData, for all parents of resource tag
-	// If the parent contains this resource's index, that's our parent
-	for (auto &it : _keyData[tag]) {
-		for (auto &kt : it._value) {
-			if (kt == index) {
-				return it._key;
-			}
-		}
-	}
-
-	warning("RIFXArchive::findParentIndex: The parent for resource: %s, index: %d, was not found", tag2str(tag), index);
-	return kNoParent;
-}
-
-// Resolves the cast member owning a child resource (BITD, STXT, CLUT,
-// SCVW); nullptr when the parent or member is missing
-CastMember *RIFXArchive::findResourceOwner(Movie *movie, uint32 tag, uint16 index) {
-	uint32 parentIndex = findParentIndex(tag, index);
-	if (parentIndex == kNoParent)
-		return nullptr;
-
-	ResourceMap &castResMap = _types[MKTAG('C', 'A', 'S', 't')];
-	if (!castResMap.contains(parentIndex))
-		return nullptr;
-
-	const Resource &parent = castResMap[parentIndex];
-	Cast *cast = movie->getCastByLibResourceID(parent.libResourceId);
-	return cast ? cast->getCastMember(parent.castId + cast->_castArrayStart) : nullptr;
+	return true;
 }
 
 SavedArchive::SavedArchive(const Common::String &target) {
@@ -763,7 +624,8 @@ SavedArchive::SavedArchive(const Common::String &target) {
 
 	debugC(3, kDebugLoading, "DirectorEngine:: loadSaveFiles: Loading save files");
 	for (auto &saveFileName : saveFileList) {
-		_addFile(saveFileName);
+		if (saveFileName != target + "-" + kSavedPaths)
+			_addFile(saveFileName);
 	}
 }
 
@@ -822,6 +684,10 @@ bool SavedArchive::_addFile(const Common::String &fileName) {
 		return true;
 	}
 	return false;
+}
+
+void SavedArchive::_removeFile(const Common::String &fileName) {
+	_files.erase(convertPath(fileName.substr(_target.size() + 1)));
 }
 
 } // End of namespace Director

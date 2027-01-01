@@ -122,6 +122,8 @@ LingoCompiler::LingoCompiler() {
 
 	_hadError = false;
 	_trimGarbage = false;
+	_needOperands = false;
+	_missingOperand = false;
 }
 
 ScriptContext *LingoCompiler::compileAnonymous(const Common::U32String &code, uint32 preprocFlags) {
@@ -142,6 +144,8 @@ ScriptContext *LingoCompiler::compileLingo(const Common::U32String &code, LingoA
 	_linenumber = _colnumber = 1;
 	_hadError = false;
 	_trimGarbage = (bool)(preprocFlags & kLPPTrimGarbage);
+	_needOperands = (bool)(preprocFlags & kLPPNeedOperands);
+	_missingOperand = false;
 
 	// Preprocess the code for ease of the parser
 	Common::U32String codePrep = codePreprocessor(code, archive, type, id, preprocFlags);
@@ -156,7 +160,7 @@ ScriptContext *LingoCompiler::compileLingo(const Common::U32String &code, LingoA
 	parse(utf8Code);
 	// If it doesn't work, and we have kLPPTrimGarbage enabled,
 	// have another try with the input trimmed to the last valid character.
-	if (!_assemblyAST && _trimGarbage) {
+	if (!_assemblyAST && _trimGarbage && !_missingOperand) {
 		delete _assemblyContext;
 		delete _currentAssembly;
 		delete _methodVars;
@@ -790,8 +794,12 @@ bool LingoCompiler::visitSetNode(SetNode *node) {
 			{
 				SpriteNode *sprite = static_cast<SpriteNode *>(the->obj);
 				int fieldId = getTheFieldID(kTheSprite, *the->prop);
-				if (fieldId < 0)
+				if (fieldId < 0) {
+					if (g_director->getVersion() >= 700)	// It can be a property of a behavior
+						break;
 					return false;
+					return false;
+				}
 				COMPILE(node->val);
 				COMPILE(sprite->arg);
 				code1(LC::c_theentityassign);
@@ -1548,26 +1556,17 @@ bool LingoCompiler::visitTheOfNode(TheOfNode *node) {
 		{
 			SpriteNode *sprite = static_cast<SpriteNode *>(node->obj);
 			int fieldId = getTheFieldID(kTheSprite, *node->prop);
-			if (fieldId < 0)
+			if (fieldId < 0) {
+				if (g_director->getVersion() >= 700)	// It can be a property of a behavior
+					break;
 				return false;
+				return false;
+			}
 			COMPILE(sprite->arg);
 			code1(LC::c_theentitypush);
 			codeInt(kTheSprite);
 			codeInt(fieldId);
 			return true;
-		}
-		break;
-	case kVarNode:
-		{
-			VarNode *var = static_cast<VarNode *>(node->obj);
-			if (node->prop->equalsIgnoreCase("number") && var->name->equalsIgnoreCase("castMembers")) {
-				code1(LC::c_intpush);
-				codeInt(0); // Put dummy id
-				code1(LC::c_theentitypush);
-				codeInt(kTheCastMembers);
-				codeInt(kTheNumber);
-				return true;
-			}
 		}
 		break;
 	default:
@@ -1597,6 +1596,7 @@ bool LingoCompiler::visitTheNumberOfNode(TheNumberOfNode *node) {
 	NodeStore store(node);
 	switch (node->type) {
 	case kNumberOfCastlibs:
+		code1(LC::c_intpush);
 		codeInt(0); // Put dummy id
 		code1(LC::c_theentitypush);
 		codeInt(kTheCastLibs);
@@ -1631,13 +1631,33 @@ bool LingoCompiler::visitTheNumberOfNode(TheNumberOfNode *node) {
 			codeInt(kTheNumber);
 		}
 		break;
+	case kNumberOfMembers:
+		if (g_director->getVersion() >= 500) {
+			// As in compiled scripts: the cast library, zero is the default one
+			if (node->arg) {
+				COMPILE(node->arg);
+			} else {
+				code1(LC::c_intpush);
+				codeInt(0);
+			}
+			code1(LC::c_voidpush);
+		} else {
+			code1(LC::c_intpush);
+			codeInt(0); // Put dummy id
+		}
+		code1(LC::c_theentitypush);
+		codeInt(kTheCastMembers);
+		codeInt(kTheNumber);
+		break;
 	case kNumberOfMenus:
+		code1(LC::c_intpush);
 		codeInt(0); // Put dummy id
 		code1(LC::c_theentitypush);
 		codeInt(kTheMenus);
 		codeInt(kTheNumber);
 		break;
 	case kNumberOfXtras:
+		code1(LC::c_intpush);
 		codeInt(0); // Put dummy id
 		code1(LC::c_theentitypush);
 		codeInt(kTheXtras);
@@ -1730,6 +1750,8 @@ bool LingoCompiler::visitSoundNode(SoundNode *node) {
 
 bool LingoCompiler::visitSpriteNode(SpriteNode *node) {
 	NodeStore store(node);
+	COMPILE(node->arg);
+	codeFunc("sprite", 1);
 	return true;
 }
 

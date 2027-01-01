@@ -63,20 +63,35 @@ struct ConfigChunk;
 typedef Common::HashMap<byte, byte> CharMap;
 typedef Common::HashMap<uint16, uint16> FontSizeMap;
 struct FontXPlatformInfo {
+	Common::Platform fromPlatform; // kPlatformUnknown is for the font names which Lingo sets
+	Common::String fromFont;
 	Common::String toFont;
 	bool remapChars;
 	FontSizeMap sizeMap;
 
-	FontXPlatformInfo() : remapChars(false) {}
+	FontXPlatformInfo() : fromPlatform(Common::kPlatformUnknown), remapChars(true) {}
 };
-typedef Common::HashMap<Common::String, FontXPlatformInfo *> FontXPlatformMap;
+
+// Cross-platform font map, only the lines for the platform of the player
+struct FontXPlatformMap {
+	Common::Array<FontXPlatformInfo> fonts;
+	CharMap charMap; // Letters of the other platform
+
+	// Director 4 to 6 are stricter
+	void load(const Common::String &text, bool isOld);
+	void loadStandard();
+
+private:
+	bool readLine(const Common::String &text, bool isOld);
+};
 
 struct FontMapEntry {
 	uint16 toFont;
+	Common::Platform platform; // Of the font in the file
 	bool remapChars;
 	FontSizeMap sizeMap;
 
-	FontMapEntry() : toFont(0), remapChars(false) {}
+	FontMapEntry() : toFont(0), platform(Common::kPlatformUnknown), remapChars(true) {}
 };
 typedef Common::HashMap<uint16, FontMapEntry *> FontMap;
 
@@ -87,6 +102,8 @@ struct TilePatternEntry {
 };
 
 int getFrameRateD2(byte rate);
+
+int getMacFont(const Common::String &name);
 
 class Cast {
 public:
@@ -103,6 +120,7 @@ public:
 	void setCastName(const Common::String &name) { _castName = name; }
 
 	bool loadConfig();
+	uint32 getStageColor() const;
 	void loadCast();
 	void loadCastDataVWCR(Common::SeekableReadStreamEndian &stream);
 
@@ -118,21 +136,22 @@ public:
 	void loadCastData(Common::SeekableReadStreamEndian &stream, uint16 id, Resource *res);
 	void loadCastInfo(Common::SeekableReadStreamEndian &stream, uint16 id);
 	void loadCastLibInfo(Common::SeekableReadStreamEndian &stream, uint16 id);
+	void loadCastReferences(Common::SeekableReadStreamEndian &stream);
 	void loadLingoContext(Common::SeekableReadStreamEndian &stream);
 	void loadExternalSound(Common::SeekableReadStreamEndian &stream);
 	void loadSord(Common::SeekableReadStreamEndian &stream);
-	bool importFileInto(int castId, const Common::Path &path);
+	bool importFileInto(int castId, const Common::Path &path, bool isTrimmed = true, bool isLinked = false, const CastMember *kept = nullptr);
+	bool setMemberFile(int castId, const Common::String &file);
+	void unlinkMember(int castId);
+	void setLinkedFile(int castId, const Common::String &file);
 
-	void saveConfig(Common::SeekableWriteStream *writeStream, uint32 offset, uint32 tag);
-	bool keepOriginalCastBytes(CastMember *target);
+	// Saving
+	void updateConfig(Common::Array<byte> &config, uint16 first, uint16 last);
+	void updateSettings(Common::Array<byte> &config);
+	bool isEdited() const;
 	bool hasUnsavableChanges();
-	void saveCastData(Common::SeekableWriteStream *writeStream, Resource *res);
-	void saveCastData();
+	bool hasUncompiledScripts();
 	void writeCastInfo(Common::SeekableWriteStream *writeStream, uint32 castId);
-	uint32 getCastInfoSize(uint32 castId);
-	uint32 getCastInfoStringLength(uint32 stringIndex, CastMemberInfo *ci);
-
-	uint32 getConfigSize();
 
 	int getCastSize();
 	int getCastMaxID();
@@ -144,16 +163,22 @@ public:
 	CastMember *createCastMember(int castId, const Common::String &type);
 	uint16 getMappedFont(uint16 id) const;
 	bool duplicateCastMember(CastMember *source, CastMemberInfo *info, int targetId);
+	void setCastMemberMedia(CastMember *media, int castId);
 	bool eraseCastMember(int castId);
+	void removeMemberScript(int castId);
+	void createTextMember(int castId, Common::SeekableReadStream &file);
 	CastMember *getCastMember(int castId, bool load = true);
+	int castLibFromReference(int reference) const;
+	int castLibToReference(int castLib) const;
 	CastMember *getCastMemberByNameAndType(const Common::String &name, CastType type);
 	CastMember *getCastMemberByScriptId(int scriptId);
 	int getCastIdByScriptId(uint32 scriptId) const;
 	CastMemberInfo *getCastMemberInfo(int castId);
+	CastMemberInfo *addCastMemberInfo(int castId);
 	const Stxt *getStxt(int castId);
 	Common::String getLinkedPath(int castId);
 	Common::String getVideoPath(int castId);
-	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id);
+	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id);
 	void rebuildCastNameCache();
 
 	// release all castmember's widget, should be called when we are changing movie.
@@ -164,6 +189,15 @@ public:
 
 	Common::CodePage getFileEncoding();
 	Common::U32String decodeString(const Common::String &str);
+	Common::String encodeString(const Common::String &str);	// From UTF-8
+
+	// The name of a font on the platform of the player. The entry gets how to convert its sizes and letters
+	Common::String mapFontName(Common::Platform platform, const Common::String &name, FontMapEntry &entry) const;
+	// Text in a font of the file, toFont is what getMappedFont() returns for the font
+	Common::U32String decodeFontText(const Common::String &text, uint16 id, uint16 toFont);
+	Common::String encodeFontText(const Common::U32String &text, uint16 id, uint16 toFont);
+	// The number and the size which a font has in the file, oldId is the number it had there
+	uint16 getFileFont(uint16 toFont, uint16 &fontSize, int oldId = -1);
 
 	// Script contexts keep a back-pointer to their owning cast.
 	void registerScriptContext(ScriptContext *ctx) { _liveScriptContexts.setVal(ctx, true); }
@@ -177,12 +211,14 @@ private:
 	void loadFontMap(Common::SeekableReadStreamEndian &stream);
 	void loadFontMapV4(Common::SeekableReadStreamEndian &stream);
 	void addFixedFonts();
-	void loadFXmp(Common::SeekableReadStreamEndian &stream);
-	bool readFXmpLine(Common::SeekableReadStreamEndian &stream);
+	void loadFXmp();
 	uint32 getFileLibResourceId() const;
+	bool isForeignFont(uint16 id) const;
+	bool mapsFontLetters(uint16 id, uint16 toFont) const;
 	void loadVWTL(Common::SeekableReadStreamEndian &stream);
 
 	uint32 computeChecksum();
+	void setInfoString(Common::Array<Common::Array<byte> > &items, uint index, const Common::String &value, bool pascal = true);
 
 public:
 	Common::SharedPtr<Archive> _castArchive;
@@ -190,17 +226,18 @@ public:
 	uint16 _castLibID;
 	uint32 _libResourceId;
 	int _preLoadMode; // no-op, everything is always preloaded
+	Common::Array<int> _castReferences;	// castLib numbers of the casts which members of this one refer to
 	bool _isExternal;
 
-	CharMap _macCharsToWin;
-	CharMap _winCharsToMac;
-	FontXPlatformMap _fontXPlatformMap; // Windows fonts to Mac fonts
-	FontXPlatformMap _macFontsToWin;
+	Common::HashMap<uint16, Common::String> _newFonts;	// To be added to the font table of the file
+	FontXPlatformMap _fontXPlatformMap;
+	FontXPlatformMap _defaultFontMap; // Of the player
 	FontMap _fontMap;
 
 	bool _isProtected;
 
 	Common::HashMap<int, CastMember *> *_loadedCast;
+	Common::HashMap<int, bool> _erasedMembers;	// Also if replaced
 	Accelerator *_accelerator = nullptr;	// Has the pictures and the score, if the movie is compiled
 	Common::HashMap<int, const Stxt *> _loadedStxts;
 	Common::HashMap<uint, const RTE0 *> _loadedRTE0s;
@@ -233,8 +270,8 @@ public:
 
 	// Director 7 and above: stageColorG at byte 18, stageColorB at byte 19;
 	// _unk1 keeps the raw 16-bit value for the VWCF checksum and save.
-		/* 18 */ uint8 _D7stageColorG;
-		/* 19 */ uint8 _D7stageColorB;
+		/* 18 */ uint8 _D7stageColorG = 0;
+		/* 19 */ uint8 _D7stageColorB = 0;
 
 	/* 20 */ uint16 _commentFont;
 	/* 22 */ uint16 _commentSize;
@@ -244,8 +281,8 @@ public:
 		/* 26 */ uint16 _stageColor;
 	// Director 7 and above: stageColorIsRGB at byte 26, stageColorR at
 	// byte 27; _stageColor keeps the raw 16-bit value for checksum and save.
-		/* 26 */ uint8 _D7stageColorIsRGB;
-		/* 27 */ uint8 _D7stageColorR;
+		/* 26 */ uint8 _D7stageColorIsRGB = 0;
+		/* 27 */ uint8 _D7stageColorR = 0;
 
 	/* 28 */ uint16 _bitdepth;
 	/* 30 */ uint8 _field17;
@@ -254,8 +291,8 @@ public:
 	/* 36 */ int16 _version;
 	/* 38 */ int16 _movieDepth;
 	/* 40 */ int32 _field22;
-	/* 44 */ int32 _field23;
-	/* 48 */ int32 _field24;
+	/* 44 */ int32 _windowTemplateType;	// D10+
+	/* 48 */ int32 _windowTemplateBorder;	// D10+, 1 is a line
 	/* 52 */ int8 _field25;
 	/* 53 */ uint8 _field26;
 	/* 54 */ int16 _frameRate;
@@ -269,16 +306,17 @@ public:
 	/* 72 */ uint32 _chunkBaseNum = 0;
 	/* 76 */ CastMemberID _defaultPalette;
 
-	/****** D6.0-D8.5 *******/
+	/****** since D6.0 *******/
 	/* 80 */ int8 _netUnk1 = 0;
 	/* 81 */ int8 _netUnk2 = 0;
 	/* 82 */ int16 _netPreloadNumFrames = 0;
 
 	/****** post D9-D10 *******/
-	/* 84 */ uint32 _windowFlags = 0;
-	/* 88 */ CastMemberID _windowIconId;
-	/* 92 */ CastMemberID _windowMaskId;
-	/* 96 */ CastMemberID _windowDragRegionMaskId;
+	/* 84 */ uint32 _windowFlags = kWindowFlagsDefault;
+	/* 88 */ CastMemberID _windowIconId = CastMemberID(0, 0);
+	/* 92 */ CastMemberID _windowMaskId = CastMemberID(0, 0);
+	/* 96 */ CastMemberID _windowDragRegionMaskId = CastMemberID(0, 0);
+	bool _hasChangedSettings = false;
 
 	/* 100 */ // End of config
 

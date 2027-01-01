@@ -23,13 +23,23 @@
 #define DIRECTOR_CASTMEMBER_TRANSITION_H
 
 #include "director/castmember/castmember.h"
+#include "director/window.h"
 
 namespace Director {
+
+enum TransitionFlags {
+	kTransitionEntireStage = 1 << 0,
+	kTransitionBuiltIn = 1 << 1
+};
 
 class TransitionCastMember : public CastMember {
 public:
 	TransitionCastMember(Cast *cast, uint16 castId, Common::SeekableReadStreamEndian &stream, uint16 version);
 	TransitionCastMember(Cast *cast, uint16 castId, TransitionCastMember &source);
+	TransitionCastMember(Cast *cast, uint16 castId);
+
+	/** A new member of a transition Xtra, or nullptr when there is none with this symbol. */
+	static CastMember *createFromXtra(Cast *cast, uint16 castId, const Common::String &symbol);
 
 	CastMember *duplicate(Cast *cast, uint16 castId) override { return (CastMember *)(new TransitionCastMember(cast, castId, *this)); }
 
@@ -39,7 +49,6 @@ public:
 
 	Common::String formatInfo() override;
 
-	uint32 getCastDataSize() override;
 	void writeCastData(Common::SeekableWriteStream *writeStream) override;
 	bool canWriteCastData() override;
 
@@ -49,6 +58,7 @@ public:
 	uint8 _flags;
 	uint8 _chunkSize;
 	bool _area;
+	TransitionXtra _xtra;
 };
 
 } // End of namespace Director

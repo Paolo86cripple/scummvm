@@ -44,12 +44,15 @@ enum {
 
 #define kQuirksCacheArchive "quirks"
 #define kSavedFilesArchive "saved"
+#define kSavedPaths ".paths"	// The name of a saved game, see FileIO
 
 enum MovieFlag {
 	kMovieFlagRemapPalettesWhenNeeded =  (1 << 6),
 	kMovieFlagAllowOutdatedLingo	= (1 << 8),
 	kMovieFlagUpdateMovieEnabled	= (1 << 9),
-	kMovieFlagPreLoadEventAbort		= (1 << 10)
+	kMovieFlagPreLoadEventAbort		= (1 << 10),
+	kMovieFlagScriptsChanged		= (1 << 11), // Up to D6, scripts are compiled when the movie is played
+	kMovieFlagExecutionStyle10		= (1 << 16)
 };
 
 enum CastType {
@@ -432,6 +435,37 @@ enum LPPFlag {
 	kLPPSimple = 1 << 0,
 	kLPPForceD2 = 1 << 1,
 	kLPPTrimGarbage = 1 << 2,
+	kLPPNeedOperands = 1 << 3,	// With kLPPTrimGarbage: "18 -" is an error, not 18
+};
+
+// How bitmaps are compressed in a movie for the web, since Director 8
+enum ImageCompression {
+	kImageCompressionMovie = 251,	// As the movie says
+	kImageCompressionJpeg = 253,
+	kImageCompressionStandard = 254
+};
+
+// How movies of Director 10 and later want their window
+enum WindowFlag {
+	kWindowFlagResizable = 1 << 1,
+	kWindowFlagDocking = 1 << 2,
+	kWindowFlagCloseBox = 1 << 3,
+	kWindowFlagMaximizeBox = 1 << 4,
+	kWindowFlagMinimizeBox = 1 << 5,
+	kWindowFlagTitlebar = 1 << 6,
+	kWindowFlagShadow = 1 << 8,
+	kWindowFlagLiveResize = 1 << 9,
+	kWindowFlagSideTitlebar = 1 << 10,
+	kWindowFlagMetal = 1 << 11,
+	kWindowFlagSystemTrayIcon = 1 << 12,
+
+	kWindowFlagsDefault = kWindowFlagResizable | kWindowFlagCloseBox | kWindowFlagMaximizeBox | kWindowFlagTitlebar
+};
+
+enum WindowTemplateType {
+	kWindowTemplateDocument = 1,
+	kWindowTemplateTool = 2,
+	kWindowTemplateDialog = 4
 };
 
 struct CastMemberID {

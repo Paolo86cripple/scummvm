@@ -68,6 +68,9 @@ public:
 	virtual Datum getField(int field) = 0;
 	virtual void setField(int field, const Datum &value) = 0;
 
+	// Called once in the next pause between two frames, see Lingo::callIdle()
+	virtual void idle() {}
+
 	// For kValueObj: comparison, and arithmetics where at least one of the
 	// operands is this object. Returns false if it is not supported.
 	virtual bool equals(const AbstractObject *obj) const { return this == obj; }
@@ -217,6 +220,73 @@ protected:
 template<typename Derived>
 SymbolHash *Object<Derived>::_methods = nullptr;
 
+// The objects _movie, _player, _sound, _mouse, _key, _system and _global of
+// Director 10. They have no data of their own: a method is the ordinary Lingo
+// function without the object, a property is "the PROPERTY".
+class CoreObject : public Object<CoreObject> {
+public:
+	// A window makes it the movie of that window
+	CoreObject(const Common::String &name, Window *window = nullptr);
+
+	static bool isCoreObject(const Common::String &name);
+	// Calls the method of the object which is the first of the arguments.
+	// Returns false for functions which get the object as an argument.
+	bool call(const Common::String &name, int nargs, bool allowRetVal);
+
+	Common::String asString() override { return Common::String::format("<%s>", _name.c_str()); }
+	bool equals(const AbstractObject *obj) const override;
+	bool hasProp(const Common::String &propName) override;
+	Datum getProp(const Common::String &propName) override;
+	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+
+private:
+	bool callInWindow(const Common::String &name, int nargs, bool allowRetVal);
+
+	Window *_window;
+	Datum _ref;	// Keeps the window
+};
+
+// The titlebarOptions and appearanceOptions of a window or, as a template, all
+// options which the movie in it has for its window. Changes go there.
+class WindowOptions : public Object<WindowOptions> {
+public:
+	WindowOptions(Window *window, const char *const *names, bool isTemplate = false);
+
+	static void initMethods();
+	static Datum getTemplate(Window *window);
+	static void merge(AbstractObject *target, const Datum &list);
+
+	Common::String asString() override;
+	bool equals(const AbstractObject *obj) const override;
+	bool hasProp(const Common::String &propName) override;
+	Datum getProp(const Common::String &propName) override;
+	Common::String getPropAt(uint32 index) override;
+	uint32 getPropCount() override;
+	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+
+	Window *_window;
+	Datum _ref;	// Keeps the window
+	const char *const *_names;
+	bool _isTemplate;
+
+private:
+	void setTemplateOption(const Common::String &name, const Datum &value);
+};
+
+// channel(1) of Director 10 and later
+class ChannelObject : public Object<ChannelObject> {
+public:
+	ChannelObject(int channelId);
+
+	Common::String asString() override { return Common::String::format("(channel %d)", _channelId); }
+	bool equals(const AbstractObject *obj) const override;
+	bool hasProp(const Common::String &propName) override;
+	Datum getProp(const Common::String &propName) override;
+	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+
+	int _channelId;
+};
+
 class ScriptContext : public Object<ScriptContext> {
 public:
 	ScriptType _scriptType;
@@ -240,6 +310,7 @@ private:
 
 	DatumHash _properties;
 	Common::Array<Common::String> _propertyNames;
+	uint _numAddedProps = 0;	// The last ones in _propertyNames
 	bool _onlyInLctxContexts = false;
 	Cast *_cast = nullptr;
 
@@ -247,6 +318,7 @@ public:
 	ScriptContext(Common::String name, ScriptType type = kNoneScript, int id = 0, uint16 castLibHint = 0, uint16 parentNumber = 0, int scriptId = 0);
 	ScriptContext(const ScriptContext &sc);
 	~ScriptContext() override;
+	ScriptContext *copyScript(Cast *cast, int id) const;	// For another cast member, not an instance
 
 	Cast *getCast() const { return _cast; }
 	void setCast(Cast *cast);
@@ -255,12 +327,15 @@ public:
 	void setFactory(bool flag) { _objType = flag ? kFactoryObj : kScriptObj; }
 
 	const Common::Array<Common::String> &getPropertyNames() const { return _propertyNames; }
+	Datum getOwnProp(const Common::String &propName) const { return _properties.getValOrDefault(propName); }	// Without the ancestor, VOID if missing
+	void addProp(const Common::String &propName, const Datum &value);	// Not declared in the script
 
 	void setOnlyInLctxContexts() { _onlyInLctxContexts = true; }
 	bool getOnlyInLctxContexts() { return _onlyInLctxContexts; }
 
 	Common::String asString() override;
 	Symbol getMethod(const Common::String &methodName) override;
+	Symbol getAncestorMethod(const Common::String &methodName);	// Without the handlers of this script
 	bool hasProp(const Common::String &propName) override;
 	Datum getProp(const Common::String &propName) override;
 	Common::String getPropAt(uint32 index) override;
@@ -288,11 +363,16 @@ void m_put(int nargs);
 void m_respondsTo(int nargs);
 void m_handler(int nargs);
 void m_handlers(int nargs);
+void m_rawNew(int nargs);
 
 // window
 void m_close(int nargs);
 void m_forget(int nargs);
 void m_moveToBack(int nargs);
+void m_minimize(int nargs);
+void m_maximize(int nargs);
+void m_mergeProps(int nargs);
+void m_restore(int nargs);
 void m_moveToFront(int nargs);
 void m_open(int nargs);
 

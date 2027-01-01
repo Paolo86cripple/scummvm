@@ -114,6 +114,8 @@ DirectorEngine::DirectorEngine(OSystem *syst, const DirectorGameDescription *gam
 	_key = 0;
 	_heldKey = Common::KEYCODE_INVALID;
 	_keyCode = 0;
+	_pressedKey = 0;
+	_pressedKeyCode = 0;
 	_keyFlags = 0;
 
 	_wm = nullptr;
@@ -191,12 +193,13 @@ DirectorEngine::~DirectorEngine() {
 
 Movie *DirectorEngine::getCurrentMovie() const { return _currentWindow->getCurrentMovie(); }
 Common::String DirectorEngine::getCurrentPath() const { return _currentWindow->getCurrentPath(); }
+Common::String DirectorEngine::getRootPrefix() const {
+	return (getPlatform() == Common::kPlatformWindows && _version >= 400) ? "C:\\" : "@:";
+}
+
 Common::String DirectorEngine::getCurrentAbsolutePath() {
 	Common::String currentPath = getCurrentPath();
-	Common::String result;
-	result += (getPlatform() == Common::kPlatformWindows && _version >= 400) ? "C:\\" : "@:";
-	result += convertPath(currentPath);
-	return result;
+	return getRootPrefix() + convertPath(currentPath);
 }
 
 static bool buildbotErrorHandler(const char *msg) { return true; }
@@ -270,6 +273,7 @@ void DirectorEngine::setVersion(uint16 version) {
 
 	debug("Switching to Director v%d", version);
 	_version = version;
+	_stage->initOptions();
 	_wm->setBackgroundWindow(_stage->getMacWindow(), _version >= 500);
 	_lingo->reloadBuiltIns();
 }
@@ -297,6 +301,10 @@ Common::Error DirectorEngine::run() {
 
 	//        we run mac-style menus     |   and we will redraw all widgets
 	_wmMode = Graphics::kWMModalMenuMode | Graphics::kWMModeManualDrawWidgets;
+
+	// Movies of Director 7 and later get the look of Mac OS 9
+	if (getPlatform() == Common::kPlatformMacintosh && getVersion() >= 700)
+		_wmMode |= Graphics::kWMModeMacOS9;
 
 	if (!debugChannelSet(-1, kDebugDesktop))
 		_wmMode |= Graphics::kWMModeFullscreen | Graphics::kWMModeNoDesktop;

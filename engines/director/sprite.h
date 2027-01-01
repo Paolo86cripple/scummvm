@@ -57,6 +57,9 @@ enum AutoPuppetProperty {
 	kAPThickness,
 	kAPRotation,
 	kAPSkew,
+	kAPPattern,
+	kAPStretch,
+	kAPTrails,
 };
 
 enum ThicknessFlags {
@@ -127,14 +130,18 @@ public:
 	bool isAutoTab() const;
 
 	bool respondsToMouse();
+	bool respondsToRollover();	// D6+
+	static bool hasMouseHandler(const ScriptContext *script, bool isRollover);	// D6+
 	bool isActive();
 	bool shouldHilite();
+	bool isButton();	// Also text members which are buttons by the type of the sprite, not for VideoWorks
 	bool checkSpriteType();
 
 	uint16 getPattern();
 	void setPattern(uint16 pattern);
 
 	void setCast(CastMemberID memberID, bool replaceDims = true);
+	void setTypeOfCast(SpriteType textType);
 
 	void setPuppet(bool puppet);
 
@@ -153,7 +160,7 @@ public:
 	uint32 getBackColor();
 	void setAutoPuppet(AutoPuppetProperty property, bool value);
 	bool getAutoPuppet(AutoPuppetProperty property);
-	void releaseAutoPuppet(uint32 copyBackMask);
+	void replaceSpan(Sprite *nextSprite);
 	bool keepsPosition(const Sprite *nextSprite);
 
 	inline int getWidth() { return _width; }
@@ -171,6 +178,7 @@ public:
 	// They are in the order left top, right top, right bottom, left bottom.
 	bool isDistorted() const;
 	void getQuad(double *quad) const;
+	void getAngles(int &rotation, int &skew) const;	// In 1/100 degrees, with the flips
 	void setQuad(const double *quad);
 	// The corners of a rectangle turned like this sprite
 	void turnRect(const Common::Rect &rect, const Common::Point &center, double *quad) const;
@@ -216,8 +224,10 @@ public:
 	Common::Point _startPoint;
 	int16 _width;
 	int16 _height;
-	Common::Rect _setDims;	// The size set by Lingo while the stretch is off, _width and _height are those of the member then
+	Common::Rect _setDims;	// The size set by Lingo or the score while the stretch is off, _width and _height are those of the member then
+	bool _hasSetDims;	// It can be 0 x 0
 	Common::Rect _textDims;	// The drawn size of fields and buttons in D4+, _width and _height do not change it
+	bool _hasTextDims;	// It can be 0 x 0
 
 	bool _moveable;
 	bool _isDragged;
@@ -247,7 +257,6 @@ public:
 	double _quad[8];
 
 private:
-	void getAngles(int &rotation, int &skew) const;
 	void scaleToBbox(const Common::Rect &rect);
 
 public:

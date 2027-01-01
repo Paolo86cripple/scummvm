@@ -61,6 +61,11 @@ MovieCastMember::MovieCastMember(Cast *cast, uint16 castId, MovieCastMember &sou
 	_loaded = false;
 }
 
+void MovieCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
+	_flags = _enableScripts ? _flags | 0x10 : _flags & ~0x10;
+	FilmLoopCastMember::writeCastData(writeStream);
+}
+
 MovieCastMember::~MovieCastMember() {
 	delete _linkedMovie;
 	delete _embeddedLingoState;
@@ -240,7 +245,7 @@ bool MovieCastMember::hasField(int field) {
 	default:
 		break;
 	}
-	return CastMember::hasField(field);
+	return FilmLoopCastMember::hasField(field);
 }
 
 Datum MovieCastMember::getField(int field) {
@@ -262,7 +267,7 @@ Datum MovieCastMember::getField(int field) {
 		d = Datum(_enableSound);
 		break;
 	default:
-		d = CastMember::getField(field);
+		d = FilmLoopCastMember::getField(field);
 		break;
 	}
 
@@ -284,7 +289,7 @@ void MovieCastMember::setField(int field, const Datum &d) {
 		break;
 	}
 
-	CastMember::setField(field, d);
+	FilmLoopCastMember::setField(field, d);
 }
 
 Common::String MovieCastMember::formatInfo() {

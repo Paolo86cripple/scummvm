@@ -36,6 +36,7 @@
 #include "director/score.h"
 #include "director/window.h"
 #include "director/castmember/castmember.h"
+#include "director/lingo/lingo-values.h"
 
 namespace Director {
 
@@ -78,6 +79,7 @@ Movie::Movie(Window *window) {
 	_allowOutdatedLingo = false;
 	_remapPalettesWhenNeeded = false;
 	_updateMovieEnabled = false;
+	_executionStyle10 = false;
 	_preLoadEventAbort = false;
 
 	_movieArchive = nullptr;
@@ -142,6 +144,10 @@ void Movie::setArchive(Common::SharedPtr<Archive> archive) {
 	// Frame Labels
 	if ((r = archive->getMovieResourceIfPresent(MKTAG('V', 'W', 'L', 'B')))) {
 		_score->loadLabels(*r);
+		delete r;
+	}
+	if ((r = archive->getMovieResourceIfPresent(MKTAG('C', 'h', 'a', 'n')))) {
+		_score->loadChannelNames(*r);
 		delete r;
 	}
 }
@@ -257,6 +263,43 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 	return;
 }
 
+// The Xtras which the movie needs. A projector contains them, there are no files of them then
+void Movie::loadXtraList(Common::SeekableReadStreamEndian &stream) {
+	enum {
+		kInProjector = 0x10,
+		kFileNameTag = 6
+	};
+	stream.readUint32BE();	// Version and flags
+	const uint32 count = stream.readUint32BE();
+	for (uint32 i = 0; i < count && !stream.eos(); i++) {
+		const uint32 size = stream.readUint32BE();
+		const int64 start = stream.pos(), end = start + size;
+		if (end > stream.size())
+			break;
+		const uint32 listOffset = stream.readUint32BE();
+		const uint32 flags = stream.readUint32BE();
+
+		// Strings for each platform, their offsets are first
+		stream.seek(start + listOffset);
+		const uint16 numStrings = stream.readUint16BE();
+		Common::Array<uint32> offsets;
+		for (uint j = 0; j <= numStrings && stream.pos() < end; j++)
+			offsets.push_back(stream.readUint32BE());
+		const int64 data = stream.pos();
+		for (uint j = 0; j < numStrings && j < offsets.size() && (flags & kInProjector); j++) {
+			if (data + offsets[j] + 3 > end)
+				break;
+			stream.seek(data + offsets[j]);
+			const byte tag = stream.readByte();
+			stream.readByte();	// Platform
+			const Common::String name = g_lingo->normalizeXLibName(stream.readPascalString());
+			if (tag == kFileNameTag && (g_lingo->_xlibTypes.getValOrDefault(name, 0) & kXtraObj))
+				g_lingo->openXLib(name, kXtraObj, Common::Path());
+		}
+		stream.seek(end);
+	}
+}
+
 bool Movie::loadArchive() {
 	Common::SeekableReadStreamEndian *r = nullptr;
 
@@ -264,12 +307,22 @@ bool Movie::loadArchive() {
 	if (!_cast->loadConfig())
 		return false;
 
+	if (_cast->_version >= kFileVer800) {
+		_imageCompression = _cast->_field17;
+		_imageQuality = _cast->_field26;
+	}
+
+	if ((r = _movieArchive->getMovieResourceIfPresent(MKTAG('X', 'T', 'R', 'l'))) != nullptr) {
+		loadXtraList(*r);
+		delete r;
+	}
+
 	_version = _cast->_version;
 	_platform = _cast->_platform;
 	_movieRect = _cast->_movieRect;
 	_score->_currentFrameRate = _cast->_frameRate;
 	_score->_frameTicks = _cast->_frameTicks;
-	_stageColor = _vm->transformColor(_cast->_stageColor);
+	_stageColor = _cast->getStageColor();
 	// Wait to handle _stageColor until palette is loaded in loadCast...
 
 	// File Info
@@ -298,7 +351,7 @@ bool Movie::loadArchive() {
 	}
 	if (needsPalette)
 		_vm->setPalette(_defaultPalette);
-	_stageColor = _vm->transformColor(_cast->_stageColor);
+	_stageColor = _cast->getStageColor();
 	if (!_isEmbedded)
 		g_director->_lastPalette = CastMemberID();
 
@@ -341,6 +394,8 @@ bool Movie::loadArchive() {
 
 	if (!_isEmbedded)
 		_window->setStageColor(_stageColor, true);
+	if (!_isEmbedded && _cast->_D7stageColorIsRGB)
+		_window->setBgColor(ColorObject(_cast->_D7stageColorR, _cast->_D7stageColorG, _cast->_D7stageColorB));
 
 	// Score
 	r = _movieArchive->getMovieResourceIfPresent(MKTAG('V', 'W', 'S', 'C'));
@@ -413,6 +468,8 @@ InfoEntries Movie::loadInfoEntries(Common::SeekableReadStreamEndian &stream, uin
 
 	if (version >= kFileVer400)
 		res.scriptId = stream.readUint32();
+	while (version >= kFileVer400 && stream.pos() < offset && !stream.eos())
+		res.unknown.push_back(stream.readByte());
 
 	stream.seek(offset);
 	uint16 count = stream.readUint16();
@@ -442,27 +499,6 @@ InfoEntries Movie::loadInfoEntries(Common::SeekableReadStreamEndian &stream, uin
 	return res;
 }
 
-void Movie::saveInfoEntries(Common::SeekableWriteStream *writeStream, InfoEntries info) {
-	// The writing functionality was intrioduced in Director 4
-	writeStream->writeUint32BE(20);				// offset: d4 and up movies is always 20
-	writeStream->writeUint32BE(info.unk1);
-	writeStream->writeUint32BE(info.unk2);
-	writeStream->writeUint32BE(info.flags);
-	writeStream->writeUint32BE(info.scriptId);
-	writeStream->writeUint16BE(info.strings.size());		// count of strings in the info
-
-	uint32 length = 0;
-	writeStream->writeUint32BE(length);
-	for (uint16 i = 0; i < info.strings.size(); i++) {
-		length += info.strings[i].len;
-		writeStream->writeUint32BE(length);
-	}
-
-	for (uint16 i = 0; i < info.strings.size(); i++) {
-		writeStream->write(info.strings[i].data, info.strings[i].len);
-	}
-}
-
 void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 	debugC(2, kDebugLoading, "****** Loading FileInfo VWFI");
 
@@ -470,6 +506,8 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 
 	_allowOutdatedLingo = (fileInfo.flags & kMovieFlagAllowOutdatedLingo) != 0;
 	_remapPalettesWhenNeeded = (fileInfo.flags & kMovieFlagRemapPalettesWhenNeeded) != 0;
+	_executionStyle10 = _version >= kFileVer1000 && (fileInfo.flags & kMovieFlagExecutionStyle10) != 0;
+	_hasChangedScripts = _version >= kFileVer700 || (fileInfo.flags & kMovieFlagScriptsChanged) != 0;
 	// Later versions always begin with both of them off
 	if (_version < kFileVer700) {
 		_updateMovieEnabled = (fileInfo.flags & kMovieFlagUpdateMovieEnabled) != 0;
@@ -491,6 +529,16 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 		_createdBy = fileInfo.strings[2].readString();
 	if (fileInfo.strings.size() >= 4)
 		_origDirectory = fileInfo.strings[3].readString();
+	_hasCopyrightInfo = fileInfo.strings.size() >= 8 && fileInfo.strings[7].len;
+	if (_hasCopyrightInfo)
+		_copyrightInfo = fileInfo.strings[7].readString();
+	_hasAboutInfo = fileInfo.strings.size() >= 9 && fileInfo.strings[8].len;
+	if (_hasAboutInfo)
+		_aboutInfo = fileInfo.strings[8].readString();
+	if (fileInfo.strings.size() >= 10 && _version >= kFileVer1000)
+		_windowTitle = fileInfo.strings[9].readString();
+	if (fileInfo.strings.size() >= 11 && _version >= kFileVer1000)
+		_windowTrayTooltip = fileInfo.strings[10].readString();
 
 	uint16 preload = 0;
 	if ((fileInfo.strings.size() >= 5) && fileInfo.strings[4].len) {
@@ -624,7 +672,7 @@ CastMember *Movie::getCastMember(CastMemberID memberID) {
 		if (result == nullptr && _sharedCast) {
 			result = _sharedCast->getCastMember(memberID.member);
 		}
-	} else if (memberID.castLib != 0) {
+	} else if (memberID.castLib != 0 && memberID.castLib != -1) {	// -1: the cast of a film loop, which it fills in after loading
 		warning("Movie::getCastMember: Unknown castLib %d", memberID.castLib);
 	}
 	return result;
@@ -683,6 +731,7 @@ void Movie::setInkLimitations(bool isEnabled) {
 
 bool Movie::eraseCastMember(CastMemberID memberID) {
 	if (_casts.contains(memberID.castLib)) {
+		_casts.getVal(memberID.castLib)->removeMemberScript(memberID.member);
 		bool result = _casts.getVal(memberID.castLib)->eraseCastMember(memberID.member);
 		_score->refreshPointersForCastMemberID(memberID);
 		return result;
@@ -878,7 +927,7 @@ ScriptContext *Movie::getScriptContext(ScriptType type, CastMemberID id) {
 			result = _sharedCast->_lingoArchive->getScriptContext(type, id.member);
 		}
 	} else if (!id.isNull()) {
-		warning("Movie::getScriptContext: Unknown castLib %d", id.castLib);
+		warning("Movie::getScriptContext: Unknown castLib in %s", id.asString().c_str());
 	}
 	return result;
 }
@@ -958,19 +1007,6 @@ Common::String InfoEntry::readString(bool pascal) {
 	if (!movie || !movie->getCast())
 		return encodedStr; // no cast to decode against yet
 	return movie->getCast()->decodeString(encodedStr).encode(Common::kUtf8);
-}
-
-void InfoEntry::writeString(Common::String string, bool pascal) {
-	if (string.size() == 0) {
-		return;
-	}
-
-	data = (byte *)malloc(len);
-
-	uint16 start = pascal ? 1 : 0;
-	if (pascal)
-		data[0] = string.size();
-	memcpy(data + start, string.c_str(), string.size());
 }
 
 } // End of namespace Director

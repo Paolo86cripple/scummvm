@@ -352,15 +352,22 @@ bool W3DWorld::loadTexture(CIFXBitStreamX &stream, const byte *data, uint32 size
 		_textures[index]->name = name;
 	}
 
-	if (type == kW3DTextureDeclaration)
-		return true;
-
 	W3DTexture &texture = *_textures[index];
-	bool isAlpha = type == kW3DTextureZlib8 || type == kW3DTextureJpeg8;
-	(isAlpha ? texture.alphaType : texture.type) = type;
+	const bool isAlpha = type == kW3DTextureRaw8 || type == kW3DTextureZlib8 || type == kW3DTextureJpeg8;
+	Common::Array<byte> &image = isAlpha ? texture.alphaData : texture.data;
+	byte &oldType = isAlpha ? texture.alphaType : texture.type;
+	if (type == kW3DTextureDeclaration && oldType)
+		return true;	// The image is already there
+	if (type != oldType)
+		image.clear();
+	oldType = type;
 
 	uint32 header = 2 + name.size() + 1;
-	Common::Array<byte> &image = isAlpha ? texture.alphaData : texture.data;
+	// Every block of an image repeats its size
+	if (!image.empty() && type != kW3DTextureJpeg24 && type != kW3DTextureJpeg8)
+		header += type == kW3DTextureZlib8 ? 12 : 8;
+	if (header > size)
+		return false;
 	image.push_back(Common::Array<byte>(data + header, size - header));
 	return true;
 }
@@ -453,8 +460,11 @@ bool W3DWorld::loadNode(CIFXBitStreamX &stream, W3DNodeType type, bool isOldView
 		node.yon = stream.ReadF32X();
 		node.fieldOfView = stream.ReadF32X();
 		if (!isOldView) {
-			for (int i = 0; i < 4; i++)	// Viewport
-				stream.ReadF32X();
+			int rect[4];	// Position and size
+			for (int i = 0; i < 4; i++)
+				rect[i] = (int)CLIP<float>(stream.ReadF32X(), -8192, 8192);
+			if (rect[2] > 0 && rect[3] > 0)
+				node.rect = Common::Rect(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]);
 			stream.ReadU32X();			// Which buffers are cleared
 			node.clearColor = readVector3(stream);
 			for (int i = 0; i < 6; i++)	// Alpha, accumulation buffer, depth
@@ -1063,7 +1073,8 @@ void W3DWorld::addDefaults() {
 	W3DTexture &texture = addDefault(_textures, "DefaultTexture");
 	if (!texture.image && !texture.type) {
 		// A checkerboard
-		texture.isSmooth = false;
+		texture.nearFiltering = false;
+		texture.quality = "low";
 		texture.source = kW3DTextureFromFile;
 		texture.image = new Graphics::Surface();
 		texture.image->create(2, 2, Graphics::PixelFormat::createFormatRGBA32());
@@ -1313,15 +1324,16 @@ W3DMaterial *W3DWorld::getMaterial(const W3DShader &shader) {
 	return nullptr;
 }
 
-void W3DNode::setNextView(const Common::SharedPtr<W3DNode> &view) {
+void W3DNode::setNextView(const W3DView &view) {
 	// The list ends where it would come back to this one
-	for (Common::SharedPtr<W3DNode> it = view; it && it.get() != this;) {
+	for (Common::SharedPtr<W3DNode> it = view.camera; it && it.get() != this;) {
 		const Common::SharedPtr<W3DNode> next = it->nextView.lock();
 		if (next.get() == this)
 			it->nextView.reset();
 		it = next;
 	}
-	nextView = view;
+	nextView = view.camera;
+	nextWorld = view.world;
 }
 
 W3DNode *W3DWorld::getParent(const W3DNode &node) const {

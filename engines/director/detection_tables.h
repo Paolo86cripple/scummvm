@@ -1716,7 +1716,7 @@ static const PlainGameDescriptor directorGames[] = {
 	{ "headbone",			"Headbone CD-ROM Sampler" },
 	{ "hoffman",			"H+a Collection" },
 	{ "housejam",			"HouseJam - An excerpt from Meet MediaBand" },
-	{ "ilearn",				"iLearn" },
+	{ "ilearn",				"I-Learn" },
 	{ "imagineers",			"The Imagineers" },
 	{ "imaginopolis",		"Microsoft Imaginopolis" },
 	{ "impactguy",			"Impact! Guy" },  // Promo for Claris software
@@ -2840,6 +2840,9 @@ static const DirectorGameDescription gameDescriptions[] = {
 
 	// Sanctuary Woods promos from Bird's Life, not present in the Win files.
 	MACDEMO1("ilearn", "", "More Fun!", "2ce360c9ea2da80a2c6d1040b0ad92dd", 14007865, 313),
+	// Found on Sitting on the Farm
+	// Promos for The Cat Came Back, Real World Math: Adventures in Flight and WordStuff
+	WINDEMO1("ilearn", "", "MOREFUN.EXE", "t:6df0b63b52a9e6a67e3b726b4132f2ad", 4678110, 310),
 
 	MACDEMO1("iliad", "", "Iliad 3.0 Demo", "cfa68a1bc49251497ebde18e5fc9c217", 270830, 200),
 
@@ -2847,7 +2850,7 @@ static const DirectorGameDescription gameDescriptions[] = {
 
 	WINGAME1("imaginopolis", "1994 Demo", "MSKIDS.EXE", "2b3543a9131a49f665982d26513a84f8", 370009, 310),
 
-	// Original filesname is IMPACT!ムービー
+	// Original filename is IMPACT!ムービー
 	MACDEMO1_l("imgimpact", "Demo", "IMPACT! Movie", "a03ae8a9bf211bcb26388b6b6da17c2b", 1806375, Common::JA_JPN, 311),
 
 	// Original filenames are ﾌﾟﾛｼﾞｪｸﾀ and 1.ノート
@@ -3301,6 +3304,9 @@ static const DirectorGameDescription gameDescriptions[] = {
 	// Original filename is Station-四季を旅する
 	MACGAME1_l("shikiotabisuru", "", "xn--Station--883ghrnc9646d4kmin9a", "rt:5ee55eaa551cd866da692454e0691f1d", 398904, Common::JA_JPN, 311),
 
+	WINGAME1("sitfarm", "", "SOTFE.EXE", "t:2de8f67435fffaa7ba04df0c8a0f553d", 370869, 310),
+	WINGAME1_l("sitfarm", "", "SOTFF.EXE", "t:84a6f3e2427912f9b62f15bd454c6af4", 370868, Common::FR_FRA, 310),
+	WINGAME1_l("sitfarm", "", "SOTFS.EXE", "t:c91dddf4425b85a4c634d1c87db2ffe0", 370869, Common::ES_ESP, 310),
 	// Found on The Cat Came Back
 	WINDEMO1("sitfarm", "Demo", "MOREFUN.EXE", "65d06b5fef155a2473434571aff5bc29", 4397800, 310),
 
@@ -8652,6 +8658,7 @@ static const DirectorGameDescription gameDescriptions[] = {
 	MACGAME1_l("garygadget1", "",	  "Bygg bilar med Mulle Meck",	  "r:04af7a8f667716cd9a364ae1b0c375b1",  1028937, Common::SV_SWE, 600),
 	WINGAME1_l("garygadget1", "",	  "DATA/Willy32.exe",			  "t:c55bbee037d85462b515712bfa88e7f0",  1518423, Common::DE_DEU, 650),
 	WINGAME1_l("garygadget1", "",	  "DATA/MULLE32.EXE",			  "t:a559c8b9d3bce8dd94d168d74509506d",  1512594, Common::SV_SWE, 600),
+	WINGAME1_l("garygadget1", "",	  "DATA/MULLE32.EXE",			  "t:84e4f8f878c279ad8602a3a0b30f803f",  1513417, Common::NL_NLD, 600),
 	WINDEMO1_l("garygadget1", "Demo", "miel.exe",          "t:f8700f728df75744a96b6d7111e5725e", 1512519, Common::NL_NLD, 602),
 	MACDEMO1_l("garygadget1", "Demo", "Miel Monteur demo", "329aab81c0d74c5d3f31ddad26bcc639", 1029165, Common::NL_NLD, 600),
 

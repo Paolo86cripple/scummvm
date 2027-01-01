@@ -47,10 +47,17 @@ CastMember *createCastMember(Cast *cast, uint16 castId, XtraCastMember *xtra) {
 
 } // End of namespace Shockwave3DXtra
 
+static Datum makeSymbol(const char *name) {
+	Datum d{Common::String(name)};
+	d.type = SYMBOL;
+	return d;
+}
+
 Shockwave3DXtraCastMember::Shockwave3DXtraCastMember(Cast *cast, uint16 castId, XtraCastMember &source)
 		: CastMember(cast, castId), _world(new W3DWorld()) {
 	_type = kCastXtra;
 	_spriteProps["antiAliasingEnabled"] = Datum(0);
+	_spriteProps["antiAliasingMode"] = makeSymbol("default");
 	// These are kept, but have no effect
 	_spriteProps["targetFrameRate"] = Datum(30.0);
 	_spriteProps["useTargetFrameRate"] = Datum(0);
@@ -139,6 +146,7 @@ void Shockwave3DXtraCastMember::load() {
 
 void Shockwave3DXtraCastMember::resetWorld() {
 	W3DEvents::removeAll(*_world);
+	_world->_isReplaced = true;
 	_world = Common::SharedPtr<W3DWorld>(new W3DWorld());
 	_loaded = false;
 	load();
@@ -159,6 +167,7 @@ void Shockwave3DXtraCastMember::loadFile(const Common::String &fileName, bool is
 
 	if (isReplaced) {
 		W3DEvents::removeAll(*_world);
+		_world->_isReplaced = true;
 		_world = Common::SharedPtr<W3DWorld>(new W3DWorld());
 		_world->addDefaults();
 		readWorldProps();
@@ -187,6 +196,7 @@ Common::Point Shockwave3DXtraCastMember::getRegistrationOffset(int16 width, int1
 
 Shockwave3DXtraCastMember::~Shockwave3DXtraCastMember() {
 	W3DEvents::removeAll(*_world);	// They may refer to the world
+	_world->_isReplaced = true;
 }
 
 void Shockwave3DXtraCastMember::runEvents() {
@@ -197,26 +207,36 @@ void Shockwave3DXtraCastMember::runEvents() {
 	W3DEvents::run(world);
 }
 
-Graphics::Surface *Shockwave3DXtraCastMember::render(const CameraList &cameras, int width, int height, bool isScaled, bool isAntiAliased) {
+bool Shockwave3DXtraCastMember::prepareRenderer(const CameraList &cameras) {
 	_world->updateMotions(g_system->getMillis());
-	Common::Array<W3DNode *> nodes;
-	for (auto &camera : cameras)
-		nodes.push_back(camera.get());
 	const Common::String format = RendererServicesObject::get()->getTextureRenderFormat();
-	for (auto &texture : _world->_textures)
-		texture->setDefaultFormat(format);
+	for (auto &camera : cameras) {
+		if (camera.world != _world)
+			camera.world->updateMotions(g_system->getMillis());
+		for (auto &texture : camera.world->_textures)
+			texture->setDefaultFormat(format);
+	}
 	if (!_renderer)
 		_renderer.reset(W3DRenderer::create(debugChannelSet(-1, kDebugOpenGL)));
-	if (!_renderer)
+	return _renderer.get() != nullptr;
+}
+
+void Shockwave3DXtraCastMember::renderToTexture(const W3DView &view, W3DTexture &texture) {
+	if (prepareRenderer(CameraList(1, view)))
+		_renderer->renderToTexture(view, texture);
+}
+
+Graphics::Surface *Shockwave3DXtraCastMember::render(const CameraList &cameras, int width, int height, bool isScaled, bool isAntiAliased) {
+	if (!prepareRenderer(cameras))
 		return nullptr;
-	return _renderer->render(*_world, nodes, width, height, isScaled, isAntiAliased);
+	return _renderer->render(cameras, width, height, isScaled, isAntiAliased);
 }
 
 Graphics::Surface *Shockwave3DXtraCastMember::getRGBImage() {
 	load();
 
 	const auto cameras = getDefaultCameras();
-	if (_world && !cameras.empty() && !_world->getRootNode(*cameras[0]))	// Director has none too
+	if (_world && !cameras.empty() && !_world->getRootNode(*cameras[0].camera))	// Director has none too
 		return nullptr;
 	Graphics::Surface *picture = render(cameras, _initialRect.width(), _initialRect.height(), true);
 	if (picture && picture->format != Graphics::PixelFormat::createFormatRGBA32())
@@ -310,13 +330,12 @@ static void m_delete(int nargs) {
 static void m_modelsUnderRay(int nargs) {
 	Common::Array<Datum> args = LingoValues::popArgs(nargs);
 	const VectorObject *origin = LingoValues::toVector(args[0]), *direction = LingoValues::toVector(args[1]);
-	uint count = UINT_MAX;
-	bool isDetailed = false;
+	Shockwave3DObject::PickOptions options;
 	Datum result;
 	if (!origin || !direction)
 		g_lingo->lingoError("Vector expected");
-	else if (Shockwave3DObject::getPickOptions(args, 2, count, isDetailed))
-		result = Shockwave3DObject::makePicks(getMe()->_world, getMe()->_world->pick(origin->_vector, direction->_vector), count, isDetailed);
+	else if (Shockwave3DObject::getPickOptions(args, 2, options))
+		result = Shockwave3DObject::makePicks(getMe()->_world, getMe()->_world->pick(origin->_vector, direction->_vector), options);
 	g_lingo->push(result);
 }
 
@@ -402,7 +421,7 @@ static const MethodProto methods[] = {
 	{ "modelCount",		m_getCount<Shockwave3DObject::kModel>,		-1, 0, 850 },
 	{ "modelResource",	m_find<Shockwave3DObject::kModelResource>,	1, 1, 850 },
 	{ "modelResourceCount", m_getCount<Shockwave3DObject::kModelResource>,	-1, 0, 850 },
-	{ "modelsUnderRay",	m_modelsUnderRay,							2, 4, 850 },
+	{ "modelsUnderRay",	m_modelsUnderRay,							2, 5, 850 },
 	{ "motion",			m_find<Shockwave3DObject::kMotion>,			1, 1, 850 },
 	{ "motionCount",	m_getCount<Shockwave3DObject::kMotion>,		-1, 0, 850 },
 	{ "newCamera",		m_new<Shockwave3DObject::kCamera>,			1, 1, 850 },
@@ -413,7 +432,7 @@ static const MethodProto methods[] = {
 	{ "newModelResource", m_new<Shockwave3DObject::kModelResource>,	2, 3, 850 },
 	{ "newMotion",		m_new<Shockwave3DObject::kMotion>,			1, 1, 850 },
 	{ "newShader",		m_new<Shockwave3DObject::kShader>,			2, 2, 850 },
-	{ "newTexture",		m_new<Shockwave3DObject::kTexture>,			1, 3, 850 },
+	{ "newTexture",		m_new<Shockwave3DObject::kTexture>,			1, 4, 850 },
 	{ "registerForEvent", m_registerForEvent,						3, 6, 850 },
 	{ "resetWorld",		m_resetWorld,								0, 0, 850 },
 	{ "revertToWorldDefaults", m_revertToWorldDefaults,			0, 0, 850 },
@@ -429,7 +448,7 @@ static const MethodProto methods[] = {
 static Symbol findMethod(const MethodProto *protos, const Common::String &methodName) {
 	Symbol sym;
 	for (const MethodProto *m = protos; m->name; m++) {
-		if (!methodName.equalsIgnoreCase(m->name))
+		if (!methodName.equalsIgnoreCase(m->name) || g_director->getVersion() < m->version)
 			continue;
 
 		sym.name = new Common::String(m->name);
@@ -488,6 +507,14 @@ void Shockwave3DXtraCastMember::setSpriteProp(int spriteId, const Common::String
 			g_lingo->lingoError("Vector expected");
 			return;
 		}
+		if (propName.equalsIgnoreCase("antiAliasingMode")) {
+			// Only kept, and only since Director 11.5
+			static const char *const modes[] = { "default", "multiSample2x", "multiSample4x", "multiSample6x", "multiSample8x", "multiSample16x" };
+			for (auto &mode : modes)
+				if (g_director->getVersion() >= 1150 && value.type == SYMBOL && value.u.s->equalsIgnoreCase(mode))
+					_spriteProps[propName] = makeSymbol(mode);
+			return;
+		}
 		_spriteProps[propName] = propName.equalsIgnoreCase("antiAliasingEnabled") ? Datum((int)(value.asInt() != 0)) : value;
 		return;
 	}
@@ -495,33 +522,33 @@ void Shockwave3DXtraCastMember::setSpriteProp(int spriteId, const Common::String
 		return;
 
 	load();
-	Common::SharedPtr<W3DNode> camera;
+	W3DView view;
 	if (value.type != VOID) {
-		camera = toCamera(value);
-		if (!camera)
+		view = toCamera(value);
+		if (!view.camera)
 			return;
 	}
 	Channel *channel = g_director->getCurrentMovie()->getScore()->getChannelById(spriteId);
-	setFirstCamera(*channel, camera);
-	if (camera) {
-		camera->rect = Common::Rect(channel->getWidth(), channel->getHeight());
-		setCameraBackColor(*camera, _props["bgColor"]);
+	setFirstCamera(*channel, view);
+	if (view.camera) {
+		view.camera->rect = Common::Rect(channel->getWidth(), channel->getHeight());
+		setCameraBackColor(*view.camera, _props["bgColor"]);
 	}
 }
 
-Datum Shockwave3DXtraCastMember::makeCamera(const Common::SharedPtr<W3DNode> &camera) const {
-	return Datum(new Shockwave3DObject(_world, Shockwave3DObject::kCamera, camera));
+Datum Shockwave3DXtraCastMember::makeCamera(const W3DView &view) {
+	return Datum(new Shockwave3DObject(view.world, Shockwave3DObject::kCamera, view.camera));
 }
 
-Common::SharedPtr<W3DNode> Shockwave3DXtraCastMember::toCamera(const Datum &value) const {
+W3DView Shockwave3DXtraCastMember::toCamera(const Datum &value) {
 	Shockwave3DObject *obj = value.type == OBJECT ? dynamic_cast<Shockwave3DObject *>(value.u.obj) : nullptr;
-	if (obj && obj->isCamera() && &obj->world() == _world.get())
-		for (auto &node : _world->_nodes)
+	if (obj && obj->isCamera())
+		for (auto &node : obj->world()._nodes)
 			if (node.get() == &obj->node())
-				return node;
+				return W3DView{obj->getWorldPtr(), node};
 
 	g_lingo->lingoError("shockwave3d: Camera expected");
-	return Common::SharedPtr<W3DNode>();
+	return W3DView();
 }
 
 // The channel keeps the first camera, 0 for none, or VOID for the first one of
@@ -532,8 +559,8 @@ Shockwave3DXtraCastMember::CameraList Shockwave3DXtraCastMember::getCameras(cons
 
 	if (channel._xtraData.type == OBJECT) {
 		const Shockwave3DObject *obj = static_cast<const Shockwave3DObject *>(channel._xtraData.u.obj);
-		if (&obj->world() == _world.get())
-			return getCameras(obj->sharedNode());
+		if (!obj->world()._isReplaced)
+			return getCameras(W3DView{obj->getWorldPtr(), obj->sharedNode()});
 	}
 	return getDefaultCameras();
 }
@@ -541,20 +568,20 @@ Shockwave3DXtraCastMember::CameraList Shockwave3DXtraCastMember::getCameras(cons
 Shockwave3DXtraCastMember::CameraList Shockwave3DXtraCastMember::getDefaultCameras() const {
 	for (auto &node : _world->_nodes)
 		if (node->type == kW3DNodeView)
-			return getCameras(node);
+			return getCameras(W3DView{_world, node});
 	return CameraList();
 }
 
-Shockwave3DXtraCastMember::CameraList Shockwave3DXtraCastMember::getCameras(Common::SharedPtr<W3DNode> camera) const {
+Shockwave3DXtraCastMember::CameraList Shockwave3DXtraCastMember::getCameras(W3DView view) {
 	CameraList result;
-	for (; camera; camera = camera->nextView.lock())
-		if (Common::find(_world->_nodes.begin(), _world->_nodes.end(), camera) != _world->_nodes.end())	// Not deleted
-			result.push_back(camera);
+	for (; view.camera && view.world; view = W3DView{view.camera->nextWorld.lock(), view.camera->nextView.lock()})
+		if (!view.world->_isReplaced && Common::find(view.world->_nodes.begin(), view.world->_nodes.end(), view.camera) != view.world->_nodes.end())	// Not deleted
+			result.push_back(view);
 	return result;
 }
 
-void Shockwave3DXtraCastMember::setFirstCamera(Channel &channel, const Common::SharedPtr<W3DNode> &camera) {
-	channel._xtraData = camera ? makeCamera(camera) : Datum(0);
+void Shockwave3DXtraCastMember::setFirstCamera(Channel &channel, const W3DView &view) {
+	channel._xtraData = view.camera ? makeCamera(view) : Datum(0);
 }
 
 // The sprite is the first argument of its methods
@@ -587,9 +614,9 @@ static void m_spriteCameraCount(int nargs) {
 	g_lingo->push(Datum((int)member->getCameras(*channel).size()));
 }
 
-static int findCamera(const Shockwave3DXtraCastMember::CameraList &cameras, const Common::SharedPtr<W3DNode> &camera) {
+static int findCamera(const Shockwave3DXtraCastMember::CameraList &cameras, const W3DView &view) {
 	for (uint i = 0; i < cameras.size(); i++)
-		if (cameras[i] == camera)
+		if (cameras[i].camera == view.camera)
 			return i;
 	return -1;
 }
@@ -598,12 +625,13 @@ static int findCamera(const Shockwave3DXtraCastMember::CameraList &cameras, cons
 // to the back.
 static void m_spriteAddCamera(int nargs) {
 	Common::Array<Datum> args = LingoValues::popArgs(nargs);
-	g_lingo->pushVoid();
 	Channel *channel;
 	Shockwave3DXtraCastMember *member = getSpriteMember(args[0], channel);
-	Common::SharedPtr<W3DNode> camera = member->toCamera(args[1]);
-	if (!camera)
+	const W3DView camera = member->toCamera(args[1]);
+	if (!camera.camera) {
+		g_lingo->pushVoid();
 		return;
+	}
 
 	Shockwave3DXtraCastMember::CameraList cameras = member->getCameras(*channel);
 	int index = args.size() > 2 ? args[2].asInt() - 1 : -1;
@@ -611,11 +639,13 @@ static void m_spriteAddCamera(int nargs) {
 		index = cameras.size();
 
 	const int old = findCamera(cameras, camera);
-	if (old >= 0 && old <= index)
+	const bool isMoved = old < 0 || old > index;
+	g_lingo->push(Datum(isMoved ? 1 : 0));
+	if (!isMoved)
 		return;
-	camera->setNextView(index < (int)cameras.size() ? cameras[index] : Common::SharedPtr<W3DNode>());
+	camera.camera->setNextView(index < (int)cameras.size() ? cameras[index] : W3DView());
 	if (index > 0)
-		cameras[index - 1]->setNextView(camera);
+		cameras[index - 1].camera->setNextView(camera);
 	else
 		member->setFirstCamera(*channel, camera);
 }
@@ -632,8 +662,8 @@ static void m_spriteDeleteCamera(int nargs) {
 	if (args[1].type == INT) {
 		index = args[1].u.i - 1;
 	} else {
-		Common::SharedPtr<W3DNode> camera = member->toCamera(args[1]);
-		if (!camera)
+		const W3DView camera = member->toCamera(args[1]);
+		if (!camera.camera)
 			return;
 		index = findCamera(cameras, camera);
 	}
@@ -643,11 +673,22 @@ static void m_spriteDeleteCamera(int nargs) {
 	}
 	// The deleted one keeps its link, and shows the others again if it is set
 	// as the camera of a sprite
-	const Common::SharedPtr<W3DNode> next = index + 1 < (int)cameras.size() ? cameras[index + 1] : Common::SharedPtr<W3DNode>();
+	const W3DView next = index + 1 < (int)cameras.size() ? cameras[index + 1] : W3DView();
 	if (index > 0)
-		cameras[index - 1]->setNextView(next);
+		cameras[index - 1].camera->setNextView(next);
 	else
 		member->setFirstCamera(*channel, next);
+}
+
+// sprite.renderToTexture(camera, texture), D11.5
+static void m_spriteRenderToTexture(int nargs) {
+	Common::Array<Datum> args = LingoValues::popArgs(nargs);
+	g_lingo->pushVoid();
+	Channel *channel;
+	Shockwave3DXtraCastMember *member = getSpriteMember(args[0], channel);
+	const W3DView camera = member->toCamera(args[1]);
+	if (camera.camera && !Shockwave3DObject::renderToTexture(*member, camera, args[2]))
+		g_lingo->lingoError("Invalid parameter");
 }
 
 static const MethodProto spriteMethods[] = {
@@ -655,6 +696,7 @@ static const MethodProto spriteMethods[] = {
 	{ "camera",			m_spriteCamera,			2, 2, 850 },
 	{ "cameraCount",	m_spriteCameraCount,	1, 1, 850 },
 	{ "deleteCamera",	m_spriteDeleteCamera,	2, 2, 850 },
+	{ "renderToTexture", m_spriteRenderToTexture, 3, 3, 1150 },
 	{ nullptr, nullptr, 0, 0, 0 }
 };
 

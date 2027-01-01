@@ -33,6 +33,7 @@ class RichTextCastMember : public CastMember {
 public:
 	RichTextCastMember(Cast *cast, uint16 castId, Common::SeekableReadStreamEndian &stream, uint16 version);
 	RichTextCastMember(Cast *cast, uint16 castId, RichTextCastMember &source);
+	RichTextCastMember(Cast *cast, uint16 castId);	// An empty one, as made by new()
 	~RichTextCastMember();
 
 	CastMember *duplicate(Cast *cast, uint16 castId) override { return (CastMember *)(new RichTextCastMember(cast, castId, *this)); }
@@ -46,7 +47,6 @@ public:
 	void setField(int field, const Datum &value) override;
 
 	Common::String getText() { return Common::String(_plainText); }
-	uint32 getCastDataSize() override;
 	void writeCastData(Common::SeekableWriteStream *writeStream) override;
 	bool canWriteCastData() override;
 

@@ -26,6 +26,7 @@
 #include "audio/audiostream.h"
 #include "common/file.h"
 #include "common/macresman.h"
+#include "common/memstream.h"
 #include "common/substream.h"
 
 #include "audio/decoders/wave.h"
@@ -37,12 +38,17 @@
 #include "director/director.h"
 #include "director/archive.h"
 #include "director/movie.h"
+#include "director/score.h"
 #include "director/sound.h"
 #include "director/util.h"
 #include "director/window.h"
 #include "director/castmember/sound.h"
 
 namespace Director {
+
+int getNumSoundChannels() {
+	return g_director->getVersion() >= 1150 ? 16 : 8;
+}
 
 DirectorSound::DirectorSound(Window *window) : _window(window) {
 	uint numChannels = 2;
@@ -84,7 +90,10 @@ void DirectorSound::playFile(Common::String filename, int soundChannel) {
 		return;
 
 	AudioFileDecoder af(filename);
-	Audio::AudioStream *sound = af.getAudioStream(false, false, DisposeAfterUse::YES);
+	Common::Array<CuePoint> cuePoints;
+	Audio::AudioStream *sound = nullptr;
+	if (g_director->getVersion() < 600 || af.readCuePoints(cuePoints))
+		sound = af.getAudioStream(false, false, DisposeAfterUse::YES);
 
 	cancelFade(soundChannel);
 	stopSound(soundChannel);
@@ -99,6 +108,8 @@ void DirectorSound::playFile(Common::String filename, int soundChannel) {
 	// Set the last played sound so that cast member 0 in the sound channel doesn't stop this file.
 	setLastPlayedSound(soundChannel, SoundID(), false);
 	_channels[soundChannel]->fromLastMovie = false;
+	if (sound && g_director->getVersion() >= 600)
+		setPlayedPart(soundChannel, cuePoints, 0, af.getDuration(), 1);
 }
 
 void DirectorSound::playMCI(Audio::AudioStream &stream, uint32 from, uint32 to) {
@@ -139,6 +150,9 @@ void DirectorSound::playStream(Audio::AudioStream &stream, int soundChannel) {
 
 	_mixer->stopHandle(_channels[soundChannel]->handle);
 	_channels[soundChannel]->status = kSoundIdle;
+	_channels[soundChannel]->pauseStatus = kSoundIdle;
+	_channels[soundChannel]->part = PlayedPart();
+	_channels[soundChannel]->playCount++;
 
 	setChannelDefaultVolume(soundChannel);
 
@@ -149,6 +163,49 @@ void DirectorSound::playStream(Audio::AudioStream &stream, int soundChannel) {
 		_mixer->setChannelRate(_channels[soundChannel]->handle, _channels[soundChannel]->originalRate*_channels[soundChannel]->pitchShiftPercent/100);
 	}
 	_channels[soundChannel]->fromLastMovie = false;
+}
+
+void DirectorSound::playStream(Audio::SeekableAudioStream &stream, int soundChannel, const Common::Array<CuePoint> &cuePoints, int spriteId) {
+	const int duration = stream.getLength().msecs();
+	stopSound(soundChannel);
+	playStream(stream, soundChannel);
+	// Cast member 0 in the sound channel of the score does not stop it
+	setLastPlayedSound(soundChannel, SoundID(), false);
+	setPlayedPart(soundChannel, cuePoints, 0, duration, 1);
+	_channels[soundChannel]->part.spriteId = spriteId;
+	_channels[soundChannel]->part.isOfXtra = true;
+}
+
+void DirectorSound::pauseStream(int soundChannel, bool isPaused) {
+	// The mixer counts how often it is paused
+	if (!isChannelActive(soundChannel) || (_channels[soundChannel]->pauseStatus != kSoundIdle) == isPaused)
+		return;
+	_mixer->pauseHandle(_channels[soundChannel]->handle, isPaused);
+	_channels[soundChannel]->pauseStatus = isPaused ? kSoundPaused : kSoundIdle;
+}
+
+void DirectorSound::addIdleSound(IdleSound *sound) {
+	_idleSounds.push_back(sound);
+}
+
+void DirectorSound::removeIdleSound(IdleSound *sound) {
+	for (uint i = 0; i < _idleSounds.size(); i++)
+		if (_idleSounds[i] == sound)
+			_idleSounds.remove_at(i--);
+}
+
+void DirectorSound::processIdleSounds() {
+	// They leave the list themselves
+	for (int i = _idleSounds.size() - 1; i >= 0; i--)
+		if (i < (int)_idleSounds.size())	// A script can remove others
+			_idleSounds[i]->idle();
+}
+
+int DirectorSound::getFreeChannel() {
+	int soundChannel = getNumSoundChannels();
+	while (soundChannel > 0 && isChannelActive(soundChannel))
+		soundChannel--;
+	return soundChannel;
 }
 
 // The channels are shared by all windows, a sound belongs to the movie which has started it
@@ -194,8 +251,7 @@ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool
 			// If there is a loopable stream specified, set the loop to expire by itself
 			if (_channels[soundChannel]->loopPtr) {
 				debugC(5, kDebugSound, "DirectorSound::playCastMember(): telling loop in channel %d to stop", soundChannel);
-				_channels[soundChannel]->loopPtr->setRemainingIterations(1);
-				_channels[soundChannel]->loopPtr = nullptr;
+				endLoop(soundChannel);
 			}
 
 			// Don't stop the currently playing sound, just set the last played sound to 0.
@@ -207,7 +263,7 @@ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool
 			if (soundCast->_type != kCastSound) {
 				warning("DirectorSound::playCastMember: attempted to play a non-SoundCastMember %s", memberID.asString().c_str());
 			} else {
-				bool looping = ((SoundCastMember *)soundCast)->_looping;
+				bool looping = ((SoundCastMember *)soundCast)->isLooping();
 				bool stopOnZero = true;
 
 				// For a non-puppet sound, if the sound is the same ID as the last
@@ -243,6 +299,12 @@ void DirectorSound::playCastMember(CastMemberID memberID, int soundChannel, bool
 				else
 					_channels[soundChannel]->loopPtr = nullptr;
 				playStream(*as, soundChannel);
+				const Common::Array<CuePoint> &cuePoints = ((SoundCastMember *)soundCast)->_cuePoints;
+				if (g_director->getVersion() >= 600) {
+					setPlayedPart(soundChannel, cuePoints, 0, ad->getDuration(), looping ? 0 : 1);
+					if (looping)
+						ad->getLoopTimes(_channels[soundChannel]->part.loopStart, _channels[soundChannel]->part.loopEnd);
+				}
 				debugC(5, kDebugSound, "DirectorSound::playCastMember(): playing cast ID %s, channel %d, looping %d, stopOnZero %d, forPuppet %d, volume %d", memberID.asString().c_str(), soundChannel, looping, stopOnZero, forPuppet, _channels[soundChannel]->volume);
 				setLastPlayedSound(soundChannel, memberID, stopOnZero);
 			}
@@ -303,19 +365,21 @@ void DirectorSound::registerFade(int soundChannel, bool fadeIn, int ticks, bool 
 	registerFade(soundChannel, startVol, targetVol, ticks, autoStop);
 }
 
-void DirectorSound::registerFade(int soundChannel, int startVol, int targetVol, int ticks, bool autoStop) {
+void DirectorSound::registerFade(int soundChannel, int startVol, int targetVol, int ticks, bool autoStop, bool keepsTarget) {
 	if (!assertChannel(soundChannel))
 		return;
 
 	debugC(5, kDebugSound, "DirectorSound::registerFade(): registered fading channel %d over %d ticks, startVol: %d, targetVol: %d, autostop: %d", soundChannel, ticks, startVol, targetVol, autoStop);
 
 	// sound enable is not working on fade sounds, so we just return directly when sounds are not enabling
-	if (!_enable)
+	if (!_enable || ticks < 0)
 		return;
 
 	cancelFade(soundChannel);
+	ticks = MAX(ticks, 1);
 
 	_channels[soundChannel]->fade = new FadeParams(startVol, targetVol, ticks, _window->getVM()->getMacTicks(), targetVol > startVol, autoStop);
+	_channels[soundChannel]->fade->keepsTarget = keepsTarget;
 	_mixer->setChannelVolume(_channels[soundChannel]->handle, startVol);
 
 	_channels[soundChannel]->volume = startVol;
@@ -333,15 +397,17 @@ bool DirectorSound::fadeChannels() {
 		if (fade->lapsedTicks > fade->totalTicks) {
 			if (fade->autoStop)
 				stopSound(it._key);
+			else if (fade->keepsTarget)
+				cancelFade(it._key);
+			else if (g_director->getVersion() >= 850 && it._value->volume != fade->targetVol) {
+				// Nobody has looked at its end
+				_mixer->setChannelVolume(it._value->handle, fade->targetVol);
+				it._value->volume = fade->targetVol;
+			}
 			continue;
 		}
 
-		int fadeVol;
-		if (fade->fadeIn) {
-			fadeVol = MIN(fade->lapsedTicks * ((float)fade->targetVol / fade->totalTicks), (float)Audio::Mixer::kMaxChannelVolume);
-		} else {
-			fadeVol = MAX((fade->totalTicks - fade->lapsedTicks) * ((float)fade->startVol / fade->totalTicks), (float)0);
-		}
+		const int fadeVol = (int)(((int64)fade->startVol * (fade->totalTicks - fade->lapsedTicks) + (int64)fade->targetVol * fade->lapsedTicks) / fade->totalTicks);
 
 		debugC(5, kDebugSound, "DirectorSound::fadeChannel(): fading channel %d volume to %d", it._key, fadeVol);
 		_mixer->setChannelVolume(it._value->handle, fadeVol);
@@ -360,6 +426,15 @@ void DirectorSound::cancelFade(int soundChannel) {
 
 	if (_channels[soundChannel]->fade) {
 		int restoreVol = _channels[soundChannel]->fade->fadeIn ? _channels[soundChannel]->fade->targetVol : _channels[soundChannel]->fade->startVol;
+		if (_channels[soundChannel]->fade->keepsTarget) {
+			// A fade which did not come to its end leaves the volume where it is, the next sound has the other one
+			const FadeParams *fade = _channels[soundChannel]->fade;
+			const int ticks = MIN<int>(_window->getVM()->getMacTicks() - fade->startTicks, fade->totalTicks);
+			restoreVol = (int)(((int64)fade->startVol * (fade->totalTicks - ticks) + (int64)fade->targetVol * ticks) / fade->totalTicks);
+			_channels[soundChannel]->volume = restoreVol;
+			if (_channels[soundChannel]->fade->targetVol)
+				_volumes[soundChannel] = _channels[soundChannel]->fade->targetVol;
+		}
 		debugC(5, kDebugSound, "DirectorSound::cancelFade(): resetting channel %d volume to %d", soundChannel, restoreVol);
 		_mixer->setChannelVolume(_channels[soundChannel]->handle, restoreVol);
 
@@ -428,7 +503,7 @@ void DirectorSound::loadSampleSounds(uint type) {
 			warning("DirectorSound::loadSampleSounds(): file %s not found in allSeenResFiles, skipping", it.toString().c_str());
 			break;
 		}
-		Common::Array<uint16> idList = g_director->_allSeenResFiles[it]->getResourceIDList(tag);
+		Common::Array<uint32> idList = g_director->_allSeenResFiles[it]->getResourceIDList(tag);
 		for (uint j = 0; j < idList.size(); j++) {
 			if (static_cast<uint>(idList[j] & 0xFF) == type) {
 				id = idList[j];
@@ -736,7 +811,7 @@ void DirectorSound::changingMovie(Window *window) {
 			if (lastPlayedSound.type == kSoundCast) {
 				CastMemberID memberID(lastPlayedSound.u.cast.member, lastPlayedSound.u.cast.castLib);
 				CastMember *soundCast = getMovie(it._key)->getCastMember(memberID);
-				if (soundCast && soundCast->_type == kCastSound && static_cast<SoundCastMember *>(soundCast)->_looping) {
+				if (soundCast && soundCast->_type == kCastSound && static_cast<SoundCastMember *>(soundCast)->isLooping()) {
 					_mixer->loopChannel(it._value->handle);
 				}
 			}
@@ -771,8 +846,14 @@ void DirectorSound::stopSound(int soundChannel) {
 	if (_channels[soundChannel]->loopPtr)
 		_channels[soundChannel]->loopPtr = nullptr;
 	cancelFade(soundChannel);
+	if (_channels[soundChannel]->preFadeVolume >= 0)
+		_channels[soundChannel]->volume = _channels[soundChannel]->preFadeVolume;
+	_channels[soundChannel]->preFadeVolume = -1;
 	_mixer->stopHandle(_channels[soundChannel]->handle);
 	_channels[soundChannel]->status = kSoundIdle;
+	_channels[soundChannel]->pauseStatus = kSoundIdle;
+	_channels[soundChannel]->part = PlayedPart();
+	_channels[soundChannel]->playCount++;
 	setLastPlayedSound(soundChannel, SoundID());
 	_channels[soundChannel]->fromLastMovie = false;
 	return;
@@ -790,6 +871,9 @@ void DirectorSound::stopSound() {
 
 		_mixer->stopHandle(it._value->handle);
 		it._value->status = kSoundIdle;
+		it._value->pauseStatus = kSoundIdle;
+		it._value->part = PlayedPart();
+		it._value->playCount++;
 		setLastPlayedSound(it._key, SoundID());
 		it._value->fromLastMovie = false;
 	}
@@ -948,6 +1032,7 @@ void DirectorSound::setChannelVolumeInternal(int soundChannel, uint8 volume) {
 	cancelFade(soundChannel);
 
 	_channels[soundChannel]->volume = volume;
+	_channels[soundChannel]->preFadeVolume = -1;
 	_volumes[soundChannel] = volume;
 
 	if (_enable)
@@ -961,6 +1046,8 @@ void DirectorSound::setChannelVolume(int channel, uint8 volume) {
 			return;
 		debugC(5, kDebugSound, "DirectorSound::setChannelVolume: setting channel %d to volume %d", channel, volume);
 		setChannelVolumeInternal(channel, volume);
+		if (_channels[channel]->part.isOfMixer)	// Which puts it in the centre
+			setPan(channel, _channels[channel]->pan);
 	} else {
 		debugC(5, kDebugSound, "DirectorSound::setChannelVolume: setting all channels to volume %d", volume);
 			for (auto &it : _channels)
@@ -1004,19 +1091,6 @@ uint8 DirectorSound::getChannelFaderR(int channel) {
 	return _mixer->getChannelFaderR(_channels[channel]->handle);
 }
 
-// Playlists of the sound channel objects, D7+
-
-Audio::SeekableAudioStream *DirectorSound::getMemberStream(CastMemberID memberID) {
-	CastMember *cast = g_director->getCurrentMovie()->getCastMember(memberID);
-	if (!cast || cast->_type != kCastSound || !((SoundCastMember *)cast)->_audio)
-		return nullptr;
-	Audio::AudioStream *stream = ((SoundCastMember *)cast)->_audio->getAudioStream(false, true);
-	Audio::SeekableAudioStream *seekable = dynamic_cast<Audio::SeekableAudioStream *>(stream);
-	if (!seekable)
-		delete stream;
-	return seekable;
-}
-
 void DirectorSound::playNextInList(int soundChannel) {
 	SoundChannel *channel = getChannel(soundChannel);
 	if (!channel)
@@ -1027,7 +1101,13 @@ void DirectorSound::playNextInList(int soundChannel) {
 		return;
 	}
 
-	QueuedSound next = channel->playList.remove_at(0);
+	playQueued(soundChannel, channel->playList.remove_at(0), -1);
+}
+
+// Without a time it begins at the start time
+void DirectorSound::playQueued(int soundChannel, const QueuedSound &queued, int time) {
+	SoundChannel *channel = _channels[soundChannel];
+	QueuedSound next = queued;
 	stopSound(soundChannel);
 	disablePuppetSound(soundChannel);
 	channel->window = next.window;
@@ -1038,46 +1118,126 @@ void DirectorSound::playNextInList(int soundChannel) {
 	SoundCastMember *sound = (SoundCastMember *)cast;
 	sound->load();
 	if (!sound->_audio) {
-		warning("DirectorSound::playNextInList(): no audio data attached to %s", next.member.asString().c_str());
+		warning("DirectorSound::playQueued(): no audio data attached to %s", next.member.asString().c_str());
 		return;
 	}
 
+	if (next.endTime > 0 && next.endTime < next.startTime)
+		return;
 	if (next.loopCount < 0)
-		next.loopCount = sound->_looping ? 0 : 1;
+		next.loopCount = sound->isLooping() ? 0 : 1;
 
-	bool isPart = next.startTime > 0 || next.endTime > 0;
-	bool hasOwnLoop = next.loopCount == 0 && sound->_looping && !isPart;
+	const bool isPart = next.startTime > 0 || next.endTime > 0;
+	bool hasOwnLoop = next.loopCount == 0 && sound->isLooping() && !isPart && next.loopStartTime < 0 && next.loopEndTime < 0 && !next.rateShift;
 	Audio::AudioStream *stream = sound->_audio->getAudioStream(hasOwnLoop, true);
 	if (!stream) {
-		warning("DirectorSound::playNextInList(): %s failed to load", next.member.asString().c_str());
+		warning("DirectorSound::playQueued(): %s failed to load", next.member.asString().c_str());
 		return;
 	}
 
-	if (isPart) {
-		Audio::SeekableAudioStream *seekable = dynamic_cast<Audio::SeekableAudioStream *>(stream);
-		int length = seekable ? seekable->getLength().msecs() : 0;
-		int end = next.endTime > 0 ? MIN(next.endTime, length) : length;
-		if (next.startTime < end)
-			stream = new Audio::SubSeekableAudioStream(seekable, Audio::Timestamp(next.startTime, seekable->getRate()), Audio::Timestamp(end, seekable->getRate()));
+	Audio::SeekableAudioStream *seekable = dynamic_cast<Audio::SeekableAudioStream *>(stream);
+	const int length = seekable ? seekable->getLength().msecs() : sound->_audio->getDuration();
+	int start = 0, end = length;
+	double pitch = pow(2.0, next.rateShift / 12);
+	// Such a sound is silent and stays at its beginning
+	const double kMaxPitchedRate = 44000000;
+	const double pitchedRate = seekable ? seekable->getRate() * pitch : 0;
+	const bool isStuck = seekable && !(pitchedRate >= 1 && pitchedRate <= kMaxPitchedRate);
+	if (isStuck)
+		pitch = 1;
+	const bool isMoved = time >= 0 && seekable;
+	const bool hasOwnPart = seekable && (isPart || next.loopStartTime >= 0 || next.loopEndTime >= 0 || next.rateShift || (sound->isLooping() && isMoved));
+	int loopStart = 0, loopEnd = 0;
+	if (hasOwnPart) {
+		hasOwnLoop = false;
+		start = MIN(next.startTime, length);
+		end = next.endTime > 0 ? CLIP(next.endTime, start, length) : length;
+		loopStart = start;
+		loopEnd = end;
+		if (sound->isLooping() && !sound->_audio->getLoopTimes(loopStart, loopEnd)) {
+			loopStart = 0;
+			loopEnd = length;
+		}
+		if (next.loopStartTime >= 0)
+			loopStart = next.loopStartTime;
+		if (next.loopEndTime >= 0)
+			loopEnd = MIN(next.loopEndTime, length);
+		if (loopEnd < loopStart)
+			loopStart = loopEnd;
+		if (loopEnd <= loopStart || loopEnd < start || end < loopStart)
+			next.loopCount = 1;
+		if (isMoved) {
+			time = CLIP<int>(time * pitch, 0, end);
+			if (time > loopEnd)
+				next.loopCount = 1;
+		}
+		const int rate = seekable->getRate();
+		stream = new SoundPartStream(seekable, rate * pitch, (uint64)(isMoved ? time : start) * rate / 1000, (uint64)end * rate / 1000,
+			(uint64)loopStart * rate / 1000, (uint64)loopEnd * rate / 1000, next.loopCount);
 	}
 
-	if (!hasOwnLoop && next.loopCount != 1) {
+	if (hasOwnPart) {
+		// Nothing more to do
+	} else if (isMoved) {
+		time = CLIP(time, start, end);
+		seekable->seek(time - start);
+	} else if (time >= 0) {
+		warning("STUB: DirectorSound::playQueued(): Cannot set the time of a sound of this kind");
+	}
+
+	if (!hasOwnPart && !hasOwnLoop && next.loopCount != 1) {
 		Audio::RewindableAudioStream *rewindable = dynamic_cast<Audio::RewindableAudioStream *>(stream);
 		if (rewindable)
-			stream = new Audio::LoopingAudioStream(rewindable, next.loopCount);
+			stream = new Audio::LoopingAudioStream(rewindable, next.loopCount, DisposeAfterUse::YES, !isMoved);
 	}
 
 	channel->loopPtr = dynamic_cast<Audio::LoopableAudioStream *>(stream);
 	playStream(*stream, soundChannel);
+	if (isStuck)
+		_mixer->pauseHandle(channel->handle, true);
 	setPan(soundChannel, channel->pan);
 	setLastPlayedSound(soundChannel, next.member);
 
 	// The score does not change the sound of a puppet
 	channel->puppet = next.member;
 	channel->newPuppet = false;
-	channel->lastCuePointIndex = -1;
 	channel->current = next;
 	channel->status = kSoundPlaying;
+
+	// At another pitch all times are other ones
+	Common::Array<CuePoint> cuePoints = sound->_cuePoints;
+	for (auto &it : cuePoints)
+		it.time /= pitch;
+	setPlayedPart(soundChannel, cuePoints, start / pitch, end / pitch, next.loopCount);
+	channel->part.exactEnd = end / pitch;
+	if (hasOwnLoop)
+		sound->_audio->getLoopTimes(channel->part.loopStart, channel->part.loopEnd);
+	if (hasOwnPart) {
+		channel->part.loopStart = loopStart / pitch;
+		channel->part.loopEnd = loopEnd / pitch;
+	}
+	if (isMoved) {
+		time /= pitch;
+		channel->part.seekTime = time;
+		while (channel->part.nextCuePoint < cuePoints.size() && cuePoints[channel->part.nextCuePoint].time < time)
+			channel->part.nextCuePoint++;
+	}
+}
+
+// shortcut: with a number of loops all of them begin again, count the ones before if a movie needs it
+void DirectorSound::setCurrentTime(int soundChannel, int time) {
+	SoundChannel *channel = getChannel(soundChannel);
+	if (!channel || channel->status < kSoundPlaying) {
+		if (isChannelActive(soundChannel))
+			warning("STUB: DirectorSound::setCurrentTime(): Not supported for sounds which are not played with play()");
+		return;
+	}
+
+	const SoundStatus status = channel->status;
+	const QueuedSound current = channel->current;
+	playQueued(soundChannel, current, MAX(time, 0));
+	if (status != kSoundPlaying)
+		pauseList(soundChannel, status);
 }
 
 void DirectorSound::playList(int soundChannel) {
@@ -1085,26 +1245,59 @@ void DirectorSound::playList(int soundChannel) {
 	if (!channel)
 		return;
 
-	if (channel->status == kSoundPaused) {
-		_mixer->pauseHandle(channel->handle, false);
-		channel->status = kSoundPlaying;
+	if (channel->pauseStatus != kSoundIdle) {
+		pauseStream(soundChannel, false);
+		if (channel->status > kSoundPlaying)
+			channel->status = kSoundPlaying;
 	} else if (channel->status != kSoundPlaying && !channel->playList.empty()) {
 		playNextInList(soundChannel);
 	}
 }
 
-void DirectorSound::pauseList(int soundChannel) {
+void DirectorSound::pauseList(int soundChannel, SoundStatus status) {
 	SoundChannel *channel = getChannel(soundChannel);
-	if (channel && channel->status == kSoundPlaying) {
-		_mixer->pauseHandle(channel->handle, true);
-		channel->status = kSoundPaused;
-	}
+	if (!channel || channel->pauseStatus != kSoundIdle || !isChannelActive(soundChannel))
+		return;
+	pauseStream(soundChannel, true);
+	channel->pauseStatus = status;
+	if (channel->status == kSoundPlaying)
+		channel->status = status;
 }
 
-// The rest of the playlist stays
+void DirectorSound::resumeList(int soundChannel) {
+	SoundChannel *channel = getChannel(soundChannel);
+	if (channel && channel->pauseStatus == kSoundSuspended)
+		playList(soundChannel);
+}
+
+// The volume stays at 0 after a fade out. The next fade in or the end of the sound goes back to the one from before
+void DirectorSound::fadeSound(int soundChannel, bool fadeIn, int ms) {
+	SoundChannel *channel = getChannel(soundChannel);
+	if (!channel)
+		return;
+	fadeChannels();
+	const int volume = channel->fade || channel->preFadeVolume < 0 ? channel->volume : channel->preFadeVolume;
+	fadeSoundTo(soundChannel, fadeIn ? 0 : channel->volume, fadeIn ? volume : 0, ms);
+	if (!fadeIn)
+		channel->preFadeVolume = volume;
+}
+
+void DirectorSound::fadeSoundTo(int soundChannel, int startVolume, int volume, int ms) {
+	SoundChannel *channel = getChannel(soundChannel);
+	if (!channel)
+		return;
+	registerFade(soundChannel, startVolume, volume, MAX(ms * 60 / 1000, 1), false, true);
+	channel->preFadeVolume = -1;
+	getMovie(soundChannel)->getScore()->_activeFade = true;
+}
+
 void DirectorSound::stopList(int soundChannel) {
 	stopSound(soundChannel);
 	disablePuppetSound(soundChannel);
+	if (SoundChannel *channel = getChannel(soundChannel)) {
+		channel->current = QueuedSound();
+		channel->current.loopCount = 0;
+	}
 }
 
 void DirectorSound::setPan(int soundChannel, int pan) {
@@ -1121,7 +1314,9 @@ int DirectorSound::getLoopsRemaining(int soundChannel) {
 	// loopPtr is not valid anymore after the end of the sound
 	if (!channel || channel->status < kSoundPlaying || channel->current.loopCount == 0 || !channel->loopPtr || !_mixer->isSoundHandleActive(channel->handle))
 		return 0;
-	return MAX<int>(channel->current.loopCount - 1 - channel->loopPtr->getCompleteIterations(), 0);
+	int loop;
+	const bool isBefore = getPlayedTime(soundChannel, loop) < channel->part.loopStart && loop == 0;
+	return MAX<int>(channel->current.loopCount - (isBefore ? 0 : 1) - channel->loopPtr->getCompleteIterations(), 0);
 }
 
 void DirectorSound::breakLoop(int soundChannel) {
@@ -1130,13 +1325,15 @@ void DirectorSound::breakLoop(int soundChannel) {
 		return;
 
 	if (_mixer->isSoundHandleActive(channel->handle))
-		channel->loopPtr->setRemainingIterations(1);
+		endLoop(soundChannel);
 	channel->loopPtr = nullptr;
+	channel->current.loopCount = 1;
 }
 
 void DirectorSound::processPlayLists() {
 	for (auto &it : _channels) {
-		if (it._value->status == kSoundPlaying && !_mixer->isSoundHandleActive(it._value->handle))
+		// The last cue points are sent first
+		if (it._value->status == kSoundPlaying && !_mixer->isSoundHandleActive(it._value->handle) && it._value->part.cuePoints.empty())
 			playNextInList(it._key);
 	}
 }
@@ -1159,42 +1356,198 @@ Datum getCuePointTimes(const Common::Array<CuePoint> &cuePoints) {
 	return result;
 }
 
+int isPastCuePoint(const Common::Array<CuePoint> &cuePoints, const Datum &cuePoint, int start, int time, bool isSound) {
+	if (cuePoint.type == INT) {
+		const int index = cuePoint.u.i - 1;
+		return index >= 0 && index < (int)cuePoints.size() && cuePoints[index].time >= start && cuePoints[index].time <= time;
+	}
+	if (cuePoint.type != STRING)
+		return 0;
+
+	// Several cue points can have the same name. Sprites count the ones which are passed, and so do
+	// sounds in D6. Sounds in D7 also count names which are only the beginning of the string.
+	// From D8 on only the first cue point of a sound with this name matters.
+	const uint16 version = g_director->getVersion();
+	int count = 0;
+	for (const auto &it : cuePoints) {
+		const bool isPassed = it.time >= start && it.time <= time;
+		if (isSound && version >= 700 && version < 800) {
+			count += isPassed && cuePoint.u.s->hasPrefix(it.name);
+		} else if (*cuePoint.u.s == it.name) {
+			if (isSound && version >= 800)
+				return isPassed;
+			count += isPassed;
+		}
+	}
+	return count;
+}
+
+// Also for sounds which are not from the queue, these have no status of their own
+SoundStatus DirectorSound::getStatus(int soundChannel) {
+	const bool isActive = isChannelActive(soundChannel);
+	const SoundChannel *channel = _channels[soundChannel];
+	if (channel->part.isOfXtra && isActive)
+		return kSoundIdle;
+	if (channel->status == kSoundPlaying && !isActive && channel->playList.empty())
+		return kSoundIdle;
+	if (isActive && channel->status < kSoundPlaying)
+		return channel->pauseStatus != kSoundIdle ? channel->pauseStatus : kSoundPlaying;
+	return channel->status;
+}
+
+int DirectorSound::isPastCuePoint(int soundChannel, const Datum &cuePoint) {
+	if (!isChannelActive(soundChannel))
+		return 0;
+	const PlayedPart &part = _channels[soundChannel]->part;
+	int loop;
+	return Director::isPastCuePoint(part.cuePoints, cuePoint, part.start, getPlayedTime(soundChannel, loop), true);
+}
+
+int DirectorSound::getMostRecentCuePoint(int soundChannel) {
+	if (!isChannelActive(soundChannel))
+		return 0;
+	const PlayedPart &part = _channels[soundChannel]->part;
+	if (g_director->getVersion() < 700 || g_director->getPlatform() != Common::kPlatformMacintosh) {
+		// It also changes in a handler which takes long, shortly after the cue point.
+		// On the Macintosh D7 to D8.5 only change it between the handlers
+		const int number = getNextCuePoint(soundChannel, 50) - 1;
+		if (number > (int)part.nextCuePoint)
+			return number;
+	}
+	// From D8 on one at the start is known before its event
+	if (!part.mostRecentCuePoint && g_director->getVersion() >= 800 && !part.cuePoints.empty() && !part.start && !part.cuePoints[0].time)
+		return 1;
+	return part.mostRecentCuePoint;
+}
+
+// The first one which is not passed yet, even if its event was not sent. After the last one it is a number too high
+int DirectorSound::getNextCuePoint(int soundChannel, int delay) {
+	if (!isChannelActive(soundChannel))
+		return 1;
+	const PlayedPart &part = _channels[soundChannel]->part;
+	int loop, number = 1;
+	const int time = getPlayedTime(soundChannel, loop) - delay;
+	while (number <= (int)part.cuePoints.size() && part.cuePoints[number - 1].time <= time)
+		number++;
+	return number;
+}
+
+// Without sending the events
+void DirectorSound::updateMostRecentCuePoint(int soundChannel) {
+	const int number = getNextCuePoint(soundChannel) - 1;
+	if (isChannelActive(soundChannel) && number > (int)_channels[soundChannel]->part.nextCuePoint)
+		_channels[soundChannel]->part.mostRecentCuePoint = number;
+}
+
+// Returns false for sounds which were started by Lingo
+bool DirectorSound::isScoreSound(int soundChannel) {
+	return !isChannelPuppet(soundChannel) && !_channels[soundChannel]->lastPlayedSound.isZero();
+}
+
+void DirectorSound::endLoopOf(int soundChannel) {
+	if (isChannelActive(soundChannel) && _channels[soundChannel]->loopPtr)
+		endLoop(soundChannel);
+}
+
+void DirectorSound::setPlayedPart(int soundChannel, const Common::Array<CuePoint> &cuePoints, int start, int end, int loopCount) {
+	PlayedPart &part = _channels[soundChannel]->part;
+	part = PlayedPart();
+	part.cuePoints = cuePoints;
+	part.start = part.loopStart = part.seekTime = start;
+	part.end = part.loopEnd = end;
+	part.exactEnd = end;
+	part.loopCount = loopCount;
+	while (part.nextCuePoint < cuePoints.size() && cuePoints[part.nextCuePoint].time < start)
+		part.nextCuePoint++;
+}
+
+// Returns the place in the file and how often the sound has started over
+int DirectorSound::getPlayedTime(int soundChannel, int &loop) {
+	SoundChannel *channel = _channels[soundChannel];
+	const PlayedPart &part = channel->part;
+
+	// The mixer counts what is heard, at another pitch it is another part of the file
+	int64 time = _mixer->getSoundElapsedTime(channel->handle);
+	if (channel->originalRate > 0)
+		time = time * _mixer->getChannelRate(channel->handle) / channel->originalRate;
+	time += part.seekTime;
+
+	loop = 0;
+	const int length = part.loopEnd - part.loopStart;
+	if (part.loopCount != 1 && length > 0 && time >= part.loopEnd) {
+		loop = 1 + (time - part.loopEnd) / length;
+		if (part.loopCount)
+			loop = MIN(loop, part.loopCount - 1);
+		time -= (int64)loop * length;
+	}
+	return MIN<int64>(time, part.end);
+}
+
+int DirectorSound::getCurrentTime(int soundChannel) {
+	int loop;
+	return isChannelActive(soundChannel) ? getPlayedTime(soundChannel, loop) : 0;
+}
+
+// The loop which is played is the last one.
+// The original fires no cue points anymore after breakLoop(), which seems to be an accident and is not copied.
+void DirectorSound::endLoop(int soundChannel) {
+	SoundChannel *channel = _channels[soundChannel];
+	int loop;
+	getPlayedTime(soundChannel, loop);
+	channel->part.loopCount = loop + 1;
+	channel->loopPtr->setRemainingIterations(1);
+	channel->loopPtr = nullptr;
+}
+
 void DirectorSound::processCuePoints() {
+	// The handlers can use other channels
+	Common::Array<int> soundChannels;
 	for (auto &it : _channels) {
-		SoundChannel *channel = it._value;
+		if (!it._value->part.cuePoints.empty())
+			soundChannels.push_back(it._key);
+	}
 
-		const SoundID &lastPlayedSound = channel->lastPlayedSound;
-		if (lastPlayedSound.type == kSoundCast) {
-			CastMemberID memberID(lastPlayedSound.u.cast.member, lastPlayedSound.u.cast.castLib);
-			SoundCastMember *soundCast = (SoundCastMember *)getMovie(it._key)->getCastMember(memberID);
+	for (int soundChannel : soundChannels) {
+		SoundChannel *channel = _channels[soundChannel];
+		PlayedPart &part = channel->part;
+		const Common::Array<CuePoint> cuePoints = part.cuePoints;
+		const bool isActive = _mixer->isSoundHandleActive(channel->handle);
+		const int spriteId = part.spriteId;
 
-			if (!soundCast)
-				continue;
+		// At the end of the sound the rest is passed
+		int loop = MAX(part.loopCount - 1, part.loop), time = part.loopEnd;
+		if (isActive)
+			time = getPlayedTime(soundChannel, loop);
 
-			if (soundCast->_cuePoints.empty())
-				continue;
+		Common::Array<int> passed;
+		while (true) {
+			const int until = part.loop < loop ? part.loopEnd : time;
+			while (part.nextCuePoint < cuePoints.size() && cuePoints[part.nextCuePoint].time <= until)
+				passed.push_back(++part.nextCuePoint);
+			if (part.loop >= loop)
+				break;
+			part.loop++;
+			part.nextCuePoint = 0;
+			while (part.nextCuePoint < cuePoints.size() && cuePoints[part.nextCuePoint].time < part.loopStart)
+				part.nextCuePoint++;
+		}
+		if (!passed.empty())
+			part.mostRecentCuePoint = passed.back();
+		if (!isActive)
+			part = PlayedPart();
 
-			uint32 elapsedTime = _mixer->getSoundElapsedTime(channel->handle);
-
-			if (!elapsedTime)
-				continue;
-
-			for (uint i = channel->lastCuePointIndex + 1; i < soundCast->_cuePoints.size(); i++) {
-				int32 cuePoint = soundCast->_cuePoints[i].time;
-
-				if (cuePoint > (int32)elapsedTime)
-					break;
-
-				debugC(5, kDebugSound, "DirectorSound::processCuePoints(): cue point %d reached on channel %d", cuePoint, it._key);
-
-				getMovie(it._key)->processEvent(kEventCuePassed, i);
-
-				channel->lastCuePointIndex = i;
-			}
+		Datum symbol(Common::String::format(g_director->getVersion() < 800 ? "Sound%d" : "sound%d", soundChannel));
+		symbol.type = SYMBOL;
+		const Datum source = spriteId ? Datum(spriteId) : symbol;
+		const uint playCount = channel->playCount;
+		for (int number : passed) {
+			debugC(5, kDebugSound, "DirectorSound::processCuePoints(): cue point %d reached on channel %d", number, soundChannel);
+			getMovie(soundChannel)->sendCuePassed(source, number, cuePoints[number - 1].name);
+			if (channel->playCount != playCount)	// The handler has changed the sound
+				break;
 		}
 	}
 }
-
 
 int AudioDecoder::getChannelCount() {
 	Common::ScopedPtr<Audio::AudioStream> stream(getAudioStream());
@@ -1301,8 +1654,7 @@ bool SNDDecoder::processBufferCommand(Common::SeekableReadStreamEndian &stream) 
 	}
 	/*uint32 dataPtr =*/stream.readUint32();
 	uint32 param = stream.readUint32();
-	_rate = stream.readUint16();
-	/*uint16 rateExt =*/stream.readUint16();
+	const uint32 rate = stream.readUint32();
 	_loopStart = stream.readUint32();
 	_loopEnd = stream.readUint32();
 	byte encoding = stream.readByte();
@@ -1311,14 +1663,20 @@ bool SNDDecoder::processBufferCommand(Common::SeekableReadStreamEndian &stream) 
 		warning("SNDDecoder: Unsupported base frequency: %d", baseFrequency);
 		return false;
 	}
+	// Movies of Director 11.5 have the second kind of extended headers, with the rate as a whole number
+	_rate = encoding == 0xfd ? rate : rate >> 16;
 	uint32 frameCount = 0;
 	_bits = 8;
 	if (encoding == 0x00) {
 		// Standard sound header
 		frameCount = param / _channels;
-	} else if (encoding == 0xff) {
+	} else if (encoding == 0xff || encoding == 0xfd) {
 		// Extended sound header
 		_channels = param;
+		if (!_channels) {
+			warning("SNDDecoder::processBufferCommand(): Sound without channels");
+			return false;
+		}
 		frameCount = stream.readUint32();
 		for (uint32 i = 0; i < 0x0a; i++) {
 			// aiff sample rate
@@ -1376,9 +1734,7 @@ Audio::AudioStream *SNDDecoder::getAudioStream(bool looping, bool forPuppet, Dis
 				return new Audio::SubLoopingAudioStream(stream, 0, Audio::Timestamp(0, _loopStart, _rate), Audio::Timestamp(0, _loopEnd, _rate));
 			}
 		} else {
-			// Not sure if looping sounds can appear without loop bounds.
-			// Let's just log a warning and loop the entire sound...
-			warning("SNDDecoder::getAudioStream: Looping sound has no loop bounds");
+			// All of the sound
 			return new Audio::LoopingAudioStream(stream, 0);
 		}
 	}
@@ -1386,12 +1742,49 @@ Audio::AudioStream *SNDDecoder::getAudioStream(bool looping, bool forPuppet, Dis
 	return stream;
 }
 
+bool SNDDecoder::getLoopTimes(int &start, int &end) {
+	if (_loopEnd <= _loopStart || !_rate)
+		return false;
+	start = (uint64)_loopStart * 1000 / _rate;
+	end = (uint64)_loopEnd * 1000 / _rate;
+	return true;
+}
+
 bool SNDDecoder::hasLoopBounds() {
 	return _loopStart != 0 || _loopEnd != 0;
 }
 
 bool SNDDecoder::hasValidLoopBounds() {
-	return hasLoopBounds() && _loopStart < _loopEnd && _loopEnd <= _size;
+	return _data && _loopStart < _loopEnd && _loopEnd <= _size / (_channels * (_bits == 16 ? 2 : 1));
+}
+
+bool SNDDecoder::cleanLoopBounds() {
+	if (!_data)
+		return true;
+
+	// Up to Director 5 a wrong loop is no loop
+	if (g_director->getVersion() < 600) {
+		if (hasValidLoopBounds())
+			return true;
+		resetLoopBounds();
+		return false;
+	}
+
+	// Later versions move the bounds into the sound, and repeat all of it if no loop is left.
+	// Parts below 10 bytes are ignored
+	const int frameSize = _channels * (_bits == 16 ? 2 : 1);
+	const int32 frames = _size / frameSize;
+	int32 start = CLIP<int32>(_loopStart, 0, frames);
+	int32 end = CLIP<int32>(_loopEnd, 0, frames);
+	if (start * frameSize < 10)
+		start = 0;
+	if ((end - start) * frameSize < 10)
+		start = end = 0;
+	else if ((frames - end) * frameSize < 10)
+		end = frames;
+	_loopStart = start;
+	_loopEnd = end;
+	return true;
 }
 
 // Director 1 and 2 ignore the short loop at the end of many sounds.
@@ -1408,13 +1801,56 @@ void SNDDecoder::resetLoopBounds() {
 	_loopStart = _loopEnd = 0;
 }
 
+bool SWAHeader::load(Common::SeekableReadStream &stream) {
+	enum {
+		kMinSize = 32,
+		kMaxSize = 0x10000,
+		kFirstVersionWithCuePoints = 3,
+		kCopyrightSize = 256,
+		kCuePointSize = 36
+	};
+	*this = SWAHeader();
+	stream.seek(0);
+	const uint32 size = stream.readUint32BE();
+	if (stream.eos() || size < kMinSize || size > kMaxSize) {
+		stream.seek(0);
+		return false;
+	}
+
+	dataStart = size + 4;
+	const uint32 version = stream.readUint32BE();
+	sampleRate = stream.readUint32BE();
+	bitRate = stream.readUint32BE();
+	delay = stream.readUint32BE();
+	sampleCount = stream.readUint32BE();
+	stream.skip(8);		// The loop, it is never played
+	bytesPerSample = stream.readUint16BE();
+	numChannels = stream.readUint16BE();
+	if (version >= kFirstVersionWithCuePoints && stream.readUint32BE() == MKTAG('M', 'A', 'C', 'R')) {
+		stream.skip(24);	// Kind of the compression and encryption
+		copyrightInfo = Common::U32String(stream.readString(0, kCopyrightSize), g_director->getPlatformEncoding()).encode(Common::kUtf8);
+		for (uint32 i = stream.readUint32BE(); i > 0 && stream.pos() + kCuePointSize <= stream.size(); i--) {
+			CuePoint cuePoint;
+			cuePoint.time = stream.readSint32BE();
+			cuePoint.name = decodeCuePointName(stream.readString(0, kCuePointSize - 4));
+			uint pos = cuePoints.size();
+			while (pos > 0 && cuePoints[pos - 1].time > cuePoint.time)
+				pos--;
+			cuePoints.insert_at(pos, cuePoint);
+		}
+	}
+	const bool isValid = !stream.err() && !stream.eos() && dataStart <= stream.size();
+	stream.clearErr();
+	stream.seek(0);
+	return isValid;
+}
+
 #ifdef USE_MAD
-// MP3 or Shockwave Audio, which is MP3 behind a header of 320 bytes that begins with its length
+// MP3 or Shockwave Audio
 static Audio::RewindableAudioStream *makeMPEGStream(Common::SeekableReadStream *stream) {
-	const uint32 start = stream->readUint32BE();
-	stream->seek(0);
-	if (start == 0x140)
-		stream = new Common::SeekableSubReadStream(stream, start, stream->size(), DisposeAfterUse::YES);
+	SWAHeader header;
+	if (header.load(*stream))
+		stream = new Common::SeekableSubReadStream(stream, header.dataStart, stream->size(), DisposeAfterUse::YES);
 	return Audio::makeMP3Stream(stream, DisposeAfterUse::YES);
 }
 #endif
@@ -1425,6 +1861,193 @@ AudioFileDecoder::AudioFileDecoder(Common::String &path)
 }
 
 AudioFileDecoder::~AudioFileDecoder() {
+}
+
+Common::String decodeCuePointName(const Common::String &name) {
+	Common::String result = name.substr(0, 31);
+	if (g_director->getVersion() < 1100)
+		result.replace('\xca', ' ');	// The hard space of the Macintosh
+	return Common::U32String(result, g_director->getPlatformEncoding()).encode(Common::kUtf8);
+}
+
+bool AudioFileDecoder::readCuePoints(Common::Array<CuePoint> &cuePoints) {
+	struct Marker {
+		uint32 id;
+		uint32 frame;
+		bool hasName;
+		Common::String name;
+	};
+
+	cuePoints.clear();
+	if (_path.empty())
+		return true;
+	Common::ScopedPtr<Common::SeekableReadStream> stream(Common::MacResManager::openFileOrDataFork(findAudioPath(_path)));
+	if (!stream)
+		return true;
+
+	const uint32 magic1 = stream->readUint32BE();
+	stream->readUint32BE();
+	const uint32 magic2 = stream->readUint32BE();
+	const bool isWave = magic1 == MKTAG('R', 'I', 'F', 'F') && magic2 == MKTAG('W', 'A', 'V', 'E');
+	const bool isAiff = magic1 == MKTAG('F', 'O', 'R', 'M') && (magic2 == MKTAG('A', 'I', 'F', 'F') || magic2 == MKTAG('A', 'I', 'F', 'C'));
+	SWAHeader header;
+	if (!isWave && !isAiff && header.load(*stream))
+		cuePoints = header.cuePoints;
+	if (!isWave && !isAiff)
+		return true;
+
+	Common::Array<Marker> markers;
+	uint32 rate = 0;
+	int loopMarkers[2] = { -1, -1 };	// These are no cue points
+	while (stream->pos() + 8 <= stream->size()) {
+		const uint32 tag = stream->readUint32BE();
+		const uint32 size = isWave ? stream->readUint32LE() : stream->readUint32BE();
+		const int64 start = stream->pos();
+		if (size > stream->size() - start && tag != MKTAG('L', 'I', 'S', 'T'))
+			break;
+
+		switch (tag) {
+		case MKTAG('L', 'I', 'S', 'T'):		// Its chunks follow like the others
+			stream->skip(4);
+			continue;
+		case MKTAG('f', 'm', 't', ' '):
+			stream->skip(4);
+			rate = stream->readUint32LE();
+			break;
+		case MKTAG('c', 'u', 'e', ' '):
+			for (uint32 i = stream->readUint32LE(); i > 0 && stream->pos() + 24 <= start + size; i--) {
+				Marker marker;
+				marker.id = stream->readUint32LE();
+				marker.frame = stream->readUint32LE();
+				marker.hasName = false;
+				stream->skip(16);
+				markers.push_back(marker);
+			}
+			break;
+		case MKTAG('l', 'a', 'b', 'l'): {
+			const uint32 id = stream->readUint32LE();
+			for (auto &it : markers) {
+				if (it.id == id && size >= 4) {
+					it.name = stream->readString(0, size - 4);
+					it.hasName = true;
+					break;
+				}
+			}
+			break;
+		}
+		case MKTAG('s', 'm', 'p', 'l'):
+			stream->skip(28);
+			if (stream->readUint32LE()) {
+				stream->skip(4);
+				loopMarkers[0] = stream->readUint32LE();
+			}
+			break;
+		case MKTAG('C', 'O', 'M', 'M'): {
+			// The rate is a floating point number with 80 bits
+			stream->skip(8);
+			const int shift = 0x401e - (stream->readUint16BE() & 0x7fff);
+			rate = stream->readUint32BE();
+			rate = shift >= 0 && shift < 32 ? rate >> shift : 0;
+			break;
+		}
+		case MKTAG('M', 'A', 'R', 'K'):
+			for (uint16 i = stream->readUint16BE(); i > 0 && stream->pos() + 7 <= start + size; i--) {
+				Marker marker;
+				marker.id = stream->readUint16BE();
+				marker.frame = stream->readUint32BE();
+				marker.name = stream->readPascalString(false);
+				marker.hasName = true;
+				if (!(marker.name.size() & 1))
+					stream->skip(1);
+				markers.push_back(marker);
+			}
+			break;
+		case MKTAG('I', 'N', 'S', 'T'):
+			stream->skip(8);
+			if (stream->readUint16BE()) {
+				loopMarkers[0] = stream->readUint16BE();
+				loopMarkers[1] = stream->readUint16BE();
+			}
+			break;
+		default:
+			break;
+		}
+		stream->seek(start + size + (size & 1));
+	}
+	if (!rate)
+		return true;
+
+	const uint16 version = g_director->getVersion();
+	for (const auto &it : markers) {
+		if ((int)it.id == loopMarkers[0] || (int)it.id == loopMarkers[1])
+			continue;
+		if (!it.hasName && version >= 850) {
+			warning("AudioFileDecoder::readCuePoints(): Cue point %d of %s has no name, so the file is not played", it.id, _path.c_str());
+			cuePoints.clear();
+			return false;
+		}
+
+		CuePoint cuePoint;
+		cuePoint.time = (uint64)it.frame * 1000 / rate;
+		// In 8.5 and 10 a rounded factor is a bit too small for these rates
+		if (((version >= 850 && version < 900) || (version >= 1000 && version < 1100)) && rate % 11025 == 0 && it.frame && (uint64)it.frame * 1000 % rate == 0)
+			cuePoint.time--;
+
+		cuePoint.name = decodeCuePointName(it.name);
+
+		// Sorted by time, equal ones stay in their order
+		uint pos = cuePoints.size();
+		while (pos > 0 && cuePoints[pos - 1].time > cuePoint.time)
+			pos--;
+		cuePoints.insert_at(pos, cuePoint);
+	}
+	return true;
+}
+
+int AudioFileDecoder::getSampleSize() {
+	Common::ScopedPtr<Common::SeekableReadStream> stream(_path.empty() ? nullptr : Common::MacResManager::openFileOrDataFork(findAudioPath(_path)));
+	if (!stream)
+		return 16;
+
+	const uint32 magic = stream->readUint32BE();
+	const bool isWave = magic == MKTAG('R', 'I', 'F', 'F');
+	stream->seek(12);
+	while ((isWave || magic == MKTAG('F', 'O', 'R', 'M')) && stream->pos() + 8 <= stream->size()) {
+		const uint32 tag = stream->readUint32BE();
+		const uint32 size = isWave ? stream->readUint32LE() : stream->readUint32BE();
+		if (tag == (isWave ? MKTAG('f', 'm', 't', ' ') : MKTAG('C', 'O', 'M', 'M'))) {
+			// Compressed sounds are decoded to 16 bits
+			if (isWave && stream->readUint16LE() != 1)
+				return 16;
+			stream->skip(isWave ? 12 : 6);
+			const int bits = isWave ? stream->readUint16LE() : stream->readUint16BE();
+			return bits ? bits : 16;
+		}
+		if (!stream->skip(size + (size & 1)))
+			break;
+	}
+	return 16;
+}
+
+// ADPCM streams know no length and can't seek: decode them at once
+static Audio::RewindableAudioStream *makeSeekable(Audio::RewindableAudioStream *stream) {
+	Audio::SeekableAudioStream *seekable = dynamic_cast<Audio::SeekableAudioStream *>(stream);
+	if (!seekable || seekable->getLength().msecs() || seekable->endOfData())
+		return stream;
+
+	Common::MemoryWriteStreamDynamic samples(DisposeAfterUse::NO);
+	int16 buffer[4096];
+	int count;
+	while (!stream->endOfData() && (count = stream->readBuffer(buffer, ARRAYSIZE(buffer))) > 0)
+		samples.write(buffer, count * sizeof(int16));
+
+	byte flags = Audio::FLAG_16BITS | (stream->isStereo() ? Audio::FLAG_STEREO : 0);
+#ifdef SCUMM_LITTLE_ENDIAN
+	flags |= Audio::FLAG_LITTLE_ENDIAN;
+#endif
+	const int rate = stream->getRate();
+	delete stream;
+	return Audio::makeRawStream(samples.getData(), samples.size(), rate, flags, DisposeAfterUse::YES);
 }
 
 Audio::AudioStream *AudioFileDecoder::getAudioStream(bool looping, bool forPuppet, DisposeAfterUse::Flag disposeAfterUse) {
@@ -1443,15 +2066,16 @@ Audio::AudioStream *AudioFileDecoder::getAudioStream(bool looping, bool forPuppe
 	uint32 magic2 = copiedStream->readUint32BE();
 	copiedStream->seek(0);
 
+	SWAHeader header;
 	Audio::RewindableAudioStream *stream = nullptr;
 	if (magic1 == MKTAG('R', 'I', 'F', 'F') &&
 		magic2 == MKTAG('W', 'A', 'V', 'E')) {
-		stream = Audio::makeWAVStream(copiedStream, disposeAfterUse);
+		stream = makeSeekable(Audio::makeWAVStream(copiedStream, disposeAfterUse));
 	} else if (magic1 == MKTAG('F', 'O', 'R', 'M') &&
 				(magic2 == MKTAG('A', 'I', 'F', 'F') || magic2 == MKTAG('A', 'I', 'F', 'C'))) {
-		stream = Audio::makeAIFFStream(copiedStream, disposeAfterUse);
+		stream = makeSeekable(Audio::makeAIFFStream(copiedStream, disposeAfterUse));
 #ifdef USE_MAD
-	} else if ((magic1 >> 8) == MKTAG('\0', 'I', 'D', '3') || (magic1 >> 21) == 0x7ff || magic1 == 0x140) {
+	} else if ((magic1 >> 8) == MKTAG('\0', 'I', 'D', '3') || (magic1 >> 21) == 0x7ff || header.load(*copiedStream)) {
 		stream = makeMPEGStream(copiedStream);
 #endif
 	} else {
@@ -1498,9 +2122,9 @@ Audio::RewindableAudioStream *MoaStreamDecoder::createStream() {
 	_stream->seek(0, SEEK_SET);
 
 	if (_format.equalsIgnoreCase("kMoaCfFormat_AIFF"))
-		return Audio::makeAIFFStream(_stream->readStream(_stream->size()), DisposeAfterUse::YES);
+		return makeSeekable(Audio::makeAIFFStream(_stream->readStream(_stream->size()), DisposeAfterUse::YES));
 	if (_format.equalsIgnoreCase("kMoaCfFormat_WAVE"))
-		return Audio::makeWAVStream(_stream->readStream(_stream->size()), DisposeAfterUse::YES);
+		return makeSeekable(Audio::makeWAVStream(_stream->readStream(_stream->size()), DisposeAfterUse::YES));
 #ifdef USE_MAD
 	return makeMPEGStream(_stream->readStream(_stream->size()));
 #else
@@ -1574,6 +2198,42 @@ bool MoaSoundFormatDecoder::loadSampleStream(Common::SeekableReadStreamEndian &s
 	_data = (byte *)malloc(_size);
 	stream.read(_data, _size);
 	return false;
+}
+
+bool MoaSoundFormatDecoder::getLoopTimes(int &start, int &end) {
+	if (_format.loopEndFrame <= _format.loopStartFrame || _format.frameRate <= 0)
+		return false;
+	start = (int64)_format.loopStartFrame * 1000 / _format.frameRate;
+	end = (int64)_format.loopEndFrame * 1000 / _format.frameRate;
+	return true;
+}
+
+bool MoaSoundFormatDecoder::cleanLoopBounds() {
+	const int32 frames = _format.numFrames;
+	int32 &start = _format.loopStartFrame;
+	int32 &end = _format.loopEndFrame;
+	end = MIN(end, frames);
+	if (g_director->getVersion() < 800) {
+		// All of the sound is repeated without a loop
+		start = MAX<int32>(start, 0);
+		if (end <= start)
+			start = end = 0;
+		return true;
+	}
+
+	if (end == 0)
+		end = frames;
+	if (end < 0 || end < start) {
+		start = end = 0;
+		return false;
+	}
+	start = MAX<int32>(start, 0);
+	// An empty loop holds the sound at this place
+	if (start == end) {
+		start = MAX<int32>(start - 1, 0);
+		end = start + 1;
+	}
+	return true;
 }
 
 Audio::AudioStream *MoaSoundFormatDecoder::getAudioStream(bool looping, bool forPuppet, DisposeAfterUse::Flag disposeAfterUse) {

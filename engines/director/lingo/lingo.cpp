@@ -41,6 +41,7 @@
 #include "director/lingo/lingo-code.h"
 #include "director/lingo/lingo-codegen.h"
 #include "director/lingo/lingo-the.h"
+#include "director/lingo/lingo-values.h"
 
 namespace Director {
 
@@ -206,7 +207,7 @@ Lingo::Lingo(DirectorEngine *vm) : _vm(vm) {
 
 	_trace = false;
 	_traceLoad = 0;
-	_soundDevice = "DirectSound";
+	_soundDevice.clear();
 
 	// events
 	_passEvent = false;
@@ -357,8 +358,12 @@ Symbol Lingo::getHandler(const Common::String &name) {
 }
 
 
-// Handlers of movie scripts have precedence over the ones of other scripts
+// Since Director 5, other scripts can only call the handlers of movie scripts.
+// Before, the ones of movie scripts have precedence.
 void LingoArchive::addFunctionHandlers(const ScriptContext *context) {
+	if (context->_scriptType != kMovieScript && g_director->getVersion() >= 500)
+		return;
+
 	for (auto &it : context->_functionHandlers) {
 		if (functionHandlers.contains(it._key)) {
 			const ScriptContext *other = functionHandlers[it._key].ctx;
@@ -384,7 +389,8 @@ void LingoArchive::patchCode(const Common::U32String &code, ScriptType type, uin
 		for (auto &it : sc->_functionHandlers) {
 			it._value.ctx = scriptContexts[type][id];
 			scriptContexts[type][id]->_functionHandlers[it._key] = it._value;
-			functionHandlers[it._key] = it._value;
+			if (type == kMovieScript || g_director->getVersion() < 500)
+				functionHandlers[it._key] = it._value;
 			if (g_lingo->_eventHandlerTypeIds.contains(it._key)) {
 				scriptContexts[type][id]->_eventHandlers[g_lingo->_eventHandlerTypeIds[it._key]] = it._value;
 			}
@@ -421,6 +427,17 @@ void LingoArchive::addCode(const Common::U32String &code, ScriptType type, uint1
 	}
 }
 
+void LingoArchive::copyCode(ScriptType type, uint16 id, LingoArchive &source, uint16 sourceId) {
+	removeCode(type, id);
+	const ScriptContext *original = source.getScriptContext(type, sourceId);
+	if (!original)
+		return;
+	ScriptContext *sc = original->copyScript(cast, id);
+	scriptContexts[type][id] = sc;
+	sc->incRefCount();
+	addFunctionHandlers(sc);
+}
+
 void LingoArchive::removeCode(ScriptType type, uint16 id) {
 	ScriptContext *ctx = getScriptContext(type, id);
 	if (!ctx)
@@ -434,8 +451,27 @@ void LingoArchive::removeCode(ScriptType type, uint16 id) {
 	for (auto &it : handlers)
 		functionHandlers.erase(it);
 
+	// Scripts from the file are in both lists
+	for (auto &it : lctxContexts) {
+		if (it._value == ctx) {
+			lctxContexts.erase(it._key);
+			break;
+		}
+	}
+
 	ctx->decRefCount();
 	scriptContexts[type].erase(id);
+
+	// The handler of another movie script takes over, the one with the lowest number
+	for (auto &name : handlers) {
+		const ScriptContext *next = nullptr;
+		for (auto &it : scriptContexts[kMovieScript]) {
+			if (it._value->_functionHandlers.contains(name) && (!next || it._value->_id < next->_id))
+				next = it._value;
+		}
+		if (next)
+			functionHandlers[name] = next->_functionHandlers[name];
+	}
 }
 
 void LingoArchive::replaceCode(const Common::U32String &code, ScriptType type, uint16 id, const char *scriptName) {
@@ -840,11 +876,14 @@ void Lingo::executeScript(ScriptType type, CastMemberID id) {
 	execute();
 }
 
+// For Xtras: an error in the handler is not reported, and does not end the script which called the Xtra
 void Lingo::executeHandler(const Common::String &name, int numargs) {
 	debugC(1, kDebugLingoExec, "Executing script handler : %s", name.c_str());
 
-	int frame = _state->callstack.size();
+	const uint frame = _state->callstack.size();
 	LC::call(name, numargs, false);
+	if (_state->callstack.size() > frame)
+		_state->callstack.back()->ignoreErrors = true;
 	execute(frame);
 }
 
@@ -1360,17 +1399,18 @@ Common::String Datum::asString(bool printonly) const {
 		}
 		break;
 	case SYMBOL:
-		if (!printonly) {
-			s = *u.s;
-		} else {
-			s = Common::String::format("#%s", u.s->c_str());
-		}
+		s = *u.s;
+		// Director 2 and 3 only know symbols in lower case
+		if (g_director->getVersion() < 400)
+			s.toLowercase();
+		if (printonly)
+			s = "#" + s;
 		break;
 	case MEDIA:
 		s = Common::String::format("media %08x", ((uint32)(size_t)((void *)u.obj)) & 0xffffffff);
 		break;
 	case OBJECT:
-		if (!printonly && u.obj->getObjType() != kValueObj && u.obj->getObjType() != kWindowObj) {
+		if (!printonly && !(u.obj->getObjType() & (kValueObj | kWindowObj | kScriptObj))) {
 			// Object names in Director are: "<Object:hex>"
 			// the starting '<' is important, it's used when comparing objects and integers
 			s = Common::String::format("<Object:%08x>", ((uint32)(size_t)((void *)u.obj)) & 0xffffffff);
@@ -1469,7 +1509,7 @@ Common::String Datum::asString(bool printonly) const {
 		for (uint i = 0; i < u.farr->arr.size(); i++) {
 			if (i > 0)
 				s += ", ";
-			s += u.farr->arr[i].type == FLOAT ? u.farr->arr[i].asString() : Common::String::format("%d", u.farr->arr[i].asInt());
+			s += u.farr->arr[i].type == FLOAT || u.farr->arr[i].type == OBJECT ? u.farr->arr[i].asString() : Common::String::format("%d", u.farr->arr[i].asInt());
 		}
 		s += ")";
 
@@ -1531,7 +1571,9 @@ Datum Datum::clone() const {
 	Datum result;
 	switch (type) {
 	case ARRAY:
-		result.type = ARRAY;
+	case POINT:
+	case RECT:
+		result.type = type;
 		result.u.farr = new FArray;
 		for (auto &it : u.farr->arr) {
 			result.u.farr->arr.push_back(it.clone());
@@ -1630,21 +1672,32 @@ const char *Datum::type2str(bool ilk) const {
 }
 
 int Datum::equalTo(const Datum &d) const {
-	// VOID can only be equal to VOID and INT 0 (on the right)
+	// VOID can only be equal to VOID and 0. Before D6 this has to be an integer on the right,
+	// since D8.5 it can be 0.0.
 	if (type == VOID && d.type == VOID) {
 		return 1;
-	} else if (type == VOID) {
-		return d.type == INT && d.u.i == 0;
-	} else if (d.type == VOID) {
-		return 0;
+	} else if (type == VOID || d.type == VOID) {
+		const Datum &other = type == VOID ? d : *this;
+		if (g_director->getVersion() < 600)
+			return type == VOID && d.type == INT && d.u.i == 0;
+		return (other.type == INT && other.u.i == 0) || (g_director->getVersion() >= 850 && other.type == FLOAT && other.u.f == 0.0);
 	}
 	if (type == OBJECT && d.type == OBJECT && u.obj->getObjType() == kValueObj)
 		return u.obj->equals(d.u.obj);
+
+	// Objects have no text and no number here, only the same one is equal
+	if (type == STRING && d.type == OBJECT && g_director->getVersion() < 400)	// Not the other way round
+		return u.s->empty();
+	if (type == OBJECT || d.type == OBJECT)
+		return type == d.type && u.obj == d.u.obj;
 
 	int alignType = g_lingo->getAlignedType(*this, d, true);
 
 	switch (alignType) {
 	case FLOAT:
+		// Numbers which are nearly equal are equal since D7
+		if (g_director->getVersion() >= 700)
+			return fabs(asFloat() - d.asFloat()) < 1.0e-13;
 		return asFloat() == d.asFloat();
 	case INT:
 		return asInt() == d.asInt();
@@ -1663,11 +1716,13 @@ int Datum::equalTo(const Datum &d) const {
 		}
 		return 1;
 	case MEDIA:
-	case OBJECT:
 		return u.obj == d.u.obj;
 	case CASTREF:
 		return *u.cast == *d.u.cast;
+	case SPRITEREF:
+		return u.i == d.u.i;
 	case CASTLIBREF:
+		return g_director->getVersion() >= 600 && u.i == d.u.i;
 	case PICTUREREF:
 		return 0; // Original always returns 0 on picture reference comparison
 	default:
@@ -1711,6 +1766,11 @@ uint32 Datum::compareTo(const Datum &d) const {
 	} else if (d.type == VOID) {
 		return kCompareGreater | kCompareGreaterEqual;
 	}
+
+	const DateObject *date1 = LingoValues::toDate(*this);
+	const DateObject *date2 = LingoValues::toDate(d);
+	if (date1 && date2)
+		return Datum(date1->getDay()).compareTo(Datum(date2->getDay()));
 
 	int alignType = g_lingo->getAlignedType(*this, d, true);
 	// Symbols and strings are never equal, but they have an order
@@ -1819,19 +1879,6 @@ void Lingo::runTests() {
 		}
 
 		inFile.close();
-	}
-}
-
-void Lingo::executeImmediateScripts(Frame *frame) {
-	for (uint16 i = 0; i <= _vm->getCurrentMovie()->getScore()->_numChannelsDisplayed; i++) {
-		if (_vm->getCurrentMovie()->getScore()->_immediateActions.contains(frame->_sprites[i]->_scriptId.member)) {
-			// From D5 only explicit event handlers are processed
-			// Before that you could specify commands which will be executed on mouse up
-			if (_vm->getVersion() < 500)
-				processEvent(kEventGeneric, kScoreScript, frame->_sprites[i]->_scriptId, i);
-			else
-				processEvent(kEventMouseUp, kScoreScript, frame->_sprites[i]->_scriptId, i);
-		}
 	}
 }
 
@@ -2022,10 +2069,12 @@ void Lingo::varAssign(const Datum &var, const Datum &value) {
 				redrawField(member);
 				break;
 			case kCastXtra:
-				if (member->hasField(kTheText))
+				if (member->hasField(kTheText)) {
 					member->setField(kTheText, value.asString());
-				else
+					member->setEdited();
+				} else {
 					lingoError("varAssign: Not a text cast member: %s", var.u.cast->asString().c_str());
+				}
 				break;
 			default:
 				lingoError("varAssign: Not a text cast member: %s", var.u.cast->asString().c_str());
@@ -2114,8 +2163,21 @@ Datum Lingo::varFetch(const Datum &var, bool silent) {
 				return _globalvars[name];
 			}
 
+			if (g_director->getVersion() >= 1000 && CoreObject::isCoreObject(name))
+				return Datum(new CoreObject(name));
+
 			if (!silent)
 				debugC(1, kDebugLingoExec, "varFetch: variable %s not found", name.c_str());
+
+			// In a macro of Director 2 a variable needs a value before it is used
+			// shortcut: a variable which gets its value in another branch of the macro is not found
+			if (!silent && g_director->getVersion() < 300) {
+				int i = (int)_state->callstack.size() - 1;
+				while (i >= 0 && _state->callstack[i]->sp.anonymous)
+					i--;
+				if (i >= 0)
+					lingoError("Variable has no value: %s", name.c_str());
+			}
 			return result;
 		}
 		break;
@@ -2242,7 +2304,7 @@ Common::U32String Lingo::evalChunkRef(const Datum &var) {
 	case CHUNKREF:
 		{
 			Common::U32String src = evalChunkRef(var.u.cref->source);
-			if (var.u.cref->start >= 0) {
+			if (var.u.cref->start >= 0 && var.u.cref->end > var.u.cref->start) {
 				result = src.substr(var.u.cref->start, var.u.cref->end - var.u.cref->start);
 			}
 		}
@@ -2331,6 +2393,9 @@ CastMemberID Lingo::toCastMemberID(const Datum &member, const Datum &castLib) {
 		} else {
 			libId = movie->getCastLibIDByName(castLib.asString());
 		}
+		// The new style ignores a cast which does not exist
+		if (movie->_executionStyle10 && libId != 0 && !movie->getCasts()->contains(libId))
+			return toCastMemberID(member, Datum());
 		if (member.isCastRef()) {
 			res = member.asMemberID();
 		} else if (member.isNumeric()) {

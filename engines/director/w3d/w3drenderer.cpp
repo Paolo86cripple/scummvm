@@ -20,6 +20,7 @@
  */
 
 #include "common/algorithm.h"
+#include "common/compression/deflate.h"
 #include "common/memstream.h"
 #include "common/textconsole.h"
 
@@ -39,6 +40,37 @@ static Graphics::Surface *decodeJPEG(const Common::Array<byte> &data, const Grap
 	if (!decoder.loadStream(stream) || !decoder.getSurface())
 		return nullptr;
 	return decoder.getSurface()->convertTo(format);
+}
+
+// Alpha without losses, the lowest row first: width, height, for packed rows
+// also their size, and the rows
+static Graphics::Surface *decodeRows(byte type, const Common::Array<byte> &data, const Graphics::PixelFormat &format) {
+	const uint32 headerSize = type == kW3DTextureZlib8 ? 12 : 8;
+	if (data.size() < headerSize)
+		return nullptr;
+	const uint32 width = READ_LE_UINT32(&data[0]), height = READ_LE_UINT32(&data[4]);
+	if (!width || !height || width > 4096 || height > 4096)
+		return nullptr;
+
+	Common::Array<byte> rows(width * height);
+	if (type == kW3DTextureZlib8) {
+		unsigned long size = rows.size();
+		if (!Common::inflateZlib(rows.data(), &size, data.data() + headerSize, data.size() - headerSize) || size != rows.size())
+			return nullptr;
+	} else {
+		if (data.size() - headerSize < rows.size())
+			return nullptr;
+		memcpy(rows.data(), data.data() + headerSize, rows.size());
+	}
+
+	Graphics::Surface *result = new Graphics::Surface();
+	result->create(width, height, format);
+	for (uint y = 0; y < height; y++) {
+		const byte *row = &rows[(height - 1 - y) * width];
+		for (uint x = 0; x < width; x++)
+			result->setPixel(x, y, format.RGBToColor(row[x], row[x], row[x]));
+	}
+	return result;
 }
 
 static uint32 getNextTextureId() {
@@ -63,6 +95,9 @@ void W3DTexture::setImage(W3DTextureSource newSource, Graphics::Surface *newImag
 	}
 	image = newImage;
 	source = newSource;
+	scaledDown = 0;
+	isRendered = false;
+	lingoImage.reset();
 	id = getNextTextureId();
 }
 
@@ -107,45 +142,109 @@ Common::SharedPtr<W3DTexture> W3DTexture::clone() const {
 	result->source = source;
 	result->member = member;
 	result->castLib = castLib;
-	result->isSmooth = isSmooth;
 	result->compressed = compressed;
 	result->nearFiltering = nearFiltering;
 	result->quality = quality;
 	result->renderFormat = renderFormat;
+	result->isImageUpdated = isImageUpdated;
+	result->isRendered = isRendered;
 	result->defaultFormat = defaultFormat;
 	result->type = type;
 	result->data = data;
 	result->alphaType = alphaType;
 	result->alphaData = alphaData;
+	result->scaledDown = scaledDown;
 	return result;
 }
 
-Graphics::Surface *W3DTexture::decode(bool &hasAlpha) const {
+// shortcut: a side of 1 pixel stays, in Director it becomes 0 and the texture is damaged
+void W3DTexture::scaleDown() {
+	if (scaledDown < 15)
+		scaledDown++;
+	id = getNextTextureId();
+}
+
+static Graphics::Surface *decodeAlpha(const W3DTexture &texture, const Graphics::PixelFormat &format) {
+	return texture.alphaType == kW3DTextureJpeg8 ? decodeJPEG(texture.alphaData, format) : decodeRows(texture.alphaType, texture.alphaData, format);
+}
+
+// Each pixel gets the average of a square, which becomes one pixel unless the size is kept
+Graphics::Surface *W3DTexture::decode(bool &hasAlpha, bool keepsSize) const {
+	Graphics::Surface *full = decodeImage(hasAlpha);
+	if (!full || !scaledDown)
+		return full;
+
+	const int w = MAX(full->w >> scaledDown, 1), h = MAX(full->h >> scaledDown, 1);
+	const int blockW = MAX(full->w / w, 1), blockH = MAX(full->h / h, 1);
+	Graphics::Surface *result = new Graphics::Surface();
+	result->create(keepsSize ? full->w : w, keepsSize ? full->h : h, full->format);
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			uint sum[4] = { 0, 0, 0, 0 };
+			for (int i = 0; i < blockW * blockH; i++) {
+				byte a, r, g, b;
+				full->format.colorToARGB(full->getPixel(x * blockW + i % blockW, y * blockH + i / blockW), a, r, g, b);
+				sum[0] += a;
+				sum[1] += r;
+				sum[2] += g;
+				sum[3] += b;
+			}
+			for (auto &it : sum)
+				it /= blockW * blockH;
+			const uint32 color = full->format.ARGBToColor(sum[0], sum[1], sum[2], sum[3]);
+			if (keepsSize)
+				result->fillRect(Common::Rect(x * blockW, y * blockH, x == w - 1 ? full->w : (x + 1) * blockW, y == h - 1 ? full->h : (y + 1) * blockH), color);
+			else
+				result->setPixel(x, y, color);
+		}
+	}
+	full->free();
+	delete full;
+	return result;
+}
+
+Graphics::Surface *W3DTexture::decodeImage(bool &hasAlpha) const {
 	const Graphics::PixelFormat format = Graphics::PixelFormat::createFormatRGBA32();
 	const Common::String &usedFormat = renderFormat.equalsIgnoreCase("default") ? defaultFormat : renderFormat;
 	hasAlpha = false;
 	if (image) {
 		Graphics::Surface *copy = new Graphics::Surface();
 		copy->copyFrom(*image);
-		reduceAlpha(*copy, usedFormat, hasAlpha);
+		if (!isRendered)	// These have none
+			reduceAlpha(*copy, usedFormat, hasAlpha);
 		return copy;
 	}
-	if (type != kW3DTextureJpeg24) {
-		// shortcut: the other formats are only known from the format's
-		// description, add them once there is a file to test with
-		if (type)
-			warning("W3DTexture::decode(): Format %d of texture '%s' is not supported", type, name.c_str());
+	Graphics::Surface *result = nullptr;
+	switch (type) {
+	case kW3DTextureJpeg24:
+		result = decodeJPEG(data, format);
+		break;
+	case kW3DTextureRaw24:
+	case kW3DTextureRaw32:
+		// The original doesn't show them either
+		warning("W3DTexture::decode(): Texture '%s' has uncompressed colors, it is not shown", name.c_str());
+		return nullptr;
+	case kW3DTextureDeclaration:
+		// Only announced. A grey one, which has just the channel of alpha, is white
+		if (!alphaType || data.size() < 9 || data[8] != 1)
+			return nullptr;
+		result = decodeAlpha(*this, format);
+		if (result)
+			result->fillRect(Common::Rect(result->w, result->h), format.RGBToColor(255, 255, 255));
+		break;
+	case 0:
+		return nullptr;
+	default:
+		warning("W3DTexture::decode(): Texture '%s' has the unknown format %d", name.c_str(), type);
 		return nullptr;
 	}
-
-	Graphics::Surface *result = decodeJPEG(data, format);
 	if (!result) {
 		warning("W3DTexture::decode(): Texture '%s' is damaged", name.c_str());
 		return nullptr;
 	}
 
-	if (alphaType == kW3DTextureJpeg8) {
-		Graphics::Surface *alpha = decodeJPEG(alphaData, format);
+	if (alphaType && type == kW3DTextureJpeg24) {
+		Graphics::Surface *alpha = decodeAlpha(*this, format);
 		if (alpha && alpha->w == result->w && alpha->h == result->h) {
 			for (int y = 0; y < result->h; y++) {
 				for (int x = 0; x < result->w; x++) {
@@ -156,6 +255,8 @@ Graphics::Surface *W3DTexture::decode(bool &hasAlpha) const {
 				}
 			}
 			reduceAlpha(*result, usedFormat, hasAlpha);
+		} else {
+			warning("W3DTexture::decode(): The alpha channel of texture '%s' is damaged or has another size", name.c_str());
 		}
 		if (alpha) {
 			alpha->free();
@@ -352,7 +453,7 @@ const W3DRenderer::Texture &W3DRenderer::getTexture(const W3DWorld &world, const
 	Texture &result = _textures[name];
 	int index = W3DWorld::find(world._textures, name);
 	uint32 source = index >= 0 ? world._textures[index]->id : 0;
-	const bool isSmooth = index >= 0 && world._textures[index]->isSmooth && world._textures[index]->nearFiltering;
+	const bool isSmooth = index >= 0 && world._textures[index]->nearFiltering;
 	if (result.source == source && result.isSmooth == isSmooth)
 		return result;
 
@@ -765,46 +866,85 @@ static Graphics::Surface *shrink(Graphics::Surface *image, int samples) {
 	return result;
 }
 
-Graphics::Surface *W3DRenderer::render(const W3DWorld &world, const Common::Array<W3DNode *> &cameras, int width, int height, bool isScaled, bool isAntiAliased) {
-	if (width <= 0 || height <= 0 || cameras.empty())
+Graphics::Surface *W3DRenderer::render(const Common::Array<W3DView> &views, int width, int height, bool isScaled, bool isAntiAliased) {
+	if (width <= 0 || height <= 0 || views.empty())
 		return nullptr;
 
 	_samples = isAntiAliased ? 2 : 1;
 	width *= _samples;
 	height *= _samples;
-	if (!start(world, width, height))
+	uint faces = 0;
+	for (uint i = 0; i < views.size(); i++) {
+		bool isCounted = false;
+		for (uint j = 0; j < i; j++)
+			isCounted |= views[j].world == views[i].world;
+		if (!isCounted)
+			faces += getFaceCount(*views[i].world);
+	}
+	if (!start(faces, width, height))
 		return nullptr;
 	_width = width;
 	_height = height;
 
-	const Common::Rect first = cameras[0]->rect;
+	const Common::Rect first = views[0].camera->rect;
 	Common::Array<Common::Rect> rects;
-	for (auto &camera : cameras)
-		rects.push_back(camera->rect);
+	for (auto &view : views)
+		rects.push_back(view.camera->rect);
 
 	_overlayScale[0] = isScaled && first.width() > 0 ? (float)width / first.width() : _samples;
 	_overlayScale[1] = isScaled && first.height() > 0 ? (float)height / first.height() : _samples;
-	cameras[0]->rect = Common::Rect(width, height);
+	views[0].camera->rect = Common::Rect(width, height);
 	if (isScaled) {
 		// The first one keeps its position, and leaves the rest black
-		cameras[0]->rect.translate(first.left * _samples, first.top * _samples);
+		views[0].camera->rect.translate(first.left * _samples, first.top * _samples);
 		fill(Common::Rect(width, height), Math::Vector3d(0, 0, 0));
 	}
-	for (uint i = 1; i < cameras.size(); i++) {
-		Common::Rect &rect = cameras[i]->rect;
+	for (uint i = 1; i < views.size(); i++) {
+		Common::Rect &rect = views[i].camera->rect;
 		rect = Common::Rect(rect.left * _overlayScale[0], rect.top * _overlayScale[1], rect.right * _overlayScale[0], rect.bottom * _overlayScale[1]);
 	}
 
-	for (uint i = 0; i < cameras.size(); i++)
-		drawCamera(world, *cameras[i], i == 0);
+	for (uint i = 0; i < views.size(); i++)
+		drawCamera(*views[i].world, *views[i].camera, i == 0);
 
-	for (uint i = 0; i < cameras.size(); i++)
-		cameras[i]->rect = rects[i];
+	for (uint i = 0; i < views.size(); i++)
+		views[i].camera->rect = rects[i];
 	if (!isScaled)
-		cameras[0]->rect = Common::Rect(width / _samples, height / _samples);
+		views[0].camera->rect = Common::Rect(width / _samples, height / _samples);
 
 	Graphics::Surface *result = finish();
 	return _samples > 1 ? shrink(result, _samples) : result;
+}
+
+bool W3DRenderer::renderToTexture(const W3DView &view, W3DTexture &texture) {
+	const int width = texture.image ? texture.image->w : 0, height = texture.image ? texture.image->h : 0;
+	if (!width || !height || !start(getFaceCount(*view.world), width, height))
+		return false;
+	_samples = 1;
+	_width = width;
+	_height = height;
+
+	// The camera gets the whole texture, wherever it is in the sprite
+	W3DNode &camera = *view.camera;
+	const Common::Rect rect = camera.rect;
+	_overlayScale[0] = rect.width() > 0 ? (float)width / rect.width() : 1;
+	_overlayScale[1] = rect.height() > 0 ? (float)height / rect.height() : 1;
+	camera.rect = Common::Rect(width, height);
+	const bool isKept = !camera.clearAtRender && texture.isRendered;
+	if (isKept)
+		drawPicture(*texture.image);
+	drawCamera(*view.world, camera, !isKept);
+	camera.rect = rect;
+
+	Graphics::Surface *image = finish();
+	if (!image)
+		return false;
+	const Graphics::PixelFormat format = Graphics::PixelFormat::createFormatRGBA32();
+	if (image->format != format)
+		image->convertToInPlace(format);
+	texture.setImage(kW3DTextureRendered, image);
+	texture.isRendered = true;
+	return true;
 }
 
 void W3DRenderer::drawParticles(const W3DWorld &world, const Part &part, const Math::Matrix4 &view) {
@@ -886,7 +1026,7 @@ void W3DRenderer::drawOverlays(const W3DWorld &world, const W3DNode &camera, boo
 			continue;
 		// shortcut: JPEG textures are decoded for each picture, keep them if this is too slow
 		bool hasAlpha = false;
-		Graphics::Surface *image = world._textures[index]->decode(hasAlpha);
+		Graphics::Surface *image = world._textures[index]->decode(hasAlpha, true);
 		if (!image)
 			continue;
 
@@ -921,7 +1061,19 @@ void W3DRenderer::drawCamera(const W3DWorld &world, const W3DNode &camera, bool 
 	bool hasYon = camera.yon > hither && camera.yon < 1e6f * hither;
 	Math::Matrix4 projection;
 	if (camera.orthographic) {
-		float yon = hasYon ? camera.yon : 1e5f * hither;
+		float yon = camera.yon;
+		if (!hasYon) {
+			yon = 1e5f * hither;
+			const Common::SharedPtr<W3DNode> root = world.getRootNode(camera);
+			Math::Vector3d center;
+			const float radius = root ? world.getBoundingSphere(*root, center) : -1;
+			view.transform(&center, true);
+			if (radius >= 0 && -center.z() + 2 * radius > yon) {
+				// Models far away need both planes near them, or there is not enough precision
+				yon = -center.z() + 2 * radius;
+				hither = MAX(hither, -center.z() - 1.2f * radius);
+			}
+		}
 		projection(0, 0) = 2 / (camera.orthoHeight * width / height);
 		projection(1, 1) = 2 / camera.orthoHeight;
 		projection(2, 2) = -2 / (yon - hither);

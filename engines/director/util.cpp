@@ -19,6 +19,7 @@
  *
  */
 
+#include "common/events.h"
 #include "common/file.h"
 #include "common/keyboard.h"
 #include "common/macresman.h"
@@ -35,6 +36,7 @@
 #include "graphics/macgui/macmenu.h"
 #include "graphics/macgui/macwindowmanager.h"
 #include "gui/filebrowser-dialog.h"
+#include "gui/message.h"
 
 #include "director/director.h"
 #include "director/archive.h"
@@ -281,6 +283,104 @@ static const struct WinKeyCodeMapping {
 
 	{ Common::KEYCODE_INVALID,		0 }
 };
+
+static const WinKeyCodeMapping moreWinKeyCodes[] = {
+	{ Common::KEYCODE_LSHIFT,		0x10 },
+	{ Common::KEYCODE_RSHIFT,		0x10 },
+	{ Common::KEYCODE_LCTRL,		0x11 },
+	{ Common::KEYCODE_RCTRL,		0x11 },
+	{ Common::KEYCODE_LALT,			0x12 },
+	{ Common::KEYCODE_RALT,			0x12 },
+	{ Common::KEYCODE_ESCAPE,		0x1B },
+	{ Common::KEYCODE_KP_ENTER,		0x0D },
+	{ Common::KEYCODE_PRINT,		0x2C },
+	{ Common::KEYCODE_LSUPER,		0x5B },
+	{ Common::KEYCODE_RSUPER,		0x5C },
+	{ Common::KEYCODE_KP_PERIOD,	0x6E },
+	{ Common::KEYCODE_LSHIFT,		0xA0 },
+	{ Common::KEYCODE_RSHIFT,		0xA1 },
+	{ Common::KEYCODE_LCTRL,		0xA2 },
+	{ Common::KEYCODE_RCTRL,		0xA3 },
+	{ Common::KEYCODE_LALT,			0xA4 },
+	{ Common::KEYCODE_RALT,			0xA5 },
+	{ Common::KEYCODE_SEMICOLON,	0xBA },
+	{ Common::KEYCODE_EQUALS,		0xBB },
+	{ Common::KEYCODE_COMMA,		0xBC },
+	{ Common::KEYCODE_MINUS,		0xBD },
+	{ Common::KEYCODE_PERIOD,		0xBE },
+	{ Common::KEYCODE_SLASH,		0xBF },
+	{ Common::KEYCODE_BACKQUOTE,	0xC0 },
+	{ Common::KEYCODE_LEFTBRACKET,	0xDB },
+	{ Common::KEYCODE_BACKSLASH,	0xDC },
+	{ Common::KEYCODE_RIGHTBRACKET,	0xDD },
+	{ Common::KEYCODE_QUOTE,		0xDE },
+
+	{ Common::KEYCODE_INVALID,		0 }
+};
+
+static Common::Array<Common::KeyCode> getKeysOfWindows(int vkCode) {
+	Common::Array<Common::KeyCode> keys;
+	for (const WinKeyCodeMapping *k = moreWinKeyCodes; k->win; k++)
+		if (k->win == vkCode)
+			keys.push_back(k->scummvm);
+	for (const WinKeyCodeMapping *k = WinkeyCodeMappings; k->win; k++)
+		if (k->win == vkCode)
+			keys.push_back(k->scummvm);
+	return keys;
+}
+
+bool isWindowsKeyDown(int vkCode) {
+	const uint buttons = g_system->getEventManager()->getButtonState();
+	if (vkCode == 1 || vkCode == 2)
+		return buttons & (vkCode == 1 ? Common::EventManager::LBUTTON : Common::EventManager::RBUTTON);
+	for (auto &key : getKeysOfWindows(vkCode))
+		if (g_director->_pressedKeys.contains(key))
+			return true;
+	return false;
+}
+
+void injectWindowsKey(int vkCode, bool down) {
+	const Common::Array<Common::KeyCode> keys = getKeysOfWindows(vkCode);
+	if (keys.empty()) {
+		warning("injectWindowsKey: Unknown key %d", vkCode);
+		return;
+	}
+	Common::Event event;
+	event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
+	event.kbd.keycode = keys[0];
+	event.kbd.ascii = keys[0] < 0x80 ? keys[0] : 0;
+	g_director->_injectedEvents.push_back(event);
+}
+
+void injectMouse(Common::EventType type) {
+	Common::Event event;
+	event.type = type;
+	event.mouse = g_system->getEventManager()->getMousePos();
+	g_director->_injectedEvents.push_back(event);
+}
+
+bool getDisplayMode(uint number, int &width, int &height, int &depth) {
+	static const int sizes[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1280, 960 },
+		{ 1280, 1024 }, { 1600, 1200 }, { 1920, 1080 } };
+	static const int depths[] = { 8, 16, 32 };
+	if (number >= ARRAYSIZE(sizes) * ARRAYSIZE(depths))
+		return false;
+	width = sizes[number / ARRAYSIZE(depths)][0];
+	height = sizes[number / ARRAYSIZE(depths)][1];
+	depth = depths[number % ARRAYSIZE(depths)];
+	return true;
+}
+
+uint showMessageBox(const Common::String &message, const Common::StringArray &buttons) {
+	Common::U32StringArray others;
+	for (uint i = 1; i < buttons.size(); i++)
+		others.push_back(buttons[i].decode());
+
+	g_director->_wm->clearHandlingWidgets();
+	GUI::MessageDialog dialog(message.decode(), buttons[0].decode(), others);
+	const uint clicked = dialog.runModal() - GUI::kMessageAlt + 1;
+	return clicked < buttons.size() ? clicked : 0;
+}
 
 void DirectorEngine::loadKeyCodes() {
 	if ((g_director->getPlatform() == Common::kPlatformWindows) && (g_director->getVersion() < 400)) {
@@ -1090,6 +1190,17 @@ Common::String savePrefix() {
 	return g_director->getTargetName() + '-';
 }
 
+// The name of a file without its folders, for the saved games. It must not get out of their folder on any system.
+Common::String getSavedFileName(const Common::String &path) {
+	Common::String name = lastPathComponent(path, g_director->_dirSeparator);
+	// Windows takes slashes too, and drives can come without a separator
+	if (g_director->_dirSeparator == '\\')
+		name = lastPathComponent(lastPathComponent(name, '/'), ':');
+	for (uint i = 0; i < name.size(); i++)
+		if (name[i] == '/' || name[i] == '\\' || name[i] == ':')
+			name.setChar('_', i);
+	return name == "." || name == ".." ? Common::String() : name;
+}
 
 bool hasExtension(Common::String filename) {
 	uint len = filename.size();
@@ -1295,16 +1406,17 @@ void RandomState::setSeed(uint32 seed, bool runInit) {
 		seed = ConfMan.getInt("random_seed");
 	}
 
-	_seed = seed ? seed : 1;
+	_seed = seed || g_director->getVersion() < 700 ? seed : 1;
+	_state = _seed;
 }
 
 int32 RandomState::getRandom(int32 range) {
 	int32 res;
 
-	if (_seed == 0)
+	if (_mask == 0)
 		init(32);
 
-	res = perlin(genNextRandom() * 71);
+	res = g_director->getVersion() < 700 ? getOldRandom() : perlin(genNextRandom() * 71);
 
 	if (range > 0)
 		res = ((res & 0x7fffffff) % range);
@@ -1338,6 +1450,30 @@ int32 RandomState::genNextRandom() {
 		_seed >>= 1;
 
 	return _seed;
+}
+
+// Two numbers of the C library of that platform, before Director 4 of the Mac itself
+int32 RandomState::getOldRandom() {
+	if (g_director->getVersion() < 400) {
+		uint32 result = 0;
+		_state %= 0x7fffffff;
+		for (int i = 0; i < 2; i++) {
+			_state = (uint32)((uint64)MAX<uint32>(_state, 1) * 16807 % 0x7fffffff);
+			result = result << 16 | (_state & 0xffff);
+		}
+		// Director 3 mixes the lower half with the ticks. Here the seed comes from the time
+		return (int32)result;
+	}
+
+	const bool isMac = g_director->getPlatform() == Common::kPlatformMacintosh;
+	int32 part[2];
+	for (int i = 0; i < 2; i++) {
+		_state = isMac ? _state * 1103515245 + 12345 : _state * 214013 + 2531011;
+		part[i] = (_state >> 16) & 0x7fff;
+	}
+	if (isMac && g_director->getVersion() >= 500)
+		return part[1] << 15 | part[0];
+	return part[0] << 15 | part[1];
 }
 
 int32 RandomState::perlin(int32 val) {
@@ -2093,7 +2229,10 @@ static int getCharEquality(Common::u32char_type_t ch) {
 	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN)
 		return equalityTableD6win[num];
 
-	warning("BUILDBOT: No equality table for Director version: %d-%s", version, Common::getLanguageCode(lang));
+	static bool isWarned = false;
+	if (!isWarned)
+		warning("BUILDBOT: No equality table for Director version: %d-%s", version, Common::getLanguageCode(lang));
+	isWarned = true;
 	return num >= 'a' && num <= 'z' ? num - 'a' + 'A' : num;
 }
 

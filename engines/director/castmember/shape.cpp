@@ -50,7 +50,7 @@ ShapeCastMember::ShapeCastMember(Cast *cast, uint16 castId, Common::SeekableRead
 		_ink = static_cast<InkType>(_fillType & 0x3f);
 		_lineThickness = stream.readByte();
 		_lineDirection = stream.readByte();
-	} else if (version >= kFileVer400 && version < kFileVer1100) {
+	} else if (version >= kFileVer400) {
 		_shapeType = static_cast<ShapeType>(stream.readUint16BE());
 		_initialRect = Movie::readRect(stream);
 		_pattern = stream.readUint16BE();
@@ -60,14 +60,6 @@ ShapeCastMember::ShapeCastMember(Cast *cast, uint16 castId, Common::SeekableRead
 		_ink = static_cast<InkType>(_fillType & 0x3f);
 		_lineThickness = stream.readByte();
 		_lineDirection = stream.readByte();
-	} else {
-		warning("STUB: ShapeCastMember::ShapeCastMember(): Shapes not yet supported for version v%d (%d)", humanVersion(_cast->_version), _cast->_version);
-		_shapeType = kShapeRectangle;
-		_pattern = 0;
-		_fgCol = _bgCol = 0;
-		_fillType = 0;
-		_lineThickness = 1;
-		_lineDirection = 0;
 	}
 	_modified = false;
 
@@ -222,32 +214,8 @@ Common::String ShapeCastMember::formatInfo() {
 	);
 }
 
-uint32 ShapeCastMember::getCastDataSize() {
-	// unk1 : 1 byte
-	// _shapeType : 1 byte
-	// _initalRect : 8 bytes
-	// _pattern : 2 bytes
-	// _fgCol : 1 byte
-	// _bgCol : 1 byte
-	// _fillType : 1 byte
-	// _lineThickness : 1 byte
-	// _lineDirection : 1 byte
-	// Total : 17 bytes
-	// For Director 4 : 1 byte extra for casttype (See Cast::loadCastData())
-	if (_cast->_version >= kFileVer400 && _cast->_version < kFileVer500) {
-		// writeCAStResource() writes 1 byte for the cast type plus 1 for
-		// _flags1 when it isn't 0xFF
-		return 17 + 1 + (_flags1 != 0xFF ? 1 : 0);
-	} else if (_cast->_version >= kFileVer500 && _cast->_version < kFileVer1100) {
-		return 17;
-	} else {
-		warning("ShapeCastMember::getCastDataSize(): invalid or unhandled cast version: %d", _cast->_version);
-		return 0;
-	}
-}
-
 bool ShapeCastMember::canWriteCastData() {
-	return _cast->_version >= kFileVer400 && _cast->_version < kFileVer1100;
+	return _cast->_version >= kFileVer400;
 }
 
 void ShapeCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
@@ -256,10 +224,8 @@ void ShapeCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
 	Movie::writeRect(writeStream, _initialRect);
 	writeStream->writeUint16BE(_pattern);
 
-	// The foreground and background colors are transformed
-	// Need to retrieve the original colors for saving
-	writeStream->writeByte(_fgCol);
-	writeStream->writeByte(_bgCol);
+	writeStream->writeByte(g_director->getColorIndex(_fgCol));
+	writeStream->writeByte(g_director->getColorIndex(_bgCol));
 
 	writeStream->writeByte(_fillType);
 	writeStream->writeByte(_lineThickness);

@@ -129,6 +129,11 @@ bool Accelerator::load(Archive *archive, Common::SeekableReadStream &stream) {
 	return true;
 }
 
+void Accelerator::setTempo(int tempo) {
+	_tempo = tempo;
+	_scripts.clear();
+}
+
 static Common::SeekableReadStreamEndian *getAcceleratorResource(Archive *archive, uint32 tag, uint16 id) {
 	return archive->hasResource(tag, id) ? archive->getResource(tag, id) : nullptr;
 }
@@ -348,6 +353,8 @@ Common::SeekableReadStreamEndian *Accelerator::getScore() const {
 				sprite[2] = 0x7f;		// Black and white, the colors are signed numbers
 				sprite[3] = 0x80;
 				WRITE_BE_UINT16(sprite + 6, picture);
+				WRITE_BE_INT16(sprite + 8, _position.y);
+				WRITE_BE_INT16(sprite + 10, _position.x);
 				WRITE_BE_INT16(sprite + 12, _height);
 				WRITE_BE_INT16(sprite + 14, _width);
 
@@ -398,6 +405,12 @@ bool Cast::loadConfigAccelerator() {
 		_accelerator = nullptr;
 		return false;
 	}
+
+	if (_movie->_acceleratorTempo > 0)
+		_accelerator->setTempo(_movie->_acceleratorTempo);
+	const Common::Point screen = _movie->_acceleratorScreen;
+	if (screen.x)
+		_accelerator->_position = Common::Point((screen.x - _accelerator->_width) / 2, (screen.y - _accelerator->_height) / 2);
 
 	_version = kFileVer100;
 	_frameRate = 30;

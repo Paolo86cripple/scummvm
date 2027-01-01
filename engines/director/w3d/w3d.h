@@ -60,7 +60,10 @@ struct W3DMaterial {
 
 enum W3DTextureType {
 	kW3DTextureJpeg24 = 1,
+	kW3DTextureRaw8 = 2,
 	kW3DTextureZlib8 = 3,
+	kW3DTextureRaw24 = 4,
+	kW3DTextureRaw32 = 5,
 	kW3DTextureJpeg8 = 6,
 	kW3DTextureDeclaration = 7
 };
@@ -69,7 +72,8 @@ enum W3DTextureSource {
 	kW3DTextureEmpty,
 	kW3DTextureFromFile,
 	kW3DTextureFromCastMember,
-	kW3DTextureFromImage
+	kW3DTextureFromImage,
+	kW3DTextureRendered		// D11.5: what a camera sees
 };
 
 struct W3DTexture : public W3DItem {
@@ -82,13 +86,19 @@ struct W3DTexture : public W3DItem {
 	Graphics::Surface *image = nullptr;
 	W3DTextureSource source = kW3DTextureEmpty;
 	int member = 0, castLib = 0;	// The cast member it was made from
-	bool isSmooth = true;
 
+	// An empty texture tells low, 0 and 0 for these until it gets an image
 	bool nearFiltering = true;		// Smooth if it is drawn larger than it is
 	// shortcut: only kept for Lingo, textures are always drawn complete
 	bool compressed = true;
 	Common::String quality = "medium", renderFormat = "default";
 	Common::String defaultFormat = "rgba5551";	// What "default" is, the same for all textures
+
+	// Of rendered ones. Lingo gets a copy, which only changes if isImageUpdated is set.
+	bool isImageUpdated = true, isRendered = false;
+	Common::SharedPtr<Datum> lingoImage;	// Made when it is needed
+
+	int scaledDown = 0;	// How often its size was halved
 
 	// The encoded image, and its optional alpha channel
 	byte type = 0;
@@ -97,8 +107,9 @@ struct W3DTexture : public W3DItem {
 	Common::Array<byte> alphaData;
 
 	// Returns 32-bit RGBA, first line of the picture first, or nullptr. The
-	// caller has to free it.
-	Graphics::Surface *decode(bool &hasAlpha) const;
+	// caller has to free it. Overlays keep their size if it was scaled down.
+	Graphics::Surface *decode(bool &hasAlpha, bool keepsSize = false) const;
+	void scaleDown();
 	Common::SharedPtr<W3DTexture> clone() const;
 	// Takes over the image, which may be nullptr
 	void setImage(W3DTextureSource newSource, Graphics::Surface *newImage);
@@ -106,6 +117,7 @@ struct W3DTexture : public W3DItem {
 	void setDefaultFormat(const Common::String &format);
 
 private:
+	Graphics::Surface *decodeImage(bool &hasAlpha) const;
 	W3DTexture(const W3DTexture &);
 	W3DTexture &operator=(const W3DTexture &);
 };
@@ -178,6 +190,7 @@ struct W3DShader : public W3DItem {
 	bool transparent = true;
 	bool flat = false;
 	bool useDiffuseWithTexture = false;
+	byte multiTexturing = 1;	// Only kept, all layers are drawn in one pass
 	W3DRenderStyle renderStyle = kW3DRenderFill;
 };
 
@@ -496,6 +509,9 @@ struct W3DUserData {
 	const Datum &getList();
 };
 
+class W3DWorld;
+struct W3DView;
+
 struct W3DNode : public W3DItem {
 	W3DNodeType type = kW3DNodeGroup;
 	Common::String parent;
@@ -529,10 +545,11 @@ struct W3DNode : public W3DItem {
 	// The one which is drawn over this one, also not copied. Use setNextView(),
 	// they must not form a circle.
 	Common::WeakPtr<W3DNode> nextView;
+	Common::WeakPtr<W3DWorld> nextWorld;	// Where it is from
 	// A camera only shows this node and what is below it
 	Common::WeakPtr<W3DNode> rootNode;
 	bool isWorldRoot = true;	// Otherwise it is rootNode
-	void setNextView(const Common::SharedPtr<W3DNode> &view);
+	void setNextView(const W3DView &view);
 
 	W3DMotionPlayer keyframePlayer, bonesPlayer;
 	W3DCollision collision;
@@ -732,6 +749,12 @@ struct W3DContact {
 struct W3DEventHandler;
 
 // The contents of a W3D file, which is a "world" in Lingo
+// Sprites can also show cameras from the worlds of other members
+struct W3DView {
+	Common::SharedPtr<W3DWorld> world;
+	Common::SharedPtr<W3DNode> camera;
+};
+
 class W3DWorld {
 public:
 	template<typename T>
@@ -806,6 +829,7 @@ public:
 	List<W3DShader> _shaders;
 	List<W3DLight> _lights;
 	List<W3DNode> _nodes;
+	bool _isReplaced = false;	// The member has got another one
 	List<W3DEventHandler> _eventHandlers;	// Of Lingo, a copy of the world has none
 	List<W3DModelResource> _modelResources;
 	List<W3DMotion> _motions;

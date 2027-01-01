@@ -39,9 +39,11 @@ class MacWindowManager;
 namespace Director {
 
 class Channel;
+class ColorObject;
 class MacArchive;
 class Overview;
 struct OverviewChart;
+struct AcceleratorOptions;
 struct OverviewClip;
 struct OverviewIcon;
 class Window;
@@ -53,6 +55,12 @@ struct DissolveVW {
 	bool isRandom = false;	///< Pixel by pixel, otherwise with patterns
 	int rate = 1;			///< The delay after each pixel, or how many patterns come before the end
 	int amount = 100;		///< Percentage of the pixels which come one by one
+};
+
+// Which transition Xtra a cast member uses and the data it keeps there
+struct TransitionXtra {
+	Common::String symbol;	///< Empty for the transitions of Director
+	Common::Array<byte> data;
 };
 
 struct TransParams {
@@ -79,6 +87,8 @@ struct TransParams {
 	const byte *targetPal;
 	uint16 targetPalLength;
 	byte tempPal[768];
+
+	TransitionXtra xtra;
 
 	TransParams() : tempPal() {
 		type = kTransNone;
@@ -133,19 +143,21 @@ public:
 	bool needsAppliedColor(DirectorPlotData *pd);
 	void setStageColor(uint32 stageColor, bool forceReset = false);
 	uint32 getStageColor() { return _stageColor; }
+	void setBgColor(const ColorObject &color);
 
 	void reset();
 
 	// transitions.cpp
 	void exitTransition(TransParams &t, Graphics::ManagedSurface *nextFrame, Common::Rect clipRect);
 	void stepTransition(TransParams &t, int step);
-	void playTransition(uint frame, RenderMode mode, uint16 transDuration, uint8 transArea, uint8 transChunkSize, TransitionType transType, CastMemberID paletteId, int stepTicks = -1, int blinds = 12);
+	void playTransition(uint frame, RenderMode mode, uint16 transDuration, uint8 transArea, uint8 transChunkSize, TransitionType transType, CastMemberID paletteId, int stepTicks = -1, int blinds = 12, const TransitionXtra *xtra = nullptr);
 	bool playDissolvesVW(RenderMode mode);
 	void dissolveVW(const DissolveVW &dissolve, const Common::Rect &r, const Graphics::ManagedSurface &nextFrame);
 	void initTransParams(TransParams &t, Common::Rect &clipRect);
 	void dissolveTrans(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *tmpSurface);
 	void dissolvePatternsTrans(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *tmpSurface);
 	void transMultiPass(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *tmpSurface);
+	void transXtra(TransParams &t, const Common::Rect &clipRect, const Graphics::ManagedSurface &currentFrame, Graphics::ManagedSurface *nextFrame);
 	void transZoom(TransParams &t, Common::Rect &clipRect, Graphics::ManagedSurface *currentFrame, Graphics::ManagedSurface *nextFrame);
 
 	// window.cpp
@@ -196,6 +208,10 @@ public:
 	Common::Rect getDrawRect() const;
 	void setDrawRect(const Common::Rect &rect);
 	void setModal(bool modal);
+	void setMinimized(bool minimized);
+	bool isMinimized() const { return _minimized; }
+	void setMaximized(bool maximized);
+	bool isShown() const;	// Also when it is minimized
 	bool getModal() { return _isModal; };
 	void setFileName(Common::String filename);
 	Common::String getFileName() { return _fileName.toString(g_director->_dirSeparator); }
@@ -203,6 +219,15 @@ public:
 	void updateBorderType();
 	void reopenWithNewBorder();
 	int getWindowsBorderType() const;
+	Common::HashMap<Common::String, bool, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _changedOptions;
+	bool _hasMovieOptions = false;	// A movie has already set them
+	bool _takesOptions = true;	// The next movie sets them
+	Common::String _title;	// Also when the window does not show it
+	DatumHash _options;	// D10+, the titlebarOptions, appearanceOptions and others by name
+	void initOptions();
+	void takeOptions(Movie *movie);
+	void setOption(const Common::String &name, const Datum &value);
+	bool getOption(const char *name) const { return _options.getValOrDefault(name).asInt() != 0; }
 
 	bool step();
 	uint32 getIdleTime() const;
@@ -262,6 +287,7 @@ public:
 	bool hasOverviewSound(Movie *movie) const;
 	bool isOverviewColumnOver() const;
 	void skipOverviewColumn() { _overviewIsSkipped = true; }
+	void playAccelerator(const Common::Path &path, const AcceleratorOptions &options);
 	void startOverviewClips();
 	void stepOverviewClips();
 	void clearOverviewClips();
@@ -303,9 +329,14 @@ public:
 	bool _skipFrameAdvance;
 	bool _resetScreen;
 	bool _playbackPaused;
+	bool _isPlayingAccelerator = false;
+	bool _acceleratorTakesKeys = false;		// Until Command-period
+	Datum _timeoutList;		// Of all movies which play in the window
 
 private:
 	uint32 _stageColor;
+	bool _isStageColorRGB = false;
+	byte _stageColorRGB[3] = {};	// As it was given to Lingo
 
 	DirectorEngine *_vm;
 	DirectorSound *_soundManager;
@@ -313,6 +344,7 @@ private:
 	Common::Array<LingoState *> _frozenLingoStates;
 	LingoState *_lingoPlayState;
 	bool _isStage;
+	bool _minimized = false;
 	Movie *_currentMovie;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
@@ -344,6 +376,8 @@ private:
 	static void drawChannelBox(Director::Movie *currentMovie, Graphics::ManagedSurface *blitTo, int selectedChannel);
 	void drawFrameCounter(Graphics::ManagedSurface *blitTo);
 	bool hasSizeBox() const;
+	bool isResizable() const;
+	bool isMacDirector7() const;	// Some details of its windows are its own
 	void drawSizeBox();
 
 

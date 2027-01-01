@@ -24,6 +24,7 @@
 
 #include "common/hash-str.h"
 #include "common/file.h"
+#include "common/memstream.h"
 
 namespace Common {
 class MacResManager;
@@ -75,6 +76,19 @@ struct Resource {
 	}
 };
 
+// A chunk of a movie which is being saved
+struct SavedChunk {
+	uint32 tag = MKTAG('f', 'r', 'e', 'e');
+	Archive *source = nullptr;	///< Where to copy it from
+	uint32 sourceIndex = 0;
+	Common::Array<byte> data;	///< Without a source
+
+	SavedChunk() {}
+	SavedChunk(uint32 tag1, Archive *source1, uint32 index) : tag(tag1), source(source1), sourceIndex(index) {}
+	SavedChunk(uint32 tag1, Common::MemoryWriteStreamDynamic &stream) : tag(tag1), data(stream.getData(), stream.size()) {}
+};
+struct SavedFile;
+
 class Archive {
 public:
 	Archive();
@@ -82,12 +96,8 @@ public:
 
 	virtual bool openFile(const Common::Path &path);
 	virtual bool openStream(Common::SeekableReadStream *stream, uint32 offset = 0) = 0;
-	virtual bool writeToFile(Common::String filename, Movie *movie) {
-		// Saving Director movies was introduced in Director 4
-		// However, from DirectorEngine::createArchive, it is evident that after Director 4 only RIFX Archives were written
-		error("Archive::writeToFile was called on a non-RIFX Archive, which is not allowed");
-		return false;
-	}
+	// With a cast, this is its own file
+	virtual bool writeToFile(Common::String filename, Movie *movie, Cast *cast = nullptr);
 	virtual void close();
 
 	/* Loading Functions for Cast */
@@ -102,18 +112,18 @@ public:
 
 	bool hasResource(uint32 tag, int id) const;
 	bool hasResource(uint32 tag, const Common::String &resName) const;
-	virtual Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id);
+	virtual Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id);
 	virtual Common::SeekableReadStreamEndian *getFirstResource(uint32 tag);
 	virtual Common::SeekableReadStreamEndian *getFirstResource(uint32 tag, uint32 parentId);
-	virtual Resource getResourceDetail(uint32 tag, uint16 id);
-	uint32 getOffset(uint32 tag, uint16 id) const;
-	uint getResourceSize(uint32 tag, uint16 id) const;
+	virtual Resource getResourceDetail(uint32 tag, uint32 id);
+	uint32 getOffset(uint32 tag, uint32 id) const;
+	uint getResourceSize(uint32 tag, uint32 id) const;
 	uint16 findResourceID(uint32 tag, const Common::String &resName, bool ignoreCase = false) const;
-	Common::String getName(uint32 tag, uint16 id) const;
+	Common::String getName(uint32 tag, uint32 id) const;
 	Common::SeekableReadStreamEndian *getMovieResourceIfPresent(uint32 tag);
 
 	Common::Array<uint32> getResourceTypeList() const;
-	Common::Array<uint16> getResourceIDList(uint32 type) const;
+	Common::Array<uint32> getResourceIDList(uint32 type) const;
 	bool _isBigEndian;
 	static uint32 convertTagToUppercase(uint32 tag);
 
@@ -126,7 +136,7 @@ public:
 protected:
 	void dumpChunk(Resource &res, Common::DumpFile &out);
 	Common::SeekableReadStream *_stream;
-	typedef Common::HashMap<uint16, Resource> ResourceMap;
+	typedef Common::HashMap<uint32, Resource> ResourceMap;
 	typedef Common::HashMap<uint32, ResourceMap> TypeMap;
 	typedef Common::HashMap<uint32, uint32> MovieChunkMap;
 	TypeMap _types;
@@ -144,7 +154,7 @@ public:
 	void close() override;
 	bool openFile(const Common::Path &path) override;
 	bool openStream(Common::SeekableReadStream *stream, uint32 startOffset = 0) override;
-	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id) override;
+	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id) override;
 	Common::SeekableReadStream *getDataFork() override;
 	Common::String formatArchiveInfo() override;
 
@@ -160,7 +170,7 @@ public:
 	~RIFFArchive() override {}
 
 	bool openStream(Common::SeekableReadStream *stream, uint32 startOffset = 0) override;
-	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id) override;
+	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id) override;
 	Common::String formatArchiveInfo() override;
 
 	uint32 _startOffset;
@@ -172,39 +182,29 @@ public:
 	~RIFXArchive() override;
 
 	bool openStream(Common::SeekableReadStream *stream, uint32 startOffset = 0) override;
-	bool writeToFile(Common::String filename, Movie *movie) override;
+	bool writeToFile(Common::String filename, Movie *movie, Cast *cast = nullptr) override;
 
 	Common::SeekableReadStreamEndian *getFirstResource(uint32 tag) override;
 	virtual Common::SeekableReadStreamEndian *getFirstResource(uint32 tag, bool fileEndianness);
 	Common::SeekableReadStreamEndian *getFirstResource(uint32 tag, uint32 parentId) override;
-	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id) override;
-	virtual Common::SeekableReadStreamEndian *getResource(uint32 tag, uint16 id, bool fileEndianness);
-	Resource getResourceDetail(uint32 tag, uint16 id) override;
+	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id) override;
+	virtual Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id, bool fileEndianness);
+	Resource getResourceDetail(uint32 tag, uint32 id) override;
 	Common::String formatArchiveInfo() override;
 
 private:
 	/* archive-save.cpp */
-	/* These functions are for writing movies */
-	bool writeMemoryMap(Common::SeekableWriteStream *writeStream, Common::Array<Resource *> resource); 	// Parallel to readMemoryMap
-	bool writeAfterBurnerMap(Common::SeekableWriteStream *writeStreaa);	// Parallel to readAfterBurnerMap
-	bool writeKeyTable(Common::SeekableWriteStream *writeStream, uint32 offset);	// Parallel to readKeyTable
-	bool writeCast(Common::SeekableWriteStream *writeStream, uint32 offset, uint32 castLib);	// Parallel to readCast
-
-	uint32 getArchiveSize(Common::Array<Resource *> resources);
-	uint32 getMmapSize();
-	uint32 getImapSize();
-	uint32 getCASResourceSize(uint32 castLib);
-	uint32 getKeyTableResourceSize();
-	Common::Array<Resource *> rebuildResources(Movie *movie);
+	void collectChunks(SavedFile &file);
+	void saveCast(SavedFile &file, Cast *cast);
+	void saveSettings(SavedFile &file, Movie *movie);
+	void saveMember(SavedFile &file, CastMember *member, uint32 &index);
+	bool saveScore(SavedFile &file, Score *score);
+	bool writeChunks(SavedFile &file, Common::SeekableWriteStream *stream);
 
 	bool readMemoryMap(Common::SeekableReadStreamEndian &stream, uint32 moreOffset, Common::SeekableMemoryWriteStream *dumpStream, uint32 movieStartOffset);
 	bool readAfterburnerMap(Common::SeekableReadStreamEndian &stream, uint32 moreOffset);
 	void readCast(Common::SeekableReadStreamEndian &casStream, uint32 libResourceId);
 	void readKeyTable(Common::SeekableReadStreamEndian &keyStream);
-
-	static const uint32 kNoParent = 0xFFFFFFFF;
-	uint32 findParentIndex(uint32 tag, uint16 index);	// kNoParent when absent
-	CastMember *findResourceOwner(Movie *movie, uint32 tag, uint16 index);	// nullptr when unresolvable
 
 	/* Memory Map data to save the file */
 	uint32 _metaTag;
@@ -281,8 +281,6 @@ private:
 	bool _isLoaded;
 };
 
-void dumpFile(Common::String filename, uint32 id, uint32 tag, byte *dumpData, uint32 dumpSize);
-
 class SavedArchive : public Common::Archive {
 public:
 	SavedArchive(const Common::String &target);
@@ -292,6 +290,7 @@ public:
 	Common::SeekableReadStream *createReadStreamForMember(const Common::Path &path) const override;
 
 	bool _addFile(const Common::String &path);
+	void _removeFile(const Common::String &path);
 
 private:
 	typedef Common::HashMap<Common::String, Common::String, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> FileMap;
