@@ -35,6 +35,7 @@
 #include "director/types.h"
 #include "graphics/macgui/macmenu.h"
 #include "graphics/macgui/macwindowmanager.h"
+#include "image/pict.h"
 #include "gui/filebrowser-dialog.h"
 #include "gui/message.h"
 
@@ -326,6 +327,7 @@ static Common::Array<Common::KeyCode> getKeysOfWindows(int vkCode) {
 	for (const WinKeyCodeMapping *k = WinkeyCodeMappings; k->win; k++)
 		if (k->win == vkCode)
 			keys.push_back(k->scummvm);
+
 	return keys;
 }
 
@@ -345,6 +347,7 @@ void injectWindowsKey(int vkCode, bool down) {
 		warning("injectWindowsKey: Unknown key %d", vkCode);
 		return;
 	}
+
 	Common::Event event;
 	event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
 	event.kbd.keycode = keys[0];
@@ -365,6 +368,7 @@ bool getDisplayMode(uint number, int &width, int &height, int &depth) {
 	static const int depths[] = { 8, 16, 32 };
 	if (number >= ARRAYSIZE(sizes) * ARRAYSIZE(depths))
 		return false;
+
 	width = sizes[number / ARRAYSIZE(depths)][0];
 	height = sizes[number / ARRAYSIZE(depths)][1];
 	depth = depths[number % ARRAYSIZE(depths)];
@@ -376,9 +380,13 @@ uint showMessageBox(const Common::String &message, const Common::StringArray &bu
 	for (uint i = 1; i < buttons.size(); i++)
 		others.push_back(buttons[i].decode());
 
+	Movie *movie = g_director->getCurrentMovie();
+	movie->_inGuiMessageBox = true;
 	g_director->_wm->clearHandlingWidgets();
 	GUI::MessageDialog dialog(message.decode(), buttons[0].decode(), others);
 	const uint clicked = dialog.runModal() - GUI::kMessageAlt + 1;
+	movie->_inGuiMessageBox = false;
+
 	return clicked < buttons.size() ? clicked : 0;
 }
 
@@ -835,7 +843,7 @@ Common::Path resolvePathInner(const Common::String &path, const Common::Path &ba
 		Common::ArchiveMemberList list;
 		SearchMan.listMembers(list);
 		for (auto &it : list) {
-			Common::Path test(it->getName());
+			Common::Path test(it->getPathInArchive());
 			Common::Path testParent = test.getParent();
 			Common::StringArray destComponents = testParent.splitComponents();
 			if (destComponents[destComponents.size() - 1].empty()) {
@@ -1097,6 +1105,12 @@ Common::Path findPath(const Common::String &path, bool currentFolder, bool searc
 		for (auto &searchIn : searchPathList) {
 			base = Common::Path();
 			base = resolvePathWithFuzz(searchIn, base, true, exts);
+
+			// On the Mac the path begins with the name of the volume, which is the game directory for us
+			const size_t volumeEnd = searchIn.findFirstOf(':');
+			if (base.empty() && g_director->_dirSeparator == ':' && volumeEnd != Common::String::npos && volumeEnd > 0)
+				base = resolvePathWithFuzz(searchIn.substr(volumeEnd + 1), base, true, exts);
+
 			if (base.empty()) {
 				debugCN(1, kDebugPaths, "%s", recIndent());
 				debugC(1, kDebugPaths, "findPath(): couldn't resolve search path folder %s, skipping", searchIn.c_str());
@@ -1193,12 +1207,14 @@ Common::String savePrefix() {
 // The name of a file without its folders, for the saved games. It must not get out of their folder on any system.
 Common::String getSavedFileName(const Common::String &path) {
 	Common::String name = lastPathComponent(path, g_director->_dirSeparator);
+
 	// Windows takes slashes too, and drives can come without a separator
 	if (g_director->_dirSeparator == '\\')
 		name = lastPathComponent(lastPathComponent(name, '/'), ':');
 	for (uint i = 0; i < name.size(); i++)
 		if (name[i] == '/' || name[i] == '\\' || name[i] == ':')
 			name.setChar('_', i);
+
 	return name == "." || name == ".." ? Common::String() : name;
 }
 
@@ -1461,6 +1477,7 @@ int32 RandomState::getOldRandom() {
 			_state = (uint32)((uint64)MAX<uint32>(_state, 1) * 16807 % 0x7fffffff);
 			result = result << 16 | (_state & 0xffff);
 		}
+
 		// Director 3 mixes the lower half with the ticks. Here the seed comes from the time
 		return (int32)result;
 	}
@@ -1471,8 +1488,10 @@ int32 RandomState::getOldRandom() {
 		_state = isMac ? _state * 1103515245 + 12345 : _state * 214013 + 2531011;
 		part[i] = (_state >> 16) & 0x7fff;
 	}
+
 	if (isMac && g_director->getVersion() >= 500)
 		return part[1] << 15 | part[0];
+
 	return part[0] << 15 | part[1];
 }
 
@@ -1543,6 +1562,7 @@ void getPaletteBySymbol(const Common::String &name, CastMemberID &id) {
 Datum getPaletteRef(const CastMemberID &id) {
 	if (id.castLib > 0)
 		return Datum(id);
+
 	Datum d;
 	for (auto &it : paletteNames) {
 		if (id == CastMemberID(it.type, -1)) {
@@ -1550,6 +1570,7 @@ Datum getPaletteRef(const CastMemberID &id) {
 			d.type = SYMBOL;
 		}
 	}
+
 	return d;
 }
 
@@ -1600,15 +1621,18 @@ Common::Platform platformFromID(uint16 id) {
 
 void loadMenuIcon(Graphics::MacMenuItem *item) {
 	item->icon.clear();
+
 	for (auto &it : g_director->_allOpenResFiles) {
 		Common::SharedPtr<Archive> archive = g_director->_allSeenResFiles.getValOrDefault(it);
 		if (!archive || !archive->hasResource(MKTAG('I', 'C', 'O', 'N'), item->iconId))
 			continue;
+
 		Common::ScopedPtr<Common::SeekableReadStreamEndian> stream(archive->getResource(MKTAG('I', 'C', 'O', 'N'), item->iconId));
 		for (int i = 0; i < 32; i++)
 			item->icon.push_back(stream->readUint32BE());
 		return;
 	}
+
 	warning("loadMenuIcon(): There is no icon %d", item->iconId);
 }
 
@@ -1638,9 +1662,18 @@ Common::CodePage detectFontEncoding(Common::Platform platform, uint16 fontId) {
 	return getEncoding(platform, g_director->_wm->_fontMan->getFontLanguage(fontId));
 }
 
+// Half of a Japanese character, and codes without a character, are kept as this plus the code
+static const uint32 kInvalidJapanese = 0xF0000;
+
+static bool isJapaneseSystem() {
+	return g_director->getLanguage() == Common::JA_JPN && g_director->getVersion() < 1100;
+}
+
 int charToNum(Common::u32char_type_t ch) {
 	if (ch < 0x80 || g_director->getVersion() >= 1100)	// Same in all encodings, D11 and later use Unicode
 		return ch;
+	if (ch >= kInvalidJapanese && isJapaneseSystem())
+		return ch - kInvalidJapanese;
 
 	Common::String encodedCh = Common::U32String(ch).encode(g_director->getPlatformEncoding());
 	int res = 0;
@@ -1651,26 +1684,96 @@ int charToNum(Common::u32char_type_t ch) {
 	return res;
 }
 
-Common::u32char_type_t numToChar(int num) {
-	// Director uses only the lowest bits
-	if (g_director->getVersion() >= 1100)
-		return num & 0xFFFF;
+static bool isJapaneseLeadByte(byte b) {
+	return (b >= 0x81 && b <= 0x9F) || (b >= 0xE0 && b <= 0xFC);
+}
 
-	uint32 code = num & (g_director->getLanguage() == Common::JA_JPN ? 0xFFFF : 0xFF);
-	if (!code)
-		return 0;
+static Common::U32String decodeJapanese(const Common::String &bytes) {
+	Common::U32String res;
+	for (uint i = 0; i < bytes.size(); i++) {
+		const byte lead = bytes[i], trail = i + 1 < bytes.size() ? bytes[i + 1] : 0;
+		if (!isJapaneseLeadByte(lead)) {
+			if (lead <= 0x80 || lead == 0xA0 || lead > 0xFC)
+				res += (Common::u32char_type_t)(lead < 0x80 ? lead : kInvalidJapanese + lead);
+			else
+				res += Common::String(bytes[i]).decode(Common::kWindows932);
 
-	Common::String encodedCh;
-	while (code) {
-		encodedCh.insertChar((char)(code & 0xFF), 0);
-		code >>= 8;
+			continue;
+		}
+
+		const bool isPair = trail >= 0x40 && trail != 0x7F && trail <= 0xFC;
+		const Common::U32String ch = isPair ? bytes.substr(i, 2).decode(Common::kWindows932) : Common::U32String();
+		if (ch.size() == 1 && ch[0] != '?' && ch[0] != 0xFFFD)
+			res += ch;
+		else
+			res += (Common::u32char_type_t)(kInvalidJapanese + (lead << 8) + (isPair ? trail : 0));
+		if (isPair)
+			i++;
 	}
-	Common::U32String str = encodedCh.decode(g_director->getPlatformEncoding());
-	return str.lastChar();
+
+	return res;
+}
+
+Common::String numToChar(int num) {
+	// Director uses only the lowest bits
+	if (isJapaneseSystem()) {
+		Common::String bytes((char)(num & 0xFF));
+		if ((num >> 8) & 0xFF) {
+			bytes = Common::String((char)((num >> 8) & 0xFF));
+			if ((num & 0xFF) || !isJapaneseLeadByte(bytes[0]))
+				bytes += (char)(num & 0xFF);
+		}
+
+		return decodeJapanese(bytes).encode(Common::kUtf8);
+	}
+
+	Common::u32char_type_t ch = num & 0xFFFF;
+	if (g_director->getVersion() < 1100 && (num & 0xFF))
+		ch = Common::String((char)(num & 0xFF)).decode(g_director->getPlatformEncoding()).lastChar();
+	else if (g_director->getVersion() < 1100)
+		ch = 0;
+	return Common::U32String(ch).encode(Common::kUtf8);
+}
+
+Common::String joinStrings(const Common::String &s1, const Common::String &s2) {
+	if (s2.empty() || s1.size() < 4 || !isJapaneseSystem())
+		return s1 + s2;
+	// Four bytes in UTF-8
+	const Common::u32char_type_t last = s1.substr(s1.size() - 4).decode(Common::kUtf8).lastChar();
+	if (last <= kInvalidJapanese || (last & 0xFF))
+		return s1 + s2;
+
+	Common::String bytes((char)((last >> 8) & 0xFF));
+	const Common::U32String rest = s2.decode(Common::kUtf8);
+	for (auto ch : rest) {
+		const int code = charToNum(ch);
+		if (code > 0xFF)
+			bytes += (char)(code >> 8);
+		if (code <= 0xFF || (code & 0xFF))
+			bytes += (char)(code & 0xFF);
+	}
+
+	return s1.substr(0, s1.size() - 4) + decodeJapanese(bytes).encode(Common::kUtf8);
 }
 
 Common::String encodePathForDump(const Common::String &path) {
 	return Common::Path(path, g_director->_dirSeparator).punycodeEncode().toString();
+}
+
+// What the first byte of a character of UTF-8 says
+uint getUTF8Length(byte c) {
+	return c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+}
+
+// Whether a complete character starts there
+bool isUTF8Char(const byte *data, uint size) {
+	const uint length = getUTF8Length(data[0]);
+	if (length > size || (data[0] >= 0x80 && length == 1))
+		return false;
+	for (uint i = 1; i < length; i++)
+		if ((data[i] & 0xC0) != 0x80)
+			return false;
+	return true;
 }
 
 Common::String utf8ToPrintable(const Common::String &str) {
@@ -1729,37 +1832,6 @@ const byte orderTableD2mac[256] = {
 	0xe8, 0xe9, 0x26, 0x27, 0x2d, 0x2e, 0xea, 0xeb, 0xb6, 0xb7, 0xec, 0xed, 0xee, 0xef, 0x6c, 0x6d,
 	0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0x4b, 0x63, 0x49, 0x64, 0x62, 0x73, 0x75, 0x76, 0x74, 0x8a, 0x8c,
 	0xf5, 0x8b, 0xa5, 0xa7, 0xa6, 0x77, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
-};
-
-//
-// Director 4.0 Mac, MacJapanese encoding
-//
-// �...............................
-// ................................
-// ............................ !"#
-// $%&'()*+,-./0123456789:;<=>?@AaB
-// bCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqR
-// rSsTtUuVvWwXxYyZz[\]^_`{|}~.����
-// ��������������������������������
-// ������Ӭԭծ������ܦݠ���������.
-
-const byte orderTableD4Jmac[256] = {
-	0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b,
-	0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b,
-	0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b,
-	0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b,
-	0x7c, 0x7d, 0x7f, 0x81, 0x83, 0x85, 0x87, 0x89, 0x8b, 0x8d, 0x8f, 0x91, 0x93, 0x95, 0x97, 0x99,
-	0x9b, 0x9d, 0x9f, 0xa1, 0xa3, 0xa5, 0xa7, 0xa9, 0xab, 0xad, 0xaf, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5,
-	0xb6, 0x7e, 0x80, 0x82, 0x84, 0x86, 0x88, 0x8a, 0x8c, 0x8e, 0x90, 0x92, 0x94, 0x96, 0x98, 0x9a,
-	0x9c, 0x9e, 0xa0, 0xa2, 0xa4, 0xa6, 0xa8, 0xaa, 0xac, 0xae, 0xb0, 0xb7, 0xb8, 0xb9, 0xba, 0xbb,
-	0xbc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xf3, 0xbe, 0xc0, 0xc2, 0xc4, 0xc6, 0xe7, 0xe9, 0xeb, 0xd4,
-	0xbd, 0xbf, 0xc1, 0xc3, 0xc5, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd0, 0xd1,
-	0xd2, 0xd3, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2,
-	0xe3, 0xe4, 0xe5, 0xe6, 0xe8, 0xea, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf4, 0xfb, 0xfc,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xfe, 0xff,
 };
 
 //
@@ -2051,32 +2123,85 @@ const byte equalityTableD3mac[256] = {
 	0xf0, 0x4f, 0x55, 0x55, 0x55, 0x49, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff
 };
 
-//
-// Director 3, 4, 5 Mac MacJapanese
-//
+// The large hiragana for any kana, 0 for other characters
+static uint32 getLargeKana(uint32 ch) {
+	static const uint16 halfWidth[] = {	// From U+FF66 on
+		0x3092, 0x3042, 0x3044, 0x3046, 0x3048, 0x304A, 0x3084, 0x3086, 0x3088, 0x3064, 0x30FC,
+		0x3042, 0x3044, 0x3046, 0x3048, 0x304A, 0x304B, 0x304D, 0x304F, 0x3051, 0x3053,
+		0x3055, 0x3057, 0x3059, 0x305B, 0x305D, 0x305F, 0x3061, 0x3064, 0x3066, 0x3068,
+		0x306A, 0x306B, 0x306C, 0x306D, 0x306E, 0x306F, 0x3072, 0x3075, 0x3078, 0x307B,
+		0x307E, 0x307F, 0x3080, 0x3081, 0x3082, 0x3084, 0x3086, 0x3088,
+		0x3089, 0x308A, 0x308B, 0x308C, 0x308D, 0x308F, 0x3093
+	};
 
-const byte equalityTableD3macJa[256] = {
-	0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-	0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
-	0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
-	0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
-	0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
-	0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
-	0x60, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
-	0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f,
-	0x80, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
-	0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
-	0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf,
-	0xb0, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf,
-	0xc0, 0xc1, 0xaf, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
-	0xd0, 0xd1, 0xd2, 0xd3, 0xac, 0xad, 0xae, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf,
-	0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
-	0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xfd, 0xfe, 0xff
-};
+	if (ch >= 0xFF66 && ch < 0xFF66 + ARRAYSIZE(halfWidth))
+		return halfWidth[ch - 0xFF66];
+	if (ch >= 0x30A1 && ch <= 0x30F6)	// Katakana
+		ch -= 0x60;
 
+	if (ch < 0x3041 || ch > 0x3096)
+		return 0;
+	if (ch == 0x3095)
+		return 0x304B;
+	if (ch == 0x3096)
+		return 0x3051;
+	if (ch == 0x3063 || ch == 0x308E)
+		return ch + 1;
+	if (ch <= 0x304A || (ch >= 0x3083 && ch <= 0x3088))
+		return ch + (ch & 1);
 
+	return ch;
+}
+
+// The same without the marks for voiced sounds
+static uint32 getBaseKana(uint32 ch) {
+	ch = getLargeKana(ch);
+	if (ch == 0x3094)
+		return 0x3046;
+	if (ch >= 0x304B && ch <= 0x3062)
+		return ch - !(ch & 1);
+	if (ch >= 0x3064 && ch <= 0x3065)
+		return 0x3064;
+	if (ch >= 0x3066 && ch <= 0x3069)
+		return ch & ~1;
+	if (ch >= 0x306F && ch <= 0x307D)
+		return ch - ch % 3;
+
+	return ch;
+}
+
+// The lower bits are for characters which only differ if everything else is the same
+static const int kJapaneseOrderShift = 9;
+
+static int getJapaneseMacOrder(Common::u32char_type_t ch) {
+	const bool isFullWidthLetter = (ch >= 0xFF21 && ch <= 0xFF3A) || (ch >= 0xFF41 && ch <= 0xFF5A);
+	const uint32 letter = isFullWidthLetter ? ch - 0xFEE0 : ch;
+	int order = 0, variant = 0;
+
+	if ((letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z')) {
+		order = letter & ~0x20;
+		variant = letter >= 'a' ? 3 - isFullWidthLetter : isFullWidthLetter;
+	} else if (ch == 0xFF70) {	// The long vowel mark
+		order = charToNum(0x30FC);
+		variant = 1;
+	} else if (uint32 kana = getBaseKana(ch)) {
+		order = charToNum(0x3041) + kana - 0x3041;
+		variant = ch >= 0xFF66 ? 0x100 + ch - 0xFF66 : ch >= 0x30A1 ? 0x80 + ch - 0x30A1 : ch - 0x3041;
+	} else if (ch >= 0xFF61 && ch <= 0xFF65) {	// Half-width punctuation is in front of the kanji
+		order = 0x8800 + ch - 0xFF61;
+	} else if (ch == 0xFF9E || ch == 0xFF9F) {
+		order = 0xFF00 + ch - 0xFF9E;
+	} else {
+		order = charToNum(ch);
+	}
+
+	return (order << kJapaneseOrderShift) | variant;
+}
 
 static int getCharOrder(Common::u32char_type_t ch) {
+	if (isJapaneseSystem() && g_director->getPlatform() != Common::kPlatformWindows)
+		return getJapaneseMacOrder(ch);
+
 	int num = charToNum(ch);
 
 	if (num > 255 || g_director->getVersion() >= 1100)
@@ -2088,9 +2213,6 @@ static int getCharOrder(Common::u32char_type_t ch) {
 
 	if (pl == Common::kPlatformMacintosh && lang != Common::JA_JPN && version < 500)
 		return orderTableD2mac[num];
-
-	if (pl == Common::kPlatformMacintosh && lang == Common::JA_JPN && version < 500)
-		return orderTableD4Jmac[num];
 
 	if (pl == Common::kPlatformWindows && lang != Common::JA_JPN && version < 600)
 		return orderTableD4win[num];
@@ -2115,6 +2237,8 @@ static int getCharOrder(Common::u32char_type_t ch) {
 // The variants of a letter follow each other in the order tables. This gives the
 // first one of them, and other characters unchanged.
 static int getBaseOrder(int order) {
+	if (isJapaneseSystem() && g_director->getPlatform() != Common::kPlatformWindows)
+		return order >> kJapaneseOrderShift;
 	if (getCharOrder('a') > getCharOrder('B'))	// Plain order of the codes
 		return order;
 
@@ -2123,8 +2247,10 @@ static int getBaseOrder(int order) {
 		int first = MIN(getCharOrder(c), getCharOrder(c + 'a' - 'A'));
 		if (order < first)
 			return base;
+
 		base = first;
 	}
+
 	return order <= MAX(getCharOrder('Z'), getCharOrder('z')) ? base : order;
 }
 
@@ -2139,7 +2265,9 @@ static Common::U32String splitIgnoredChars(Common::U32String &str) {
 		else if (order)	// The soft hyphen does not count at all
 			ignored += str[i];
 	}
+
 	str = words;
+
 	return ignored;
 }
 
@@ -2163,6 +2291,7 @@ int compareStringOrder(const Common::String &s1, const Common::String &s2) {
 	do {
 		c1 = getCharOrder(*p1);
 		c2 = getCharOrder(*p2);
+
 		if (c1 != c2) {
 			int b1 = getBaseOrder(c1), b2 = getBaseOrder(c2);
 			if (b1 != b2)
@@ -2176,6 +2305,13 @@ int compareStringOrder(const Common::String &s1, const Common::String &s2) {
 		res = (i < ignored1.size() ? getCharOrder(ignored1[i]) : 0) - (i < ignored2.size() ? getCharOrder(ignored2[i]) : 0);
 
 	return res;
+}
+
+Common::u32char_type_t foldFullWidth(Common::u32char_type_t ch) {
+	if (ch < 0xFF01 || ch > 0xFF5E)
+		return ch;
+	const char ascii = ch - 0xFEE0;
+	return Common::isAlnum(ascii) || strchr("#&()*+-./<=>", ascii) ? ascii : ch;
 }
 
 static int getCharEquality(Common::u32char_type_t ch) {
@@ -2214,8 +2350,8 @@ static int getCharEquality(Common::u32char_type_t ch) {
 	if (pl == Common::kPlatformMacintosh && lang != Common::JA_JPN && version < 500)
 		return equalityTableD3mac[num];
 
-	if (pl == Common::kPlatformMacintosh && lang == Common::JA_JPN && version < 600)
-		return equalityTableD3macJa[num];
+	if (lang == Common::JA_JPN)
+		return num >= 'a' && num <= 'z' ? num - 'a' + 'A' : num;
 
 	if (pl == Common::kPlatformMacintosh && lang != Common::JA_JPN && version < 900)
 		return equalityTableD5mac[num];
@@ -2236,14 +2372,86 @@ static int getCharEquality(Common::u32char_type_t ch) {
 	return num >= 'a' && num <= 'z' ? num - 'a' + 'A' : num;
 }
 
-Common::U32String foldString(const Common::String &str) {
+Common::U32String foldString(const Common::String &str, bool foldsWidth) {
+	const bool isJapanese = g_director->getVersion() >= 1100 || g_director->getLanguage() == Common::JA_JPN;
 	Common::U32String res = str.decode(Common::kUtf8);
-	for (uint i = 0; i < res.size(); i++)
-		res.setChar(getCharEquality(res[i]), i);
+	for (uint i = 0; i < res.size(); i++) {
+		Common::u32char_type_t ch = res[i];
+		if (isJapanese && !foldsWidth) {
+			if (ch >= 0xFF41 && ch <= 0xFF5A)
+				ch -= 0x20;
+		} else if (isJapanese && ch >= 0x3000) {
+			const Common::u32char_type_t ascii = foldFullWidth(ch);
+			if (g_director->getVersion() >= 500 || g_director->getPlatform() == Common::kPlatformWindows || Common::isAlpha(ascii)) {
+				ch = ascii;
+			} else if (const uint32 kana = getBaseKana(ch)) {
+				// Before Director 5 the comparison of the Mac OS is used, all variants of a kana are the same
+				ch = kana;
+			}
+		}
+
+		res.setChar(getCharEquality(ch), i);
+	}
+
 	return res;
 }
 
+Common::String foldMemberName(const Common::String &name, bool isLoose) {
+	const int version = g_director->getVersion();
+	if (version < 1100 && g_director->getLanguage() != Common::JA_JPN)
+		return name;
+
+	const bool isMac = version < 1100 && g_director->getPlatform() != Common::kPlatformWindows;
+	if (!isLoose || (version >= 700 && version < 1100))
+		return version < 700 ? name : foldString(name).encode(Common::kUtf8);
+
+	Common::U32String res = name.decode(Common::kUtf8);
+	for (uint i = 0; i < res.size(); i++) {
+		const Common::u32char_type_t ch = res[i], ascii = foldFullWidth(ch);
+		if (isMac && Common::isAlpha(ascii))
+			res.setChar(ascii, i);
+		else if (ch == 0x3000 && !isMac)
+			res.setChar(' ', i);
+		else if (const uint32 kana = isMac ? getBaseKana(ch) : getLargeKana(ch))
+			res.setChar(kana, i);
+	}
+
+	// Different from all names which are not loose
+	return "\x01" + foldString(res.encode(Common::kUtf8), !isMac).encode(Common::kUtf8);
+}
+
+size_t findString(const Common::String &str, const Common::String &substr, bool foldsWidth) {
+	if (!isJapaneseSystem() || g_director->getVersion() >= 500 || g_director->getPlatform() == Common::kPlatformWindows)
+		return foldString(str, foldsWidth).find(foldString(substr, foldsWidth));
+
+	// Compares pieces with the same number of bytes. The first half of a character at the end does not count
+	const Common::U32String source = str.decode(Common::kUtf8), target = foldString(substr);
+	const uint targetBytes = substr.decode(Common::kUtf8).encode(Common::kWindows932).size();
+	for (uint i = 0; i < source.size(); i++) {
+		uint length = 0, bytes = 0;
+		for (; i + length < source.size(); length++) {
+			bytes += charToNum(source[i + length]) > 255 ? 2 : 1;
+			if (bytes > targetBytes)
+				break;
+		}
+
+		if (foldString(source.substr(i, length).encode(Common::kUtf8)) == target)
+			return i;
+	}
+
+	return Common::U32String::npos;
+}
+
 bool compareStringEquality(const Common::String &s1, const Common::String &s2) {
+	// Most strings are names in ASCII: decide without decoding them
+	const char *c1 = s1.c_str(), *c2 = s2.c_str();
+	for (; !((*c1 | *c2) & 0x80); c1++, c2++) {
+		if (!*c1 || !*c2)
+			return *c1 == *c2;
+		if (*c1 != *c2 && getCharEquality((byte)*c1) != getCharEquality((byte)*c2))
+			return false;
+	}
+
 	return foldString(s1) == foldString(s2);
 }
 
@@ -2252,6 +2460,12 @@ void DirectorEngine::delayMillis(uint32 delay) {
 		return;
 
 	_system->delayMillis(delay);
+}
+
+void setupPictDecoder(Image::PICTDecoder &decoder) {
+	decoder.setFontManager(g_director->_wm->_fontMan);
+	// Since 7 only the Mac draws the lines, shapes and text
+	decoder.setOnlyBitmaps(g_director->getPlatform() == Common::kPlatformWindows && g_director->getVersion() >= 700);
 }
 
 } // End of namespace Director

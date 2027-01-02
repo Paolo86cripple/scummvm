@@ -76,6 +76,7 @@ public:
 	bool isDirty(Sprite *nextSprite = nullptr);
 	bool isEmpty();
 	void updateDrawnBbox();
+	Common::Rect getDrawnBbox();
 	bool isActiveText();
 	CollisionTest isMouseIn(const Common::Point &pos);
 	bool isMatteIntersect(Channel *channel);
@@ -163,6 +164,7 @@ public:
 	uint _filmLoopFrame;
 
 	Common::Rect _lastRenderedBbox;
+	Common::Point _lastRenderedPos;	// Of the registration point
 	Common::Rect _fieldFrameVW;			// Around a text field of VideoWorks
 	CastMemberID _lastRenderedCastId;
 	// For Lingo, which gets the place of a sprite from the last time the stage was updated.
@@ -170,8 +172,11 @@ public:
 	Common::Rect _drawnBbox;
 	Common::Rect _rollOverBbox; // The same for rollOver
 	bool _drawnEmpty = true;
+	Common::Point _drawnSize;	// Of the member, without the stretch
+	bool _isWaiting = false;	// In a new frame, for the sprites before to begin
 	bool _drawnDistorted = false;
 	int _drawnType = kCastTypeNull;	// Of the member
+	InkType _drawnInk = kInkTypeCopy;
 	double _drawnQuad[8] = {};
 	bool _isTyped = false; // The widget needs an update because of a typed text
 	bool _lastTrail;

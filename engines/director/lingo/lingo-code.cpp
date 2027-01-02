@@ -57,6 +57,7 @@
 #include "director/lingo/xtras-cast/textxtra.h"
 #include "director/lingo/lingo-builtins.h"
 #include "director/lingo/lingo-code.h"
+#include "director/lingo/lingo-sound.h"
 #include "director/lingo/lingo-the.h"
 #include "director/lingo/lingo-values.h"
 
@@ -279,7 +280,10 @@ void Lingo::pushContext(const Symbol funcSym, bool allowRetVal, Datum defaultRet
 	}
 
 	DatumHash *localvars = new DatumHash;
-	if (funcSym.anonymous && _state->localVars) {
+
+	// Since 4, `do` in the text of `do` does not see the variables of the first caller
+	const bool isNested = g_director->getVersion() >= 400 && !callstack.empty() && callstack.back()->sp.anonymous;
+	if (funcSym.anonymous && _state->localVars && !isNested) {
 		// Execute anonymous functions within the current var frame.
 		for (auto it = _state->localVars->begin(); it != _state->localVars->end(); ++it) {
 			localvars->setVal(it->_key, it->_value);
@@ -334,6 +338,10 @@ void Lingo::popContext(bool aborting) {
 	CFrame *fp = callstack.back();
 	callstack.pop_back();
 
+	// An error can leave values of an expression, they are not the result
+	while (aborting && _state->stack.size() > fp->stackSizeBefore)
+		pop();
+
 	if (_state->stack.size() == fp->stackSizeBefore + 1) {
 		if (!fp->allowRetVal) {
 			debugC(5, kDebugLingoExec, "dropping return value, storing as the result");
@@ -343,23 +351,11 @@ void Lingo::popContext(bool aborting) {
 		}
 	} else if (_state->stack.size() == fp->stackSizeBefore) {
 		if (fp->allowRetVal) {
-			// Don't warn about missing return value if there's an explicit, non-VOID default,
-			// e.g. for factories' mNew method.
-			if (fp->defaultRetVal.type == VOID) {
-				warning("handler %s did not return value", fp->sp.name->c_str());
-			}
+			debugC(5, kDebugLingoExec, "handler %s did not return value", fp->sp.name->c_str());
 			push(fp->defaultRetVal);
 		}
 	} else if (_state->stack.size() > fp->stackSizeBefore) {
-		if (aborting) {
-			// Since we're aborting execution, we should expect that some extra
-			// values are left on the stack.
-			while (_state->stack.size() > fp->stackSizeBefore) {
-				pop();
-			}
-		} else {
-			error("handler %s returned extra %d values", fp->sp.name->c_str(), _state->stack.size() - fp->stackSizeBefore);
-		}
+		error("handler %s returned extra %d values", fp->sp.name->c_str(), _state->stack.size() - fp->stackSizeBefore);
 	} else {
 		error("handler %s popped extra %d values", fp->sp.name->c_str(), fp->stackSizeBefore - _state->stack.size());
 	}
@@ -372,9 +368,12 @@ void Lingo::popContext(bool aborting) {
 	_state->me = fp->retMe;
 
 	// For anonymous functions, copy the local var state back to the parent
-	if (fp->sp.anonymous && fp->retLocalVars) {
+	const bool isNested = g_director->getVersion() >= 400 && !callstack.empty() && callstack.back()->sp.anonymous;
+	if (fp->sp.anonymous && fp->retLocalVars && !isNested) {
 		for (auto it = _state->localVars->begin(); it != _state->localVars->end(); ++it) {
-			fp->retLocalVars->setVal(it->_key, it->_value);
+			// New variables stayed with the caller before 4
+			if (g_director->getVersion() < 400 || fp->retLocalVars->contains(it->_key))
+				fp->retLocalVars->setVal(it->_key, it->_value);
 		}
 	}
 	cleanLocalVars();
@@ -620,6 +619,19 @@ void LC::c_theentitypush() {
 	int entity = g_lingo->readInt();
 	int field  = g_lingo->readInt();
 
+	if ((entity == kTheMenu || entity == kTheMenuItems) && id.type != MENUREF) {
+		Datum menuRef;
+		menuRef.type = MENUREF;
+		menuRef.u.menu = new MenuReference();
+		if (id.type == STRING)
+			menuRef.u.menu->menuIdStr = id.u.s;
+		else
+			menuRef.u.menu->menuIdNum = id.asInt();
+
+		g_lingo->push(g_lingo->getTheEntity(entity, menuRef, field));
+		return;
+	}
+
 	Datum d = g_lingo->getTheEntity(entity, id, field);
 	g_lingo->push(d);
 }
@@ -789,14 +801,17 @@ Datum LC::mapBinaryOp(Datum (*mapFunc)(Datum &, Datum &), Datum &d1, Datum &d2) 
 static bool objectBinaryOp(char op, const Datum &d1, const Datum &d2, Datum &res) {
 	if (d1.type == OBJECT && d1.u.obj->getObjType() == kValueObj && d1.u.obj->binaryOp(op, d1, d2, res))
 		return true;
+
 	const bool isList2 = d2.isArray() || d2.type == PARRAY;
 	if (d1.type == OBJECT && d1.u.obj->getObjType() == kValueObj && isList2) {
 		res = Datum(0);
 		return true;
 	}
+
 	// Lists on the left are calculated by element
 	if (d1.isArray() || d1.type == PARRAY)
 		return false;
+
 	return d2.type == OBJECT && d2.u.obj->getObjType() == kValueObj && d2.u.obj->binaryOp(op, d1, d2, res);
 }
 
@@ -925,6 +940,7 @@ Datum LC::divData(Datum &d1, Datum &d2) {
 		// From D7 on, a text without a number is no error, the result is accidental
 		if (d2.type == STRING && alignedType != FLOAT && g_director->getVersion() >= 700)
 			return Datum(0);
+
 		g_lingo->lingoError("LC::divData(): division by zero");
 		return d1;
 	}
@@ -1003,7 +1019,7 @@ void LC::c_ampersand() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
 
-	Datum res(d1.asString() + d2.asString());
+	Datum res(joinStrings(d1.asString(), d2.asString()));
 	g_lingo->push(res);
 }
 
@@ -1026,9 +1042,10 @@ void LC::c_putbefore() {
 		member->replaceText(start, start, a.asString().decode(Common::kUtf8));
 		return;
 	}
+
 	Datum b = g_lingo->varFetch(var);
 
-	Datum res(a.asString() + b.asString());
+	Datum res(joinStrings(a.asString(), b.asString()));
 	g_lingo->varAssign(var, res);
 }
 
@@ -1036,19 +1053,21 @@ void LC::c_putafter() {
 	Datum var = g_lingo->pop();
 	Datum a = g_lingo->pop();
 	var = getPutTarget(var);
+
 	int start, end;
 	if (TextXtraCastMember *member = g_lingo->getTextXtraRange(var, start, end)) {
 		// Before Director 11.5 text after the member itself does not continue the style of its last character
 		member->replaceText(end, end, a.asString().decode(Common::kUtf8), var.type != CHUNKREF && g_director->getVersion() < 1150);
 		return;
 	}
+
 	Datum b = g_lingo->varFetch(var);
 
 	// text cast members get one more space after a word beyond their end
 	const bool isMissingWord = var.type == CHUNKREF && var.u.cref->type == kChunkWord && var.u.cref->start < 0;
 	const char *space = isMissingWord && g_lingo->isTextXtraRef(var) ? " " : "";
 
-	Datum res(space + b.asString() + a.asString());
+	Datum res(joinStrings(space + b.asString(), a.asString()));
 	g_lingo->varAssign(var, res);
 }
 
@@ -1060,14 +1079,16 @@ void LC::c_concat() {
 	g_lingo->push(res);
 }
 
+// These work with two strings only, other values are not converted. An empty string is in every other one.
 void LC::c_contains() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
 
-	Common::U32String s1 = foldString(d1.asString());
-	Common::U32String s2 = foldString(d2.asString());
-
-	int res = s1.contains(s2) ? 1 : 0;
+	int res = 0;
+	if (d1.isText() && d2.isText()) {
+		const Common::String s2 = d2.asString();
+		res = s2.empty() || findString(d1.asString(), s2) != Common::U32String::npos;
+	}
 
 	g_lingo->push(Datum(res));
 }
@@ -1076,10 +1097,11 @@ void LC::c_starts() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
 
-	Common::U32String s1 = foldString(d1.asString());
-	Common::U32String s2 = foldString(d2.asString());
-
-	int res = s1.substr(0, s2.size()) == s2 ? 1 : 0;
+	int res = 0;
+	if (d1.isText() && d2.isText()) {
+		const Common::U32String s2 = foldString(d2.asString());
+		res = foldString(d1.asString()).substr(0, s2.size()) == s2;
+	}
 
 	g_lingo->push(Datum(res));
 }
@@ -1200,6 +1222,7 @@ Datum LC::chunkRef(ChunkType type, int startChunk, int endChunk, const Datum &sr
 		} else if (startChunk <= (int)str.size()) {
 			exprStartIdx = MIN(startChunk, (int)str.size()) - 1;
 			exprEndIdx = MIN(endChunk, (int)str.size());
+
 			// In older versions put repeats the characters between them
 			if (g_director->getVersion() >= 1100)
 				exprEndIdx = MAX(exprEndIdx, exprStartIdx);
@@ -1314,6 +1337,10 @@ Datum LC::readChunkRef(const Datum &src) {
 	Datum firstWord = g_lingo->pop();
 	Datum lastChar = g_lingo->pop();
 	Datum firstChar = g_lingo->pop();
+
+	// Compiled scripts have "the last word of" and so on in place of the first char
+	if (firstChar.asInt() < -30000 && firstChar.asInt() >= -30000 - kChunkLine)
+		return lastChunk((ChunkType)(-30000 - firstChar.asInt()), src);
 
 	Datum ref = src;
 	if (firstLine.asInt() != 0)
@@ -1432,36 +1459,53 @@ void LC::c_wordToOf() {
 	g_lingo->push(ref.eval());
 }
 
+// Strings and symbols count as true, also empty ones, and up to D8 0.0 as well
+static bool isTrue(const Datum &d) {
+	switch (d.type) {
+	case VOID:
+	case NULLVALUE:
+		return false;
+	case INT:
+	case SPRITEREF:
+		return d.u.i != 0;
+	case FLOAT:
+		return g_director->getVersion() < 850 || d.u.f != 0.0;
+	default:
+		return true;
+	}
+}
+
+static bool isList(const Datum &d) {
+	return d.isArray() || d.type == PARRAY;
+}
+
+static Datum andData(Datum &d1, Datum &d2) {
+	if (isList(d1) || isList(d2))
+		return isList(d1) || d2.isArray() ? LC::mapBinaryOp(andData, d1, d2) : LC::mapBinaryOp(andData, d2, d1);
+	return Datum(isTrue(d1) && isTrue(d2) ? 1 : 0);
+}
+
+static Datum orData(Datum &d1, Datum &d2) {
+	if (isList(d1) || isList(d2))
+		return isList(d1) || d2.isArray() ? LC::mapBinaryOp(orData, d1, d2) : LC::mapBinaryOp(orData, d2, d1);
+	return Datum(isTrue(d1) || isTrue(d2) ? 1 : 0);
+}
+
 void LC::c_and() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
-
-	Datum res((d1.asInt() && d2.asInt()) ? 1 : 0);
-
-	g_lingo->push(res);
+	g_lingo->push(andData(d1, d2));
 }
 
 void LC::c_or() {
 	Datum d2 = g_lingo->pop();
 	Datum d1 = g_lingo->pop();
-
-	Datum res((d1.asInt() || d2.asInt()) ? 1 : 0);
-
-	g_lingo->push(res);
+	g_lingo->push(orData(d1, d2));
 }
 
 void LC::c_not() {
-	// Not returns true when a variable is undefined or is an int and is zero.
-	Datum res;
-	Datum d = g_lingo->pop();
-
-	if ((d.type == INT && d.u.i == 0) || d.type == VOID) {
-		res = Datum(1);
-	} else {
-		res = Datum(0);
-	}
-
-	g_lingo->push(res);
+	const Datum d = g_lingo->pop();
+	g_lingo->push(Datum(isTrue(d) ? 0 : 1));
 }
 
 // Returns -1, 0 or 1 for less, equal or greater, at least one is a list (D7+). Lists of
@@ -1478,6 +1522,10 @@ static int compareListOrder(const Datum &d1, const Datum &d2) {
 	if (isPair && size1 != size2)
 		return size1 < size2 ? -1 : 1;
 
+	// Since D11 an empty list is greater than any other value, and the other way around
+	if (!isPair && g_director->getVersion() >= 1100 && (isList1 ? d1 : d2).isArray() && !(size1 + size2))
+		return 1;
+
 	for (int i = 0; i < MAX(size1, size2); i++) {
 		const Datum a = !isList1 ? d1 : isProp1 ? d1.u.parr->arr[i].v : d1.u.farr->arr[i];
 		const Datum b = !isList2 ? d2 : isProp2 ? d2.u.parr->arr[i].v : d2.u.farr->arr[i];
@@ -1485,6 +1533,7 @@ static int compareListOrder(const Datum &d1, const Datum &d2) {
 		if (order)
 			return order;
 	}
+
 	return 0;
 }
 
@@ -1498,6 +1547,7 @@ Datum LC::compareArrays(Datum (*compareFunc)(Datum, Datum), Datum d1, Datum d2, 
 	// At least one of d1 and d2 must be an array
 	bool d1isArr = d1.isArray() || d1.type == PARRAY;
 	bool d2isArr = d2.isArray() || d2.type == PARRAY;
+
 	// From D6 on, a list is never equal to anything else. The location mode still
 	// needs to compare the entries with a value.
 	if ((g_director->getVersion() >= 600) && compareFunc == LC::eqData && !location && (!(d1isArr && d2isArr))) {
@@ -1578,16 +1628,19 @@ Datum LC::eqData(Datum d1, Datum d2) {
 			// D5 and up is fixed; only check arrays if the sizes are the same.
 			return Datum(0);
 		}
+
 		if (g_director->getVersion() >= 600 && d1isArr && d2isArr) {
 			if ((d1.type == PARRAY) != (d2.type == PARRAY))
 				return Datum(0);
 			if (g_director->getVersion() >= 700)	// The values are compared as in getPos
 				return LC::eqDataStrict(d1, d2);
 		}
+
 		return LC::compareArrays(LC::eqData, d1, d2, false, true);
 	}
 	Datum check;
 	check = d1.equalTo(d2);
+
 	return check;
 }
 
@@ -1607,8 +1660,14 @@ Datum LC::eqDataStrict(Datum d1, Datum d2) {
 	if (d1.type == STRING && d2.type == STRING) {
 		return Datum(*d1.u.s == *d2.u.s ? 1 : 0);
 	}
+
 	if ((d1.type == STRING && d2.type == SYMBOL) || (d1.type == SYMBOL && d2.type == STRING))
 		return Datum(d1.asString() == d2.asString() ? 1 : 0);
+
+	// A number and a string are compared as strings: 1.0 is "1.0000"
+	if ((d1.isNumeric() && d2.type == STRING) || (d1.type == STRING && d2.isNumeric()))
+		return Datum(d1.asString() == d2.asString() ? 1 : 0);
+
 	// Unlike for the operator, VOID is not 0
 	if (d1.isVoid() || d2.isVoid())
 		return Datum(d1.isVoid() && d2.isVoid() ? 1 : 0);
@@ -1622,14 +1681,17 @@ Datum LC::eqDataStrict(Datum d1, Datum d2) {
 		// Before D6, ARRAYs and PARRAYs will do a pointer check, not a contents check
 		if (g_director->getVersion() < 600)
 			return Datum(d1.type == PARRAY ? d2.type == PARRAY && d1.u.parr == d2.u.parr : d2.type != PARRAY && d1.u.farr == d2.u.farr);
+
 		// The names of properties do not matter
 		if (getListSize(d1) != getListSize(d2))
 			return Datum(0);
+
 		for (uint i = 0; i < getListSize(d1); i++) {
 			const Datum &v1 = getListValue(d1, i), &v2 = getListValue(d2, i);
 			if (!(g_director->getVersion() >= 700 ? eqDataStrict(v1, v2) : eqData(v1, v2)).asInt())
 				return Datum(0);
 		}
+
 		return Datum(1);
 	}
 	return LC::eqData(d1, d2);
@@ -1664,6 +1726,7 @@ void LC::c_neq() {
 static bool haveOrder(Datum &d1, Datum &d2) {
 	if (d1.type != OBJECT && d2.type != OBJECT)
 		return true;
+
 	if (g_director->getVersion() < 400) {
 		if (d1.type == OBJECT)
 			d1 = Datum(0);
@@ -1671,15 +1734,26 @@ static bool haveOrder(Datum &d1, Datum &d2) {
 			d2 = Datum(0);
 		return true;
 	}
+
 	if (g_director->getVersion() < 600 && !isScriptObject(d1) && !isScriptObject(d2))
 		return true;
+
 	return (LingoValues::toVector(d1) && LingoValues::toVector(d2)) || (LingoValues::toDate(d1) && LingoValues::toDate(d2));
 }
 
+// A list has no order with an object behind it
+static bool isListBeforeObject(const Datum &d1, const Datum &d2) {
+	return isList(d1) && (d2.type == OBJECT || d2.type == SPRITEREF || d2.isCastRef()) && g_director->getVersion() >= 600;
+}
+
 Datum LC::gtData(Datum d1, Datum d2) {
+	if (isListBeforeObject(d1, d2))
+		return Datum(0);
+
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
 		if (g_director->getVersion() >= 700)
 			return Datum(LC::compareOrder(d1, d2) > 0 ? 1 : 0);
+
 		return LC::compareArrays(LC::gtData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1694,9 +1768,13 @@ void LC::c_gt() {
 }
 
 Datum LC::ltData(Datum d1, Datum d2) {
+	if (isListBeforeObject(d1, d2))
+		return Datum(0);
+
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
 		if (g_director->getVersion() >= 700)
 			return Datum(LC::compareOrder(d1, d2) < 0 ? 1 : 0);
+
 		return LC::compareArrays(LC::ltData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1711,9 +1789,13 @@ void LC::c_lt() {
 }
 
 Datum LC::geData(Datum d1, Datum d2) {
+	if (isListBeforeObject(d1, d2))
+		return Datum(0);
+
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
 		if (g_director->getVersion() >= 700)
 			return Datum(LC::compareOrder(d1, d2) >= 0 ? 1 : 0);
+
 		return LC::compareArrays(LC::geData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1728,9 +1810,13 @@ void LC::c_ge() {
 }
 
 Datum LC::leData(Datum d1, Datum d2) {
+	if (isListBeforeObject(d1, d2))
+		return Datum(0);
+
 	if (d1.isArray() || d2.isArray() || d1.type == PARRAY || d2.type == PARRAY) {
 		if (g_director->getVersion() >= 700)
 			return Datum(LC::compareOrder(d1, d2) <= 0 ? 1 : 0);
+
 		return LC::compareArrays(LC::leData, d1, d2, false, true);
 	}
 	Datum check;
@@ -1873,6 +1959,7 @@ static bool callChunk(const Common::String &name, int nargs, bool allowRetVal) {
 	const Datum text = source.isVarRef() ? source.eval() : source;
 	if (text.type != STRING)
 		source = text;
+
 	if (source.isCastRef()) {
 		const CastMember *member = g_director->getCurrentMovie()->getCastMember(*source.u.cast);
 		if (!member || !(member->isField() || g_lingo->isTextXtraRef(source)))
@@ -1890,6 +1977,7 @@ static bool callChunk(const Common::String &name, int nargs, bool allowRetVal) {
 	Datum value;
 	if (isSet)
 		value = g_lingo->pop();
+
 	bool isValid = true;
 	int range[2] = { 0, 0 };
 	for (int i = indexes - 1; i >= 0; i--) {
@@ -1897,6 +1985,7 @@ static bool callChunk(const Common::String &name, int nargs, bool allowRetVal) {
 		isValid = isValid && index.isNumeric();
 		range[i] = index.type == FLOAT ? (int)round(index.u.f) : index.asInt();
 	}
+
 	const int first = range[0], last = range[1];
 	g_lingo->dropStack(2);
 
@@ -1919,8 +2008,10 @@ static bool callChunk(const Common::String &name, int nargs, bool allowRetVal) {
 		if (!isRef)
 			result = Datum(Common::String(g_lingo->evalChunkRef(result), Common::kUtf8));
 	}
+
 	if (allowRetVal)
 		g_lingo->push(result);
+
 	return true;
 }
 
@@ -1944,6 +2035,7 @@ static bool callListProp(const Common::String &name, int nargs, bool allowRetVal
 	if (source.type == CASTLIBREF && prop.type == SYMBOL && prop.u.s->equalsIgnoreCase("member") && nargs < 4 && g_director->getVersion() >= 1000) {
 		const Datum index = nargs == 3 ? g_lingo->pop() : Datum();
 		g_lingo->dropStack(2);
+
 		if (nargs == 2) {
 			g_lingo->push(Datum(g_lingo->getMembersNum(source.u.i)));
 		} else {
@@ -1951,17 +2043,21 @@ static bool callListProp(const Common::String &name, int nargs, bool allowRetVal
 			g_lingo->push(source);
 			LB::b_member(2);
 		}
+
 		if (!allowRetVal)
 			g_lingo->pop();
 		return true;
 	}
+
 	if (prop.type != SYMBOL)
 		return false;
+
 	if (source.type == CASTREF) {
 		// Only for lists, the rest are chunks and methods
 		CastMember *member = g_director->getCurrentMovie()->getCastMember(*source.u.cast);
 		if (!member || member->_erase || !member->hasProp(*prop.u.s))
 			return false;
+
 		const DatumType type = member->getProp(*prop.u.s).type;
 		if (type != ARRAY && type != PARRAY && type != POINT && type != RECT)
 			return false;
@@ -1986,6 +2082,39 @@ static bool callListProp(const Common::String &name, int nargs, bool allowRetVal
 	LC::call(method, args.size() + 1, allowRetVal && !isSet);
 	if (allowRetVal && isSet)	// D7 compiles the assignment as a function
 		g_lingo->pushVoid();
+
+	return true;
+}
+
+// The properties of the style of texts, and since Director 11.5 those of fields, are
+// also got with member.getProp(#fontSize) and set with member.setProp(#fontSize, 12)
+static bool callStyleProp(CastMember *member, const Common::String &name, int nargs, bool allowRetVal) {
+	const bool isSet = nargs == 3 && name.equalsIgnoreCase("setProp");
+	if (!isSet && !(nargs == 2 && name.equalsIgnoreCase("getProp")))
+		return false;
+	const Datum value = isSet ? g_lingo->pop() : Datum();
+	const Datum prop = g_lingo->pop();
+	g_lingo->dropStack(1);
+
+	Datum result;
+	bool isKnown = false;
+	if (prop.type == SYMBOL) {
+		if (member->isField())
+			isKnown = g_director->getVersion() >= 1150 && (prop.u.s->equalsIgnoreCase("font") || prop.u.s->equalsIgnoreCase("fontSize") ||
+				prop.u.s->equalsIgnoreCase("fontStyle") || prop.u.s->equalsIgnoreCase("color") || prop.u.s->equalsIgnoreCase("foreColor"));
+		else if (member->_type == kCastXtra && member->hasField(kTheText))
+			isKnown = TextXtraCastMember::isStyleProp(*prop.u.s) || (!isSet && (prop.u.s->equalsIgnoreCase("text") || prop.u.s->equalsIgnoreCase("hyperlinks")));
+	}
+
+	if (!isKnown)
+		g_lingo->lingoError(prop.type == SYMBOL ? "Handler not found in object" : "Symbol expected");
+	else if (isSet)
+		member->setProp(*prop.u.s, value);
+	else
+		result = member->getProp(*prop.u.s);
+	if (allowRetVal)
+		g_lingo->push(result);
+
 	return true;
 }
 
@@ -1997,9 +2126,12 @@ static bool callAssetMethod(const Common::String &name, int nargs, bool allowRet
 		CastMember *member = g_director->getCurrentMovie()->getCastMember(*target.u.cast);
 		if (member)
 			funcSym = member->getMethod(name);
+		if (member && funcSym.type == VOIDSYM && callStyleProp(member, name, nargs, allowRetVal))
+			return true;
 	} else if (target.type == SPRITEREF) {
 		if (LB::callSpriteFunction(name, nargs, allowRetVal))
 			return true;
+
 		Sprite *sprite = g_director->getCurrentMovie()->getScore()->getSpriteById(target.u.i);
 		if (sprite && sprite->_cast)
 			funcSym = sprite->_cast->getSpriteMethod(name);
@@ -2009,6 +2141,8 @@ static bool callAssetMethod(const Common::String &name, int nargs, bool allowRet
 
 	if (funcSym.type == VOIDSYM)
 		return false;
+	if (!allowRetVal)
+		g_lingo->_theResult = Datum();	// Like for other Xtras
 	LC::call(funcSym, nargs, allowRetVal);
 	return true;
 }
@@ -2021,12 +2155,15 @@ bool LC::callOwnMethod(const Common::String &name, int nargs, bool allowRetVal) 
 		CoreObject *core = dynamic_cast<CoreObject *>(target.u.obj);
 		if (core && core->call(name, nargs, allowRetVal))
 			return true;
+
 		funcSym = target.u.obj->getMethod(name);
 		break;
 	}
+
 	case CASTREF:
 	case SPRITEREF:
 		return callAssetMethod(name, nargs, allowRetVal);
+
 	case ARRAY:
 	case PARRAY:
 	case POINT:
@@ -2038,6 +2175,7 @@ bool LC::callOwnMethod(const Common::String &name, int nargs, bool allowRetVal) 
 		else if (target.type == RECT && (name.equalsIgnoreCase("inflate") || name.equalsIgnoreCase("intersect") || name.equalsIgnoreCase("map") || name.equalsIgnoreCase("offset") || name.equalsIgnoreCase("union")))
 			funcSym = g_lingo->_builtinFuncs[name];
 		break;
+
 	default:
 		break;
 	}
@@ -2053,16 +2191,19 @@ bool LC::callOwnMethod(const Common::String &name, int nargs, bool allowRetVal) 
 // Members and cast libraries know these commands themselves
 static bool isObjectCommand(const Datum &object, const Common::String &name) {
 	static const char *const memberCommands[] = {
-		"copyToClipBoard", "duplicate", "erase", "findEmpty", "importFileInto", "move",
-		"pasteClipBoardInto", "preLoad", "puppetTransition", "unLoad"
+		"copyToClipBoard", "duplicate", "erase", "findEmpty", "importByteArrayInto", "importFileInto",
+		"move", "pasteClipBoardInto", "preLoad", "puppetTransition", "recordFont", "unLoad"
 	};
+
 	if (object.type == CASTLIBREF)
 		return name.equalsIgnoreCase("save");
+
 	if (object.type == CASTREF) {
 		for (uint i = 0; i < ARRAYSIZE(memberCommands); i++)
 			if (name.equalsIgnoreCase(memberCommands[i]))
 				return true;
 	}
+
 	return false;
 }
 
@@ -2108,6 +2249,7 @@ void LC::call(const Common::String &name, int nargs, bool allowRetVal) {
 			CoreObject *core = dynamic_cast<CoreObject *>(target);
 			if (core && core->call(name, nargs, allowRetVal))
 				return;
+
 			// new() of a timeout object or of an instance of a script sets up that object
 			if ((name.equalsIgnoreCase("birth") || name.equalsIgnoreCase("new")) && target->getObjType() != kValueObj &&
 					!(target->getObjType() == kScriptObj && target->getInheritanceLevel() > 1)) {
@@ -2131,14 +2273,18 @@ void LC::call(const Common::String &name, int nargs, bool allowRetVal) {
 		return;
 	}
 
-	if (nargs > 0 && g_director->getVersion() >= 700 && callAssetMethod(name, nargs, allowRetVal))
+	if (nargs > 0 && (g_director->getVersion() >= 700 || (g_director->getVersion() >= 500 && g_lingo->peek(nargs - 1).type == CASTREF)) && callAssetMethod(name, nargs, allowRetVal))
+		return;
+	if (nargs > 0 && g_director->getVersion() >= 600 && g_director->getVersion() < 700 && g_lingo->peek(nargs - 1).type == SPRITEREF &&
+			LB::callBehaviors(name, nargs, allowRetVal))
 		return;
 
 	// These commands of a member also have a result
 	if (allowRetVal && nargs == 1 && g_director->getVersion() >= 700 && g_lingo->peek(0).type == CASTREF &&
 			(name.equalsIgnoreCase("preload") || name.equalsIgnoreCase("unload"))) {
-		g_lingo->dropStack(1);
-		g_lingo->push(Datum(0));
+		const CastMemberID id = g_lingo->pop().asMemberID();
+		const CastMember *member = g_director->getCurrentMovie()->getCastMember(id);
+		g_lingo->push(Datum(member && !member->_erase ? 0 : LB::getEmptyMemberResult(id, 0)));
 		return;
 	}
 
@@ -2166,6 +2312,7 @@ void LC::call(const Common::String &name, int nargs, bool allowRetVal) {
 	if (!useBuiltin && g_lingo->_state->me.type == OBJECT) {
 		AbstractObject *target = g_lingo->_state->me.u.obj;
 		funcSym = target->getMethod(name);
+
 		// The predefined methods of factories start with an "m", so "put" is the command and not mPut
 		if (funcSym.type == HBLTIN && (target->getObjType() & (kFactoryObj | kXObj)) && !name.hasPrefixIgnoreCase("m"))
 			funcSym = Symbol();
@@ -2267,6 +2414,7 @@ void LC::call(const Symbol &funcSym, int nargs, bool allowRetVal) {
 					nargs++;
 				}
 			}
+
 			// mGet and mPut of factories ignore surplus arguments
 			while (funcSym.type == HBLTIN && target.type == OBJECT && target.u.obj->getObjType() == kFactoryObj &&
 					funcSym.maxArgs >= 0 && nargs > funcSym.maxArgs) {
@@ -2318,6 +2466,10 @@ void LC::call(const Symbol &funcSym, int nargs, bool allowRetVal) {
 		uint stackSizeBefore = g_lingo->_state->stack.size() - nargs;
 		uint callstackSizeBefore = g_lingo->_state->callstack.size();
 
+		// Methods of Xtras, and sound channels are one, set the result even if they have no value
+		if (!allowRetVal && target.type == OBJECT && (target.u.obj->getObjType() == kXtraObj || dynamic_cast<SoundChannelObject *>(target.u.obj)))
+			g_lingo->_theResult = Datum();
+
 		if (target.type != VOID) {
 			// Only need to update the me obj
 			// Pushing an entire stack frame is not necessary
@@ -2354,26 +2506,35 @@ void LC::call(const Symbol &funcSym, int nargs, bool allowRetVal) {
 			} else if (stackSize == stackSizeBefore + 1) {
 				if (!allowRetVal) {
 					Datum extra = g_lingo->pop();
-					// The value of a method nobody takes becomes the result, as with handlers
-					if (extra.type != VOID && target.type != VOID)
+
+					// A value nobody takes becomes the result, as with handlers
+					if (extra.type != VOID || funcSym.type == HBLTIN_LIST || funcSym.type == FBLTIN_LIST)
 						g_lingo->_theResult = extra;
-					else if (extra.type != VOID && funcSym.type != HBLTIN_LIST && funcSym.type != HBLTIN)
+					if (extra.type != VOID && target.type == VOID && funcSym.type != HBLTIN_LIST && funcSym.type != HBLTIN)
 						warning("Builtin '%s' dropping return value: %s", funcSym.name->c_str(), extra.asString(true).c_str());
 				}
 			} else if (stackSize == stackSizeBefore) {
-				if (allowRetVal) {
+				if (!allowRetVal && funcSym.type == HBLTIN_LIST) {
+					g_lingo->_theResult = Datum(0);
+				} else if (allowRetVal) {
 					// After a script error there is none
 					const bool hasError = g_lingo->_abort || (g_lingo->_expectError && g_lingo->_caughtError);
 					if (!hasError && funcSym.type == HBLTIN_LIST) {
 						g_lingo->push(Datum(0));	// Commands which change lists
 						return;
 					}
+
 					if (!hasError && (funcSym.type != CBLTIN || g_director->getVersion() < 1000))
 						g_lingo->lingoError("Builtin '%s' did not return value", funcSym.name->c_str());
 					g_lingo->pushVoid();
 				}
 			} else if (stackSize > stackSizeBefore) {
-				error("Builtin '%s' returned extra %d values", funcSym.name->c_str(), stackSize - stackSizeBefore);
+				// It has left arguments below its value
+				warning("BUILDBOT: Builtin '%s' returned extra %d values", funcSym.name->c_str(), stackSize - stackSizeBefore);
+				const Datum value = g_lingo->pop();
+				g_lingo->dropStack(stackSize - stackSizeBefore - 1);
+				if (allowRetVal)
+					g_lingo->push(value);
 			} else {
 				error("Builtin '%s' popped extra %d values", funcSym.name->c_str(), stackSizeBefore - stackSize);
 			}
@@ -2563,7 +2724,7 @@ void LC::c_fieldref() {
 	if (g_director->getVersion() >= 500)
 		castLib = g_lingo->pop();
 	Datum member = g_lingo->pop();
-	Datum res = g_lingo->toCastMemberID(member, castLib);
+	Datum res = g_lingo->toCastMemberID(member, castLib, kCastText);
 	res.type = FIELDREF;
 	g_lingo->push(res);
 }

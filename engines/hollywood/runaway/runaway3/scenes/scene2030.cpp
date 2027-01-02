@@ -129,24 +129,36 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 	const uint roll = vm._random.getRandomNumber(99);
 	if (item) {
 		if (spot == 3 && (item == kWeight || item == kForceps || item == kIronBar || item == kShackles)) {
+			// Hit the photocopier with a heavy tool.
 			vm.say(27, 0);
-		} else if (!vm._restoredContent || flags[kHospitalPhase]) {
+		} else if (!vm._restoredContent) {
+			// The original registers the remaining item actions but never assigns them to hotspots.
 			vm.refuse();
-		} else if (spot == 4 && item == kWeight) {
-			vm.say(30, 0);
-		} else if (spot == 6 && item == kMachete) {
-			vm.say(28, 0);
-		} else if (spot == 1) {
-			vm.inventoryLine(77, 2 + vm._random.getRandomBit());
-		} else if (spot == 2) {
+		} else if (spot == 1) { // Throw an item into the hallway.
 			if (roll < 30) {
 				vm.inventoryLine(77, 0);
-				if (item == kFlower || item == kBox)
+				if (item == kFlower || item == kBox) // Throw the flower or box into the hallway.
 					vm.inventoryLine(77, 1);
 			} else {
 				vm.inventoryLine(77, roll < 60 ? 4 : 5);
 			}
-		} else if (item == kChips || item == kFunnel) {
+		} else if (spot == 2 && item == kFlashlight) { // Shine the flashlight into the air ducts.
+			vm.say(29, vm.hasItem(kPlans));
+		} else if (spot == 2) { // Throw an item into the air ducts.
+			vm.inventoryLine(77, 2 + vm._random.getRandomBit());
+		} else if (spot == 3 && item == kPlans) { // Photocopy the layout maps.
+			vm.say(24, 0);
+		} else if (spot == 3 && item == kPhotocopy) { // Make another copy of the tattoo.
+			vm.say(25, 0);
+		} else if (spot == 4 && item == kWeight) { // Put the weight back on the scale.
+			vm.say(30, 0);
+		} else if (spot == 6 && item == kMachete) { // Slash the poster with the machete.
+			vm.say(28, 0);
+		} else if (spot == 8 && item == kBowl) { // Fill the bowl at the beverage cart.
+			vm.say(26, 0);
+		} else if (item == kVacuum) { // Vacuum an object in the casino.
+			vm.inventoryLine(83, 0);
+		} else if (item == kChips || item == kFunnel) { // Use the chips or funnel in the casino.
 			vm.inventoryLine(item == kChips ? 78 : 79, vm._random.getRandomBit());
 		} else {
 			vm.refuse();
@@ -154,7 +166,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 		return;
 	}
 	switch (spot) {
-	case 1:
+	case 1: // Look into or return to the hallway.
 		if (look) {
 			vm.say(2, flags[kSeenCasinoExit] && roll >= 40);
 			flags[kSeenCasinoExit] = 1;
@@ -165,7 +177,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 			vm.animate(10, 0, 13, 11);
 		}
 		break;
-	case 2:
+	case 2: // Inspect, open or enter the air vent.
 		if (!look) {
 			tryCasinoHatch(vm);
 		} else if (flags[kCasinoHatch]) {
@@ -176,7 +188,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 			vm.say(4, 0);
 		}
 		break;
-	case 3:
+	case 3: // Inspect the photocopier or copy the tattoo.
 		if (look) {
 			if (!vm.hasItem(kPhotocopy)) {
 				vm.say(5, !flags[kSeenCopier] || roll < 50 ? 0 : roll < 75 ? 1 : 2);
@@ -199,7 +211,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 			copyTattoo(vm);
 		}
 		break;
-	case 4:
+	case 4: // Check or repair the scale.
 		if (!flags[kSeenScales]) {
 			vm.say(7, 0);
 			vm.say(7, 1);
@@ -212,8 +224,8 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 			vm.say(7, 1);
 		}
 		break;
-	case 5:
-	case 9:
+	case 5: // Inspect or take the plastic tube.
+	case 9: // Inspect or take the scale weight.
 		if (look) {
 			vm.say(spot == 5 ? 11 : 9, 0);
 		} else {
@@ -228,7 +240,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 			vm.reachForItem(true);
 		}
 		break;
-	case 6:
+	case 6: // Inspect or tear down the poster.
 		if (look) {
 			vm.say(13, roll < 25 ? 0 : roll < 60 ? 1 : 2);
 		} else if (!flags[kTriedCasinoPoster] || roll < 50) {
@@ -240,7 +252,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 			vm.say(14, 2);
 		}
 		break;
-	case 7:
+	case 7: // Inspect, move or climb onto the poker table.
 		if (look) {
 			vm.say(15, vm._random.getRandomNumber(3));
 		} else {
@@ -252,7 +264,7 @@ void Scene2030::performAction(RunawayEngine &vm, byte spot, Verb verb, byte item
 				vm.speak(1024000);
 		}
 		break;
-	case 8:
+	case 8: // Inspect the beverage cart or take a drink.
 		if (look)
 			vm.say(17, vm._random.getRandomNumber(2));
 		else if (roll < 80)
@@ -294,11 +306,9 @@ ItemCaption Scene2030::itemCaption(const RunawayEngine &vm, byte spot, byte item
 	Common::U32String custom = RunawayScene::itemCaption(vm, spot, item).pattern;
 	if (spot == 3 && (item == kWeight || item == kForceps || item == kIronBar || item == kShackles))
 		custom = vm._strings.caption(3, roomNumber(kCasino), 3, 30);
-	else if (vm._restoredContent && !vm._state.flags[kHospitalPhase] && spot <= 2 && custom.empty())
+	else if (vm._restoredContent && spot <= 2 && custom.empty())
 		custom = vm._strings.caption(3, roomNumber(kCasino), 10, 29 + spot);
-	else if (vm._restoredContent && item == kVacuum && custom.empty())
-		custom = vm._strings.caption(3, roomNumber(kCasino), 10, kVacuum);
-	else if (vm._restoredContent && !vm._state.flags[kHospitalPhase] && custom.empty() && (item == kChips || item == kFunnel))
+	else if (vm._restoredContent && custom.empty() && (item == kVacuum || item == kChips || item == kFunnel))
 		custom = vm._strings.caption(3, roomNumber(kCasino), 10, item);
 	return custom;
 }

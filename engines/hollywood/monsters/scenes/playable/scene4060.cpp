@@ -625,7 +625,6 @@ void Scene4060::runFirstEntrySequence() {
 		spanishDemo ? ARRAYSIZE(kScene4060DemoEntryFrameMap) : 0);
 	_actionOverlayPlayer.setFrame(0);
 	drawPlayableComposite();
-	presentFrame();
 
 	BlockingSequence sequence(*this);
 	sequence.fadeFromBlack();
@@ -677,9 +676,9 @@ void Scene4060::runFirstEntrySequence() {
 
 void Scene4060::runReturnEntrySequence() {
 	setActiveActorPose(kScene4060ReturnRonWorldX, kScene4060ReturnRonWorldY, kScene4060ReturnRonFacing);
+	centerViewportOnActor(_activeActorWorldX);
 	_soundBank0.playSample(5, 100);
 	drawPlayableComposite();
-	presentFrame();
 	fadePaletteFromBlack();
 }
 

@@ -148,8 +148,10 @@ Datum CastMember::getProp(const Common::String &propName) {
 		CastMemberInfo *info = _cast ? getInfo() : nullptr;
 		return Datum(info && info->isLinked() ? 1 : 0);
 	}
+
 	if (g_director->getVersion() >= 700 && propName.equalsIgnoreCase("regPoint") && !hasField(kTheRegPoint))
 		return Datum(getRegistrationOffset());
+
 	Common::String fieldName = Common::String::format("%d%s", kTheCast, propName.c_str());
 	if (g_lingo->_theEntityFields.contains(fieldName)) {
 		return getField(g_lingo->_theEntityFields[fieldName]->field);
@@ -171,6 +173,7 @@ void CastMember::setProp(const Common::String &propName, const Datum &value, boo
 
 bool CastMember::hasField(int field) {
 	switch (field) {
+	case kTheAutoHilite:
 	case kTheBackColor:
 	case kTheCastLibNum:
 	case kTheCastType:
@@ -193,6 +196,7 @@ bool CastMember::hasField(int field) {
 	case kThePurgePriority:
 	case kTheScriptText:
 	case kTheSize:
+	case kTheThumbnail:
 	case kTheType:
 	case kTheWidth:
 		return true;
@@ -210,12 +214,27 @@ Datum CastMember::getField(int field) {
 		warning("CastMember::getField(): CastMember info for %d not found", _castId);
 
 	switch (field) {
+	case kTheAutoHilite:
+		d = _type == kCastButton || (_type == kCastBitmap && castInfo && castInfo->autoHilite) ? 1 : 0;
+		break;
+
 	case kTheBackColor:
 		d = g_director->getColorIndex(getBackColor());
 		break;
 	case kTheCastLibNum:
 		d = _cast->_castLibID;
 		break;
+
+	case kTheThumbnail:
+		// Only the authoring program has them, also those which are set
+		if (g_director->getVersion() >= 1000) {
+			d.type = PICTUREREF;
+			d.u.picture = new PictureReference;
+		} else {
+			d = 0;
+		}
+		break;
+
 	case kTheCastType:
 	case kTheType:
 		d = Common::String(castType2str(_type));
@@ -226,8 +245,7 @@ Datum CastMember::getField(int field) {
 		d.type = SYMBOL;
 		break;
 	case kTheFileName:
-		if (castInfo)
-			d = castInfo->isLinked() ? castInfo->directory + g_director->_dirSeparator + castInfo->fileName : Common::String();
+		d = !castInfo || !castInfo->isLinked() ? Common::String() : castInfo->directory.empty() ? castInfo->fileName : castInfo->directory + g_director->_dirSeparator + castInfo->fileName;
 		break;
 	case kTheForeColor:
 		d = g_director->getColorIndex(getForeColor());
@@ -247,12 +265,15 @@ Datum CastMember::getField(int field) {
 	case kTheModified:
 		d = (int)_isChanged;
 		break;
+
 	case kTheModifiedBy:
 		d = castInfo ? castInfo->modifiedBy : Common::String();
 		break;
+
 	case kTheComments:
 		d = castInfo ? castInfo->comments : Common::String();
 		break;
+
 	case kTheCreationDate:
 	case kTheModifiedDate:
 		if (castInfo) {
@@ -261,9 +282,9 @@ Datum CastMember::getField(int field) {
 				d = LingoValues::getDate(time);
 		}
 		break;
+
 	case kTheName:
-		if (castInfo)
-			d = Datum(castInfo->name);
+		d = castInfo ? castInfo->name : Common::String();
 		break;
 	case kTheMemberNum:
 		d = _castId;
@@ -292,8 +313,7 @@ Datum CastMember::getField(int field) {
 		d = _purgePriority;
 		break;
 	case kTheScriptText:
-		if (castInfo)
-			d = Datum(castInfo->script);
+		d = castInfo ? castInfo->script : Common::String();
 		break;
 	case kTheSize:
 		d = (int)_size;
@@ -314,7 +334,17 @@ void CastMember::setField(int field, const Datum &d) {
 	if (!castInfo)
 		castInfo = _cast->addCastMemberInfo(_castId);
 
+	// Numbers and symbols are not turned into a string
+	if ((field == kTheFileName || field == kTheName || field == kTheScriptText || field == kTheComments) && !d.isText()) {
+		g_lingo->lingoError("String expected");
+		return;
+	}
+
 	switch (field) {
+	case kTheAutoHilite:
+		g_lingo->lingoError("Cannot set this property");
+		return;
+
 	case kTheBackColor:
 		_cast->getCastMember(_castId)->setBackColor(g_director->transformColor(d.asInt()));
 		return;
@@ -328,7 +358,8 @@ void CastMember::setField(int field, const Datum &d) {
 			Common::String filename = getFileName(rawPath);
 			castInfo->fileName = filename;
 			castInfo->isImported = false;
-			castInfo->directory = rawPath.substr(0, MAX((uint)0, rawPath.size() - filename.size() - 1));
+			castInfo->directory = rawPath.substr(0, rawPath.size() > filename.size() ? rawPath.size() - filename.size() - 1 : 0);
+
 			_needsReload = true;
 			setModified(true);
 		}
@@ -343,6 +374,12 @@ void CastMember::setField(int field, const Datum &d) {
 		_hilite = (bool)d.asInt();
 		setModified(true);
 		return;
+
+	case kTheThumbnail:
+		if (d.type != PICTUREREF && !d.isVoid() && !(d.type == INT && d.u.i == 0))
+			g_lingo->lingoError("Invalid parameter");
+		return;
+
 	case kTheName:
 		castInfo->name = d.asString();
 		setModified(true);
@@ -364,25 +401,27 @@ void CastMember::setField(int field, const Datum &d) {
 			ScriptType scriptType = kCastScript;
 			if (_type == kCastLingoScript)
 				scriptType = static_cast<ScriptCastMember *>(this)->_scriptType;
-			_cast->_lingoArchive->replaceCode(*d.u.s, scriptType, _castId);
+			_cast->_lingoArchive->replaceCode(d.asString(), scriptType, _castId);
 		}
 		castInfo->script = d.asString();
+
 		// The compiled one in the file is of the old text
 		castInfo->flags |= kCastInfoScriptChanged;
 		castInfo->scriptId = 0;
 		setModified(true);
 		return;
+
 	case kTheComments:
-		if (d.type != STRING)
-			g_lingo->lingoError("CastMember::setField(): String expected");
-		else if (castInfo)
+		if (castInfo)
 			castInfo->comments = d.asString();
 		return;
+
 	case kTheCreationDate:
 	case kTheModifiedBy:
 	case kTheModifiedDate:
 		g_lingo->lingoError("CastMember::setField(): Cannot set the %s", g_lingo->field2str(field));
 		return;
+
 	case kTheWidth:
 		warning("BUILDBOT: CastMember::setField(): Attempt to set read-only field \"%s\" of cast %d", g_lingo->field2str(field), _castId);
 		return;
@@ -427,6 +466,7 @@ void CastMember::copyMediaSource(const CastMember &source) {
 		_fileCastData = source._fileCastData;
 		_parsedCastData = source._parsedCastData;
 	}
+
 	_isEdited |= source.isEdited();
 	_mediaArchive = source._mediaArchive;
 	_mediaChildren = source._mediaChildren;
@@ -445,8 +485,8 @@ CastMember *CastMember::copyMedia() {
 	return copy;
 }
 
-void CastMember::writeCAStResource(Common::SeekableWriteStream *writeStream) {
-	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES), info(DisposeAfterUse::YES);
+Common::Array<byte> CastMember::getSavedCastData() {
+	Common::MemoryWriteStreamDynamic stream(DisposeAfterUse::YES);
 	writeCastData(&stream);
 	Common::Array<byte> data(stream.getData(), stream.size());
 	if (data == _parsedCastData && !_fileCastData.empty()) {
@@ -457,9 +497,28 @@ void CastMember::writeCAStResource(Common::SeekableWriteStream *writeStream) {
 			if (data[i] == _parsedCastData[i])
 				data[i] = _fileCastData[i];
 		}
+
 		for (uint i = data.size(); i < _fileCastData.size(); i++)
 			data.push_back(_fileCastData[i]);
 	}
+
+	return data;
+}
+
+// The size, the type, and the flags if there are data
+void CastMember::writeVWCREntry(Common::SeekableWriteStream *writeStream) {
+	const Common::Array<byte> data = getSavedCastData();
+	writeStream->writeByte(data.empty() ? 1 : 2 + data.size());
+	writeStream->writeByte(_sourceType != kCastTypeNull ? _sourceType : _type);
+	if (data.empty())
+		return;
+	writeStream->writeByte(_flags1);
+	writeStream->write(data.data(), data.size());
+}
+
+void CastMember::writeCAStResource(Common::SeekableWriteStream *writeStream) {
+	const Common::Array<byte> data = getSavedCastData();
+	Common::MemoryWriteStreamDynamic info(DisposeAfterUse::YES);
 	_cast->writeCastInfo(&info, _castId);
 
 	const uint32 type = _sourceType != kCastTypeNull ? _sourceType : _type;
@@ -469,10 +528,12 @@ void CastMember::writeCAStResource(Common::SeekableWriteStream *writeStream) {
 		writeStream->writeUint16BE(data.size() + 1 + hasFlags);
 		writeStream->writeUint32BE(info.size());
 		writeStream->writeByte(type);
+
 		if (hasFlags)
 			writeStream->writeByte(_flags1);
 		if (!data.empty())
 			writeStream->write(data.data(), data.size());
+
 		writeStream->write(info.getData(), info.size());
 	} else {
 		writeStream->writeUint32BE(type);

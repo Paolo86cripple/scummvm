@@ -111,11 +111,14 @@ void b_value(int nargs);
 
 void b_constrainH(int nargs);
 void b_constrainV(int nargs);
+/** What the commands for members return for an empty place. @param target the number where it would go, or 0 */
+int getEmptyMemberResult(const CastMemberID &id, int target);
 void b_copyToClipBoard(int nargs);
 void b_duplicate(int nargs);
 void b_editableText(int nargs);
 void b_erase(int nargs);
 void b_findEmpty(int nargs);
+void b_importByteArrayInto(int nargs);
 void b_importFileInto(int nargs);
 void b_installMenu(int nargs);
 void b_label(int nargs);
@@ -133,13 +136,16 @@ void b_ramNeeded(int nargs);
 void b_rollOver(int nargs);
 bool callBehaviors(const Common::String &name, int nargs, bool allowRetVal);
 Channel *getBehaviorChannel(const Datum &sprite);
+bool isSymbolChar(Common::u32char_type_t c);
 void b_sendAllSprites(int nargs);
 void b_sendSprite(int nargs);
+void sendXtraMessage(int spriteId, const CastMemberID &memberId, const Common::String &name, const Common::Array<Datum> &args);	// "me" is the sprite
 bool callSpriteFunction(const Common::String &name, int nargs, bool allowRetVal);
 void b_spriteBox(int nargs);
 void b_unLoad(int nargs);
 void b_unLoadCast(int nargs);
 void b_unLoadMovie(int nargs);
+void b_loadPolicyFile(int nargs);
 void b_updateStage(int nargs);
 void b_vwDialogStyle(int nargs);
 void b_vwDisplayCast(int nargs);

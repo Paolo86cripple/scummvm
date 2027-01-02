@@ -25,9 +25,6 @@
 #if defined(USE_OPENGL_GAME)
 
 #include "graphics/opengl/system_headers.h"
-#include "math/glmath.h"
-
-#include "math/glmath.h"
 
 namespace Watchmaker {
 
@@ -38,26 +35,7 @@ void OpenGLRenderer::drawIndexedPrimitivesVBO(PrimitiveType primitiveType, Commo
 
 	assert(primitiveType == PrimitiveType::TRIANGLE);
 
-	float fNearPlane = 1.0f;//5000.0f;
-	float fFarPlane = 15000.0f;
-	float width = 1024;
-	float height = 768;
-
 	glEnable(GL_ALPHA_TEST);
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-	glMatrixMode(GL_PROJECTION);
-	glPushMatrix();
-	glLoadIdentity();
-
-	float fAspect = 60.0f;//curCamera->FovRad;
-	auto perspectiveMatrix = Math::makePerspectiveMatrix(fAspect, width / height, fNearPlane, fFarPlane);
-	glLoadMatrixf(perspectiveMatrix.getData());
-
-	glMatrixMode(GL_MODELVIEW);
-	glPushMatrix();
-
 	glEnable(GL_TEXTURE_2D);
 
 	glBegin(GL_TRIANGLES);
@@ -65,19 +43,13 @@ void OpenGLRenderer::drawIndexedPrimitivesVBO(PrimitiveType primitiveType, Commo
 		uint16 index = faces[i];
 		assert(index <= VBO->_buffer.size());
 		auto &vertex = VBO->_buffer[index];
-		//warning("%d/%d %d: [%f, %f, %f], [%f, %f], [%f, %f]", i, numFaces, index, vertex.x, vertex.y, vertex.z, vertex.u1, vertex.v1, vertex.u2, vertex.v2);
-		//glColor4f((float)i/numFaces, 1.0f, 0.0f, 1.0f);
-		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+		glColor4ub(RGBA_GETRED(vertex.diffuse), RGBA_GETGREEN(vertex.diffuse), RGBA_GETBLUE(vertex.diffuse), RGBA_GETALPHA(vertex.diffuse));
 		glTexCoord2f(vertex.u1, vertex.v1);
 		glVertex3f(vertex.x, vertex.y, -vertex.z);
 	}
 	glEnd();
 
 	glFlush();
-	glPopMatrix();
-	glMatrixMode(GL_PROJECTION);
-	glPopMatrix();
-	glMatrixMode(GL_MODELVIEW);
 }
 
 void OpenGLRenderer::drawPrimitives(PrimitiveType primitiveType, Vertex *vertices, int numPrimitives) {
@@ -176,17 +148,18 @@ void OpenGLRenderer::setRenderState(RenderState state, int value) {
 		setGlFeature(GL_DEPTH_TEST, value);
 		break;
 	case RenderState::ALPHAREF: // ALPHA-func is never changed.
-		glAlphaFunc(GL_ALWAYS, value);
-		// fall through
-		// FIXME: Is this intended?
+		glAlphaFunc(GL_GREATER, value / 255.0f);
+		break;
 	case RenderState::ALPHABLEND:
 		setGlFeature(GL_BLEND, value);
-		break; // TODO
-
+		break;
+	case RenderState::ZWRITE_ENABLE:
+		glDepthMask(value ? GL_TRUE : GL_FALSE);
+		break;
 	case RenderState::LIGHT:
 	case RenderState::CLIP:
 	case RenderState::EXTENT:
-	case RenderState::ZWRITE_ENABLE:
+
 	case RenderState::TEXTUREFACTOR:
 	default:
 		break;

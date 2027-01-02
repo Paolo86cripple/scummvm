@@ -26,6 +26,8 @@
 #include "director/sound.h"
 #include "director/castmember/xtra.h"
 #include "director/lingo/lingo-audiofilter.h"
+#include "director/lingo/lingo-bytearray.h"
+#include "director/lingo/lingo-matrix.h"
 #include "director/lingo/lingo-values.h"
 
 namespace Director {
@@ -48,10 +50,70 @@ enum Status {
 
 // What a script wants to be called
 struct Callback {
-	void call(const Common::Array<Datum> &args) const;
+	Datum call(const Common::Array<Datum> &args, bool hasResult = false) const;
 
 	Common::String handler;
 	Datum object;
+};
+
+// Gives samples to a script as a byte array
+struct ByteCallback {
+	void call(Common::Array<float> &samples, uint count, int bits, int rate, int channels) const;
+
+	Callback callback;
+	bool isWritable = false;	// The script can change them
+};
+
+enum {
+	kMaxChannels = 6
+};
+
+// The numbers of channels at the input and the output of a sound or a mixer, and how loud each one is in the others.
+// Changed with the audio mixer locked.
+class ChannelMap {
+public:
+	Datum getMatrix() const;	// The one which is in use
+	// Returns false for a matrix which cannot be used
+	bool setMatrix(const MatrixObject &matrix);
+	void setToChannels(int count);
+	void start(int channels);
+	// Changes the samples in place, returns the new number of channels
+	int convert(Common::Array<float> &samples, int frames, int channels, int rate);
+
+	int _toChannels = 0;		// 0 is as many as before
+	bool _useMatrix = false;
+	// A row for each input, a column for each output
+	struct Matrix {
+		int rows = 0, columns = 0;
+		float values[kMaxChannels * kMaxChannels] = {};
+	} _matrix;
+
+private:
+	Matrix _newMatrix;	// For the next samples
+	bool _hasNewMatrix = false;
+	bool _isUsed = false;
+	Common::Array<float> _source;
+	Common::Array<float> _delay;	// Of the surround channels
+	uint _delayPos = 0;
+};
+
+// A WAVE file which gets what a sound or a mixer plays, without its own volume. The destructor writes it.
+// shortcut: all of it is in memory before. Matters for movies which record for an hour.
+class WaveWriter {
+public:
+	WaveWriter(const Common::String &path, int bits, int rate, int channels) : _path(path), _bits(bits), _rate(rate), _channels(channels) {}
+	~WaveWriter();
+	void write(const float *samples, int frames, int channels, int rate, double gain);
+
+	const int _rate;
+
+private:
+	const Common::String _path;
+	const int _bits;
+	const int _channels;
+	Common::Array<byte> _data;
+	float _last[kMaxChannels] = {};
+	double _time = 1.0;	// Of the next frame, from the last one on
 };
 
 } // End of namespace MixerXtra
@@ -63,6 +125,8 @@ public:
 
 	// Returns false if there is no sound
 	bool setSource(const Datum &source);
+	void setHandler(const MixerXtra::Callback &handler, const Datum &options);
+	// Returns the samples of more than two channels as those of a mono sound with a higher rate
 	Audio::SeekableAudioStream *openSource();
 	// The options of createSoundObject()
 	void setOptions(const Datum &options);
@@ -80,10 +144,16 @@ public:
 	bool replace(const Datum &source, const Datum &options);
 	bool seek(double time);
 	void setPlayRate(double rate);
+	bool hasScripts() const;	// They get or make samples
+	bool canSave() const;
+	void save(const Common::String &path);	// Without playing it
+	void startSave(const Common::String &path, int bits, int rate, int channels);
 	void idle();
 
-	// Adds the sound to the samples, which are stereo
-	void render(float *samples, int frames, int rate);
+	// Without the mixer
+	void start();
+	// Adds the sound to the samples
+	void render(float *samples, int frames, int channels, int rate);
 
 	MixerCore *_mixer = nullptr;	// Without one it is deleted
 	Common::String _name;
@@ -103,9 +173,14 @@ public:
 	int _volume = 255;
 	bool _isMuted = false;
 	double _playRate = 1.0;
-	int _toChannels = 0;
-	bool _useMatrix = false;
+	MixerXtra::ChannelMap _channels;
 	AudioFilterChain _filters;
+	Common::ScopedPtr<MixerXtra::WaveWriter> _file;
+	int _saveProgress = 0;
+
+	MixerXtra::Callback _source;	// Makes the samples, instead of a member or file
+	MixerXtra::ByteCallback _preFilter;
+	MixerXtra::ByteCallback _postFilter;
 
 	int _mostRecentCuePoint = 0;	// From 1 on
 	double _elapsedTime = 0.0;	// In ms
@@ -113,8 +188,13 @@ public:
 	MixerXtra::Callback _endCallback;
 
 private:
-	void start();
+	// Samples of the stream for each frame, counted as one
+	int getStep() const { return _sourceChannels > 2 ? _sourceChannels : 1; }
 	void openPart(double time);
+	// Returns the number of channels of _output, 0 if it does not play
+	int renderChannels(int frames, int rate);
+	// Returns how many samples there are, all others are 0
+	int readSource(int count, bool &isAtEnd);
 	void addCuePoints(double from, double to, Common::Array<int> &passed) const;
 
 	MixerXtra::Status _status = MixerXtra::kStopped;
@@ -122,11 +202,18 @@ private:
 	bool _hasEnded = false;	// By itself, a script has not been told yet
 
 	Common::ScopedPtr<SoundPartStream> _stream;
+	Common::Array<byte> _sourceData;	// Of the script, not used yet
+	bool _isSourceDone = false;
 	Common::Array<int16> _buffer;
+	Common::Array<float> _input;
 	Common::Array<float> _output;
+	int _sourceChannels = 0;	// _channelCount stays the same when another sound replaces a playing one
 	int64 _fraction = 0;	// Of the place between the two frames, 1 is 65536
-	float _frames[2][2] = {};
+	float _frames[2][MixerXtra::kMaxChannels] = {};
 	double _rateGain = 1.0;
+	int _targetVolume = 255;
+	double _currentVolume = 255.0;	// On its way to the other one
+	double _volumeStep = 0.0;
 
 	Common::Array<CuePoint> _cuePoints;
 	int _cueLoop = 0;		// Up to here the cue points are done
@@ -144,17 +231,21 @@ public:
 	void applyVolume(int volume);
 	MixerXtra::Status getStatus();
 	MixerSound *find(const Common::String &name);
+	void add(const Common::SharedPtr<MixerSound> &sound);
 	void remove(MixerSound *sound);
 
 	// Returns samples with 16 bits, stereo
 	void render(int16 *buffer, int frames);
+	void save(const Common::String &path);	// Without playing it
+	void updateScripts();	// After callbacks or sounds have changed
+	void fillQueue();
 
 	int _bufferSize = 100;	// In ms
+	int getBufferFrames() const { return _sampleRate * MIN(_bufferSize, 10000) / 1000; }	// Movies can set any size
 	int _numBuffersToPreload = 0;
 	int _volume = 255;
 	bool _isMuted = false;
-	int _toChannels = 0;
-	bool _useMatrix = false;
+	MixerXtra::ChannelMap _channels;
 	int _sampleRate = 44100;
 	int _bitDepth = 24;
 	int _channelCount = 2;
@@ -168,10 +259,21 @@ public:
 	uint32 _playedFrames = 0;
 	Audio::AudioStream *_stream = nullptr;	// Belongs to the audio mixer
 	AudioFilterChain _filters;
+	MixerXtra::ByteCallback _preFilter;
+	MixerXtra::ByteCallback _postFilter;
+	Common::ScopedPtr<MixerXtra::WaveWriter> _file;
 	Common::Array<Common::SharedPtr<MixerSound> > _sounds;
 
 private:
+	int mix(int frames);	// Returns the number of channels of _output
+	void mix(int16 *buffer, int frames);
+
 	Common::Array<float> _output;
+	// Scripts cannot run while the audio mixer wants samples. With them all is mixed before, in idle().
+	Common::Array<int16> _queue;
+	uint _queuePos = 0;
+	bool _hasScripts = false;
+	bool _isMixing = false;	// By idle()
 };
 
 // "Mixer" Asset Xtra cast member, D11.5+: plays several sounds as one

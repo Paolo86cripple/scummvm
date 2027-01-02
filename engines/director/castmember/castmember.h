@@ -65,14 +65,23 @@ public:
 	virtual bool isEditable() { return false; }
 	virtual void setEditable(bool editable) {}
 	virtual bool isModified() { return _modified; }
+	virtual bool isTextMember() const { return false; }	// Its size depends on the text
+	bool isTextOrPicture() const { return _type == kCastBitmap || isField() || isTextMember(); }
 	// Drawn in front of the other sprites, whatever its channel is
 	virtual bool isDirectToStage() { return false; }
 	// Goes on while the movie waits for the next frame
 	virtual bool isPlayingInIdle() { return false; }
 	virtual void processMouseDown(Channel *channel) {}
+	// Comes before the scripts, they only get the event if this is true
+	virtual bool handleMouse(Channel *channel, const Common::Point &pos, bool isDown) { return true; }
+	// Before the scripts, for members which look at all keys
+	virtual void trackKey(Channel *channel, const Common::KeyState &key, bool isDown) {}
+	// Tells if the mouse is on the sprite, for members which decide on their own
+	virtual bool getMouseTest(Channel *channel, const Common::Point &pos, bool &isInside) { return false; }
 	// Its sprites can be turned, skewed and flipped. Bitmaps always can
 	virtual bool canBeTurned() { return false; }
 	virtual bool needsReload() { return _needsReload; }
+	void skipReload() { _needsReload = false; }
 	bool isChanged() const { return _isChanged; }
 	bool isField() const { return _type == kCastText || _type == kCastButton; }	// Has a text, a TextCastMember
 	void setModified(bool modified);
@@ -83,6 +92,8 @@ public:
 	virtual void updateWidget(Graphics::MacWidget *widget, Channel *channel) {}
 	virtual void updateFromWidget(Graphics::MacWidget *widget, bool spriteEditable) {}
 	virtual Common::Rect getInitialRect() { return _initialRect; }
+	// A new sprite of the score, before its scripts run. Or the first drawing after a script has set the member
+	virtual void startSprite(Channel *channel) {}
 	// A copy of the picture as 32-bit RGBA, or nullptr. The caller has to free it.
 	virtual Graphics::Surface *getRGBImage() { return nullptr; }
 
@@ -131,6 +142,7 @@ public:
 	// The headers, are common, the _info_ writing is handled by the Cast class, so no worries there
 	// So, the only thing that differs is the _data_, for which we'll have separate implementations for each CastMember
 	void writeCAStResource(Common::SeekableWriteStream *writeStream);
+	void writeVWCREntry(Common::SeekableWriteStream *writeStream);	// Before Director 4
 	virtual void writeCastData(Common::SeekableWriteStream *writeStream);
 	// Whether writeCastData() understands this member for
 	// the movie's version; members without a capable writer keep their
@@ -142,6 +154,7 @@ public:
 	virtual bool isMediaChanged() { return false; }
 	virtual void writeMedia(Common::Array<SavedChunk> &media) {}
 	void keepCastData(const byte *data, uint32 size);
+	Common::Array<byte> getSavedCastData();
 	void copyMediaSource(const CastMember &source);
 	CastMember *copyMedia();
 

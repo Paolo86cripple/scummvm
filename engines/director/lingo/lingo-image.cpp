@@ -45,6 +45,7 @@ private:
 	uint32 combineColors(uint32 s, uint32 d) const;
 	bool useIndexes(bool isAveraging) const;
 	void setup(bool isAveraging);
+	void setupDither(int left, int right);
 
 	uint32 getColor(const ImageObject &image, int x, int y) const;
 	uint32 getSourceIndex(const ImageSpan &column, int y);
@@ -69,11 +70,13 @@ private:
 	uint32 _fore, _back;		// Indexes or colors
 	uint32 _transparent;
 	const byte *_indexes = nullptr;
+	byte _palette[256 * 3];			// Of the destination, when it is dithered
+	Common::ScopedPtr<ColorDither> _dither;
+	int _ditherLeft = 0;
 };
 
 // The last table is kept, as it takes a while to make one
-static const byte *getInverseTable(const ImageObject &image) {
-	byte palette[256 * 3];
+static const byte *getInverseTable(const ImageObject &image, byte *palette) {
 	const int size = 1 << image.getDepth();
 	for (int i = 0; i < size; i++) {
 		const uint32 color = image.getPaletteColor(i);
@@ -81,6 +84,7 @@ static const byte *getInverseTable(const ImageObject &image) {
 		palette[i * 3 + 1] = color >> 8;
 		palette[i * 3 + 2] = color;
 	}
+
 	return g_director->_imageInverseTable.update(palette, size);
 }
 
@@ -222,6 +226,9 @@ uint32 ImageCopier::combineColors(uint32 s, uint32 d) const {
 bool ImageCopier::useIndexes(bool isAveraging) const {
 	if (_dst.getDepth() != 8 || _src.getUseAlpha() || isAveraging || (_options.mask && _options.mask->getDepth() > 1))
 		return false;
+	if (_options.isDithered && !_src.hasSamePalette(_dst))
+		return false;
+
 	switch (_ink) {
 	case kInkTypeCopy:
 		return !_hasColors || _src.getDepth() == 1;
@@ -242,6 +249,7 @@ bool ImageCopier::useIndexes(bool isAveraging) const {
 
 void ImageCopier::setup(bool isAveraging) {
 	_useIndexes = useIndexes(isAveraging);
+
 	if (_useIndexes) {
 		_fore = _options.foreIndex >= 0 ? _options.foreIndex : findIndex(_fore);
 		_back = _options.backIndex >= 0 ? _options.backIndex : findIndex(_back);
@@ -250,6 +258,15 @@ void ImageCopier::setup(bool isAveraging) {
 	} else if (_src.getDepth() == 16) {
 		_transparent = (_back & 0xf8f8f8) | (_back >> 5 & 0x070707);
 	}
+}
+
+void ImageCopier::setupDither(int left, int right) {
+	if (!_options.isDithered || !(_dst.getDepth() == 8 || (_dst.getDepth() == 16 && _src.getDepth() != 16)))
+		return;
+	if (_dst.isIndexed())
+		_indexes = getInverseTable(_dst, _palette);
+	_dither.reset(new ColorDither(right - left, _indexes, _palette));
+	_ditherLeft = left;
 }
 
 uint32 ImageCopier::getColor(const ImageObject &image, int x, int y) const {
@@ -268,6 +285,7 @@ uint32 ImageCopier::getSourceIndex(const ImageSpan &column, int y) {
 			pixel = findIndex(_src.getDepth() < 32 ? getColor(_src, column.start + i, y) : roundColor(getColor(_src, column.start + i, y)));
 		result = MAX(result, pixel);
 	}
+
 	return result;
 }
 
@@ -301,6 +319,7 @@ uint32 ImageCopier::getMask(const ImageSpan &column, int y) const {
 	const int count = _shrinkColumns && mask.getDepth() > 1 ? column.count : 1;
 	if (mask.getDepth() == 16)
 		return 0xffffffff;	// Director ignores it
+
 	if (!mask.isIndexed()) {
 		uint sums[4] = { 0, 0, 0, 0 };
 		for (int i = 0; i < count; i++)
@@ -315,6 +334,7 @@ uint32 ImageCopier::getMask(const ImageSpan &column, int y) const {
 		mask.getPixel(x + i, y, pixel);
 		result = MIN(result, pixel * 255 / ((1 << mask.getDepth()) - 1));
 	}
+
 	return result * 0x01010101;
 }
 
@@ -323,12 +343,15 @@ uint32 ImageCopier::findIndex(uint32 color) {
 	if (_dst.getDepth() == 1)
 		return r + g + b < 47;
 	if (!_indexes)
-		_indexes = getInverseTable(_dst);
+		_indexes = getInverseTable(_dst, _palette);
 	return _indexes[r << 10 | g << 5 | b];
 }
 
 void ImageCopier::store(int x, int y, uint32 color) {
-	_dst.storePixel(x, y, _dst.isIndexed() ? findIndex(roundColor(color)) : color);
+	if (_dither)
+		_dst.storePixel(x, y, _dither->convert(x - _ditherLeft, color));
+	else
+		_dst.storePixel(x, y, _dst.isIndexed() ? findIndex(roundColor(color)) : color);
 }
 
 void ImageCopier::drawPixel(int x, int y, const ImageSpan &column, const ImageSpan &row) {
@@ -337,15 +360,18 @@ void ImageCopier::drawPixel(int x, int y, const ImageSpan &column, const ImageSp
 	if (_useIndexes) {
 		if (!mask)
 			return;
+
 		const uint32 source = getSourceIndex(column, row.start);
 		if (_isTransparent && source == _back)
 			return;
+
 		uint32 pixel = 0;
 		_dst.getPixel(x, y, pixel);
 		if (_ink == kInkTypeBlend)
 			_dst.storePixel(x, y, findIndex(combineColors(_dst.getPaletteColor(source), _dst.getPaletteColor(pixel))));
 		else	// Here black is the largest one
 			_dst.storePixel(x, y, (byte)~combine(~source, ~pixel, ~_fore, ~_back));
+
 		return;
 	}
 
@@ -377,6 +403,12 @@ void ImageCopier::drawPixel(int x, int y, const ImageSpan &column, const ImageSp
 		for (int shift = 0; shift < (_options.mask->isIndexed() ? 32 : 24); shift += 8)
 			result |= mix(component(old, shift), component(color, shift), component(mask, shift)) << shift;
 		store(x, y, result);
+	} else if (_dither) {
+		// The hidden pixels pass on their error as well, with a soft mask that of what is there
+		if (_options.mask->getDepth() == 1)
+			_dither->convert(x - _ditherLeft, color);
+		else
+			store(x, y, old);
 	}
 }
 
@@ -397,10 +429,12 @@ static ImageSpans getSpans(int start, int end, int count, int srcSize, int dstSi
 				size++;
 			}
 		}
+
 		spans[i].start = MIN(pos, end - 1);
 		spans[i].count = CLIP(size, 1, end - spans[i].start);
 		pos += size;
 	}
+
 	return spans;
 }
 
@@ -410,12 +444,14 @@ void ImageCopier::copyRect(const int *dstRect, const int *srcRect) {
 		src[i] = srcRect[i];
 		dst[i] = dstRect[i];
 	}
+
 	const int64 srcSize[2] = { (int64)src[2] - src[0], (int64)src[3] - src[1] }, dstSize[2] = { (int64)dst[2] - dst[0], (int64)dst[3] - dst[1] };
 	if (srcSize[0] <= 0 || srcSize[1] <= 0 || dstSize[0] <= 0 || dstSize[1] <= 0)
 		return;
 
 	if (!clipRect(src, _src.getSurface().w, _src.getSurface().h))
 		return;
+
 	if (_options.mask) {
 		src[0] = MAX(src[0], _options.maskOffsetX);
 		src[1] = MAX(src[1], _options.maskOffsetY);
@@ -432,11 +468,13 @@ void ImageCopier::copyRect(const int *dstRect, const int *srcRect) {
 		if (dst[i] >= dst[i + 2])
 			return;
 	}
+
 	const int fullSrc[2] = { src[2] - src[0], src[3] - src[1] }, fullDst[2] = { dst[2] - dst[0], dst[3] - dst[1] };
 	for (int i = 0; i < 4; i++)
 		clipped[i] = dst[i];
 	if (!clipRect(clipped, _dst.getSurface().w, _dst.getSurface().h))
 		return;
+
 	for (int i = 0; i < 2; i++) {
 		src[i] += (clipped[i] - dst[i]) * srcSize[i] / dstSize[i];
 		src[i + 2] -= (dst[i + 2] - clipped[i + 2]) * srcSize[i] / dstSize[i];
@@ -451,8 +489,11 @@ void ImageCopier::copyRect(const int *dstRect, const int *srcRect) {
 	_averageColumns = _shrinkColumns && !(fullSrc[1] > fullDst[1] && isSharp);
 	setup(_averageRows);
 
+	setupDither(clipped[0], clipped[2]);
+
 	const ImageSpans columns = getSpans(src[0], src[2], clipped[2] - clipped[0], fullSrc[0], fullDst[0], clipped[0] - dst[0]);
 	const ImageSpans rows = getSpans(src[1], src[3], clipped[3] - clipped[1], fullSrc[1], fullDst[1], clipped[1] - dst[1]);
+
 	// shortcut: an overlapping area is copied from the already changed pixels, one by one. Director does it in
 	// blocks which depend on the depth, the ink and the processor. Change it if a movie depends on them.
 	for (uint y = 0; y < rows.size(); y++)
@@ -467,6 +508,7 @@ void ImageCopier::copyQuad(const double *quad, const int *srcRect) {
 		src[i] = srcRect[i];
 	if (!clipRect(src, _src.getSurface().w, _src.getSurface().h))
 		return;
+
 	if (_options.mask) {
 		src[0] = MAX(src[0], _options.maskOffsetX);
 		src[1] = MAX(src[1], _options.maskOffsetY);
@@ -475,7 +517,9 @@ void ImageCopier::copyQuad(const double *quad, const int *srcRect) {
 		if (src[0] >= src[2] || src[1] >= src[3])
 			return;
 	}
+
 	setup(false);
+	setupDither(0, _dst.getSurface().w);
 
 	drawQuad(quad, src, _dst.getSurface().w, _dst.getSurface().h, _options.useFastQuads);
 }
@@ -494,6 +538,7 @@ void ImageObject::copyPixels(const ImageObject &src, const int *dstRect, const i
 			ImageCopier(*this, ImageObject(src), options).copyRect(dstRect, srcRect);
 		else
 			ImageCopier(*this, src, options).copyRect(dstRect, srcRect);
+
 		setModified();
 	}
 }

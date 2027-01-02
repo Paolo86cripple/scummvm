@@ -92,6 +92,7 @@ public:
 	void setSpriteProp(int spriteId, const Common::String &propName, const Datum &value) override;
 	Symbol getSpriteMethod(const Common::String &methodName) override;
 	void runEvents() override;
+	void startSprite(Channel *channel) override;
 
 	// The cameras which a sprite shows
 	typedef Common::Array<W3DView> CameraList;
@@ -113,6 +114,7 @@ public:
 
 private:
 	Graphics::Surface *render(const CameraList &cameras, int width, int height, bool isScaled, bool isAntiAliased = false);
+	Graphics::Surface *renderTransparent(const CameraList &cameras, Graphics::ManagedSurface &mask, bool isAntiAliased);
 	bool prepareRenderer(const CameraList &cameras);
 	bool loadWorld(const Common::Array<byte> &data);
 	void setDefaultProps();

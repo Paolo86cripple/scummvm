@@ -193,7 +193,7 @@ private:
 		Common::Array<Common::Array<Math::Vector2d> > *texCoords;
 	};
 	MeshLists getMeshLists() const;
-	W3DModelResource *getDeformedResource() const;
+	W3DModelResource *getResource() const;
 	W3DMesh *getDeformedMesh() const;	// nullptr if it does not exist any more
 	Datum getNeighbors(uint corner) const;
 	Datum getMeshElement(int prop, uint index) const;
@@ -203,6 +203,7 @@ private:
 	uint getMeshCount(int prop) const;
 	W3DTextureLayer &getLayer(uint index) const;
 	Datum getLayerProp(int prop, uint index);
+	static bool getReference(const Datum &value, uint64 types, const Shockwave3DObject *&obj);
 	void setLayerProp(int prop, uint index, const Datum &value);
 	void setTextureMap(int prop, const Datum &value);
 

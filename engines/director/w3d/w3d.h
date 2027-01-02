@@ -155,7 +155,8 @@ struct W3DTextureLayer {
 	float blendConstant = 0.5f;
 	byte mode = kW3DModeNone;
 	Math::Matrix4 textureTransform, wrapTransform;
-	bool repeat = true;
+	bool repeatU = true, repeatV = true;
+	bool isNormalMapped = false;	// Only kept, reflections look the same with it
 };
 
 enum W3DRenderStyle {
@@ -179,7 +180,7 @@ struct W3DPainter {
 };
 
 struct W3DShader : public W3DItem {
-	const char *type = "standard";	// Or painter, engraver, newsprint, inker
+	const char *type = "standard";	// Or painter, engraver, newsprint, inker, normalMap, parallaxMap
 	Common::String material;
 	Common::Array<W3DTextureLayer> layers;
 
@@ -191,6 +192,7 @@ struct W3DShader : public W3DItem {
 	bool flat = false;
 	bool useDiffuseWithTexture = false;
 	byte multiTexturing = 1;	// Only kept, all layers are drawn in one pass
+	int alphaSort = 0;			// Whether to draw the transparent faces from back to front
 	W3DRenderStyle renderStyle = kW3DRenderFill;
 };
 
@@ -524,6 +526,7 @@ struct W3DNode : public W3DItem {
 	Math::Vector3d pointAtUp = Math::Vector3d(0, 1, 0);
 
 	Common::String resource;		// Light or model resource
+	mutable int parentIndex = -1, resourceIndex = -1;	// Where they were found the last time
 	Common::String style;
 	Common::String shader;
 	uint visibility = 0;			// 1: front, 2: back
@@ -551,12 +554,9 @@ struct W3DNode : public W3DItem {
 	bool isWorldRoot = true;	// Otherwise it is rootNode
 	void setNextView(const W3DView &view);
 
+	// The other modifiers belong to the model resource
 	W3DMotionPlayer keyframePlayer, bonesPlayer;
 	W3DCollision collision;
-	W3DInker inker;
-	W3DSubdivision subdivision;
-	bool hasMeshDeform = false;	// The meshes are the ones of the model resource
-	Common::Array<Common::String> addedModifiers;	// In this order, the ones of the file are before them
 	bool hasLod = false;	// Otherwise the one of the model resource is used
 	W3DLod lod;
 
@@ -649,6 +649,7 @@ struct W3DParticles {
 	bool isGaussian = false;	// Only kept for Lingo, Director does not use it either
 	bool paused = false;
 	bool faceCamera = true, useUpVector = false;
+	byte blendFunction = kW3DLayerBlend;
 	int loop = 1;			// Emits the dead ones again
 	float lifetime = 10;
 	float angle = 180;		// Between the direction and the ones farthest from it
@@ -723,6 +724,16 @@ struct W3DModelResource : public W3DItem {
 	uint32 maxResolution = 0;		// 0 if there is no level of detail
 	bool canSubdivide = true;		// Files can be exported without support for the modifier sds
 
+	// Modifiers of all models with this resource
+	W3DInker inker;
+	W3DSubdivision subdivision;
+	bool hasMeshDeform = false;
+	// All in the order of Director. A model only has the players and collision if
+	// they were also added to itself.
+	Common::Array<Common::String> modifiers;
+	void addModifier(const Common::String &name);
+	bool removeModifier(const Common::String &name);	// False if it is not in the list
+
 private:
 	void buildSide(bool isBack);
 	void buildGlyphs();
@@ -735,6 +746,8 @@ struct W3DPick {
 	uint mesh = 0, face = 0;
 	Math::Vector3d vertices[3];		// Of the face
 	float u = 0, v = 0;				// From the first vertex to the other ones
+
+	Math::Vector3d getPosition() const;
 };
 
 // Two models which touch each other
@@ -783,8 +796,19 @@ public:
 				return i;
 		return -1;
 	}
+	// The same, but it looks at the last place first
+	template<typename T>
+	static int find(const List<T> &items, const Common::String &name, int &last) {
+		if ((uint)last >= items.size() || !items[last]->name.equalsIgnoreCase(name))
+			last = find(items, name);
+		return last;
+	}
 	W3DMaterial *getMaterial(const W3DShader &shader);
 	const W3DMaterial *getMaterial(const W3DShader &shader) const { return const_cast<W3DWorld *>(this)->getMaterial(shader); }
+	W3DModelResource *getModelResource(const W3DNode &node) const {	// nullptr if there is none
+		const int index = find(_modelResources, node.resource, node.resourceIndex);
+		return index >= 0 ? _modelResources[index].get() : nullptr;
+	}
 	bool isInWorld(const W3DNode &node) const;
 	Common::SharedPtr<W3DNode> getRootNode(const W3DNode &camera) const;	// nullptr if there is none
 	// Also true for the node itself

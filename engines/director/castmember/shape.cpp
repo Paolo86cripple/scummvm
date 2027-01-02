@@ -101,6 +101,7 @@ void ShapeCastMember::setForeColor(uint32 fgCol) {
 bool ShapeCastMember::hasField(int field) {
 	switch (field) {
 	case kTheFilled:
+	case kTheLineDirection:
 	case kTheLineSize:
 	case kThePattern:
 	case kTheShapeType:
@@ -118,6 +119,11 @@ Datum ShapeCastMember::getField(int field) {
 	case kTheFilled:
 		d = Datum((bool)_fillType);
 		break;
+
+	case kTheLineDirection:
+		d = Datum(_lineDirection == 6 ? 1 : 0);
+		break;
+
 	case kTheLineSize:
 		d = _lineThickness - 1;
 		break;
@@ -160,6 +166,17 @@ void ShapeCastMember::setField(int field, const Datum &d) {
 		_fillType = d.asInt() ? 1 : 0;
 		_modified = true;
 		return;
+
+	case kTheLineDirection:
+		if (d.type != INT || (d.u.i != 0 && d.u.i != 1)) {
+			g_lingo->lingoError("Cannot set this property");
+			return;
+		}
+
+		_lineDirection = d.u.i ? 6 : 5;	// From the bottom left, or from the top left
+		_modified = true;
+		return;
+
 	case kTheLineSize:
 		_lineThickness = d.asInt() + 1;
 		_modified = true;
@@ -180,12 +197,15 @@ void ShapeCastMember::setField(int field, const Datum &d) {
 			} else if (name.equalsIgnoreCase("line")) {
 				_shapeType = kShapeLine;
 			}
+
 			_modified = true;
 		}
 		break;
+
 	case kTheRect:
 		if (d.type != RECT || g_director->getVersion() < 700)
 			break;
+
 		// Assigned one by one, a reversed rect is allowed
 		_initialRect.left = d.u.farr->arr[0].asInt();
 		_initialRect.top = d.u.farr->arr[1].asInt();
@@ -193,6 +213,7 @@ void ShapeCastMember::setField(int field, const Datum &d) {
 		_initialRect.bottom = d.u.farr->arr[3].asInt();
 		_modified = true;
 		return;
+
 	default:
 		break;
 	}
@@ -215,7 +236,7 @@ Common::String ShapeCastMember::formatInfo() {
 }
 
 bool ShapeCastMember::canWriteCastData() {
-	return _cast->_version >= kFileVer400;
+	return _cast->_version >= kFileVer100;
 }
 
 void ShapeCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
@@ -224,8 +245,9 @@ void ShapeCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {
 	Movie::writeRect(writeStream, _initialRect);
 	writeStream->writeUint16BE(_pattern);
 
-	writeStream->writeByte(g_director->getColorIndex(_fgCol));
-	writeStream->writeByte(g_director->getColorIndex(_bgCol));
+	const byte firstColor = _cast->_version < kFileVer400 ? 128 : 0;	// They are signed there
+	writeStream->writeByte(g_director->getColorIndex(_fgCol) - firstColor);
+	writeStream->writeByte(g_director->getColorIndex(_bgCol) - firstColor);
 
 	writeStream->writeByte(_fillType);
 	writeStream->writeByte(_lineThickness);

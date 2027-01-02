@@ -22,7 +22,7 @@
 #include "common/util.h"
 #include "engines/achievements.h"
 #include "hollywood/runaway/runaway1/scenes/scene4050.h"
-#include "hollywood/runaway/runaway1/strings.h"
+#include "hollywood/runaway/strings.h"
 #include "hollywood/runaway/ui.h"
 
 namespace Hollywood {
@@ -627,7 +627,7 @@ void Scene4050::finishCustomAnimation(uint16 action) {
 		pickUp(7);
 		deferMuseumAction(406);
 		return;
-	case 406:
+	case 406: // Play the crucifix film.
 		startMuseumFilm(kCrucifixFilm);
 		return;
 	case 456: // Finish installing the ruby and approach Susan.

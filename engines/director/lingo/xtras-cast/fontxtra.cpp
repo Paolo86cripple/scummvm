@@ -29,14 +29,18 @@
 #include "director/director.h"
 #include "director/archive.h"
 #include "director/cast.h"
+#include "director/movie.h"
 #include "director/castmember/xtra.h"
 #include "director/lingo/lingo.h"
 #include "director/lingo/lingo-the.h"
 #include "director/lingo/xtras-cast/fontxtra.h"
+#include "director/lingo/xtras-cast/textxtra.h"
 
 namespace Director {
 
 namespace FontXtra {
+
+static const int kFontNotFound = -2147198486;
 
 bool parseXtraData(const Common::Array<byte> &data, Info &info) {
 	Common::MemoryReadStream stream(data.data(), data.size());
@@ -62,6 +66,45 @@ CastMember *createCastMember(Cast *cast, uint16 castId, XtraCastMember *xtra) {
 	return new FontXtraCastMember(cast, castId, *xtra);
 }
 
+// recordFont(member, font [, [#plain, #bold, #italic] [, bitmap sizes [, characters [, name]]]])
+void b_recordFont(int nargs) {
+	Common::Array<Datum> args(nargs);
+	for (int i = nargs - 1; i >= 0; i--)
+		args[i] = g_lingo->pop();
+	FontXtraCastMember *member = nargs && args[0].isCastRef() ? dynamic_cast<FontXtraCastMember *>(g_director->getCurrentMovie()->getCastMember(*args[0].u.cast)) : nullptr;
+	if (!member || nargs < 2 || nargs > 6) {
+		g_lingo->lingoError(member ? "Wrong number of parameters" : "Handler not defined");
+		return;
+	}
+
+	for (int i = 1; i < nargs; i++) {
+		if (args[i].type != (i == 2 || i == 3 ? ARRAY : STRING)) {
+			g_lingo->lingoError("Wrong type");
+			return;
+		}
+	}
+
+	Info info;
+	info.originalName = *args[1].u.s;
+
+	if (nargs > 2) {
+		for (auto &it : args[2].u.farr->arr) {
+			if (it.type == SYMBOL && it.u.s->equalsIgnoreCase("bold"))
+				info.style |= 1;
+			else if (it.type == SYMBOL && it.u.s->equalsIgnoreCase("italic"))
+				info.style |= 2;
+		}
+	}
+
+	if (nargs > 3)
+		for (auto &it : args[3].u.farr->arr)
+			info.bitmapSizes.insert_at(0, it.type == INT ? it.u.i : 0);
+	if (nargs > 4)
+		info.characterSet = *args[4].u.s;	// Director has the zero at its end too
+	info.name = nargs > 5 && !args[5].u.s->empty() ? *args[5].u.s : info.originalName + " *";
+	g_lingo->push(member->record(info) ? 0 : kFontNotFound);
+}
+
 } // End of namespace FontXtra
 
 FontXtraCastMember::FontXtraCastMember(Cast *cast, uint16 castId, XtraCastMember &source)
@@ -76,7 +119,7 @@ FontXtraCastMember::FontXtraCastMember(Cast *cast, uint16 castId, XtraCastMember
 }
 
 FontXtraCastMember::FontXtraCastMember(Cast *cast, uint16 castId, FontXtraCastMember &source)
-		: CastMember(cast, castId), _info(source._info), _data(source._data) {
+		: CastMember(cast, castId), _info(source._info), _data(source._data), _isRecorded(source._isRecorded) {
 	_type = kCastXtra;
 	if (cast == source._cast)
 		_children = source._children;
@@ -85,6 +128,39 @@ FontXtraCastMember::FontXtraCastMember(Cast *cast, uint16 castId, FontXtraCastMe
 
 FontXtraCastMember::~FontXtraCastMember() {
 	removeFont();
+}
+
+// shortcut: characters which are not in the given set are shown too, Director shows a box. Matters if a movie records a part of a font.
+bool FontXtraCastMember::record(const FontXtra::Info &info) {
+	removeFont();
+	_info = info;
+	_isRecorded = _loaded = true;
+	_data.reset();
+	setModified(true);
+
+	Common::ScopedPtr<Common::SeekableReadStream> stream(openSystemFont(info.originalName, getSlant()));
+	if (!stream)
+		_info.name.clear();
+	if (CastMemberInfo *castInfo = _cast->getCastMemberInfo(_castId)) {
+		castInfo->name = _info.name;
+		_cast->rebuildCastNameCache();
+	}
+
+	if (!stream)
+		return false;
+
+	_data.reset(new Common::Array<byte>(stream->size()));
+	stream->read(_data->data(), _data->size());
+	_loaded = false;
+	load();
+
+	return true;
+}
+
+bool FontXtraCastMember::canWriteCastData() {
+	if (_isRecorded)
+		warning("STUB: FontXtraCastMember::canWriteCastData(): Recorded fonts cannot be saved");
+	return !_isRecorded && CastMember::canWriteCastData();
 }
 
 // The font has to be there for all texts, also if nothing asks for its member
@@ -96,17 +172,21 @@ void FontXtraCastMember::load() {
 	for (auto &it : _children) {
 		if (_data || it.tag != MKTAG('X', 'M', 'E', 'D') || !_cast->getArchive()->hasResource(it.tag, it.index))
 			continue;
+
 		Common::ScopedPtr<Common::SeekableReadStreamEndian> stream(_cast->getArchive()->getResource(it.tag, it.index));
 		_data.reset(new Common::Array<byte>(stream->size()));
 		stream->read(_data->data(), _data->size());
 	}
+
 	if (!_data)
 		return;
 
 	Common::MemoryReadStream stream(_data->data(), _data->size());
-	Common::SeekableReadStream *ttf = Graphics::convertPFRToTTF(stream);
+	Common::SeekableReadStream *ttf = _isRecorded ? stream.readStream(stream.size()) : Graphics::convertPFRToTTF(stream);
+
+	// The bitmaps of a recorded font have the widths of its outlines
 	if (ttf)
-		_fontNumber = g_director->_wm->_fontMan->addEmbeddedFont(_info.name, _info.originalName, getSlant(), _info.bitmapSizes, ttf);
+		_fontNumber = g_director->_wm->_fontMan->addEmbeddedFont(_info.name, _info.originalName, getSlant(), _isRecorded ? Common::Array<uint16>() : _info.bitmapSizes, ttf);
 	else
 		warning("FontXtraCastMember::load(): The font '%s' of member %d is broken", _info.name.c_str(), _castId);
 }
@@ -144,6 +224,7 @@ Datum FontXtraCastMember::getProp(const Common::String &propName) {
 	if (propName.equalsIgnoreCase("bitmapSizes")) {
 		if (_info.bitmapSizes.empty())
 			return Datum();
+
 		Datum sizes;
 		sizes.type = ARRAY;
 		sizes.u.farr = new FArray;
@@ -157,6 +238,7 @@ Datum FontXtraCastMember::getProp(const Common::String &propName) {
 		Datum styles;
 		styles.type = ARRAY;
 		styles.u.farr = new FArray;
+
 		for (int i = 0; i < 2; i++) {
 			if (_info.style & (1 << i)) {
 				Datum name(names[i]);
@@ -164,11 +246,13 @@ Datum FontXtraCastMember::getProp(const Common::String &propName) {
 				styles.u.farr->arr.push_back(name);
 			}
 		}
+
 		if (styles.u.farr->arr.empty()) {
 			Datum name("plain");
 			name.type = SYMBOL;
 			styles.u.farr->arr.push_back(name);
 		}
+
 		return styles;
 	}
 
@@ -185,10 +269,12 @@ void FontXtraCastMember::setProp(const Common::String &propName, const Datum &va
 		g_lingo->lingoError("Cannot set this property");
 		return;
 	}
+
 	if (value.type != STRING) {
 		g_lingo->lingoError("Wrong type");
 		return;
 	}
+
 	removeFont();
 	_info.name = value.asString();
 	_loaded = false;

@@ -149,6 +149,13 @@ private:
 class FilterObject;
 class ImageObject;
 
+// The bytes of a pixel for image.getPixels() and setPixels(), D11.5+. The offsets are the ones of the colors, alpha is -1 without one
+struct ImageByteOrder {
+	const char *name;
+	int size;
+	int red, green, blue, alpha;
+};
+
 // The optional parameters of image.copyPixels()
 struct ImageCopyOptions {
 	int ink = kInkTypeCopy;
@@ -158,6 +165,7 @@ struct ImageCopyOptions {
 	int foreIndex = -1;	// If the color was given as one
 	int backIndex = -1;
 	bool useFastQuads = false;
+	bool isDithered = false;	// For images with 8 and 16 bits
 	const ImageObject *mask = nullptr;
 	int maskOffsetX = 0;
 	int maskOffsetY = 0;
@@ -201,6 +209,8 @@ public:
 	// Return false outside of the image
 	bool getPixel(int x, int y, uint32 &pixel) const;
 	bool setPixel(int x, int y, uint32 pixel);
+	// For the ones of getPixels(), 32-bit images only. Missing pixels at the end stay as they are.
+	void setPixels(const byte *data, uint size, const ImageByteOrder &order);
 	bool fill(int left, int top, int right, int bottom, uint32 pixel);
 	void floodFill(int x, int y, uint32 pixel);
 	// The lines are inside of the rectangle. They are left, top, right and bottom.
@@ -283,6 +293,17 @@ Datum getDate(uint32 time);
 ImageObject *toImage(const Datum &d);
 
 Common::Array<Datum> popArgs(int nargs);
+
+// The method setProp(#name, value) of an object
+void m_setProp(int nargs);
+
+Math::Vector3d getMatrixScale(const Math::Matrix4 &matrix);
+// In degrees
+float getAxisAngle(const Math::Matrix4 &matrix, Math::Vector3d &axis);
+// Keeps the position and the scale
+void setRotation(Math::Matrix4 &matrix, const Math::Vector3d &axis, float degrees);
+// The tiny angles the rounding left between the axes. Director does it for each node it shows.
+void removeShear(Math::Matrix4 &matrix);
 
 // The arguments of translate(), rotate() and scale() as a matrix. They are three
 // numbers or a vector, and also a point, an axis and an angle for rotate().

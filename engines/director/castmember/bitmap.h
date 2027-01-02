@@ -71,12 +71,14 @@ public:
 	void getPaletteColors(const byte *&colors, uint &count);
 	PictureReference *getPicture();
 	void setPicture(PictureReference &picture);
+	void trimToMember();
+	static bool keepsBorder(const Graphics::Surface &surface, uint32 fileType);
 	void trimPicture();
 	void trimPicture(const Common::Rect &rect);
-	// For the types of files which Director 7 has added, by their first bytes
-	static Image::ImageDecoder *createWebDecoder(uint32 fileType);
+	// For the types of files which Xtras read, by their first bytes
+	static Image::ImageDecoder *createWebDecoder(uint32 fileType, const Common::Path &path);
 	void fitToPicture();
-	void convertToStage();
+	void convertToStage(bool isDithered = false);
 	void setPicture(Image::ImageDecoder &image, bool adjustSize);
 
 	// For image objects, which read and change it. It has either 8 bits or is

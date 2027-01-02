@@ -44,6 +44,7 @@ MODULE_OBJS = \
 	castmember/filmloop.o \
 	castmember/movie.o \
 	castmember/palette.o \
+	castmember/picture.o \
 	castmember/richtext.o \
 	castmember/script.o \
 	castmember/shape.o \
@@ -58,9 +59,19 @@ MODULE_OBJS = \
 	deskacc/gustavo.o \
 	deskacc/kerry.o \
 	deskacc/lesson.o \
+	flash/bitmap.o \
+	flash/edittext.o \
+	flash/movie.o \
+	flash/player.o \
+	flash/raster.o \
+	flash/script.o \
+	flash/scriptcore.o \
+	flash/scriptmovie.o \
+	flash/sound.o \
 	lingo/lingo.o \
 	lingo/lingo-audiofilter.o \
 	lingo/lingo-builtins.o \
+	lingo/lingo-bytearray.o \
 	lingo/lingo-bytecode.o \
 	lingo/lingo-code.o \
 	lingo/lingo-codegen.o \
@@ -116,6 +127,7 @@ MODULE_OBJS = \
 	lingo/xlibs/d/draw.o \
 	lingo/xlibs/e/ecdctrl.o \
 	lingo/xlibs/e/ednox.o \
+	lingo/xlibs/e/euclid.o \
 	lingo/xlibs/e/eventq.o \
 	lingo/xlibs/f/fadegammadownxcmd.o \
 	lingo/xlibs/f/fadegammaupxcmd.o \
@@ -189,6 +201,7 @@ MODULE_OBJS = \
 	lingo/xlibs/q/qtversionxfcn.o \
 	lingo/xlibs/q/qtvr.o \
 	lingo/xlibs/q/quicktime.o \
+	lingo/xlibs/r/redeyesound.o \
 	lingo/xlibs/r/registercomponent.o \
 	lingo/xlibs/r/remixxcmd.o \
 	lingo/xlibs/r/runninginforeground.o \
@@ -197,6 +210,7 @@ MODULE_OBJS = \
 	lingo/xlibs/s/smallutil.o \
 	lingo/xlibs/s/soundjam.o \
 	lingo/xlibs/s/spacemgr.o \
+	lingo/xlibs/s/speakervol.o \
 	lingo/xlibs/s/stagectl.o \
 	lingo/xlibs/s/stagetc.o \
 	lingo/xlibs/s/stagetocast.o \
@@ -224,10 +238,12 @@ MODULE_OBJS = \
 	lingo/xlibs/y/yasix.o \
 	lingo/xtras-cast/animgifxtra.o \
 	lingo/xtras-cast/assetxtra.o \
+	lingo/xtras-cast/buttonxtra.o \
 	lingo/xtras-cast/cursorxtra.o \
 	lingo/xtras-cast/flashxtra.o \
 	lingo/xtras-cast/fontxtra.o \
 	lingo/xtras-cast/mixerxtra.o \
+	lingo/xtras-cast/popmenuxtra.o \
 	lingo/xtras-cast/shockwave3dservices.o \
 	lingo/xtras-cast/swaxtra.o \
 	lingo/xtras-cast/textformats.o \
@@ -242,9 +258,11 @@ MODULE_OBJS = \
 	lingo/xtras/a/audio.o \
 	lingo/xtras/b/border.o \
 	lingo/xtras/b/budapi.o \
+	lingo/xtras/c/capslock.o \
 	lingo/xtras/d/datetime.o \
 	lingo/xtras/d/directos.o \
 	lingo/xtras/d/directsound.o \
+	lingo/xtras/d/dirmmx.o \
 	lingo/xtras/d/displayres.o \
 	lingo/xtras/d/dmfade.o \
 	lingo/xtras/d/dmpack1.o \
@@ -252,14 +270,18 @@ MODULE_OBJS = \
 	lingo/xtras/d/dmstars.o \
 	lingo/xtras/d/dmwaves.o \
 	lingo/xtras/d/dmxtremepack.o \
+	lingo/xtras/d/draccess.o \
+	lingo/xtras/d/driveletter.o \
 	lingo/xtras/f/fileflex.o \
 	lingo/xtras/f/fileio.o \
 	lingo/xtras/f/fileutil.o \
 	lingo/xtras/f/filextra.o \
 	lingo/xtras/f/filextra4.o \
 	lingo/xtras/f/freeregedit.o \
+	lingo/xtras/f/funcolorbucket.o \
 	lingo/xtras/g/getdir.o \
 	lingo/xtras/g/glu32.o \
+	lingo/xtras/h/havasfile.o \
 	lingo/xtras/j/joystick.o \
 	lingo/xtras/k/keypoll.o \
 	lingo/xtras/l/leechprotectionremovalhelp.o \
@@ -270,13 +292,17 @@ MODULE_OBJS = \
 	lingo/xtras/n/netlingo.o \
 	lingo/xtras/o/openurl.o \
 	lingo/xtras/o/oscheck.o \
+	lingo/xtras/o/osutil.o \
 	lingo/xtras/p/paintx.o \
+	lingo/xtras/p/propsave.o \
 	lingo/xtras/q/qtvrxtra.o \
 	lingo/xtras/r/realmediasupport.o \
 	lingo/xtras/r/registryreader.o \
+	lingo/xtras/r/resolution.o \
 	lingo/xtras/r/resx.o \
 	lingo/xtras/r/rtk.o \
 	lingo/xtras/s/scrnutil.o \
+	lingo/xtras/s/scrnxtra.o \
 	lingo/xtras/s/setmouse.o \
 	lingo/xtras/s/smacker.o \
 	lingo/xtras/s/speechxtra.o \
@@ -286,15 +312,22 @@ MODULE_OBJS = \
 	lingo/xtras/s/staytoonedhigh.o \
 	lingo/xtras/s/staytoonedober.o \
 	lingo/xtras/s/staytoonedtoon.o \
+	lingo/xtras/t/textcruncher.o \
 	lingo/xtras/t/timextra.o \
 	lingo/xtras/u/unzipxtra.o \
+	lingo/xtras/v/v12dbe.o \
 	lingo/xtras/v/vlist.o \
 	lingo/xtras/x/xmlparser.o \
-	lingo/xtras/x/xsound.o
+	lingo/xtras/x/xsound.o \
+	lingo/xtras/z/zipxtra.o
 
 # Shockwave 3D needs a renderer. The same condition is in types.h
 ifdef USE_TINYGL
 MODULE_OBJS += \
+	lingo/xtras-cast/havokfile.o \
+	lingo/xtras-cast/havokxtra.o \
+	lingo/xtras-cast/physicsvalues.o \
+	lingo/xtras-cast/physicsxtra.o \
 	lingo/xtras-cast/shockwave3devents.o \
 	lingo/xtras-cast/shockwave3dobject.o \
 	lingo/xtras-cast/shockwave3dprops.o \
@@ -303,11 +336,13 @@ MODULE_OBJS += \
 	vendor/u3d/IFXHistogramDynamic.o \
 	w3d/w3d.o \
 	w3d/w3dcollision.o \
+	w3d/w3dcontacts.o \
 	w3d/w3dextruder.o \
 	w3d/w3dmerge.o \
 	w3d/w3dmesh.o \
 	w3d/w3dmotion.o \
 	w3d/w3dparticles.o \
+	w3d/w3dphysics.o \
 	w3d/w3dpicking.o \
 	w3d/w3drenderer.o \
 	w3d/w3drenderer_opengl.o \
@@ -317,6 +352,10 @@ MODULE_OBJS += \
 else # create_project cannot handle else and ifdef on the same line
 ifdef USE_OPENGL_GAME
 MODULE_OBJS += \
+	lingo/xtras-cast/havokfile.o \
+	lingo/xtras-cast/havokxtra.o \
+	lingo/xtras-cast/physicsvalues.o \
+	lingo/xtras-cast/physicsxtra.o \
 	lingo/xtras-cast/shockwave3devents.o \
 	lingo/xtras-cast/shockwave3dobject.o \
 	lingo/xtras-cast/shockwave3dprops.o \
@@ -325,11 +364,13 @@ MODULE_OBJS += \
 	vendor/u3d/IFXHistogramDynamic.o \
 	w3d/w3d.o \
 	w3d/w3dcollision.o \
+	w3d/w3dcontacts.o \
 	w3d/w3dextruder.o \
 	w3d/w3dmerge.o \
 	w3d/w3dmesh.o \
 	w3d/w3dmotion.o \
 	w3d/w3dparticles.o \
+	w3d/w3dphysics.o \
 	w3d/w3dpicking.o \
 	w3d/w3drenderer.o \
 	w3d/w3drenderer_opengl.o \

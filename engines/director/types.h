@@ -92,7 +92,8 @@ enum EventHandlerSourceType {
 	kSpriteHandler = 2,
 	kCastHandler = 3,
 	kFrameHandler = 4,
-	kMovieHandler = 5
+	kMovieHandler = 5,
+	kXtraHandler = 6	// The cast member of an Xtra
 };
 
 enum ScriptFlag {
@@ -259,6 +260,9 @@ enum LEvent {
 	kEventRunPropertyDialog,
 
 	kEventCuePassed,
+
+	kEventActivateApplication,
+	kEventDeactivateApplication,
 };
 
 enum TransitionType {
@@ -408,6 +412,7 @@ enum DatumType {
 	LOCALREF,
 	MEDIA,
 	MENUREF,
+	NULLVALUE,	// Where nothing has answered. Not the same as VOID
 	OBJECT,
 	PARRAY,
 	PICTUREREF,

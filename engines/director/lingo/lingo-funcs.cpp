@@ -66,10 +66,12 @@ void Lingo::func_goto(Datum &frame, Datum &movie, bool calledfromgo) {
 		const int target = frame.asInt(), current = score->getCurrentFrameNum();
 		if (target == current)
 			return;
+
 		if (target == current + 1 && g_director->getVersion() >= 700) {
 			score->updateRecordedFrame();
 			return;
 		}
+
 		score->endRecording();
 		score->_resumeRecording = true;
 	}
@@ -158,6 +160,7 @@ void Lingo::func_gotoloop() {
 		warning("Lingo::func_gotoloop(): ignoring go due to disableGoPlayUpdateStage flag");
 		return;
 	}
+
 	debugC(3, kDebugLingoExec, "Lingo::func_gotoloop(): looping frame %d", score->getCurrentFrameNum());
 
 	score->gotoLoop();
@@ -176,6 +179,7 @@ void Lingo::func_gotonext() {
 		warning("Lingo::func_gotonext(): ignoring go due to disableGoPlayUpdateStage flag");
 		return;
 	}
+
 	score->gotoNext();
 	debugC(3, kDebugLingoExec, "Lingo::func_gotonext(): going to next frame %d", score->getNextFrame());
 
@@ -193,6 +197,7 @@ void Lingo::func_gotoprevious() {
 		warning("Lingo::func_gotoprevious(): ignoring go due to disableGoPlayUpdateStage flag");
 		return;
 	}
+
 	score->gotoPrevious();
 	debugC(3, kDebugLingoExec, "Lingo::func_gotoprevious(): going to previous frame %d", score->getNextFrame());
 
@@ -257,10 +262,11 @@ void Lingo::func_play(Datum &frame, Datum &movie) {
 		ref.frameI = _vm->getCurrentMovie()->getScore()->getCurrentFrameNum();
 	}
 
-	// If play is issued from the script channel (not a primary event or menu
-	// handler), play done should return to the next frame.
+	// If play is issued while a frame ends, play done returns to the next frame.
+	// Before Director 7 also while it is entered.
 	// In VideoWorks this depends on how it returns, see b_vwReturn().
-	if (_state->currentChannelId == 0 && _state->currentScriptType != kEventScript && _vm->getCurrentMovie()->getScore()->_version >= kFileVer100)
+	const Score *score = _vm->getCurrentMovie()->getScore();
+	if (score->_version >= kFileVer100 && (score->_frameEvent == kEventExitFrame || (score->_frameEvent == kEventEnterFrame && _vm->getVersion() < 700)))
 		ref.frameI++;
 
 	if (movie.type != VOID && ref.movie.empty()) {
@@ -296,20 +302,7 @@ int Lingo::func_marker(int m) 	{
 	if (!_vm->getCurrentMovie())
 		return 0;
 
-	Window *stage = _vm->getCurrentWindow();
-	Score *score = stage->getCurrentMovie()->getScore();
-	int labelNumber = score->getCurrentLabelNumber();
-	if (m != 0) {
-		if (m < 0) {
-			for (int marker = 0; marker > m; marker--)
-				labelNumber = score->getPreviousLabelNumber(labelNumber);
-		} else {
-			for (int marker = 0; marker < m; marker++)
-				labelNumber = score->getNextLabelNumber(labelNumber);
-		}
-	}
-
-	return labelNumber;
+	return _vm->getCurrentWindow()->getCurrentMovie()->getScore()->getMarkerFrame(m);
 }
 
 uint16 Lingo::func_label(Datum &label) {

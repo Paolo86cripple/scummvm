@@ -48,6 +48,8 @@ SoundCastMember::SoundCastMember(Cast *cast, uint16 castId, SoundCastMember &sou
 	_audio = nullptr;
 	_looping = source._looping;
 	_goesOn = source._goesOn;
+	_fileData = source._fileData;
+
 	if (cast == source._cast)
 		_children = source._children;
 	warning("SoundCastMember(): Duplicating source %d to target %d! This is unlikely to work properly, as the resource loader is based on the cast ID", source._castId, castId);
@@ -67,6 +69,7 @@ Common::String SoundCastMember::formatInfo() {
 void SoundCastMember::load() {
 	if (_loaded && !_needsReload)
 		return;
+
 	_needsReload = false;
 	delete _audio;
 	_audio = nullptr;
@@ -169,11 +172,11 @@ void SoundCastMember::load() {
 
 	if (sndData == nullptr || sndData->size() == 0) {
 		// audio file is linked, load from the filesystem
-		Common::String res = _cast->getLinkedPath(_castId);
-		if (!res.empty()) {
+		Common::String res = _fileData.empty() ? _cast->getLinkedPath(_castId) : Common::String();
+		if (!res.empty() || !_fileData.empty()) {
 
 			debugC(2, kDebugLoading, "****** Loading file '%s', cast id: %d", res.c_str(), sndId);
-			AudioFileDecoder *audio = new AudioFileDecoder(res);
+			AudioFileDecoder *audio = _fileData.empty() ? new AudioFileDecoder(res) : new AudioFileDecoder(_fileData);
 			_audio = audio;
 			if (g_director->getVersion() >= 600 && !audio->readCuePoints(_cuePoints)) {
 				delete _audio;
@@ -205,6 +208,11 @@ void SoundCastMember::load() {
 		delete sndData;
 
 	_loaded = true;
+}
+
+void SoundCastMember::setFileData(const Common::Array<byte> &data) {
+	_fileData = data;
+	_needsReload = true;
 }
 
 void SoundCastMember::cleanLoop() {
@@ -295,7 +303,11 @@ void SoundCastMember::setField(int field, const Datum &d) {
 }
 
 bool SoundCastMember::canWriteCastData() {
-	return _cast->_version >= kFileVer400;
+	if (!_fileData.empty()) {
+		warning("STUB: SoundCastMember::canWriteCastData(): Sounds from byte arrays cannot be saved");
+		return false;
+	}
+	return _cast->_version >= kFileVer100;
 }
 
 void SoundCastMember::writeCastData(Common::SeekableWriteStream *writeStream) {

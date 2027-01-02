@@ -69,10 +69,13 @@ public:
 	const AudioFilterType _type;
 
 private:
+	bool setBytes(const Datum &value);
+	bool setRanges(const Datum &value);
+
 	// Two poles and two zeros
 	struct Section {
 		double a1, a2, b0, b1, b2;
-		double state[2][2];
+		double state[6][2];	// For each channel
 	};
 	// A buffer which is written and read at the same place
 	struct DelayLine {
@@ -102,6 +105,8 @@ private:
 	void processPitchShift(float *samples, int frames);
 
 	Common::Array<double> _values;	// Of the properties, for symbols the index
+	Common::Array<float> _ranges;	// distortionValues, row after row
+	Common::Array<byte> _bytes;
 
 	bool _isChanged = true;	// configure() is needed
 	int _rate = 0;

@@ -56,7 +56,7 @@ static int getOverhang(MacFontRun &run) {
 }
 
 // Adds the lines to the ones which are there already
-static void wrapRun(MacFontRun &run, const Common::U32String &str, int maxWidth, Common::Array<Common::U32String> &lines, Common::Array<bool> &lineContinuations, int initWidth) {
+static void wrapRun(MacFontRun &run, const Common::U32String &str, int maxWidth, Common::Array<Common::U32String> &lines, Common::Array<bool> &lineContinuations, int initWidth, uint32 mode) {
 	// The fonts are indexed by the bytes of the encoded text
 	Common::String encoded;
 	if (run.plainByteMode())
@@ -64,11 +64,11 @@ static void wrapRun(MacFontRun &run, const Common::U32String &str, int maxWidth,
 
 	if (!encoded.empty() && encoded.size() == str.size() && Common::convertToU32String(encoded.c_str(), run.getEncoding()) == str) {
 		Common::Array<Common::String> encodedLines;
-		run.getFont()->wordWrapText(encoded, maxWidth, encodedLines, lineContinuations, initWidth);
+		run.getFont()->wordWrapText(encoded, maxWidth, encodedLines, lineContinuations, initWidth, mode);
 		for (auto &line : encodedLines)
 			lines.push_back(Common::convertToU32String(line.c_str(), run.getEncoding()));
 	} else {
-		run.getFont()->wordWrapText(str, maxWidth, lines, lineContinuations, initWidth);
+		run.getFont()->wordWrapText(str, maxWidth, lines, lineContinuations, initWidth, mode);
 	}
 }
 
@@ -94,6 +94,11 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 		return;
 	}
 
+	if (str.empty()) {
+		// Nothing to add
+		return;
+	}
+
 	// If maxWidth is not restricted (-1 means possibly invalid width), just append and return
 	if (maxWidth == -1) {
 		chunk->text += str;
@@ -112,7 +117,7 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 	const int runWidth = maxWidth - getOverhang(added);
 	D(9, "** chopChunk before wrap \"%s\"", Common::toPrintable(str.encode()).c_str());
 
-	wrapRun(*chunk, str, runWidth, text, lineContinuations, w);
+	wrapRun(*chunk, str, runWidth, text, lineContinuations, w, _wm->_wordWrapMode);
 
 	// All blanks at a line break belong to the upper line, so the rest is wrapped again without them
 	for (uint i = 1; i < text.size(); i++) {
@@ -125,6 +130,7 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 				rest += ' ';
 			rest += text[j];
 		}
+
 		while (!rest.empty() && rest[0] == ' ') {
 			text[i - 1] += ' ';
 			rest.deleteChar(0);
@@ -132,11 +138,12 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 
 		text.resize(i);
 		lineContinuations.resize(i);
+
 		if (rest.empty()) {
 			text.push_back(rest);
 			lineContinuations.push_back(false);
 		} else {
-			wrapRun(*chunk, rest, runWidth, text, lineContinuations, 0);
+			wrapRun(*chunk, rest, runWidth, text, lineContinuations, 0, _wm->_wordWrapMode);
 		}
 	}
 
@@ -168,11 +175,12 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 		Common::Array<MacFontRun> &chunks = _text[curLine].chunks;
 		Common::Array<MacFontRun> word;
 		uint wordLength = 0;
+		uint32 next = str[0];
 
 		for (int i = (int)chunks.size() - 1; i >= 0; i--) {
 			int start = chunks[i].text.size();
-			while (start > 0 && !Common::isSpace(chunks[i].text[start - 1]))
-				start--;
+			while (start > 0 && !Common::isSpace(chunks[i].text[start - 1]) && !canBreakLine(chunks[i].text[start - 1], next, _wm->_wordWrapMode))
+				next = chunks[i].text[--start];
 
 			word.insert_at(0, chunks[i]);
 			word[0].text = chunks[i].text.substr(start);
@@ -183,7 +191,13 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 			if (wordLength == 0)
 				break;
 
-			chunks[i].text = chunks[i].text.substr(0, start - 1);
+			if (Common::isSpace(chunks[i].text[start - 1]))
+				chunks[i].text = chunks[i].text.substr(0, start - 1);
+			else {
+				chunks[i].text = chunks[i].text.substr(0, start);
+				_text[curLine].wordContinuation = true;
+			}
+
 			chunks.resize(i + 1);
 			getLineWidth(curLine, true);
 
@@ -207,7 +221,7 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 			lineContinuations.clear();
 			text.push_back(str.substr(0, fitting));
 			lineContinuations.push_back(true);
-			wrapRun(*chunk, str.substr(fitting), runWidth, text, lineContinuations, 0);
+			wrapRun(*chunk, str.substr(fitting), runWidth, text, lineContinuations, 0, _wm->_wordWrapMode);
 		}
 	}
 
@@ -228,7 +242,7 @@ void MacTextCanvas::chopChunk(const Common::U32String &str, int *curLinePtr, int
 		int last = (int)chunks.size() - 1;
 		while (last > 0 && chunks[last].text.empty())
 			last--;
-		if (last >= 0 && !chunks[last].text.empty() && Common::isSpace(chunks[last].text.lastChar()))
+		if (last >= 0 && !chunks[last].text.empty() && (Common::isSpace(chunks[last].text.lastChar()) || canBreakLine(chunks[last].text.lastChar(), str[0], _wm->_wordWrapMode)))
 			_text[curLine].wordContinuation = true;
 	}
 
@@ -409,20 +423,19 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 
 		while (*s) {
 			bool endOfLine = false;
-			bool fullFormat = false;
 
 			// Scan till next font change or end of line
-			while (*s && *s != '\001') {
+			while (*s) {
 				if (*s == '\r') {
 					s++;
+
+					endOfLine = true;
 
 					if (*s == '\n') // Skip whole '\r\n'
 						s++;
 
 					if (!*s)
 						lineBreakOnLineEnd = true;
-
-					endOfLine = true;
 
 					break;
 				}
@@ -439,44 +452,53 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 					break;
 				}
 
+				if (*s == '\001') {
+					if (*(s+1) != '\001') {
+						break;
+					}
+					// \001\001 -> \001
+					s++;
+				}
+
 				tmp += *s;
 
 				s++;
-			}
-
-			if (*s == '\001')	// If it was \001, skip it
-				s++;
-
-			if (*s == '\001') { // \001\001 -> \001
-				tmp += *s++;
-
-				if (*s)	// Check we reached end of line
-					continue;
 			}
 
 			D(9, "\n** splitString, chunk: \"%s\"", Common::toPrintable(tmp.encode()).c_str());
 
 			// Okay, now we are either at the end of the line, or in the next
 			// chunk definition. That means, that we have to store the previous chunk
-			// Windows text can fill the whole width
-			const int extraWidth = _wm->_fontMan->isWindowsFont(_text[curLine].lastChunk().fontId) ? 1 : 0;
-			int wrapWidth = _maxWidth > 0 ? _maxWidth - indentSize + extraWidth : _maxWidth;
-			if (!_wordWrap)
-				wrapWidth = -1;
-			chopChunk(tmp, &curLine, indentSize, wrapWidth);
 
-			curTextLine = &_text[curLine];
+			// While inside table everything is surrounded by styling anchors, so there is nothing to chop
+			if (!inTable) {
+				// Windows text can fill the whole width
+				const int extraWidth = _wm->_fontMan->isWindowsFont(_text[curLine].lastChunk().fontId) ? 1 : 0;
+				int wrapWidth = _maxWidth > 0 ? _maxWidth - indentSize + extraWidth : _maxWidth;
+				if (!_wordWrap)
+					wrapWidth = -1;
+				chopChunk(tmp, &curLine, indentSize, wrapWidth);
 
-			firstLineIndent = curTextLine->firstLineIndent;
+				curTextLine = &_text[curLine];
+
+				firstLineIndent = curTextLine->firstLineIndent;
+			} else {
+				if (!tmp.empty()) {
+					warning("Ignoring unanchored text while in table mode: \"%s\"", Common::toPrintable(tmp.encode()).c_str());
+				}
+			}
 
 			tmp.clear();
 
 			// If it is end of the line, we're done
-			if (!*s) {
+			if (!*s || endOfLine) {
 				D(9, "** splitString, end of line");
 
 				break;
 			}
+
+			assert(*s == '\001');
+			s++;
 
 			// get format (sync with stripFormat() )
 			if (*s == '\016') {	// human-readable format
@@ -500,8 +522,10 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 
 					s = readHex(&indent, s, 1);
 
-					if (s)
+					if (indent) {
 						indentSize += indent * chunk.fontSize * 2;
+						firstLineIndent = 0;
+					}
 
 					D(9, "** splitString+: fontId: %d, textSlant: %d, fontSize: %d, indent: %d",
 							chunk.fontId, chunk.textSlant, chunk.fontSize,
@@ -523,8 +547,10 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 
 					s = readHex(&indent, s, 1);
 
-					if (s)
+					if (indent) {
 						indentSize -= indent * chunk.fontSize * 2;
+						firstLineIndent = 0;
+					}
 
 					D(9, "** splitString-: fontId: %d, textSlant: %d, fontSize: %d, indent: %d",
 							chunk.fontId, chunk.textSlant, chunk.fontSize,
@@ -701,7 +727,6 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 					s = readHex(&palinfo3, s, 4);
 
 					chunk.setValues(_wm, fontId, textSlant, fontSize, palinfo1, palinfo2, palinfo3);
-					fullFormat = true;
 
 					D(9, "** splitString: fontId: %d, textSlant: %d, fontSize: %d, fg: %04x (from %04x %04x %04x)",
 							fontId, textSlant, fontSize, chunk.fgcolor, palinfo1, palinfo2, palinfo3);
@@ -718,16 +743,8 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 			curTextLine->indent = indentSize;
 			curTextLine->firstLineIndent = firstLineIndent;
 
-			// The next line starts with this format, it must not change the height of this one
-			if (endOfLine && fullFormat)
-				break;
-
 			// Push new formatting
 			curTextLine->chunks.push_back(chunk);
-
-			// If we reached end of paragraph, go to outer loop
-			if (endOfLine)
-				break;
 		}
 
 		// We avoid adding new lines while in table. Recursive cell rendering
@@ -747,6 +764,7 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 			uint lastChunk = curTextLine->chunks.size() - 1;
 			while (lastChunk > 0 && curTextLine->chunks[lastChunk].text.empty())
 				lastChunk--;
+
 			const MacFontRun last = curTextLine->chunks[lastChunk];
 			if (_wordWrap && _maxWidth > 0 && !last.text.empty() && last.text.lastChar() == ' ' && _wm->_fontMan->isWindowsFont(last.fontId) &&
 					getLineWidth(curLine, true) > _maxWidth) {
@@ -756,6 +774,7 @@ const Common::U32String::value_type *MacTextCanvas::splitString(const Common::U3
 				emptyLine.indent = indentSize;
 				emptyLine.paragraphEnd = true;
 				curTextLine->paragraphEnd = false;
+
 				_text.insert_at(++curLine, emptyLine);
 				curTextLine = &_text[curLine];
 			}
@@ -1253,6 +1272,7 @@ int MacTextCanvas::getAlignOffset(int row) {
 		// On the Mac, the blanks at the end of the line do not count
 		if (!isWindowsLine(row)) {
 			width++;
+
 			Common::Array<MacFontRun> &chunks = _text[row].chunks;
 			bool blank = true;
 			for (int i = chunks.size() - 1; i >= 0 && blank; i--) {
@@ -1263,6 +1283,7 @@ int MacTextCanvas::getAlignOffset(int row) {
 				}
 			}
 		}
+
 		alignOffset = MAX<int>(0, _maxWidth - width);
 	} else if (_textAlignment == kTextAlignCenter) {
 		int width = getLineWidth(row);
@@ -1308,6 +1329,8 @@ Common::U32String MacTextCanvas::getTextChunk(int startRow, int startCol, int en
 	startRow = CLIP(startRow, 0, (int)_text.size() - 1);
 	endRow = CLIP(endRow, 0, (int)_text.size() - 1);
 
+	// Whether the last line is requested with the character that ends it
+	const bool withEnd = endCol > getLineCharWidth(endRow) && getLineLength(endRow) > getLineCharWidth(endRow);
 	Common::U32String formatting(""), prevformatting("");
 
 	for (int i = startRow; i <= endRow; i++) {
@@ -1374,6 +1397,7 @@ Common::U32String MacTextCanvas::getTextChunk(int startRow, int startCol, int en
 				res += '\n';
 			else if (!_text[i].paragraphEnd && !_text[i].wordContinuation)
 				res += ' '; // The line was wrapped here
+
 		// We are at the end row, and it could be not completely requested
 		} else if (i == endRow) {
 			for (uint chunk = 0; chunk < _text[i].chunks.size(); chunk++) {
@@ -1420,6 +1444,9 @@ Common::U32String MacTextCanvas::getTextChunk(int startRow, int startCol, int en
 				res += ' '; // The line was wrapped here
 		}
 	}
+
+	if (withEnd)
+		res += Common::U32String(_text[endRow].paragraphEnd ? (newlines ? "\n" : "") : " ");
 
 	return res;
 }

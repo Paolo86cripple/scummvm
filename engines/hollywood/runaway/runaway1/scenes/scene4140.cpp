@@ -22,7 +22,7 @@
 #include "common/textconsole.h"
 #include "common/util.h"
 #include "hollywood/runaway/runaway1/scenes/scene4140.h"
-#include "hollywood/runaway/runaway1/strings.h"
+#include "hollywood/runaway/strings.h"
 
 namespace Hollywood {
 
@@ -154,7 +154,7 @@ bool Scene4140::drawCustomComposite(Graphics::ManagedSurface &viewport) {
 }
 
 void Scene4140::finishCustomAnimation(uint16 action) {
-	if (action == 414) {
+	if (action == 414) { // Wait for the keypad result before leaving the close-up.
 		if (showingResult()) {
 			deferMuseumAction(action);
 			return;

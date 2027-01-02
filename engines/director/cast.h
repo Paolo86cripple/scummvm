@@ -114,7 +114,7 @@ public:
 	void setArchive(Common::SharedPtr<Archive> archive);
 	Common::SharedPtr<Archive> getArchive() const { return _castArchive; };
 	Movie *getMovie() const { return _movie; }
-	void setMovie(Movie *movie) { _movie = movie; }
+	void setMovie(Movie *movie);
 	Common::String getMacName() const { return _macName; }
 	Common::String getCastName() const { return _castName; }
 	void setCastName(const Common::String &name) { _castName = name; }
@@ -140,7 +140,9 @@ public:
 	void loadLingoContext(Common::SeekableReadStreamEndian &stream);
 	void loadExternalSound(Common::SeekableReadStreamEndian &stream);
 	void loadSord(Common::SeekableReadStreamEndian &stream);
-	bool importFileInto(int castId, const Common::Path &path, bool isTrimmed = true, bool isLinked = false, const CastMember *kept = nullptr);
+	bool importFileInto(int castId, const Common::Path &path, bool isTrimmed = true, bool isLinked = false, const CastMember *kept = nullptr, bool isDithered = false);
+	// The content of a file. The type is a file name or only its ending
+	bool importData(int castId, const Common::Array<byte> &data, const Common::String &type);
 	bool setMemberFile(int castId, const Common::String &file);
 	void unlinkMember(int castId);
 	void setLinkedFile(int castId, const Common::String &file);
@@ -228,6 +230,7 @@ public:
 	int _preLoadMode; // no-op, everything is always preloaded
 	Common::Array<int> _castReferences;	// castLib numbers of the casts which members of this one refer to
 	bool _isExternal;
+	Common::String _fileName;	// As Lingo has set it, otherwise empty
 
 	Common::HashMap<uint16, Common::String> _newFonts;	// To be added to the font table of the file
 	FontXPlatformMap _fontXPlatformMap;
@@ -321,6 +324,8 @@ public:
 	/* 100 */ // End of config
 
 private:
+	bool importStream(int castId, Common::SeekableReadStream &file, const Common::Path &path, bool isTrimmed, bool isLinked, const CastMember *kept, bool isDithered = false);
+
 	DirectorEngine *_vm;
 	Lingo *_lingo;
 	Movie *_movie;

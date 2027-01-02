@@ -52,6 +52,23 @@ Archive *DirectorEngine::createArchive() {
 	return new RIFXArchive();
 }
 
+// The detection also finds projectors in folders which only entries of other titles name
+static Common::Path findProjector(const Common::String &name) {
+	Common::Path path = findPath(name);
+	if (!path.empty())
+		return path;
+
+	Common::ArchiveMemberList members;
+	SearchMan.listMatchingMembers(members, Common::Path("*/" + name), true);
+	for (auto &it : members) {
+		const Common::Path found = it->getPathInArchive();
+		if (path.empty() || found.splitComponents().size() < path.splitComponents().size())
+			path = found;
+	}
+
+	return path;
+}
+
 Common::Error Window::loadInitialMovie() {
 	Common::String movie = (_vm->getGameGID() == GID_TESTALL) ? getNextMovieFromQueue().movie : _vm->getEXEName();
 
@@ -67,11 +84,18 @@ Common::Error Window::loadInitialMovie() {
 	}
 	loadINIStream();
 	Common::Path path = findPath(movie);
+	if (path.empty()) {
+		path = findProjector(movie);
+		if (!path.empty())
+			movie = path.toString(g_director->_dirSeparator);
+	}
+
 	if (startOverview(path) && playOverviewColumn()) {
 		movie = _nextMovie.movie;
 		path = Common::Path(movie, g_director->_dirSeparator);
 		_nextMovie.movie.clear();
 	}
+
 	Common::SharedPtr<Archive> mainArchive = g_director->openArchive(path);
 
 	if (!mainArchive) {
@@ -83,7 +107,16 @@ Common::Error Window::loadInitialMovie() {
 
 	// Load multiple-resources based executable file (Projector)
 	Common::String rawEXE = _vm->getRawEXEName();
-	ProjectorArchive *multiArchive = new ProjectorArchive(findPath(rawEXE));
+	ProjectorArchive *multiArchive = new ProjectorArchive(path);
+	if (multiArchive->isProjector()) {
+		if (_vm->getGameGID() != GID_TESTALL)
+			g_director->setPlayList(multiArchive->getPlayList());
+	} else {
+		// The start movie was given, the projector can still have others
+		delete multiArchive;
+		multiArchive = new ProjectorArchive(findProjector(rawEXE));
+	}
+
 	if (multiArchive->isLoaded()) {
 		// A valid projector archive, add to SearchMan
 		SearchMan.add(_vm->getRawEXEName(), multiArchive);
@@ -125,6 +158,7 @@ Common::Error Window::loadInitialMovie() {
 	_currentMovie->setArchive(mainArchive);
 	_currentMovie->getScore()->_skipTransition = true;
 	loadBuiltInXLibs();
+
 	// XLibs are usually loaded in the initial movie.
 	// These may not be present if a --start-movie is specified, so
 	// we sometimes need to load them manually.
@@ -203,6 +237,30 @@ void Window::probeResources(Archive *archive) {
 		}
 	}
 
+	// The Touring Engine of VideoWorks II: "Global Cast", in later versions also
+	// "Sounds" and "Stage", the first movie, " items" and messages
+	if (_vm->getVersion() < 100 && archive->hasResource(MKTAG('M', 'M', 'T', 'E'), 0) && archive->hasResource(MKTAG('S', 'T', 'R', '#'), 121)) {
+		Common::ScopedPtr<Common::SeekableReadStreamEndian> names(archive->getResource(MKTAG('S', 'T', 'R', '#'), 121));
+		const uint num = names->readUint16();
+		Common::String movie;
+
+		for (uint i = 0; i < num; i++) {
+			const Common::String name = decodePlatformEncoding(names->readPascalString());
+			if (i == 0)
+				_sharedCastFilenameHint = name;
+			if (name == " items")
+				break;
+
+			movie = name;
+		}
+
+		const Common::Path moviePath = findMoviePath(movie);
+		if (moviePath.empty())
+			warning("Window::probeResources: Couldn't find the first movie of the tour: %s", movie.c_str());
+		else
+			_nextMovie.movie = moviePath.toString(g_director->_dirSeparator);
+	}
+
 	if (g_director->getPlatform() == Common::kPlatformMacintosh) {
 		// Load any fonts from the projector resource fork
 		_vm->_wm->_fontMan->loadFonts(archive->getPathName());
@@ -240,6 +298,17 @@ void Window::probeResources(Archive *archive) {
 		}
 		delete resFork;
 	}
+}
+
+void DirectorEngine::setPlayList(const Common::StringArray &movies) {
+	_isProjector = true;
+	_playList = movies;
+	if (!_playList.empty())
+		_playList.remove_at(0);
+}
+
+Common::String DirectorEngine::getNextProjectorMovie() {
+	return _playList.empty() ? Common::String() : _playList.remove_at(0);
 }
 
 void DirectorEngine::addArchiveToOpenList(const Common::Path &path) {
@@ -328,7 +397,7 @@ Archive *DirectorEngine::loadEXE(const Common::Path &movie) {
 		// ownership handed to RIFFArchive
 		exeStream = nullptr;
 	} else {
-		Common::WinResources *exe = Common::WinResources::createFromEXE(movie);
+		Common::WinResources *exe = Common::WinResources::createFromEXE(exeStream);
 		if (!exe) {
 			debugC(5, kDebugLoading, "DirectorEngine::loadEXE(): Failed to open EXE '%s'", movie.toString().c_str());
 			delete exeStream;
@@ -612,6 +681,11 @@ void Window::loadXtrasFromPath() {
 	Common::ArchiveMemberList targets;
 	SearchMan.listMatchingMembers(targets, Common::Path("xtras/*"), true);
 	SearchMan.listMatchingMembers(targets, Common::Path("*/xtras/*"), false);
+
+	const Common::Path folder = Common::Path(g_director->getEXEName(), g_director->_dirSeparator).getParent();
+	if (folder.numComponents() > 1)
+		SearchMan.listMatchingMembers(targets, folder.join("xtras/*"), true);
+
 	for (auto &it : targets) {
 		if (it->isDirectory())
 			continue;
@@ -626,11 +700,11 @@ void Window::loadStartMovieXLibs() {
 	}
 }
 
-// The XObjects in Director and the Player for Mac, movies use them without openXLib.
+// The XObjects in Director 2 to 5 and the Player for Mac, movies use them without openXLib.
 // Projectors list them, but movies can also be played without one.
 void Window::loadBuiltInXLibs() {
 	const int version = g_director->getVersion();
-	if (g_director->getPlatform() != Common::kPlatformMacintosh || version < 200 || version >= 500)
+	if (g_director->getPlatform() != Common::kPlatformMacintosh || version < 200 || version >= 600)
 		return;
 
 	g_lingo->openXLib("FileIO", kXObj, Common::Path());
@@ -694,6 +768,12 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 
 	// Check whether we got a 'PJ' tag while ignoring the version and accounting for endianness
 	if (((tag & 0xffff0000) != MKTAG('P','J', 0, 0)) && ((tag & 0x0000ffff) != MKTAG(0, 0, 'J','P'))) {
+		// The projectors for 68k begin with the container
+		if (tag == MKTAG('R', 'I', 'F', 'X')) {
+			stream->skip(4);
+			_isProjector = stream->readUint32BE() == MKTAG('A', 'P', 'P', 'L');
+		}
+
 		debugC(5, kDebugLoading, "ProjectorArchive::loadArchive(): Projector Tag not found");
 		return false;
 	}
@@ -705,6 +785,15 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 		bigEndian = true;
 		rifxOffset = SWAP_BYTES_32(rifxOffset);
 	}
+
+	_isProjector = true;
+	const bool isDirector4 = tag == MKTAG('P', 'J', '9', '3') || tag == MKTAG('3', '9', 'J', 'P');
+	stream->seek(off + (isDirector4 ? 32 : 8));
+	const uint32 flags = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
+
+	// The Mac projectors before version 7 have the flags in a resource, their header has 0 here
+	const bool isOldMac = off == 0 && (isDirector4 || tag == MKTAG('P', 'J', '9', '5'));
+	const bool playsEveryMovie = !isOldMac && (flags & 1);
 
 	stream->seek(rifxOffset);
 	tag = stream->readUint32BE();
@@ -748,7 +837,7 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 	}
 
 	// Jump to the actual dict block and parse it
-	if (!stream->seek(dictOff)) {
+	if (dictOff > (uint32)stream->size() || !stream->seek(dictOff)) {
 		warning("BUILDBOT: ProjectorArchive::loadArchive(): Incorrect dict offset (0x%x)", dictOff);
 		return false;
 	}
@@ -758,24 +847,32 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 	stream->seek(dictOff + 24);
 	uint32 cnt = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
 
-	uint8 offsetDict = bigEndian ? 2 : 0;
 	bool oBigEndian = bigEndian;
 
 	// For 16-bit win projector
 	if (cnt > 0xFFFF) {
 		cnt = SWAP_BYTES_32(cnt);
-		offsetDict = 2;
 		bigEndian = true;
 	}
 
 	debugC(1, kDebugLoading, "Dict off: 0x%x, size: 0x%x, cnt: %d", dictOff, size, cnt);
 
-	uint32 pt = (cnt * 8) + (64 - offsetDict);
+	// The names are behind the list of keys, both begin with a header
+	stream->seek(dictOff + 8);
+	uint32 pt = 16 + (bigEndian ? stream->readUint32BE() : stream->readUint32LE());
+	if (cnt > (uint32)stream->size() || dictOff + pt + 18 > (uint32)stream->size()) {
+		warning("ProjectorArchive::loadArchive(): Incorrect dict at 0x%x", dictOff);
+		return false;
+	}
+
+	stream->seek(dictOff + pt + 16);
+	pt += bigEndian ? stream->readUint16BE() : stream->readUint16LE();	// 18, or 20 since D7
+
 	Common::StringArray arr(cnt);
 
 	for (uint32 i = 0; i < cnt; i++) {
 		// if this fails it likely means that the dict was invalid.
-		if (!stream->seek(dictOff + pt, SEEK_SET)) {
+		if (dictOff + pt > (uint32)stream->size() || !stream->seek(dictOff + pt, SEEK_SET)) {
 			warning("ProjectorArchive::loadArchive(): Incorrect entry name offset (0x%x)", dictOff + pt);
 			return false;
 		}
@@ -799,8 +896,15 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 	for (uint32 i = 0; i < cnt; i++) {
 		if (found) {
 			stream->seek(filesMap + i * kMapEntrySize + 8);
-			stream->seek(bigEndian ? stream->readUint32BE() : stream->readUint32LE());
+			const uint32 offset = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
+			if (offset > (uint32)stream->size()) {
+				warning("ProjectorArchive::loadArchive(): Incorrect offset of file %d (0x%x)", i, offset);
+				return false;
+			}
+
+			stream->seek(offset);
 		}
+
 		tag = stream->readUint32BE();
 		size = bigEndian ? stream->readUint32BE() : stream->readUint32LE();
 
@@ -815,11 +919,24 @@ bool ProjectorArchive::loadArchive(Common::SeekableReadStream *stream) {
 		entry.size = size + 8;
 		_files[path] = entry;
 
+		const uint32 type = stream->readUint32BE();
+		stream->seek(-4, SEEK_CUR);
+		if (type == MKTAG('M', 'V', '9', '3') || type == MKTAG('3', '9', 'V', 'M') || type == MKTAG('F', 'G', 'D', 'M') || type == MKTAG('M', 'D', 'G', 'F')) {
+			if (_playList.empty() || playsEveryMovie)
+				_playList.push_back(path.toString(g_director->_dirSeparator));
+			else if (isOldMac && _playList.size() == 1)
+				warning("STUB: ProjectorArchive::loadArchive(): The option to play every movie is in the resource 'PJst'");
+		}
+
+		// The map has the place of the next one, and the last one can be without its padding
+		if (found || i == cnt - 1)
+			continue;
+
 		// Align size for the next seek.
 		size += (size % 2);
 
 		// if this fails it suggests something is either wrong with the dict or the file itself.
-		if (!stream->seek(size, SEEK_CUR)) {
+		if (stream->pos() + size > stream->size() || !stream->seek(size, SEEK_CUR)) {
 			warning("ProjectorArchive::loadArchive(): Could not read next block (0x%x) Prev Block(0x%x : %d)",
 			        entry.offset + entry.size, entry.offset, entry.size);
 			return false;

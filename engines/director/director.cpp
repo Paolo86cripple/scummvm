@@ -233,7 +233,16 @@ Window *DirectorEngine::getFrontWindow() const {
 				front = window;
 		}
 	}
+
 	return front;
+}
+
+Window *DirectorEngine::getActiveWindow() const {
+	for (auto &it : _windowList) {
+		if (it->getMacWindow()->isActive())
+			return it;
+	}
+	return _stage->getMacWindow()->isActive() ? _stage : nullptr;
 }
 
 void DirectorEngine::forgetWindow(Window *window) {
@@ -241,9 +250,21 @@ void DirectorEngine::forgetWindow(Window *window) {
 		if (it == window)
 			return;
 	}
+
+	const bool wasActive = window->isShown() && window->getMacWindow()->isActive();
 	window->setVisible(false, true);
+	if (wasActive && getVersion() >= 1000)
+		window->activateNext();
 	window->getSoundManager()->stopSoundsOf(window);
 	_windowsToForget.push_back(window);
+}
+
+Window *DirectorEngine::findWindow(const Common::String &name) {
+	for (auto &it : _lingo->_windowList.u.farr->arr) {
+		if (it.type == OBJECT && it.u.obj->getObjType() == kWindowObj && static_cast<Window *>(it.u.obj)->getName().equalsIgnoreCase(name))
+			return static_cast<Window *>(it.u.obj);
+	}
+	return name.equalsIgnoreCase("Stage") ? _stage : nullptr;
 }
 
 bool DirectorEngine::isWindowRegistered(Window *window) const {
@@ -267,12 +288,29 @@ void DirectorEngine::setCurrentWindow(Window *window) {
 	_currentWindow = window;
 }
 
+// Director 7 brought its own classes of characters to the Mac.
+// Director 11 uses them on all systems, but lost those of most kanji
+void DirectorEngine::updateWordWrapMode() {
+	_wm->_wordWrapMode = Graphics::kWordWrapOnExplicitNewLines;
+	if (_version >= 1100 || (getLanguage() == Common::JA_JPN && (_version >= 700 || getPlatform() == Common::kPlatformWindows)))
+		_wm->_wordWrapMode |= Graphics::kWordWrapJapanese;
+	else if (getLanguage() == Common::JA_JPN)
+		_wm->_wordWrapMode |= Graphics::kWordWrapJapaneseMacOS;
+	if (_version >= 1100)
+		_wm->_wordWrapMode |= Graphics::kWordWrapJapaneseNoKanji;
+}
+
 void DirectorEngine::setVersion(uint16 version) {
 	if (version == _version)
 		return;
 
 	debug("Switching to Director v%d", version);
 	_version = version;
+	updateWordWrapMode();
+
+	// The version of the first movie can be known only now. The result starts with 0 before Director 6
+	if (_lingo->_theResult.type == VOID || (_lingo->_theResult.type == INT && _lingo->_theResult.u.i == 0))
+		_lingo->_theResult = version < 600 ? Datum(0) : Datum();
 	_stage->initOptions();
 	_wm->setBackgroundWindow(_stage->getMacWindow(), _version >= 500);
 	_lingo->reloadBuiltIns();
@@ -331,6 +369,7 @@ Common::Error DirectorEngine::run() {
 	}
 
 	_wm = new Graphics::MacWindowManager(_wmMode, &_director3QuickDrawPatterns, getLanguage(), _pixelformat);
+	updateWordWrapMode();
 	_wm->setEngine(this);
 
 	gameQuirks(_gameDescription->desc.gameId, _gameDescription->desc.platform);
@@ -413,6 +452,13 @@ Common::Error DirectorEngine::run() {
 		g_lingo->switchStateFromWindow();
 		loop = _currentWindow->step();
 
+		// The stage hears that it is not active any more before the window which took its place
+		if (loop && getVersion() >= 1000 && _stage->getCurrentMovie() && !_stage->frozenLingoStateCount()) {
+			Common::Queue<LingoEvent> &events = _stage->getCurrentMovie()->_inputEventQueue;
+			if (!events.empty() && events.front().event == kEventDeactivateWindow)
+				g_lingo->processEvents(events, true);
+		}
+
 		if (loop) {
 			for (auto &it : _windowList) {
 				setCurrentWindow(it);
@@ -442,6 +488,7 @@ Common::Error DirectorEngine::run() {
 		uint32 idle = _stage->getIdleTime();
 		for (auto &it : _windowList)
 			idle = MIN(idle, it->getIdleTime());
+
 		g_director->delayMillis(idle);
 #ifdef USE_IMGUI
 		// For performance reasons, disable the renderer callback if the ImGui debug flag isn't set

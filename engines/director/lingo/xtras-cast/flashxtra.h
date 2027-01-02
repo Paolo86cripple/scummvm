@@ -22,6 +22,7 @@
 #ifndef DIRECTOR_LINGO_XTRAS_CAST_FLASHXTRA_H
 #define DIRECTOR_LINGO_XTRAS_CAST_FLASHXTRA_H
 
+#include "director/flash/player.h"
 #include "director/lingo/xtras-cast/assetxtra.h"
 
 namespace Director {
@@ -62,37 +63,26 @@ void m_flashStop(int nargs);
 void m_flashStream(int nargs);
 void m_flashTellTarget(int nargs);
 
-struct FlashFrame {
-	Common::String label;
-	Common::Array<byte> actions;
-};
-
-struct FlashMovie {
-	uint32 size = 0;		// Without compression
-	Common::Rect32 rect;	// In twips
-	double frameRate = 0;
-	int frameCount = 0;		// As the header says
-	uint32 backgroundColor = 0xffffff;
-	Common::Array<FlashFrame> frames;
-};
-
-// Where the main timeline of a sprite is. Frames are counted from 0
 struct FlashSpriteState : public AssetSpriteState {
-	int frame = -1;		// Nothing was shown yet
-	bool isPlaying = true;
+	Common::SharedPtr<Flash::Movie> movie;	// Which the player shows
+	Flash::Player player;
+	bool isPaused = false;	// With all its sprites
+	bool isWaiting = false;	// It was paused at the start
+	bool isButtonHeld = false;
+	bool wasButton = false, wasLeft = false;	// At the last click: a button was there, or it was released outside of it
+	Common::Point mousePos;	// Where the movie saw the mouse last
 	bool isRewound = false;
 	uint rewindStep = 0;
 	uint32 nextTime = 0;
 	uint step = 0;
-	DatumHash variables;	// Set from Lingo
+	Common::SharedPtr<Flash::Clip> target;	// Of tellTarget, or null
 	bool hasAutoTab = true;
 	int propDirectAccess = 0;
 };
 
 } // End of namespace AssetXtra
 
-// shortcut: only the main timeline runs, without pictures, sound and most of the actions.
-// This has to change when there is a player for Flash movies
+// shortcut: nobody can type into texts, and Lingo cannot use the objects of a movie
 class FlashCastMember : public AssetXtraCastMember {
 public:
 	FlashCastMember(Cast *cast, uint16 castId, XtraCastMember &source, const AssetXtra::AssetInfo *asset) : AssetXtraCastMember(cast, castId, source, asset) {}
@@ -101,7 +91,13 @@ public:
 	CastMember *duplicate(Cast *cast, uint16 castId) override { return (CastMember *)(new FlashCastMember(cast, castId, *this)); }
 
 	void load() override;
-	void runEvents() override { _step++; }
+	void runEvents() override;
+	bool isModified() override;
+	bool isDirectToStage() override { return _props["directToStage"].asInt() != 0; }
+	bool canBeTurned() override { return true; }
+	bool handleMouse(Channel *channel, const Common::Point &pos, bool isDown) override;
+	void trackKey(Channel *channel, const Common::KeyState &key, bool isDown) override;
+	bool getMouseTest(Channel *channel, const Common::Point &pos, bool &isInside) override;
 
 	bool hasProp(const Common::String &propName) override;
 	Datum getProp(const Common::String &propName) override;
@@ -115,23 +111,37 @@ public:
 	// Goes on to the frame of this moment
 	AssetXtra::FlashSpriteState &update(Channel *channel);
 	void play(Channel *channel);
+	void stop(Channel *channel, bool isSilent);
 	void rewind(Channel *channel);
 	void goToFrame(Channel *channel, int frame);
-	void runActions(Channel *channel, int frame, int depth = 0);
-	int findLabel(const Common::String &label) const;	// Or -1
+	void callFrame(Channel *channel, int frame);
+	int findLabel(Channel *channel, const Common::String &label);	// Or -1
+	Common::String getVariable(Channel *channel, const Common::String &path);
+	void setVariable(Channel *channel, const Common::String &path, const Common::String &value);
+	Datum getFlashProperty(Channel *channel, const Common::String &path, int property);	// Numbered as in Flash::clipProperties
+	void setFlashProperty(Channel *channel, const Common::String &path, int property, const Datum &value);
 	Datum convertPoint(Channel *channel, const Datum &point, bool isToStage);
-	const AssetXtra::FlashMovie &getMovie() { load(); return _movie; }
+	enum Hit { kHitNothing, kHitPicture, kHitButton };
+	Hit hitTest(Channel *channel, const Common::Point &pos);
+	const Flash::Movie &getMovie() { load(); return *_movie; }
 
 	Common::String _error;	// The symbol for getError()
 
 protected:
 	void fitToContent() override;
+	Graphics::Surface *getImage() override;
 	AssetXtra::AssetSpriteState *createState() override;
 
 private:
-	AssetXtra::FlashMovie _movie;
+	Common::SharedPtr<Flash::Clip> findButton(AssetXtra::FlashSpriteState &state, Channel *channel, const Common::Point &pos, bool *isOnPicture = nullptr);
+	void pressButton(AssetXtra::FlashSpriteState &state, Channel *channel, const Common::Point &pos, bool isDown);
+	void trackMovie(AssetXtra::FlashSpriteState &state, Channel *channel, const Common::Point &pos, bool isDown);
+	void openLinks(AssetXtra::FlashSpriteState &state, Channel *channel);
+	void moveMouse(AssetXtra::FlashSpriteState &state, Channel *channel);
+	Graphics::Surface *render(Flash::Player &player, const AssetXtra::ShapeView &view);
+
+	Common::SharedPtr<Flash::Movie> _movie{new Flash::Movie()};
 	uint _step = 0;		// Counts the steps of the playhead
-	bool _isActionReported = false;
 };
 
 } // End of namespace Director

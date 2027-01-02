@@ -74,6 +74,7 @@ public:
 	bool _refMode;
 
 	Common::HashMap<Common::String, VarType, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> *_methodVars;
+	Common::Array<Common::String> *_methodGlobals;	// Declared in the current handler
 
 	bool _hadError;
 
@@ -137,6 +138,8 @@ private:
 
 public:
 	// lingo-preprocessor.cpp
+	// Whether names in scripts can have Japanese characters
+	static bool hasJapaneseNames();
 	Common::U32String codePreprocessor(const Common::U32String &code, LingoArchive *archive, ScriptType type, CastMemberID id, uint32 flags);
 	MethodHash prescanMethods(const Common::U32String &code);
 

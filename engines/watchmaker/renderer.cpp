@@ -29,6 +29,7 @@
 #include "math/glmath.h"
 #include "watchmaker/3d/geometry.h"
 #include "watchmaker/3d/math/llmath.h"
+#include "watchmaker/3d/render/opengl_renderer.h"
 #include "watchmaker/fonts.h"
 #include "watchmaker/game.h"
 #include "watchmaker/globvar.h"
@@ -43,6 +44,12 @@ namespace Watchmaker {
 Renderer::Renderer(WGame *game, sdl_wrapper *wrapper) : _2dStuff(this), sdl(wrapper), _game(game) {
 	_workDirs = &game->workDirs;
 	_fonts = &game->_fonts;
+	g_renderer = new OpenGLRenderer();
+}
+
+Renderer::~Renderer() {
+	delete g_renderer;
+	g_renderer = nullptr;
 }
 
 // blitter info
@@ -51,8 +58,6 @@ gTexture        gScreenBuffer;
 
 void Renderer::initGL() {
 	auto windowInfo = this->getScreenInfos();
-	// Cut'n paste from https://www.libsdl.org/release/SDL-1.2.15/docs/html/guidevideoopengl.html
-	float ratio = (float)windowInfo.width / windowInfo.height;
 
 	glShadeModel(GL_SMOOTH);
 
@@ -69,6 +74,14 @@ void Renderer::initGL() {
 	glEnable(GL_ALPHA_TEST);
 	glAlphaFunc(GL_GREATER, 0.0f);
 
+	// Colour is texture * vertex colour, alpha is just the texture value.
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_TEXTURE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_PRIMARY_COLOR);
+	glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_TEXTURE);
+
 	glClearColor(0, 0, 0, 0);
 	glViewport(0, 0, windowInfo.width, windowInfo.height);
 
@@ -78,8 +91,7 @@ void Renderer::initGL() {
 	glMatrixMode(GL_MODELVIEW);
 	glLoadIdentity();
 
-	auto perspectiveMatrix = Math::makePerspectiveMatrix(60.0, ratio, 1.0, 1024.0);
-	glLoadMatrixf(perspectiveMatrix.getData());
+	setProjectionMatrix(windowInfo.width, windowInfo.height, 54.0f, 90.0f, 20000.0f);
 }
 
 void Renderer::setVirtualScreen(unsigned int dimX, unsigned int dimY) {
@@ -143,8 +155,6 @@ void Renderer::setCurCameraViewport(t3dF32 fov, uint8 sup) {
 	t3dCurCamera->NearClipPlane = fov;
 	t3dCurCamera->FarClipPlane = 89000.0f;
 
-	warning("TODO: Set projection matrix");
-
 	setProjectionMatrix((float)(sx),
 	                    (float)(sy),
 	                    fov,
@@ -158,12 +168,10 @@ void Renderer::setCurCameraViewport(t3dF32 fov, uint8 sup) {
 	t3dV3F v3(screenSpaceToCameraSpace(0.0f, (t3dF32)sy));
 	t3dV3F v4(screenSpaceToCameraSpace((t3dF32)sx, (t3dF32)sy));
 
-#if 0
 	t3dPlaneNormal(&ClipPlanes[LEFTCLIP],   &c0, &v1, &v3);
 	t3dPlaneNormal(&ClipPlanes[RIGHTCLIP],  &c0, &v4, &v2);
 	t3dPlaneNormal(&ClipPlanes[TOPCLIP],    &c0, &v2, &v1);
 	t3dPlaneNormal(&ClipPlanes[BOTTOMCLIP], &c0, &v3, &v4);
-#endif
 }
 
 void Renderer::showFrame() {
@@ -209,43 +217,29 @@ void Renderer::printText(const char *s, unsigned int dst, FontKind font, FontCol
 	gPrintText(*_game, s, dst, src, f->table, x, y);
 }
 
-bool Renderer::setProjectionMatrix(float width, float height, float fAspect, float fNearPlane, float fFarPlane) {
-	// Not sure if fAspect is Y here though
+bool Renderer::setProjectionMatrix(float width, float height, float fov, float fNearPlane, float fFarPlane) {
 	glMatrixMode(GL_PROJECTION);
-	_nearPlane = fNearPlane;
-	_projectionMatrix = Math::makePerspectiveMatrix(fAspect, width / height, fNearPlane, fFarPlane);
+
+	// fov is the horizontal field of view, in degrees
+	float right = fNearPlane * tan(fov * M_PI / 360.0);
+	float top = right * height / width;
+	_projectionMatrix = Math::makeFrustumMatrix(-right, right, -top, top, fNearPlane, fFarPlane);
 	glLoadMatrixf(_projectionMatrix.getData());
 
 	glMatrixMode(GL_MODELVIEW);
 	return false;
 }
 
-Math::Vector3d vector3Matrix4Mult(Math::Vector3d &vec, const Math::Matrix4 &m) {
-	// Since the query functions return a 4x4 Matrix, but we only really care
-	// about the 3D vector, we make our own version of the Vector-Matrix mult.
-	// In practice we could perhaps introduce an operator* in Vector4d, but
-	// since the w component is un-interesting that would be 4 unnecessary mults.
-	const float *d = m.getData();
-	return Math::Vector3d(vec.x() * d[0] + vec.y() * d[3] + vec.z() * d[6],
-	                      vec.x() * d[1] + vec.y() * d[4] + vec.z() * d[7],
-	                      vec.x() * d[2] + vec.y() * d[5] + vec.z() * d[8]);
-}
-
 Math::Vector3d Renderer::screenSpaceToCameraSpace(float x, float y) {
-	unsigned int width, height, bpp;
+	auto windowInfo = getScreenInfos();
 
-	rGetScreenInfos(&width, &height, &bpp);
-
-	auto matrix = _projectionMatrix;
-	matrix.inverse();
-
-	Math::Vector3d v;
-	v.x() = (x - width / 2) / (width / 2);
-	v.y() = -(y - height / 2) / (height / 2);
-	v.z() = 1.0f;
-	Math::Vector3d d = vector3Matrix4Mult(v, matrix);
-
-	return Math::Vector3d(d.x(), d.y(), d.z() - _nearPlane);
+	float screenX = 2.0f * x / windowInfo.width - 1.0f;
+	float screenY = 1.0f - 2.0f * y / windowInfo.height;
+	return Math::Vector3d(
+		screenX / _projectionMatrix(0, 0),
+		screenY / _projectionMatrix(1, 1),
+		1.0f
+	);
 }
 
 

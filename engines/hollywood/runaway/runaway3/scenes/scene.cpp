@@ -22,7 +22,7 @@
 #include "common/debug.h"
 #include "common/system.h"
 #include "hollywood/debug.h"
-#include "hollywood/runaway/runaway1/graphics.h"
+#include "hollywood/runaway/graphics.h"
 #include "hollywood/runaway/runaway3/engine.h"
 
 namespace Hollywood {
@@ -294,8 +294,11 @@ byte RunawayEngine::hotspotRun(Common::Point pos, int &right) const {
 }
 
 Common::U32String RunawayEngine::hotspotName(byte id) const {
-	if (id == kSheriffButton)
-		return _strings.caption(1, roomNumber(kSheriff), 30);
+	if (id == kSheriffButton) {
+		// The US release has only the inventory label for the sheriff's office.
+		const Common::U32String name = _strings.caption(1, roomNumber(kSheriff), 30);
+		return name.empty() ? _strings.caption(4, 0, 30) : name;
+	}
 	if (id == kTurnAround)
 		return _strings.caption(2, roomNumber(_state.room), 0);
 	if (id >= kHelpButton && id <= kMenuButton) {
@@ -410,7 +413,7 @@ void RunawayScene::turnAround(RunawayEngine &vm, Common::Point) const {
 
 void RunawayEngine::doAction(byte spot, Verb verb, Common::Point position) {
 	stopWalk();
-	if (spot == kTurnAround) {
+	if (spot == kTurnAround) { // Turn around to face the other side of the room.
 		_scene->turnAround(*this, position + _camera);
 		return;
 	}
@@ -430,11 +433,12 @@ void RunawayEngine::doAction(byte spot, Verb verb, Common::Point position) {
 	if (_state.room == kOffice)
 		_officeIdle = 0;
 	if (_bank == 2 && item == kKurganBody && !(_state.room == kOffice && spot == 2) && _state.room != kTelevision) {
+		// Review the checklist for Kurgan's body.
 		inventoryLine(88, _state.flags[kTriedChecklist] ? _random.getRandomNumber(3) : 0);
 		_state.flags[kTriedChecklist] = 1;
 		return;
 	}
-	if (isVentilationFan(_state.room, spot)) {
+	if (isVentilationFan(_state.room, spot)) { // Inspect or operate a ventilation fan.
 		fanAction(verb, item);
 		return;
 	}

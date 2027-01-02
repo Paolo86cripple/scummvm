@@ -406,10 +406,10 @@ Datum Lingo::findVarV4(int varType, const Datum &id, bool isScaledInD7) {
 		break;
 	case 6: // field
 		if (g_director->getVersion() < 500) {
-			res = id.asMemberID();
+			res = id.asMemberID(kCastText);
 		} else {
 			Datum member = g_lingo->pop();
-			res = g_lingo->toCastMemberID(member, id);
+			res = g_lingo->toCastMemberID(member, id, kCastText);
 		}
 		res.type = FIELDREF;
 		break;
@@ -498,9 +498,11 @@ void LC::cb_objectcall() {
 
 	if (nargs.u.i > 0) {
 		Datum &firstArg = g_lingo->_state->stack[g_lingo->_state->stack.size() - nargs.u.i];
-		// The first arg could be either a method name or a variable name
+
+		// The first arg could be either a method name or a variable name.
+		// The handler has not set the variable before, so it means the global one
 		if (firstArg.type == SYMBOL) {
-			firstArg.type = VARREF;
+			firstArg.type = GLOBALREF;
 		}
 	}
 
@@ -644,19 +646,28 @@ void LC::cb_newobject() {
 
 // new TYPE(arguments): the first argument is the one of TYPE, all others go to new()
 void LC::cb_construct(const Common::String &type, int count) {
+	if (!count && type.equalsIgnoreCase("window")) {
+		g_lingo->lingoError("One parameter expected");
+		g_lingo->pushVoid();
+		return;
+	}
+
 	// Constructors create what is missing in every execution style
 	Movie *movie = g_director->getCurrentMovie();
 	const bool style10 = movie->_executionStyle10;
 	movie->_executionStyle10 = false;
+
 	if ((type.equalsIgnoreCase("script") || type.equalsIgnoreCase("xtra") || type.equalsIgnoreCase("timeout")) && count > 0) {
 		g_lingo->push(g_lingo->peek(count - 1));
 		LC::call(g_lingo->_builtinFuncs[type], 1, true);
 		movie->_executionStyle10 = style10;
+
 		const Datum source = g_lingo->pop();
 		g_lingo->_state->stack[g_lingo->_state->stack.size() - count] = source;
 		LC::call("new", count, true);
 		return;
 	}
+
 	LC::call(type, count, true);
 	movie->_executionStyle10 = style10;
 }
@@ -829,7 +840,7 @@ void LC::cb_v4theentitypush() {
 					// For "the member", D5 and above have a lib ID followed by a member ID
 					// Pre-resolve them here.
 					Datum member = g_lingo->pop();
-					CastMemberID resolved = g_lingo->toCastMemberID(member, id);
+					CastMemberID resolved = g_lingo->toCastMemberID(member, id, entity == kTheField ? kCastText : kCastTypeAny);
 					id = Datum(resolved);
 				}
 				debugC(3, kDebugLingoExec, "cb_v4theentitypush: calling getTheEntity(%s, %s, %s)", g_lingo->entity2str(entity), id.asString(true).c_str(), g_lingo->field2str(field));
@@ -875,6 +886,7 @@ void LC::cb_v4theentitypush() {
 					chunkType = kChunkItem;
 					break;
 				}
+
 				checkChunkSource(stringArg);
 				Datum chunkRef = LC::lastChunk(chunkType, stringArg);
 				switch (field) {
@@ -889,9 +901,22 @@ void LC::cb_v4theentitypush() {
 			break;
 		case kTEAMenuIdItemId:
 			{
-				/*Datum menuId = */g_lingo->pop();
-				/*Datum itemId = */g_lingo->pop();
-				warning("cb_v4theentitypush: STUB: kTEAMenuIdItemId");
+				Datum menuId = g_lingo->pop();
+				Datum itemId = g_lingo->pop();
+				Datum menuRef;
+				menuRef.type = MENUREF;
+				menuRef.u.menu = new MenuReference();
+
+				if (menuId.type == STRING)
+					menuRef.u.menu->menuIdStr = menuId.u.s;
+				else
+					menuRef.u.menu->menuIdNum = menuId.asInt();
+				if (itemId.type == STRING)
+					menuRef.u.menu->menuItemIdStr = itemId.u.s;
+				else
+					menuRef.u.menu->menuItemIdNum = itemId.asInt();
+
+				result = g_lingo->getTheEntity(entity, menuRef, field);
 			}
 			break;
 		case kTEAChunk:
@@ -991,7 +1016,7 @@ void LC::cb_v4theentityassign() {
 				// For "the member", D5 and above have a lib ID followed by a member ID
 				// Pre-resolve them here.
 				Datum member = g_lingo->pop();
-				CastMemberID resolved = g_lingo->toCastMemberID(member, id);
+				CastMemberID resolved = g_lingo->toCastMemberID(member, id, entity == kTheField ? kCastText : kCastTypeAny);
 				id = Datum(resolved);
 			}
 			debugC(3, kDebugLingoExec, "cb_v4theentityassign: calling setTheEntity(%s, %s, %s, %s)", g_lingo->entity2str(entity), id.asString(true).c_str(), g_lingo->field2str(field), value.asString(true).c_str());
@@ -1421,9 +1446,9 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 		uint32 argOffset = stream.readUint32();
 		uint16 varCount = stream.readUint16();
 		uint32 varOffset = stream.readUint32();
-		stream.readUint16();
-		stream.readUint16();
-		stream.readUint16();
+		uint16 globalCount = stream.readUint16();
+		uint32 globalOffset = stream.readUint32();
+
 		stream.readUint16();
 		stream.readUint16();
 		stream.readUint16();
@@ -1450,6 +1475,7 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 			warning("Function %d argument names end offset is out of bounds!", i);
 		} else {
 			debugC(5, kDebugLoading, "Function %d argument list:", i);
+
 			uint32 namePointer = argOffset - codeStoreOffset;
 			for (int j = 0; j < argCount; j++) {
 				int16 index = READ_BE_INT16(&codeStore[namePointer]);
@@ -1488,6 +1514,7 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 			warning("Function %d variable names end offset is out of bounds!", i);
 		} else {
 			debugC(5, kDebugLoading, "Function %d variable list:", i);
+
 			uint32 namePointer = varOffset - codeStoreOffset;
 			for (int j = 0; j < varCount; j++) {
 				int16 index = READ_BE_INT16(&codeStore[namePointer]);
@@ -1502,6 +1529,24 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 				}
 				debugC(5, kDebugLoading, "%d: %s", j, name.c_str());
 				varNames->push_back(name);
+			}
+		}
+
+		// Fetch the globals declared in the handler
+		Common::Array<Common::String> *globalNames = nullptr;
+		if (!(scriptFlags & kScriptFlagVarsGlobal)) {
+			globalNames = new Common::Array<Common::String>;
+
+			if (globalOffset < codeStoreOffset || globalOffset + globalCount * 2 > codeStoreOffset + codeStoreSize) {
+				if (globalCount)
+					warning("Function %d global names offset is out of bounds!", i);
+				globalCount = 0;
+			}
+
+			for (int j = 0; j < globalCount; j++) {
+				uint16 index = READ_BE_UINT16(&codeStore[globalOffset - codeStoreOffset + j * 2]);
+				if (index < archive->names.size())
+					globalNames->push_back(archive->names[index]);
 			}
 		}
 
@@ -1635,6 +1680,7 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 							arg = (int16)READ_BE_INT16(&codeStore[pointer]);
 							pointer += 2;
 							break;
+
 						case 'L':
 						case 'F':
 							// read one int32 or float as an argument
@@ -1642,10 +1688,12 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 								offsetList.push_back(_currentAssembly->size());
 								byteOffsets.push_back(_currentAssembly->size());
 							}
+
 							arg = (int32)READ_BE_UINT32(&codeStore[pointer]);
 							codeAsFloat = g_lingo->_lingoV4[opcode]->proto[c] == 'F';
 							pointer += 4;
 							break;
+
 						case 'n':
 							// argument is negative
 							arg *= -1;
@@ -1716,14 +1764,17 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 				} else if (opcode >= 0xc0) { // 5 byte instruction
 					int arg = (int32)READ_BE_UINT32(&codeStore[pointer]);
 					debugC(5, kDebugCompile, "Unimplemented opcode: 0x%02x (%d)", opcode, arg);
+
 					offsetList.push_back(_currentAssembly->size());
 					byteOffsets.push_back(_currentAssembly->size());
 					code1(LC::cb_unk1);
 					codeInt(opcode);
+
 					for (int b = 0; b < 4; b++) {
 						offsetList.push_back(_currentAssembly->size());
 						byteOffsets.push_back(_currentAssembly->size());
 					}
+
 					codeInt(arg);
 					pointer += 4;
 				} else { // 3 byte instruction
@@ -1774,7 +1825,7 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 		Symbol sym;
 		if (!functionName.empty()) {
 			debugC(5, kDebugLoading, "Function %d binding: %s()", i, functionName.c_str());
-			sym = _assemblyContext->define(functionName, _currentAssembly, argNames, varNames);
+			sym = _assemblyContext->define(functionName, _currentAssembly, argNames, varNames, globalNames);
 		} else {
 			warning("Function has unknown name id %d, skipping define", nameIndex);
 			sym.name = new Common::String();
@@ -1784,6 +1835,7 @@ ScriptContext *LingoCompiler::compileLingoV4(Common::SeekableReadStreamEndian &s
 			sym.maxArgs = argCount;
 			sym.argNames = argNames;
 			sym.varNames = varNames;
+			sym.globalNames = globalNames;
 		}
 
 		_assemblyContext->_functionByteOffsets[functionName] = byteOffsets;

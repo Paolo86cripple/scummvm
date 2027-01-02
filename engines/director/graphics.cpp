@@ -76,6 +76,7 @@ int DirectorEngine::getColorIndex(uint32 color) {
 int DirectorEngine::findColorIndex(byte r, byte g, byte b) const {
 	int result = 0;
 	int best = std::numeric_limits<int>::max();
+
 	// Of equal ones it is 0, which is white, or else the last
 	for (int i = 0; i < 256 && (best || result); i++) {
 		const int dr = _currentPalette[i * 3] - r, dg = _currentPalette[i * 3 + 1] - g, db = _currentPalette[i * 3 + 2] - b;
@@ -85,6 +86,7 @@ int DirectorEngine::findColorIndex(byte r, byte g, byte b) const {
 			result = i;
 		}
 	}
+
 	return result;
 }
 
@@ -162,20 +164,6 @@ void DirectorEngine::loadDefaultPalettes() {
 	_loadedPalettes[CastMemberID(kClutVGA, -1)] = PaletteV4(CastMemberID(kClutVGA, -1), vgaPalette, 256);
 	_loadedPalettes[CastMemberID(kClutSystemWin, -1)] = PaletteV4(CastMemberID(kClutSystemWin, -1), winPalette, 256);
 	_loadedPalettes[CastMemberID(kClutSystemWinD5, -1)] = PaletteV4(CastMemberID(kClutSystemWinD5, -1), winD5Palette, 256);
-
-	setMac16Palette(nullptr);
-	_loaded16Palettes[CastMemberID(kClutRainbow, -1)] = PaletteV4(CastMemberID(kClutRainbow, -1), rainbow16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutGrayscale, -1)] = PaletteV4(CastMemberID(kClutGrayscale, -1), grayscale16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutPastels, -1)] = PaletteV4(CastMemberID(kClutPastels, -1), pastels16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutVivid, -1)] = PaletteV4(CastMemberID(kClutVivid, -1), vivid16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutNTSC, -1)] = PaletteV4(CastMemberID(kClutNTSC, -1), ntsc16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutMetallic, -1)] = PaletteV4(CastMemberID(kClutMetallic, -1), metallic16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutSystemWin, -1)] = PaletteV4(CastMemberID(kClutSystemWin, -1), win16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutSystemWinD5, -1)] = PaletteV4(CastMemberID(kClutSystemWinD5, -1), winD516Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutWeb216, -1)] = PaletteV4(CastMemberID(kClutWeb216, -1), web216_16Palette, 16);
-	_loaded16Palettes[CastMemberID(kClutVGA, -1)] = PaletteV4(CastMemberID(kClutVGA, -1), vga16Palette, 16);
-
-	_loaded4Palette = PaletteV4(CastMemberID(kClutGrayscale, -1), grayscale4Palette, 4);
 }
 
 PaletteV4 *DirectorEngine::getPalette(CastMemberID id) {
@@ -217,13 +205,57 @@ void DirectorEngine::addPalette(CastMemberID &id, const byte *palette, int lengt
 	_loadedPalettes[id] = PaletteV4(id, palCopy, length);
 }
 
-// The colors of 4-bit bitmaps, nullptr: the default ones
+// Other colors for the 4-bit bitmaps of the Mac, nullptr: the default ones
 void DirectorEngine::setMac16Palette(const byte *palette) {
+	_hasCustomMac16Palette = palette != nullptr;
 	if (palette)
 		memcpy(_customMac16Palette, palette, sizeof(_customMac16Palette));
-	const byte *defaultPalette = getPlatform() == Common::kPlatformWindows && getVersion() < 500 ? mac16PaletteWinD4 : mac16Palette;
-	const CastMemberID id(kClutSystemMac, -1);
-	_loaded16Palettes[id] = PaletteV4(id, palette ? _customMac16Palette : defaultPalette, 16);
+}
+
+// The colors of bitmaps with 2 or 4 bits, only the built-in palettes have some of their own
+PaletteV4 DirectorEngine::getSmallPalette(uint bitsPerPixel, const CastMemberID &id) const {
+	const bool isOld = getVersion() < 700;
+	if (bitsPerPixel == 2)
+		return PaletteV4(CastMemberID(kClutGrayscale, -1), isOld ? grayscale4PaletteD6 : grayscale4Palette, 4);
+
+	const byte *palette = mac16Palette;
+	if (_hasCustomMac16Palette)
+		palette = _customMac16Palette;
+	else if (getPlatform() == Common::kPlatformWindows && getVersion() < 500)
+		palette = mac16PaletteWinD4;
+
+	switch (id.castLib == -1 ? id.member : (int)kClutSystemMac) {
+	case kClutRainbow:
+		palette = isOld ? rainbow16PaletteD6 : rainbow16Palette;
+		break;
+	case kClutGrayscale:
+		palette = isOld ? grayscale16PaletteD6 : grayscale16Palette;
+		break;
+	case kClutPastels:
+		palette = isOld ? pastels16PaletteD6 : pastels16Palette;
+		break;
+	case kClutVivid:
+		palette = isOld ? vivid16PaletteD6 : vivid16Palette;
+		break;
+	case kClutNTSC:
+		palette = isOld ? ntsc16PaletteD6 : ntsc16Palette;
+		break;
+	case kClutMetallic:
+		if (!isOld)
+			palette = pastels16Palette;
+		break;
+	case kClutSystemWin:
+	case kClutSystemWinD5:
+		palette = isOld ? win16PaletteD6 : win16Palette;
+		break;
+	case kClutVGA:
+		palette = vga16Palette;
+		break;
+	default:
+		break;
+	}
+
+	return PaletteV4(id, palette, 16);
 }
 
 bool DirectorEngine::setPalette(const CastMemberID &id) {
@@ -367,6 +399,11 @@ void InverseTable::fillQuickDraw() {
 		_table[i] = cells[(i >> 11 & 15) << 8 | (i >> 6 & 15) << 4 | (i >> 1 & 15)];
 }
 
+// Director for Windows rounds the colors to 5 bits before version 7
+static inline int roundColor(int value, bool isRounded) {
+	return isRounded ? MIN(value + 4, 255) : value;
+}
+
 const byte *InverseTable::update(const byte *palette, int size, bool isQuickDraw) {
 	if (size == _size && !memcmp(palette, _palette, size * 3))
 		return _table;
@@ -380,12 +417,14 @@ const byte *InverseTable::update(const byte *palette, int size, bool isQuickDraw
 
 	// The one which comes first has an advantage. Later versions for Windows have the
 	// palette the other way around.
-	const bool isReversed = g_director->getPlatform() == Common::kPlatformWindows && g_director->getVersion() >= 800;
+	const bool isReversed = g_director->getPlatform() == Common::kPlatformWindows && g_director->getVersion() >= 700;
+	const bool isOldWindows = g_director->hasOldWindowsInks();
 
 	struct Box {
 		int low[3], high[3];
 		bool isLowActive[3], isHighActive[3];
 	};
+
 	Common::Array<Box> boxes(size);
 	Common::Array<bool> isUsed(ARRAYSIZE(_table), false);
 	auto paint = [&](const int *low, const int *high, byte index) {
@@ -401,21 +440,25 @@ const byte *InverseTable::update(const byte *palette, int size, bool isQuickDraw
 				}
 			}
 		}
+
 		return isPainted;
 	};
 
-	for (int i = 0; i < size; i++) {
-		const byte index = isReversed ? size - 1 - i : i;
-		Box &box = boxes[i];
+	for (int i = isOldWindows ? -1 : 0; i < size; i++) {
+		// Before Director 7 the last color comes first, but it doesn't grow first
+		const byte index = i < 0 ? size - 1 : isReversed ? size - 1 - i : i;
+		Box &box = boxes[i < 0 ? size - 1 : i];
 		for (int axis = 0; axis < 3; axis++) {
-			box.low[axis] = box.high[axis] = _palette[index * 3 + axis] >> 3;
+			box.low[axis] = box.high[axis] = roundColor(_palette[index * 3 + axis], isOldWindows) >> 3;
 			box.isLowActive[axis] = box.isHighActive[axis] = true;
 		}
+
 		paint(box.low, box.high, index);
 	}
 
 	for (bool isActive = true; isActive;) {
 		isActive = false;
+
 		for (int i = 0; i < size; i++) {
 			const byte index = isReversed ? size - 1 - i : i;
 			Box &box = boxes[i];
@@ -425,12 +468,14 @@ const byte *InverseTable::update(const byte *palette, int size, bool isQuickDraw
 				box.low[axis] -= box.isLowActive[axis];
 				box.high[axis] += box.isHighActive[axis];
 			}
+
 			for (int axis = 0; axis < 3; axis++) {
 				// Only the sides are new
 				int side[3] = { box.high[0], box.high[1], box.high[2] };
 				side[axis] = box.low[axis];
 				box.isLowActive[axis] = box.isLowActive[axis] && paint(box.low, side, index);
 				memcpy(side, box.low, sizeof(side));
+
 				side[axis] = box.high[axis];
 				box.isHighActive[axis] = box.isHighActive[axis] && paint(side, box.high, index);
 				isActive = isActive || box.isLowActive[axis] || box.isHighActive[axis];
@@ -443,8 +488,66 @@ const byte *InverseTable::update(const byte *palette, int size, bool isQuickDraw
 	return _table;
 }
 
+ColorDither::ColorDither(int width, const byte *inverseTable, const byte *palette) :
+		_inverseTable(inverseTable), _palette(palette), _errors((width + 1) * 3, 0) {
+}
+
+uint32 ColorDither::convert(int x, uint32 color) {
+	int *left = &_errors[x * 3], *above = left + 3;
+	int wanted[3], index = 0;
+	for (int i = 0; i < 3; i++) {
+		wanted[i] = (color >> (16 - i * 8) & 0xff) + left[i] + above[i];
+		index = index << 5 | CLIP(wanted[i], 0, 255) >> 3;
+	}
+
+	if (_inverseTable)
+		index = _inverseTable[index];
+
+	uint32 result = 0;
+	for (int i = 0; i < 3; i++) {
+		int actual;
+		if (_inverseTable) {
+			actual = _palette[index * 3 + i];
+		} else {
+			actual = index >> (10 - i * 5) & 0x1f;
+			actual = actual << 3 | actual >> 2;
+		}
+		above[i] = (wanted[i] - actual) >> 1;
+		result = result << 8 | actual;
+	}
+	return _inverseTable ? index : result;
+}
+
 const byte *DirectorEngine::getInverseTable() {
 	return _inverseTable.update(_currentPalette, _currentPaletteLength, hasQuickDrawInks());
+}
+
+Graphics::Surface *DirectorEngine::mapToPalette(const Graphics::Surface &source, const byte *sourcePalette, int sourceCount, const byte *palette, int count, bool isDithered) {
+	static InverseTable inverseTable;
+	const byte *table = inverseTable.update(palette, count, hasQuickDrawInks());
+	const bool isRounded = hasOldWindowsInks();
+	ColorDither dither(source.w, table, palette);
+
+	Graphics::Surface *result = new Graphics::Surface();
+	result->create(source.w, source.h, Graphics::PixelFormat::createFormatCLUT8());
+
+	for (int y = 0; y < source.h; y++) {
+		for (int x = 0; x < source.w; x++) {
+			const uint32 pixel = source.getPixel(x, y);
+			byte color[3] = {};
+			if (source.format.bytesPerPixel > 1)
+				source.format.colorToRGB(pixel, color[0], color[1], color[2]);
+			else if ((int)pixel < sourceCount)
+				memcpy(color, sourcePalette + pixel * 3, 3);
+
+			if (isDithered)
+				result->setPixel(x, y, dither.convert(x, color[0] << 16 | color[1] << 8 | color[2]));
+			else
+				result->setPixel(x, y, table[roundColor(color[0], isRounded) >> 3 << 10 | roundColor(color[1], isRounded) >> 3 << 5 | roundColor(color[2], isRounded) >> 3]);
+		}
+	}
+
+	return result;
 }
 
 // Later versions draw all inks themselves
@@ -462,7 +565,8 @@ uint32 DirectorPlotData::findColor(byte r, byte g, byte b) {
 		return d->_wm->findBestColor(r, g, b);
 	if (!inverseTable)
 		inverseTable = d->getInverseTable();
-	return inverseTable[r >> 3 << 10 | g >> 3 << 5 | b >> 3];
+	const bool isRounded = d->hasOldWindowsInks();
+	return inverseTable[roundColor(r, isRounded) >> 3 << 10 | roundColor(g, isRounded) >> 3 << 5 | roundColor(b, isRounded) >> 3];
 }
 
 template <typename T>
@@ -564,6 +668,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 
 			const Graphics::Surface &surface = p->ms->tile->_surface;
 			src = surface.getPixel(x1, y1);
+
 			if (sizeof(T) > 1 && surface.format.bytesPerPixel == 1) {
 				src = p->d->transformColor(src);
 			} else if (sizeof(T) > 1 && surface.format != p->dst->format) {
@@ -597,9 +702,18 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 		decomposeColor(wm, src, rSrc, gSrc, bSrc);
 		decomposeColor(wm, *dst, rDst, gDst, bDst);
 
-		rDst = lerpByte(rSrc, rDst, p->alpha, 255);
-		gDst = lerpByte(gSrc, gDst, p->alpha, 255);
-		bDst = lerpByte(bSrc, bDst, p->alpha, 255);
+		if (p->d->hasOldWindowsInks()) {
+			// The blend has only 7 bits
+			const int blend = (255 - p->alpha) * 128 / 255;
+			rDst = (rSrc * blend + rDst * (128 - blend)) >> 7;
+			gDst = (gSrc * blend + gDst * (128 - blend)) >> 7;
+			bDst = (bSrc * blend + bDst * (128 - blend)) >> 7;
+		} else {
+			rDst = lerpByte(rSrc, rDst, p->alpha, 255);
+			gDst = lerpByte(gSrc, gDst, p->alpha, 255);
+			bDst = lerpByte(bSrc, bDst, p->alpha, 255);
+		}
+
 		*dst = p->findColor(rDst, gDst, bDst);
 		return;
 	}
@@ -626,6 +740,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			*dst = src ^ p->backColor;
 			break;
 		}
+
 		// fall through
 	case kInkTypeMatte:
 		// Only unmasked pixels make it here, so copy them straight
@@ -773,6 +888,7 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 			// Pick the lower of src and dst for each channel, darkening the image.
 			*dst = p->findColor(MIN(rSrc, rDst), MIN(gSrc, gDst), MIN(bSrc, bDst));
 			break;
+
 		case kInkTypeLighten:
 		case kInkTypeDarken: {
 			// The colors of the sprite change those of src, dst doesn't matter
@@ -782,9 +898,11 @@ void InkPrimitives<T>::drawPoint(int x, int y, uint32 src, void *data) {
 				decomposeColor(wm, p->backColor, back[0], back[1], back[2]);
 				p->hasTint = true;
 			}
+
 			*dst = p->findColor(tintColor(p->ink, rSrc, fore[0], back[0]), tintColor(p->ink, gSrc, fore[1], back[1]), tintColor(p->ink, bSrc, fore[2], back[2]));
 			break;
 		}
+
 		default:
 			break;
 		}
@@ -901,13 +1019,16 @@ int getMacOvalStart(int width, int height, int y) {
 	// It has the proportions with 16 bits after the point
 	if (width <= 0)
 		return 0;
+
 	const int64 ratio = ((int64)height << 16) / width;
 	const int64 dy = 2 * y + 1 - height, limit = ((int64)height * height - dy * dy + 1) * 65536 * 65536;
+
 	for (int x = 0; x <= width / 2; x++) {
 		const int64 dx = (width - 1 - 2 * x) * ratio;
 		if (dx * dx <= limit)
 			return x;
 	}
+
 	return width;
 }
 
@@ -942,8 +1063,10 @@ bool getMacLineSpan(Common::Point from, Common::Point to, int penWidth, int penH
 		else
 			start += one;
 	}
+
 	left = MAX<int>(start >> 16, minX);
 	right = MIN<int>(end >> 16, maxX);
+
 	return left < right;
 }
 
@@ -966,6 +1089,12 @@ static void drawRound(Graphics::Primitives *primitives, ImageShapeType type, con
 	}
 }
 
+static void drawPieces(Graphics::Primitives *primitives, const Common::Array<Common::Rect> &pieces, uint32 color, DirectorPlotData *data) {
+	data->ms->pd->thickness = Common::Point(1, 1);
+	for (auto &it : pieces)
+		primitives->drawHLine(it.left, it.right - 1, it.top, color, data);
+}
+
 void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 	if (!ms)
 		return;
@@ -977,12 +1106,14 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 	case kInkTypeNotGhost:
 		if (d->getVersion() >= 100)
 			return;
+
 		// VideoWorks uses the pen modes for all inks
 		// fall through
 	case kInkTypeReverse:
 		ms->foreColor = colorBlack;
 		ms->backColor = colorWhite;
 		break;
+
 	default:
 		break;
 	}
@@ -1032,22 +1163,31 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 		fillColor = dst->format.RGBToColor((r & 0xf8) | (r >> 5), (g & 0xf8) | (g >> 5), (b & 0xf8) | (b >> 5));
 	}
 
+	const bool isPolygon = !isMac && g_director->getVersion() >= 400 && g_director->getVersion() < 700;
+
 	// if we have lineSize <= 0, there is no border
 	ms->pd = &plotStroke;
+
 	switch (ms->spriteType) {
 	case kRectangleSprite:
 	case kOutlinedRectangleSprite:
 		if (ms->lineSize > 0)
 			primitives->drawRect1(strokeRect, ms->foreColor, this);
 		break;
+
 	case kRoundedRectangleSprite:
 	case kOutlinedRoundedRectangleSprite:
-		if (ms->lineSize > 0)
+		if (ms->lineSize > 0 && isPolygon)
+			drawPieces(primitives, getPolygonBorder(kImageShapeRoundRect, srcRect, ms->lineSize, outline), ms->foreColor, this);
+		else if (ms->lineSize > 0)
 			drawRound(primitives, kImageShapeRoundRect, srcRect, ms->lineSize, true, ms->foreColor, this);
 		break;
+
 	case kOvalSprite:
 	case kOutlinedOvalSprite:
-		if (ms->lineSize > 0)
+		if (ms->lineSize > 0 && isPolygon)
+			drawPieces(primitives, getPolygonBorder(kImageShapeOval, srcRect, ms->lineSize, outline), ms->foreColor, this);
+		else if (ms->lineSize > 0)
 			drawRound(primitives, kImageShapeOval, srcRect, ms->lineSize, true, ms->foreColor, this);
 		break;
 	case kLineTopBottomSprite:
@@ -1055,6 +1195,7 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 		Common::Point from(strokeRect.left, strokeRect.top), to(strokeRect.right, strokeRect.bottom);
 		if (ms->spriteType == kLineBottomTopSprite)
 			SWAP(from.y, to.y);
+
 		if (isMac && ms->lineSize > 0) {
 			plotStroke.thickness = Common::Point(1, 1);
 			int left, right;
@@ -1066,20 +1207,28 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 		}
 		break;
 	}
+
 	default:
 		warning("DirectorPlotData::inkBlitShape: Expected shape type but got type %d", ms->spriteType);
 	}
 
 	ms->tile = tile;
 	ms->pd = &plotFill;
+
 	switch (ms->spriteType) {
 	case kRectangleSprite:
 		primitives->drawFilledRect1(fillAreaRect, fillColor, this);
 		break;
+
 	case kRoundedRectangleSprite:
-		if (isMac) {
+		if (isPolygon) {
+			// The interior also covers the corners of the border here
+			drawn.clear();
+			drawPieces(primitives, getPolygonInterior(kImageShapeRoundRect, srcRect, MAX(ms->lineSize, 0)), fillColor, this);
+		} else if (isMac) {
 			// The interior has smaller corners than the border
 			fillAreaRect.grow(-MAX(ms->lineSize, 0));
+
 			// and covers it in the corners from Director 4 to 6
 			if (g_director->getVersion() >= 400 && g_director->getVersion() < 700)
 				drawn.clear();
@@ -1088,12 +1237,20 @@ void DirectorPlotData::inkBlitShape(Common::Rect &srcRect) {
 			drawRound(primitives, kImageShapeRoundRect, srcRect, 0, !isBrushOnly, fillColor, this);
 		}
 		break;
+
 	case kOvalSprite:
-		drawRound(primitives, kImageShapeOval, srcRect, 0, !isBrushOnly, fillColor, this);
+		if (isPolygon) {
+			drawn.clear();
+			drawPieces(primitives, getPolygonInterior(kImageShapeOval, srcRect, MAX(ms->lineSize, 0)), fillColor, this);
+		} else {
+			drawRound(primitives, kImageShapeOval, srcRect, 0, !isBrushOnly, fillColor, this);
+		}
 		break;
+
 	default:
 		break;
 	}
+
 	drawnPixels = nullptr;
 }
 
@@ -1107,8 +1264,10 @@ uint32 DirectorPlotData::mixColors(uint32 old, uint32 color, const byte *levels)
 		dst->format.colorToRGB(old, oldRGB[0], oldRGB[1], oldRGB[2]);
 		dst->format.colorToRGB(color, rgb[0], rgb[1], rgb[2]);
 	}
+
 	for (int i = 0; i < 3; i++)
 		rgb[i] = levels[i] ? (oldRGB[i] * (255 - levels[i]) + rgb[i] * levels[i]) >> 8 : oldRGB[i];
+
 	return findColor(rgb[0], rgb[1], rgb[2]);
 }
 
@@ -1137,6 +1296,7 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 		offsetRect.clip(srfClip);
 		if (offsetRect.isEmpty())	// The blitter cannot stretch nothing
 			return;
+
 		switch (ink) {
 		case kInkTypeCopy:
 			if (!mask && !srfMask) {
@@ -1185,6 +1345,7 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 			if (hasLevels) {
 				if (srcPoint.x >= mask->w || srcPoint.y >= mask->h)
 					continue;
+
 				const uint32 level = mask->getPixel(srcPoint.x, srcPoint.y);
 				if (mask->format.bytesPerPixel == 1)
 					levels[0] = levels[1] = levels[2] = level;
@@ -1193,6 +1354,7 @@ void DirectorPlotData::inkBlitSurface(Common::Rect &srcRect, const Graphics::Sur
 				if (!levels[0] && !levels[1] && !levels[2])
 					continue;
 			}
+
 			const bool isOpaque = levels[0] == 255 && levels[1] == 255 && levels[2] == 255;
 			const Common::Point dstPoint(destRect.left + j, destRect.top + i);
 			const uint32 old = isOpaque ? 0 : dst->getPixel(dstPoint.x, dstPoint.y);

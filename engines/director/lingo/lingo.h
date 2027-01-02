@@ -58,6 +58,9 @@ typedef void (*inst)(void);
 int calcStringAlignment(const char *s);
 int calcCodeAlignment(int l);
 
+// As strings show it, a vector has fewer significant digits
+Common::String formatFloat(double f, int precision, int maxDigits = 15);
+
 typedef Common::Array<inst> ScriptData;
 
 struct FuncDesc {
@@ -98,6 +101,7 @@ struct Symbol {	/* symbol table entry */
 
 	Common::Array<Common::String> *argNames;
 	Common::Array<Common::String> *varNames;
+	Common::Array<Common::String> *globalNames;	// Declared in the handler; null for a script without handlers, all its variables are global
 	ScriptContext *ctx;		/* optional script context to execute with */
 	AbstractObject *target;			/* optional method target */
 	bool anonymous;
@@ -171,6 +175,7 @@ struct Datum {	/* interpreter stack type */
 	Datum eval() const;
 	double asFloat() const;
 	int asInt() const;
+	static int floatToInt(double value);
 	Common::String asString(bool printonly = false) const;
 	CastMemberID asMemberID(CastType castType = kCastTypeAny, int castLib = 0) const;
 	Common::Point asPoint() const;
@@ -182,6 +187,7 @@ struct Datum {	/* interpreter stack type */
 	bool isCastRef() const;
 	bool isArray() const;
 	bool isNumeric() const;
+	bool isText() const;
 	bool isVoid() const { return type == VOID; }
 
 	const char *type2str(bool ilk = false) const;
@@ -366,7 +372,6 @@ struct LingoState {
 	Datum me;								// current me object
 	StackData stack;
 	int currentChannelId = 0;
-	ScriptType currentScriptType = kNoneScript;
 	uint currentSpriteNum = 0;				// the currentSpriteNum while this is frozen
 	MovieReference playReturn;				// where "play done" returned to, reused by further "play" calls
 
@@ -450,6 +455,7 @@ public:
 	void pushContext(const Symbol funcSym, bool allowRetVal, Datum defaultRetVal, int paramCount, int nargs);
 	void popContext(bool aborting = false);
 	void cleanLocalVars();
+	bool isTemporaryVar(const Common::String &name);
 	void varAssign(const Datum &var, const Datum &value);
 	void redrawField(CastMember *member);
 	Datum varFetch(const Datum &var, bool silent = false);
@@ -461,7 +467,7 @@ public:
 	TextXtraCastMember *getTextXtraRange(const Datum &var, int &start, int &end);
 	Datum findVarV4(int varType, const Datum &id, bool isScaledInD7 = false);
 	CastMemberID resolveCastMember(const Datum &memberID, const Datum &castLib, CastType type);
-	CastMemberID toCastMemberID(const Datum &member, const Datum &castLib);
+	CastMemberID toCastMemberID(const Datum &member, const Datum &castLib, CastType type = kCastTypeAny);	// The type counts for names only
 	void exposeXObject(const char *name, Datum obj);
 
 	int getAlignedType(const Datum &d1, const Datum &d2, bool equality);
@@ -515,6 +521,7 @@ public:
 
 	// global kTheEntity
 	Datum _actorList;
+	Datum _activeCastLib = Datum(1);	// The one shown in the cast window of the authoring program
 	Datum _alertHook;	// The object with the handler for errors, or 0
 	Common::HashMap<Common::String, Datum, Common::IgnoreCase_Hash, Common::IgnoreCase_EqualTo> _xcmdCallBacks;	// The factories of setCallBack
 	Datum _rendererServices;	// A RendererServicesObject, once it is used
@@ -561,6 +568,7 @@ private:
 public:
 	LingoCompiler *_compiler;
 	LingoState *_state;
+	int _runningScripts = 0;	// in all windows, frozen ones do not count
 
 	bool _freezeState;
 	bool _freezePlay;
@@ -574,10 +582,11 @@ public:
 	Common::String _errorForHook;	// Until the scripts have ended
 
 	TheEntityHash _theEntities;
-	Common::HashMap<Common::String, int> _coreSettings;	// Of the core objects of D10+
+	Common::HashMap<int, int> _settings;	// Of "the", by the entity
+	Common::HashMap<Common::String, double> _coreSettings;	// Of the core objects of D10+
 	bool _switchColorDepth = false;
-	bool _paletteMapping = false;
 	bool _safePlayer = false;
+	bool _fullColorPermit = true;
 	bool _soundKeepDevice = true;
 	bool _soundMixMedia = true;
 	TheEntityFieldHash _theEntityFields;

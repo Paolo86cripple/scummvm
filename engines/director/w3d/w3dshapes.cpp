@@ -38,10 +38,12 @@ static void addGrid(Common::Array<W3DMesh> &meshes, uint lines, uint count, bool
 			Math::Vector3d position, normal;
 			Math::Vector2d coords;
 			point((float)line / lines, (float)i / count, position, normal, coords);
+
 			if (isBack) {
 				normal = -normal;
 				coords.setX(1 - coords.getX());
 			}
+
 			mesh.positions.push_back(position);
 			mesh.normals.push_back(normal);
 			mesh.texCoords[0].push_back(Math::Vector2d(CLIP(coords.getX(), 0.0001f, 0.9999f), CLIP(coords.getY(), 0.0001f, 0.9999f)));
@@ -67,6 +69,7 @@ static void addGrid(Common::Array<W3DMesh> &meshes, uint lines, uint count, bool
 					continue;
 				if (isBack)
 					SWAP(face.vertices[1], face.vertices[2]);
+
 				mesh.faces.push_back(face);
 			}
 		}
@@ -90,6 +93,7 @@ void W3DModelResource::build() {
 			if (sides & (1 << side))
 				buildSide(side == 1);
 	}
+
 	hasNewBounds = true;
 	updateBounds();
 }
@@ -108,9 +112,11 @@ void W3DModelResource::updateBounds() {
 				low.setValue(i, isFirst ? p.getValue(i) : MIN(low.getValue(i), p.getValue(i)));
 				high.setValue(i, isFirst ? p.getValue(i) : MAX(high.getValue(i), p.getValue(i)));
 			}
+
 			isFirst = false;
 		}
 	}
+
 	boundingCenter = (low + high) * 0.5f;
 	boundingRadius = 0;
 	for (auto &mesh : meshes)
@@ -121,9 +127,17 @@ void W3DModelResource::updateBounds() {
 void W3DModelResource::buildSide(bool isBack) {
 	const uint resolutionCount = (uint)resolution;
 
+	// The numbers of the round shapes are added up like in Director, the hulls of Havok need every bit
+	auto addUp = [](double from, float step, float part, uint count) {
+		for (uint i = (uint)(part * count + 0.5f); i > 0; i--)
+			from += step;
+		return from;
+	};
+
 	// A closed shape ends exactly where it starts
-	auto getAngle = [this](float x) {
-		return Math::deg2rad<float>(x == 1 && endAngle - startAngle == 360 ? startAngle : startAngle + (endAngle - startAngle) * x);
+	auto getAngle = [&](float x, uint cols) {
+		const float start = Math::deg2rad<float>(startAngle);
+		return x == 1 && endAngle == 360 ? 0 : addUp(start, ((double)Math::deg2rad<float>(endAngle) - start) / cols, x, cols);
 	};
 
 	switch (type) {
@@ -148,7 +162,9 @@ void W3DModelResource::buildSide(bool isBack) {
 			{ {  1,  1, -1 }, { -1, 0,  0 }, { 0, 0, 1 } },		// Top
 			{ { -1, -1, -1 }, {  1, 0,  0 }, { 0, 0, 1 } }		// Bottom
 		};
+
 		const float size[3] = { width, height, length };
+
 		// widthVertices and heightVertices are swapped in Director
 		const uint counts[3] = { (uint)heightVertices, (uint)widthVertices, (uint)lengthVertices };
 
@@ -175,10 +191,12 @@ void W3DModelResource::buildSide(bool isBack) {
 				[&](float x, float y, Math::Vector3d &position, Math::Vector3d &normal, Math::Vector2d &coords) {
 			// The poles are exactly on the axis, their faces are left out
 			const bool isPole = y == 0 || y == 1;
-			const float angle = getAngle(x);
-			const float ring = isPole ? 0 : sinf(y * (float)M_PI);
-			normal.set(-sinf(angle) * ring, cosf(y * (float)M_PI), cosf(angle) * ring);
-			position = normal * radius;
+			const double angle = getAngle(x, cols), ring = addUp(0, (float)M_PI / numRings, y, numRings);
+			const float right = -sin(angle), front = cos(angle), reach = isPole ? 0 : sin(ring);
+			const float ringRadius = isPole ? 0 : sin(ring) * radius;
+			position.set(right * ringRadius, isPole ? (y == 0 ? radius : -radius) : (float)(cos(ring) * radius), front * ringRadius);
+
+			normal.set(right * reach, isPole ? (y == 0 ? 1 : -1) : (float)cos(ring), front * reach);
 			coords = Math::Vector2d(1 - x, 1 - y);
 		});
 		break;
@@ -188,10 +206,12 @@ void W3DModelResource::buildSide(bool isBack) {
 		const uint cols = resolutionCount + 2;
 		addGrid(meshes, cols, (uint)numSegments, isBack, false,
 				[&](float x, float y, Math::Vector3d &position, Math::Vector3d &normal, Math::Vector2d &coords) {
-			const float angle = getAngle(x);
-			const float r = topRadius + (bottomRadius - topRadius) * y;
-			position.set(-sinf(angle) * r, (0.5f - y) * height, cosf(angle) * r);
-			normal.set(-sinf(angle) * height, bottomRadius - topRadius, cosf(angle) * height);
+			const double angle = getAngle(x, cols);
+			const float right = -sin(angle), front = cos(angle);
+			const float r = addUp(topRadius, (bottomRadius - topRadius) / numSegments, y, numSegments);
+			position.set(right * r, addUp(height / 2, -height / numSegments, y, numSegments), front * r);
+
+			normal.set(right * height, bottomRadius - topRadius, front * height);
 			normal.normalize();
 			coords = Math::Vector2d(1 - x, 1 - y);
 		});
@@ -200,11 +220,14 @@ void W3DModelResource::buildSide(bool isBack) {
 			const bool isBottom = cap == 1;
 			if (!(isBottom ? bottomCap : topCap))
 				continue;
+
 			addGrid(meshes, cols, 1, isBack != isBottom, false,
 					[&](float x, float y, Math::Vector3d &position, Math::Vector3d &normal, Math::Vector2d &coords) {
-				const float angle = getAngle(x);
+				const double angle = getAngle(x, cols);
+				const float right = -sin(angle), front = cos(angle);
 				const float r = isBottom ? bottomRadius : topRadius;
-				position.set(-sinf(angle) * r * y, height * (isBottom ? -0.5f : 0.5f), cosf(angle) * r * y);
+				position.set(right * r * y, height * (isBottom ? -0.5f : 0.5f), front * r * y);
+
 				normal.set(0, 1, 0);
 				coords = Math::Vector2d(1 - x, 1 - y);
 			});

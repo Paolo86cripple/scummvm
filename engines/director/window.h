@@ -135,6 +135,7 @@ public:
 	void drawMember(CastMember *member);
 	bool canDrawMember(CastMember *member);
 	void redrawMember(CastMember *member);
+	void drawChangedMembers();
 	Common::Array<Channel *> getStageChannels() const;
 	void drawStage(Graphics::ManagedSurface *blitTo, const Common::Rect &rect);
 	void renderChannel(Channel *channel, const Common::Rect &rect, Graphics::ManagedSurface *blitTo = nullptr, bool invert = false, bool erase = false);
@@ -209,7 +210,7 @@ public:
 	void setDrawRect(const Common::Rect &rect);
 	void setModal(bool modal);
 	void setMinimized(bool minimized);
-	bool isMinimized() const { return _minimized; }
+	bool isMinimized() const;
 	void setMaximized(bool maximized);
 	bool isShown() const;	// Also when it is minimized
 	bool getModal() { return _isModal; };
@@ -263,6 +264,12 @@ public:
 	bool processSysEvent(Common::Event &event);
 	bool processWMEvent(Graphics::WindowClick click, Common::Event &event);
 	void sendWindowEvent(LEvent event);
+	void sendSizeEvents();
+	void show();	// by Lingo
+	void hide();
+	void activateNext();
+	void sendFirstActivation();
+	void moveToBack();
 
 	// tests.cpp
 	Common::HashMap<Common::String, Movie *> *scanMovies(const Common::Path &folder);
@@ -336,6 +343,7 @@ public:
 private:
 	uint32 _stageColor;
 	bool _isStageColorRGB = false;
+	bool _isStageColorChanged = false;	// Shown with the next drawing
 	byte _stageColorRGB[3] = {};	// As it was given to Lingo
 
 	DirectorEngine *_vm;
@@ -344,7 +352,11 @@ private:
 	Common::Array<LingoState *> _frozenLingoStates;
 	LingoState *_lingoPlayState;
 	bool _isStage;
-	bool _minimized = false;
+	bool _isHiddenMinimized = false;	// Minimized without a bar
+	bool _wasMinimized = false;	// At the last events about its size
+	bool _wasOpened = false;
+	bool _isActivationIgnored = false;
+	bool _isActiveBehind = false;	// Moved to the back while it was active
 	Movie *_currentMovie;
 	Common::String _currentPath;
 	Common::StringArray _movieQueue;
@@ -378,6 +390,8 @@ private:
 	bool hasSizeBox() const;
 	bool isResizable() const;
 	bool isMacDirector7() const;	// Some details of its windows are its own
+	bool isWindowsDirector6() const;	// Every window which appears gets active, the event comes later
+	bool isWindowsDirector7() const;	// And later: more events, at once
 	void drawSizeBox();
 
 

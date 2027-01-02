@@ -30,10 +30,14 @@
 #include "director/castmember/digitalvideo.h"
 #include "director/lingo/lingo-the.h"
 #include "director/lingo/xtras-cast/assetxtra.h"
+#include "director/lingo/xtras-cast/buttonxtra.h"
 #include "director/lingo/xtras-cast/cursorxtra.h"
 #include "director/lingo/xtras-cast/fontxtra.h"
 #include "director/lingo/xtras-cast/mixerxtra.h"
+#include "director/lingo/xtras-cast/popmenuxtra.h"
 #ifdef USE_DIRECTOR_3D
+#include "director/lingo/xtras-cast/havokxtra.h"
+#include "director/lingo/xtras-cast/physicsxtra.h"
 #include "director/lingo/xtras-cast/shockwave3dxtra.h"
 #endif
 #include "director/lingo/xtras-cast/textxtra.h"
@@ -49,14 +53,25 @@ struct XtraCastMemberProto {
 static const XtraCastMemberProto xtraCastMemberProtos[] = {
 	{ "ActiveX", 600, nullptr },	// See lingo/xtras/a/activex.cpp
 	{ "animGif", 700, AssetXtra::createCastMember },
+	{ "btned", 600, ButtonXtra::createCastMember },
 	{ "cursor", 700, CursorXtra::createCastMember },
 	{ "DMStars", 500, nullptr },	// See lingo/xtras/d/dmstars.cpp
 	{ "DMWaves", 500, nullptr },	// See lingo/xtras/d/dmwaves.cpp
 	{ "DVD", 1000, AssetXtra::createCastMember },
 	{ "flash", 700, AssetXtra::createCastMember },
 	{ "flashComponent", 900, AssetXtra::createCastMember },
+	{ "f4v", 1150, AssetXtra::createCastMember },
+	{ "flv", 1150, AssetXtra::createCastMember },
+#ifdef USE_DIRECTOR_3D
+	{ "havok", 850, HavokXtra::createCastMember },
+	{ "Physics", 1100, PhysicsXtra::createCastMember },
+#else
 	{ "havok", 850, nullptr },
+	{ "Physics", 1100, nullptr },
+#endif
 	{ "Mixer", 1150, MixerXtra::createCastMember },
+	{ "mp4", 1150, AssetXtra::createCastMember },
+	{ "PopMenu", 500, PopMenuXtra::createCastMember },
 	{ "quickTimeMedia", 700, DigitalVideoCastMember::createFromXtra },
 	{ "realMedia", 850, AssetXtra::createCastMember },
 #ifdef USE_DIRECTOR_3D
@@ -153,8 +168,9 @@ CastMember *XtraCastMember::create(Cast *cast, uint16 castId, const Common::Stri
 	const XtraCastMemberProto *p = findXtraCastMemberProto(symbol);
 	if (!p || g_director->getVersion() < p->version)
 		return nullptr;
-	// Director 10 does not have it anymore
-	if (g_director->getVersion() >= 1000 && symbol.equalsIgnoreCase("havok"))
+
+	// Director 10 does not have it anymore, but games can bring it
+	if (g_director->getVersion() >= 1000 && symbol.equalsIgnoreCase("havok") && !g_lingo->_openXLibs.contains("Havok"))
 		return nullptr;
 	if (!p->promote)
 		warning("STUB: XtraCastMember::create(): A %s member has no properties of its own yet", p->symbol);
@@ -195,11 +211,13 @@ Datum XtraCastMember::getField(int field) {
 		d.type = ARRAY;
 		d.u.farr = new FArray;
 		break;
+
 	case kTheCastType:
 	case kTheType:
 		d = _xtraSymbol.empty() ? Common::String(castType2str(_type)) : _xtraSymbol;
 		d.type = SYMBOL;
 		break;
+
 	default:
 		d = CastMember::getField(field);
 		break;

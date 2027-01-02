@@ -115,6 +115,7 @@ public:
 	void setArchive(Common::SharedPtr<Archive> archive);
 	Common::SharedPtr<Archive> getArchive() const { return _movieArchive; };
 	Common::String getMacName() const { return _macName; }
+	bool save(const Common::String &filename);	// archive-save.cpp
 	Window *getWindow() const { return _window; }
 	DirectorEngine *getVM() const { return _vm; }
 	Cast *getCast() const { return _casts.getValOrDefault(DEFAULT_CAST_LIB, nullptr); }
@@ -137,6 +138,7 @@ public:
 	bool duplicateCastMember(CastMemberID source, CastMemberID target);
 	CastMemberID getCastMemberIDByMember(int memberID);
 	int getCastLibIDByName(const Common::String &name);
+	int addExternalCast(const Common::String &name, const Common::String &path);
 	void setCastLibName(const Common::String &name, int castLib);
 	CastMemberID getCastMemberIDByName(const Common::String &name);
 	CastMemberID getCastMemberIDByNameAndType(const Common::String &name, int castLib, CastType type);
@@ -154,6 +156,7 @@ public:
 
 	// lingo/lingo-events.cpp
 	bool processSysEvent(Common::Event &event);
+	void sendKeyToMembers(const Common::KeyState &key, bool isDown);
 	void processRollovers();	// mouseEnter and mouseLeave, sent when the movie is idle
 	void broadcastEvent(LEvent event);
 
@@ -173,7 +176,7 @@ private:
 	void loadFileInfo(Common::SeekableReadStreamEndian &stream);
 	void loadXtraList(Common::SeekableReadStreamEndian &stream);
 
-	void queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
+	void queueEvent(Common::Queue<LingoEvent> &queue, LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1), bool isImmediate = false);
 	void queueSpriteEvent(Common::Queue<LingoEvent> &queue, LEvent event, int eventId, int spriteId);
 
 public:
@@ -221,6 +224,7 @@ public:
 	bool _hasCopyrightInfo = false, _hasAboutInfo = false;
 	int _imageCompression = kImageCompressionStandard;	// D8+
 	int _imageQuality = 80;
+	Common::StringArray _xtraNames;		// The files of the Xtras which the movie needs
 	Common::String _windowTitle, _windowTrayTooltip;	// D10+
 	bool _isWindowTitleChanged = false;
 	CastMemberID _defaultPalette;

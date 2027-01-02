@@ -176,6 +176,20 @@ private:
 	int _size = 0;
 };
 
+// Converts colors to 8 or 16 bits. Half of the error goes to the next pixel, the other half to the one below.
+class ColorDither {
+public:
+	// Without a table the colors get 16 bits. The palette has RGB triplets.
+	ColorDither(int width, const byte *inverseTable, const byte *palette);
+
+	uint32 convert(int x, uint32 color);	// For each row from the left. Returns an index or a color
+
+private:
+	const byte *_inverseTable;
+	const byte *_palette;
+	Common::Array<int> _errors;	// Three for each pixel, the ones of the last row are replaced from the left
+};
+
 class DirectorEngine : public ::Engine {
 public:
 	DirectorEngine(OSystem *syst, const DirectorGameDescription *gameDesc);
@@ -188,6 +202,7 @@ public:
 	uint16 getDescriptionVersion() const;
 	uint16 getVersion() const { return _version; }
 	void setVersion(uint16 version);
+	void updateWordWrapMode();
 	Common::Platform getPlatform() const;
 	Common::Language getLanguage() const;
 	uint32 getGameFlags() const;
@@ -203,19 +218,26 @@ public:
 	Window *getStage() const { return _stage; }
 	Window *getCurrentWindow() const { return _currentWindow; }
 	Window *getFrontWindow() const;
+	Window *getActiveWindow() const;
 	WindowVW *getWindowVW();
 	Window *getOrCreateWindow(Common::String &name);
 	void forgetWindow(Window *window);
+	Window *findWindow(const Common::String &name);	// By its name, or "Stage"
 	bool isWindowRegistered(Window *window) const;
 	void setCurrentWindow(Window *window);
 	Window *getCursorWindow() const { return _cursorWindow; }
 	void setCursorWindow(Window *window) { _cursorWindow = window; }
 	bool _isCursorHidden = false;
 	bool _isCursorObscured = false;	// By typing, until the mouse moves
+	bool _isActive = true;	// Has the focus of the desktop
 	Movie *getCurrentMovie() const;
 	void setCurrentMovie(Movie *movie);
 	Common::SharedPtr<Archive> getMainArchive() const { return _mainArchive; }
 	void setMainArchive(Common::SharedPtr<Archive> archive) { _mainArchive = archive; }
+	// A projector plays the movies of its list once and quits
+	bool isProjector() const { return _isProjector; }
+	void setPlayList(const Common::StringArray &movies);
+	Common::String getNextProjectorMovie();
 	Common::String getCurrentPath() const;
 	Common::String getRootPrefix() const;	// What scripts see as the folder of the game
 	Common::String getCurrentAbsolutePath();
@@ -236,8 +258,7 @@ public:
 	void loadDefaultPalettes();
 
 	const Common::HashMap<CastMemberID, PaletteV4> &getLoadedPalettes() { return _loadedPalettes; }
-	const Common::HashMap<CastMemberID, PaletteV4> &getLoaded16Palettes() { return _loaded16Palettes; }
-	const PaletteV4 &getLoaded4Palette() { return _loaded4Palette; }
+	PaletteV4 getSmallPalette(uint bitsPerPixel, const CastMemberID &id) const;
 
 	const Common::FSNode *getGameDataDir() const { return &_gameDataDir; }
 	const byte *getPalette() const { return _currentPalette; }
@@ -255,7 +276,10 @@ public:
 
 	Graphics::Primitives *getInkPrimitives();
 	const byte *getInverseTable();	// For the current palette
-	bool hasQuickDrawInks() const;	// Do the inks calculate like QuickDraw?
+	// Pictures get the colors of this palette when they are drawn at 8 bits. The caller deletes the surface.
+	Graphics::Surface *mapToPalette(const Graphics::Surface &source, const byte *sourcePalette, int sourceCount, const byte *palette, int count, bool isDithered);
+	bool hasQuickDrawInks() const;
+	bool hasOldWindowsInks() const { return getVersion() < 700 && !hasQuickDrawInks(); }	// Do the inks calculate like QuickDraw?
 	uint32 getColorBlack();
 	uint32 getColorWhite();
 
@@ -281,6 +305,7 @@ public:
 	bool flushInputEvents();
 	bool processSysEvents(bool captureClick = false, bool skipWindowManager = false);
 	void processEventQUIT();
+	void processFocusEvent(bool isActive);
 	int getMacTicks();
 	Common::Array<Common::Event> _injectedEvents;
 
@@ -296,6 +321,7 @@ public:
 	Graphics::MacWindowManager *_wm;
 	Graphics::PixelFormat _pixelformat;
 	InverseTable _imageInverseTable;	// The last one of an image
+	uint _ditheredRows = 0;	// Of imported pictures, the pattern goes on with the next picture
 
 	uint32 _debugDraw = 0;
 
@@ -307,6 +333,8 @@ public:
 	char _dirSeparator;
 	bool _fixStageSize;
 	Common::SharedPtr<Archive> _mainArchive;
+	bool _isProjector = false;
+	Common::StringArray _playList;	// The movies which come after the present one
 	Common::Rect _fixStageRect;
 	Common::List<Common::String> _extraSearchPath;
 	bool _emulateMultiButtonMouse;
@@ -374,9 +402,8 @@ private:
 	PatternTile _builtinTiles[kNumBuiltinTiles];
 
 	Common::HashMap<CastMemberID, PaletteV4> _loadedPalettes;
-	Common::HashMap<CastMemberID, PaletteV4> _loaded16Palettes;
 	byte _customMac16Palette[16 * 3];
-	PaletteV4 _loaded4Palette;
+	bool _hasCustomMac16Palette = false;
 
 	Graphics::ManagedSurface *_surface;
 	Graphics::Primitives *_primitives;
@@ -389,6 +416,7 @@ public:
 
 	int _tickBaseline;
 	Common::Path _traceLogFile;
+	Common::String _traceLogFileName;	// As the movie wrote it
 
 	uint16 _framesRan = 0; // used by kDebugFewFramesOnly
 	bool _noFatalLingoError = false;

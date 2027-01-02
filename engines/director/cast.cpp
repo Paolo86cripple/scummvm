@@ -49,6 +49,7 @@
 #include "director/castmember/filmloop.h"
 #include "director/castmember/movie.h"
 #include "director/castmember/palette.h"
+#include "director/castmember/picture.h"
 #include "director/castmember/richtext.h"
 #include "director/castmember/script.h"
 #include "director/castmember/shape.h"
@@ -102,6 +103,17 @@ Cast::Cast(Movie *movie, uint16 castLibID, bool isShared, bool isExternal, uint3
 	_defaultPalette = CastMemberID(-1, -1);
 	_frameRate = 0;
 	_frameTicks = 0;
+}
+
+// A shared cast can stay for the next movie
+void Cast::setMovie(Movie *movie) {
+	_movie = movie;
+	if (!movie || !_loadedCast)
+		return;
+	for (auto &it : *_loadedCast) {
+		if (it._value && it._value->_type == kCastFilmLoop && ((FilmLoopCastMember *)it._value)->_score)
+			((FilmLoopCastMember *)it._value)->_score->setMovie(movie);
+	}
 }
 
 Cast::~Cast() {
@@ -179,15 +191,27 @@ void Cast::releaseCastMemberWidget() {
 }
 
 CastMember *Cast::getCastMemberByNameAndType(const Common::String &name, CastType type) {
+	Common::String key = foldMemberName(name);
+	if (!_castsNames.contains(key))
+		key = foldMemberName(name, true);
+
 	if (type == kCastTypeAny) {
-		if (_castsNames.contains(name)) {
-			return getCastMember(_castsNames[name]);
+		if (_castsNames.contains(key)) {
+			return getCastMember(_castsNames[key]);
 		}
 	} else {
-		Common::String cname = Common::String::format("%s:%d", name.c_str(), type);
+		Common::String cname = Common::String::format("%s:%d", key.c_str(), type);
 
-		if (_castsNames.contains(cname))
-			return getCastMember(_castsNames[cname]);
+		CastMember *member = _castsNames.contains(cname) ? getCastMember(_castsNames[cname]) : nullptr;
+
+		// Buttons are fields as well before D6
+		if (type == kCastText && g_director->getVersion() < 600) {
+			CastMember *button = getCastMemberByNameAndType(name, kCastButton);
+			if (button && (!member || button->getID() < member->getID()))
+				return button;
+		}
+
+		return member;
 	}
 	return nullptr;
 }
@@ -237,7 +261,8 @@ int Cast::getCastSize() {
 int Cast::getCastMaxID() {
 	int result = 0;
 	for (auto &it : *_loadedCast) {
-		result = MAX(result, it._key);
+		if (!it._value->_erase)
+			result = MAX(result, it._key);
 	}
 	return result;
 }
@@ -283,22 +308,31 @@ CastMember *Cast::createCastMember(int castId, const Common::String &type) {
 	CastMember *member;
 	const bool isButton = type.equalsIgnoreCase("button");
 	if (isButton || type.equalsIgnoreCase("field")) {
-		// White, left aligned. Before D7 without a height until there is some text
+		const bool isOld = g_director->getVersion() < 700;	// Of the player, not of the file
+
+		// White. Before D7 centered, and without a height until there is some text
 		byte data[30] = {};
+		WRITE_BE_UINT16(&data[4], isOld ? 1 : 0);
 		memset(&data[6], 0xff, 6);
-		WRITE_BE_UINT16(&data[18], _version < kFileVer700 ? 0 : 16);
-		WRITE_BE_UINT16(&data[20], _version < kFileVer700 ? 328 : 200);
+		WRITE_BE_UINT16(&data[18], isOld ? 0 : 16);
+		WRITE_BE_UINT16(&data[20], isOld && g_director->getPlatform() == Common::kPlatformMacintosh ? 328 : 200);
+
 		Common::MemoryReadStreamEndian stream(data, sizeof(data), true);
 		data[29] = 1;	// Only read for buttons, a push button
 		TextCastMember *text = new TextCastMember(this, castId, stream, _version, 0, isButton);
 		if (g_director->getPlatform() == Common::kPlatformWindows)
 			text->setTextFont("Arial");
+		if (isOld)
+			text->_initialRect.setHeight(0);
+
 		member = text;
 	} else if (type.equalsIgnoreCase("bitmap")) {
 		member = new BitmapCastMember(this, castId);
-	} else if (type.equalsIgnoreCase("picture") || type.equalsIgnoreCase("ole")) {
+	} else if (type.equalsIgnoreCase("picture")) {
+		member = new PictureCastMember(this, castId);
+	} else if (type.equalsIgnoreCase("ole")) {
 		member = new BitmapCastMember(this, castId);
-		member->_sourceType = type.equalsIgnoreCase("ole") ? kCastOLE : kCastPicture;
+		member->_sourceType = kCastOLE;
 	} else if (type.equalsIgnoreCase("richText")) {
 		member = new RichTextCastMember(this, castId);
 	} else if (type.equalsIgnoreCase("palette")) {
@@ -334,6 +368,7 @@ CastMember *Cast::createCastMember(int castId, const Common::String &type) {
 			WRITE_BE_UINT16(&data[6], 640);
 			data[11] = 8 | 2;	// Sound, no crop
 		}
+
 		Common::MemoryReadStreamEndian stream(data, sizeof(data), true);
 		member = new MovieCastMember(this, castId, stream, _version);
 	} else {
@@ -341,6 +376,7 @@ CastMember *Cast::createCastMember(int castId, const Common::String &type) {
 		if (!member)
 			member = XtraCastMember::create(this, castId, type);
 	}
+
 	if (!member)
 		return nullptr;
 
@@ -352,6 +388,7 @@ CastMember *Cast::createCastMember(int castId, const Common::String &type) {
 	if (g_director->getVersion() >= 800)
 		info->creationTime = info->modifiedTime = LingoValues::getSystemTime();
 	_castsInfo[castId] = info;
+
 	return member;
 }
 
@@ -446,8 +483,13 @@ bool Cast::eraseCastMember(int castId) {
 
 		if (_castsInfo.contains(castId)) {
 			CastMemberInfo *info = _castsInfo.getVal(castId);
+			const bool hadName = !info->name.empty();
 			delete info;
 			_castsInfo.erase(castId);
+
+			// Another member can have the same name
+			if (hadName)
+				rebuildCastNameCache();
 		}
 		return true;
 	}
@@ -520,6 +562,7 @@ bool Cast::loadConfig() {
 	if (!stream) {
 		if (loadConfigAccelerator())
 			return true;
+
 		Common::MacFinderInfo info;
 		const bool hasInfo = Common::MacResManager::getFileFinderInfo(_castArchive->getPathName(), info);
 		if (g_director->getVersion() < 100 || (hasInfo && (info.type == MKTAG('V', 'W', 'O', 'V') || info.type == MKTAG('V', 'W', 'S', 'C') || info.type == MKTAG('V', 'W', 'Z', 'P')))) {
@@ -786,11 +829,14 @@ bool Cast::loadConfig() {
 
 // Sets the numbers of the first and the last member
 void Cast::updateConfig(Common::Array<byte> &config, uint16 first, uint16 last) {
-	if (config.size() < 68)
+	if (config.size() < 16)
 		return;
 
 	WRITE_BE_UINT16(&config[12], first);
 	WRITE_BE_UINT16(&config[14], last);
+	if (config.size() < 68)	// No checksum before Director 4
+		return;
+
 	_castArrayStartForChecksum = first;
 	_castArrayEndForChecksum = last;
 	WRITE_BE_UINT32(&config[64], computeChecksum());
@@ -803,11 +849,13 @@ void Cast::updateSettings(Common::Array<byte> &config) {
 	config[30] = _field17;
 	config[53] = _field26;
 	WRITE_BE_UINT32(&config[64], computeChecksum());
+
 	if (config.size() < 100) {
 		if (_vm->getVersion() >= 1000)
 			warning("Cast::updateSettings(): The movie is too old to keep the display template");
 		return;
 	}
+
 	WRITE_BE_UINT32(&config[44], _windowTemplateType);
 	WRITE_BE_UINT32(&config[48], _windowTemplateBorder);
 	WRITE_BE_UINT32(&config[84], _windowFlags);
@@ -816,6 +864,7 @@ void Cast::updateSettings(Common::Array<byte> &config) {
 		WRITE_BE_UINT16(&config[88 + i * 4], ids[i]->castLib);
 		WRITE_BE_UINT16(&config[90 + i * 4], ids[i]->member);
 	}
+
 	WRITE_BE_UINT32(&config[64], computeChecksum());
 }
 
@@ -829,6 +878,7 @@ uint32 Cast::getFileLibResourceId() const {
 	Common::Array<uint32> casStar = _castArchive->getResourceIDList(MKTAG('C', 'A', 'S', '*'));
 	if (casStar.empty())
 		return 1024;
+
 	return _castArchive->getResourceDetail(MKTAG('C', 'A', 'S', '*'), casStar[0]).libResourceId;
 }
 
@@ -847,12 +897,14 @@ void Cast::loadCastReferences(Common::SeekableReadStreamEndian &stream) {
 		if (i + 1 < offsets.size() && offsets[i + 1] >= offsets[i] + 2 && data + offsets[i + 1] <= stream.size()) {
 			stream.seek(data + offsets[i]);
 			castLib = stream.readSint16BE();
+
 			const Cast *cast = _movie->getCasts()->getValOrDefault(castLib, nullptr);
 			if (castLib > 0 && (!cast || cast->_isExternal)) {
 				warning("Cast::loadCastReferences(): There is no internal cast %d", castLib);
 				castLib = 0;
 			} else if (castLib <= 0 && offsets[i + 1] > offsets[i] + 2) {
 				castLib = 0;
+
 				const Common::String name = stream.readPascalString();
 				const Common::Path path = findMoviePath(name);
 				for (auto &it : *_movie->getCasts()) {
@@ -860,11 +912,13 @@ void Cast::loadCastReferences(Common::SeekableReadStreamEndian &stream) {
 							&& (!castLib || it._key < castLib))
 						castLib = it._key;
 				}
+
 				if (!castLib)
 					warning("STUB: Cast::loadCastReferences(): '%s' isn't a cast of the movie, it should be loaded for %s",
 						utf8ToPrintable(name).c_str(), _castName.c_str());
 			}
 		}
+
 		debugC(4, kDebugLoading, "Cast::loadCastReferences(): %d is castLib %d", i, castLib);
 		_castReferences.push_back(castLib);
 	}
@@ -880,16 +934,24 @@ int Cast::castLibFromReference(int reference) const {
 int Cast::castLibToReference(int castLib) const {
 	if (castLib == _castLibID)
 		return -1;
+
 	for (uint i = 0; i < _castReferences.size(); i++) {
 		if (_castReferences[i] == castLib)
 			return i;
 	}
+
 	warning("STUB: Cast::castLibToReference(): castLib %d isn't in the list of %s", castLib, _castName.c_str());
 	return -1;
 }
 
 void Cast::loadCast() {
 	Common::SeekableReadStreamEndian *r = nullptr;
+
+	if (!_castArchive) {	// The file of the cast library is missing
+		_version = _movie->getCast()->_version;
+		_loadedCast = new Common::HashMap<int, CastMember *>();
+		return;
+	}
 
 	// Font Directory
 	_vm->_wm->_fontMan->loadFonts(_castArchive->getPathName());
@@ -923,6 +985,7 @@ void Cast::loadCast() {
 		loadFontMapV4(*r);
 		delete r;
 	}
+
 	addFixedFonts();
 
 	// Other casts, the members need them
@@ -975,27 +1038,25 @@ void Cast::loadCast() {
 		}
 	}
 
-	Common::Array<uint32> cast = _castArchive->getResourceIDList(MKTAG('C', 'A', 'S', 't'));
 	if (!_loadedCast)
 		_loadedCast = new Common::HashMap<int, CastMember *>();
 
 	const uint32 libResourceId = getFileLibResourceId();
+	const Common::Array<uint32> cast = _castArchive->getCastList(libResourceId);
 
 	if (cast.size() > 0) {
 		debugC(2, kDebugLoading, "****** Loading CASt resources for libId %d (%s), resourceId %d", _castLibID, _castName.c_str(), libResourceId);
 
 		int idx = 0;
 
-		for (auto &iterator : cast) {
-			Resource res = _castArchive->getResourceDetail(MKTAG('C', 'A', 'S', 't'), iterator);
-			// Only load cast members which belong to the requested library ID.
-			if (res.libResourceId != libResourceId) {
-				debugC(5, kDebugLoading, "SKIPPED - CASt: resource %d, castId %d, libResourceId %d", iterator, res.castId, res.libResourceId);
+		for (uint castId = 0; castId < cast.size(); castId++) {
+			if (!cast[castId] || !_castArchive->hasResource(MKTAG('C', 'A', 'S', 't'), cast[castId]))
 				continue;
-			}
-			debugC(2, kDebugLoading, "CASt: resource %d, castId %d, libResourceId %d", iterator, res.castId, res.libResourceId);
-			Common::SeekableReadStreamEndian *stream = _castArchive->getResource(MKTAG('C', 'A', 'S', 't'), iterator);
-			loadCastData(*stream, res.castId, &res);
+
+			Resource res = _castArchive->getResourceDetail(MKTAG('C', 'A', 'S', 't'), cast[castId]);
+			debugC(2, kDebugLoading, "CASt: resource %d, castId %d, libResourceId %d", cast[castId], castId, libResourceId);
+			Common::SeekableReadStreamEndian *stream = _castArchive->getResource(MKTAG('C', 'A', 'S', 't'), cast[castId]);
+			loadCastData(*stream, castId, &res);
 			delete stream;
 
 			if (debugChannelSet(-1, kDebugFewFramesOnly) && idx++ > 0 && !(idx % 200))
@@ -1077,15 +1138,11 @@ void Cast::loadCast() {
 			const CastMemberInfo *info = it._value;
 			if (!info->isUncompiled() || (!_isExternal && !_movie->_hasChangedScripts))
 				continue;
+
 			const CastMember *member = getCastMember(it._key, false);
 			const ScriptType type = member && member->_type == kCastLingoScript ? ((const ScriptCastMember *)member)->_scriptType : kCastScript;
 			_lingoArchive->replaceCode(info->script.decode(Common::kUtf8), type, it._key, info->name.c_str());
 		}
-	}
-
-	// PICT resources
-	if (_castArchive->hasResource(MKTAG('P', 'I', 'C', 'T'), -1)) {
-		debug("STUB: Unhandled 'PICT' resource");
 	}
 
 	// External Cast Reference resources
@@ -1115,6 +1172,7 @@ bool Cast::hasUncompiledScripts() {
 bool Cast::hasUnsavableChanges() {
 	if (!_loadedCast)
 		return false;
+
 	for (auto &it : *_loadedCast) {
 		CastMember *member = it._value;
 		if ((member->_index == -1 || member->isEdited()) && !member->canWriteCastData()) {
@@ -1124,6 +1182,7 @@ bool Cast::hasUnsavableChanges() {
 			return true;
 		}
 	}
+
 	return false;
 }
 
@@ -1155,6 +1214,7 @@ void Cast::setInfoString(Common::Array<InfoItem> &items, uint index, const Commo
 			entry.data = (byte *)malloc(entry.len);
 			memcpy(entry.data, items[index].data(), entry.len);
 		}
+
 		if (entry.readString(pascal) == value)
 			return;
 	}
@@ -1167,13 +1227,16 @@ void Cast::setInfoString(Common::Array<InfoItem> &items, uint index, const Commo
 				warning("Cast::setInfoString(): Shortened '%s'", text.c_str());
 				text = text.substr(0, 255);
 			}
+
 			item.push_back(text.size());
 		}
+
 		for (uint i = 0; i < text.size(); i++)
 			item.push_back(text[i]);
-		if (pascal && _version < kFileVer700)
+		if (pascal && _version >= kFileVer400 && _version < kFileVer700)
 			item.push_back(0);
 	}
+
 	setInfoItem(items, index, item);
 }
 
@@ -1196,7 +1259,8 @@ void Cast::writeCastInfo(Common::SeekableWriteStream *writeStream, uint32 castId
 		static const byte purgeFlags[] = { kCastInfoPurgeNever, kCastInfoPurgeLast, kCastInfoPurgeNext };
 		flags = (flags & ~kCastInfoPurgeNext) | purgeFlags[member->_purgePriority];
 	}
-	if (member && member->_type == kCastSound)
+
+	if (member && member->_type == kCastSound && _version >= kFileVer400)
 		flags = (flags & ~kCastInfoNotLooped) | (((const SoundCastMember *)member)->_looping ? 0 : kCastInfoNotLooped);
 
 	Common::Array<InfoItem> items = ci->entries;
@@ -1207,6 +1271,7 @@ void Cast::writeCastInfo(Common::SeekableWriteStream *writeStream, uint32 castId
 	setInfoString(items, 4, _version < kFileVer500 ? ci->fileType : ci->propInit);
 	if (!isEmptyGuid(ci->xtraGuid))
 		setInfoItem(items, 9, InfoItem(ci->xtraGuid, 16));
+
 	setInfoString(items, 10, ci->xtraDisplayName, false);
 	if (!isEmptyGuid(ci->guid))
 		setInfoItem(items, 15, InfoItem(ci->guid, 16));
@@ -1215,20 +1280,28 @@ void Cast::writeCastInfo(Common::SeekableWriteStream *writeStream, uint32 castId
 		setInfoTime(items, 17, ci->creationTime);
 		setInfoTime(items, 18, ci->modifiedTime);
 	}
+
 	if (ci->imageQuality != CastMemberInfo::kDefaultImageQuality || items.size() > 21) {
 		InfoItem quality(4);
 		WRITE_BE_UINT32(quality.data(), ci->imageQuality);
 		setInfoItem(items, 21, quality);
 	}
+
 	setInfoString(items, 20, ci->comments, false);
 	if (items.size() > 20 && !items[20].empty() && items[20].back())
 		items[20].push_back(0);
 
-	writeStream->writeUint32BE(20 + ci->header.size());		// Size of the header
+	const bool hasScriptId = _version >= kFileVer400;
+	if (!hasScriptId && items.size() < 5)
+		items.resize(5);
+
+	writeStream->writeUint32BE((hasScriptId ? 20 : 16) + ci->header.size());		// Size of the header
 	writeStream->writeUint32BE(ci->unk1);
 	writeStream->writeUint32BE(ci->unk2);
 	writeStream->writeUint32BE(flags);
-	writeStream->writeUint32BE(ci->scriptId);
+
+	if (hasScriptId)
+		writeStream->writeUint32BE(ci->scriptId);
 	if (!ci->header.empty())
 		writeStream->write(ci->header.data(), ci->header.size());
 	writeStream->writeUint16BE(items.size());
@@ -1239,6 +1312,7 @@ void Cast::writeCastInfo(Common::SeekableWriteStream *writeStream, uint32 castId
 		end += item.size();
 		writeStream->writeUint32BE(end);
 	}
+
 	for (const auto &item : items)
 		if (!item.empty())
 			writeStream->write(item.data(), item.size());
@@ -1307,7 +1381,7 @@ Common::String Cast::getLinkedPath(int castId) {
 	if (filename.empty())
 		return Common::String();
 	Common::String directory = _castsInfo[castId]->directory;
-	if (directory.lastChar() != g_director->_dirSeparator)
+	if (!directory.empty() && directory.lastChar() != g_director->_dirSeparator)
 		directory += g_director->_dirSeparator;
 	return directory + filename;
 }
@@ -1426,6 +1500,11 @@ void Cast::loadCastDataVWCR(Common::SeekableReadStreamEndian &stream) {
 		}
 
 		int returnPos = stream.pos() + size;
+		Common::Array<byte> data(size);
+		if (size)
+			stream.read(data.data(), size);
+
+		stream.seek(returnPos - size);
 		CastMember *target = nullptr;
 		switch (castType) {
 		case kCastBitmap:
@@ -1471,12 +1550,35 @@ void Cast::loadCastDataVWCR(Common::SeekableReadStreamEndian &stream) {
 			debugC(3, kDebugLoading, "Cast::loadCastDataVWCR(): CastTypes id: %d(%s) FilmLoopCastMember", id, numToCastNum(id));
 			target = new FilmLoopCastMember(this, id, stream, _version);
 			break;
+
+		case kCastPicture:
+			debugC(3, kDebugLoading, "Cast::loadCastDataVWCR(): CastTypes id: %d(%s) PictureCastMember", id, numToCastNum(id));
+			target = new PictureCastMember(this, id);
+			break;
+
 		default:
 			warning("Cast::loadCastDataVWCR(): Unhandled cast id: %d(%s), type: %d, %d bytes", id, numToCastNum(id), castType, size);
 			break;
 		}
-		if (target)
+
+		if (target) {
+			// The resources of a member have its number
+			const uint32 resourceId = id + _castIDoffset;
+			target->_index = resourceId;
+			target->_flags1 = flags1;
+
+			for (uint32 type : _castArchive->getResourceTypeList()) {
+				if (_castArchive->hasResource(type, resourceId))
+					target->_children.push_back(_castArchive->getResourceDetail(type, resourceId));
+			}
+
+			if (castType == kCastPicture)
+				((PictureCastMember *)target)->readFrame();
+			if (target->canWriteCastData())
+				target->keepCastData(data.data(), data.size());
 			setCastMember(id, target);
+		}
+
 		stream.seek(returnPos);
 	}
 }
@@ -1603,8 +1705,8 @@ void Cast::loadCastData(Common::SeekableReadStreamEndian &stream, uint16 id, Res
 		target = new PaletteCastMember(this, id, castStream, _version);
 		break;
 	case kCastPicture:
-		warning("BUILDBOT: STUB: Cast::loadCastData(): kCastPicture (id=%d, %d children)! This will be missing from the movie and may cause problems", id, res->children.size());
-		castInfoSize = 0;
+		debugC(3, kDebugLoading, "Cast::loadCastData(): loading kCastPicture (id=%d, %d children)", id, res->children.size());
+		target = new PictureCastMember(this, id);
 		break;
 	case kCastMovie:
 		debugC(3, kDebugLoading, "Cast::loadCastData(): loading kCastMovie (id=%d, %d children)",  id, res->children.size());
@@ -1633,6 +1735,7 @@ void Cast::loadCastData(Common::SeekableReadStreamEndian &stream, uint16 id, Res
 		target->_sourceType = (CastType)castType;
 		if (castType != kCastXtra && target->canWriteCastData())
 			target->keepCastData(data, castDataSizeToRead);
+
 		setCastMember(id, target);
 	}
 	if (castStream.eos()) {
@@ -1650,6 +1753,9 @@ void Cast::loadCastData(Common::SeekableReadStreamEndian &stream, uint16 id, Res
 			target->_children.push_back(res->children[child]);
 		}
 		debugCN(3, kDebugLoading, "\n");
+
+		if (castType == kCastPicture)
+			((PictureCastMember *)target)->readFrame();
 
 		// The texts of the movie need its fonts, but do not know the members
 		if (dynamic_cast<FontXtraCastMember *>(target))
@@ -1801,7 +1907,9 @@ void Cast::loadLingoContext(Common::SeekableReadStreamEndian &stream) {
 		// actually define scripts
 		for (auto &it : _lingoArchive->lctxContexts) {
 			ScriptContext *script = it._value;
-			if (script->_id >= 0 && !script->isFactory()) {
+
+			// Members can have a script without a type, nothing calls that
+			if (script->_id >= 0 && !script->isFactory() && script->_scriptType != kNoneScript) {
 				if (_lingoArchive->getScriptContext(script->_scriptType, script->_id)) {
 					error("Cast::loadLingoContext: Script already defined for type %s, id %d", scriptType2str(script->_scriptType), script->_id);
 				}
@@ -2207,11 +2315,14 @@ static bool isTextFile(const Common::Path &path) {
 
 	if (g_director->getVersion() < 500)
 		return false;
+
 	const Common::String name = path.baseName();
 	for (auto &ending : endings)
 		if (name.hasSuffixIgnoreCase(ending))
 			return true;
+
 	Common::MacFinderInfo info;
+
 	return g_director->getPlatform() == Common::kPlatformMacintosh && Common::MacResManager::getFileFinderInfo(path, info) &&
 		(info.type == MKTAG('T', 'E', 'X', 'T') || info.type == MKTAG('R', 'T', 'F', ' '));
 }
@@ -2225,7 +2336,7 @@ void Cast::createTextMember(int castId, Common::SeekableReadStream &file) {
 	if (member->_type == kCastRichText) {
 		TextXtra::Document document;
 		TextXtra::readFile(data, document);
-		member->setField(kTheText, Datum(document.text.encode(Common::kUtf8)));
+		((RichTextCastMember *)member)->_plainText = document.text;
 	} else {
 		((TextXtraCastMember *)member)->importFile(data);
 	}
@@ -2266,8 +2377,10 @@ static bool isMediaType(CastType type) {
 bool Cast::setMemberFile(int castId, const Common::String &file) {
 	CastMember *member = getCastMember(castId);
 	const CastMemberInfo *info = getCastMemberInfo(castId);
-	if (g_director->getVersion() < 500 || !member || (info && info->isLinked()))
+	if (!member || (info && info->isLinked()))
 		return false;
+	if (g_director->getVersion() < 500)	// Members inside of the movie stay there
+		return isMediaType(member->_type) && member->_type != kCastDigitalVideo;
 
 	// shortcut: the other Xtras, film loops and movies always keep their type
 	if (member->_type == kCastMovie || member->_type == kCastFilmLoop ||
@@ -2280,12 +2393,14 @@ bool Cast::setMemberFile(int castId, const Common::String &file) {
 	const bool isMedia = isMediaType(member->_type);
 	if (path.empty())
 		return true;
+
 	if (!importFileInto(castId, path, true, true, member)) {
 		CastMemberInfo *oldInfo = getCastMemberInfo(castId);
 		if (isMedia && name.empty() && oldInfo) {
 			oldInfo->name = getNameOfFile(*member, path);
 			rebuildCastNameCache();
 		}
+
 		return !isMedia;
 	}
 
@@ -2296,27 +2411,91 @@ bool Cast::setMemberFile(int castId, const Common::String &file) {
 	newInfo->scriptId = scriptId;
 	rebuildCastNameCache();
 	setLinkedFile(castId, file);
+
 	return true;
 }
 
-bool Cast::importFileInto(int castId, const Common::Path &path, bool isTrimmed, bool isLinked, const CastMember *kept) {
+// WAV, AIFF and since Director 7 MP3 and SWA. The stream is left at its start
+static bool isSoundFile(Common::SeekableReadStream &file) {
+	const uint32 magic = file.readUint32BE(), version = file.readUint32BE(), type = file.readUint32BE();
+	uint32 swaTag = 0;
+	if (file.size() >= 40) {
+		file.seek(36);
+		swaTag = file.readUint32BE();
+	}
+
+	file.seek(0);
+	if (magic == MKTAG('R', 'I', 'F', 'F'))
+		return type == MKTAG('W', 'A', 'V', 'E');
+	if (magic == MKTAG('F', 'O', 'R', 'M'))
+		return type == MKTAG('A', 'I', 'F', 'F') || type == MKTAG('A', 'I', 'F', 'C');
+	if (g_director->getVersion() < 700)
+		return false;
+	if ((magic >> 8) == MKTAG('\0', 'I', 'D', '3') || (magic >> 21) == 0x7ff)
+		return true;
+
+	// SWA begins with the length of the header, QuickTime files with a length too
+	return version <= 2 ? magic == 36 : swaTag == MKTAG('M', 'A', 'C', 'R');
+}
+
+bool Cast::importFileInto(int castId, const Common::Path &path, bool isTrimmed, bool isLinked, const CastMember *kept, bool isDithered) {
 	// hold off on overwriting the target until we're sure it is loaded
 	Common::SeekableReadStream *file = Common::MacResManager::openFileOrDataFork(path);
 	if (!file) {
 		warning("Cast::importFileInto: file not found");
 		return false;
 	}
-	CastMember *member = nullptr;
-	uint32 magic1 = file->readUint32BE();
-	uint32 magic2 = file->readUint32BE();
-	uint32 magic3 = file->readUint32BE();
-	file->seek(522, SEEK_SET);
-	uint16 pictOpcode = file->readUint16BE();	// Behind the 512 byte header, the size and the frame
-	file->seek(528, SEEK_SET);
-	uint32 magic4 = file->readUint16BE();
-	file->seek(0, SEEK_SET);
 
-	Common::ScopedPtr<Image::ImageDecoder> picture(BitmapCastMember::createWebDecoder(magic1));
+	const bool isImported = importStream(castId, *file, path, isTrimmed, isLinked, kept, isDithered);
+	delete file;
+	return isImported;
+}
+
+bool Cast::importData(int castId, const Common::Array<byte> &data, const Common::String &type) {
+	Common::String ending = type.contains('.') ? type.substr(type.findLastOf('.') + 1) : type;
+	ending.toLowercase();
+	const Common::Path path("data." + ending);
+	const bool isPicture = Common::String(" gif jfif jpe jpeg jpg pct pic pict png tga ").contains(" " + ending + " ");
+	const bool isBitmap = (ending == "bmp" || ending == "dib") && data.size() > 2 && READ_BE_UINT16(data.data()) == MKTAG16('B', 'M');
+	const bool isSound = Common::String(" aif aifc aiff mp3 swa wav wave ").contains(" " + ending + " ");
+	if (!isPicture && !isBitmap && !isSound && !isTextFile(path)) {
+		warning("Cast::importData(): Cannot import data of the type '%s'", type.c_str());
+		return false;
+	}
+
+	Common::MemoryReadStream stream(data.data(), data.size());
+	if ((isPicture || isSound) && isSound != isSoundFile(stream))
+		return false;
+	if (!importStream(castId, stream, path, true, false, nullptr))
+		return false;
+
+	CastMemberInfo *info = getCastMemberInfo(castId);
+	info->name.clear();
+	info->fileName.clear();
+	info->flags &= ~kCastInfoLinked;
+	info->isImported = false;
+	rebuildCastNameCache();
+
+	CastMember *member = getCastMember(castId);
+	if (member->_type == kCastSound)
+		((SoundCastMember *)member)->setFileData(data);
+
+	return true;
+}
+
+bool Cast::importStream(int castId, Common::SeekableReadStream &file, const Common::Path &path, bool isTrimmed, bool isLinked, const CastMember *kept, bool isDithered) {
+	CastMember *member = nullptr;
+	uint32 magic1 = file.readUint32BE();
+	uint32 magic2 = file.readUint32BE();
+	uint32 magic3 = file.readUint32BE();
+	file.seek(522, SEEK_SET);
+
+	uint16 pictOpcode = file.readUint16BE();	// Behind the 512 byte header, the size and the frame
+	file.seek(528, SEEK_SET);
+	uint32 magic4 = file.readUint16BE();
+	file.seek(0, SEEK_SET);
+
+	Common::ScopedPtr<Image::ImageDecoder> picture(BitmapCastMember::createWebDecoder(magic1, path));
 	if (!picture && (magic1 >> 16) == MKTAG16('B', 'M'))
 		picture.reset(new Image::BitmapDecoder());
 
@@ -2324,27 +2503,24 @@ bool Cast::importFileInto(int castId, const Common::Path &path, bool isTrimmed, 
 	if (isText) {
 		if (!kept)
 			removeMemberScript(castId);
-		createTextMember(castId, *file);
+		createTextMember(castId, file);
 		member = getCastMember(castId);
 		isLinked = false;
 	} else if (picture) {
-		if (picture->loadStream(*file) && picture->getSurface())
+		if (picture->loadStream(file) && picture->getSurface())
 			member = new BitmapCastMember(this, castId, picture.get());
 		else
 			warning("Cast::importFileInto(): Cannot read the picture '%s'", path.toString().c_str());
-	} else if (magic1 == MKTAG('R', 'I', 'F', 'F') &&
-		magic3 == MKTAG('W', 'A', 'V', 'E')) {
-		// WAV file
-		member = new SoundCastMember(this, castId);
-	} else if (magic1 == MKTAG('F', 'O', 'R', 'M') &&
-		(magic3 == MKTAG('A', 'I', 'F', 'F') ||
-		 magic3 == MKTAG('A', 'I', 'F', 'C'))) {
-		// AIFF file
+	} else if (isSoundFile(file)) {
 		member = new SoundCastMember(this, castId);
 	} else if (magic2 == MKTAG('m', 'o', 'o', 'v') ||
 		magic2 == MKTAG('m', 'd', 'a', 't')) {
-		// QuickTime file
-		member = new DigitalVideoCastMember(this, castId);
+		// QuickTime file. Members which only get another file keep their type
+		if (g_director->getVersion() >= 700)
+			member = XtraCastMember::create(this, castId, "quickTimeMedia");
+		else
+			member = new DigitalVideoCastMember(this, castId);
+
 		((DigitalVideoCastMember *)member)->_qtmovie = true;
 	} else if (magic1 == MKTAG('R', 'I', 'F', 'F') && (magic3 == MKTAG('A', 'V', 'I', ' '))) {
 		// AVI file
@@ -2352,21 +2528,22 @@ bool Cast::importFileInto(int castId, const Common::Path &path, bool isTrimmed, 
 		((DigitalVideoCastMember *)member)->_avimovie = true;
 	} else if (magic4 == 0xffff || magic4 == 0xfffe || pictOpcode == 0x1101) {
 		// Apple PICT file
-		Image::PICTDecoder img;
-		img.setFontManager(_vm->_wm->_fontMan);
-		if (img.loadStream(*file) && img.getSurface()) {
-			member = new BitmapCastMember(this, castId, &img);
-		} else {
-			warning("Cast::importFile(): Cannot read PICT '%s'", path.toString().c_str());
-		}
-	}
-	delete file;
+		Image::PICTDecoder *pict = new Image::PICTDecoder();
+		picture.reset(pict);
+		setupPictDecoder(*pict);
 
-	// Members of the same type can load the file by themselves
-	if (member && !isText && kept && isMediaType(kept->_type) && member->_type == kept->_type) {
+		if (pict->loadStream(file) && pict->getSurface())
+			member = new BitmapCastMember(this, castId, pict);
+		else
+			warning("Cast::importFile(): Cannot read PICT '%s'", path.toString().c_str());
+	}
+
+	// Sounds and videos can load the file by themselves
+	if (member && !isText && kept && isMediaType(kept->_type) && member->_type != kCastBitmap && member->_type == kept->_type) {
 		delete member;
 		return false;
 	}
+
 	if (member) {
 		if (member->_type == kCastBitmap) {
 			BitmapCastMember *bitmap = (BitmapCastMember *)member;
@@ -2375,23 +2552,27 @@ bool Cast::importFileInto(int castId, const Common::Path &path, bool isTrimmed, 
 					bitmap->trimPicture();
 			} else {
 				const Graphics::Surface &surface = *picture->getSurface();
-				// Of pictures with a palette it cuts only GIFs, there the first color is the white
-				const bool isKept = surface.format.isCLUT8() && magic1 != MKTAG('G', 'I', 'F', '8');
-				if (isTrimmed && !isKept)
+				if (isTrimmed && !BitmapCastMember::keepsBorder(surface, magic1))
 					bitmap->trimPicture(BitmapCastMember::getNonWhiteRect(surface));
-				bitmap->convertToStage();
-				if (surface.format.aBits()) {
+
+				bitmap->convertToStage(isDithered);
+				bitmap->setProp("centerRegPoint", Datum(1));
+				bitmap->setProp("trimWhiteSpace", Datum((int)isTrimmed));
+				bitmap->setProp("alphaThreshold", Datum(1));
+
+				if (surface.format.aBits())
 					bitmap->setProp("useAlpha", Datum(1));
-					bitmap->setProp("alphaThreshold", Datum(1));
-				}
 			}
+
 			bitmap->fitToPicture();
 		}
+
 		if (!isText) {
 			if (!kept)
 				removeMemberScript(castId);
 			setCastMember(castId, member);
 		}
+
 		delete getCastMemberInfo(castId);
 		CastMemberInfo *info = new CastMemberInfo();
 		const Common::String fileName = path.baseName();
@@ -2399,13 +2580,17 @@ bool Cast::importFileInto(int castId, const Common::Path &path, bool isTrimmed, 
 		if (!isText && (_vm->getVersion() < 700 || member->_type != kCastBitmap || isLinked))
 			info->fileName = path.toString(g_director->_dirSeparator);
 		info->count = _version >= kFileVer600 ? 16 : 5;
+
 		// shortcut: in Director it is a copy of the file, sounds and videos are saved as linked instead
 		if (isLinked || member->_type == kCastSound || member->_type == kCastDigitalVideo)
 			info->flags |= kCastInfoLinked;
+
 		info->isImported = !isLinked && member->_type == kCastSound;
 		_castsInfo[castId] = info;
 		if (!info->name.empty())
 			rebuildCastNameCache();
+		if (member->_type == kCastDigitalVideo)
+			((DigitalVideoCastMember *)member)->loadVideoFromCast();	// For its size
 		return true;
 	}
 
@@ -2483,19 +2668,24 @@ Common::String Cast::formatCastSummary(int castId = -1) {
 void Cast::rebuildCastNameCache() {
 	_castsNames.clear();
 	for (auto &it : _castsInfo) {
-		if (!it._value->name.empty()) {
+		const Common::String keys[] = { foldMemberName(it._value->name), foldMemberName(it._value->name, true) };
+		for (int i = 0; i < (keys[0] == keys[1] ? 1 : 2) && !it._value->name.empty(); i++) {
 			// Multiple casts can have the same name. In director only the earliest one is used for lookups.
-			if (!_castsNames.contains(it._value->name) || (_castsNames.getVal(it._value->name) > it._key)) {
-				_castsNames[it._value->name] = it._key;
+			const Common::String &key = keys[i];
+			if (!_castsNames.contains(key) || (_castsNames.getVal(key) > it._key)) {
+				_castsNames[key] = it._key;
 			}
 
 			// Store name with type
-			CastMember *member = _loadedCast->getVal(it._key);
-			Common::String cname = Common::String::format("%s:%d", it._value->name.c_str(), member->_type);
+			CastMember *member = _loadedCast->getValOrDefault(it._key, nullptr);
+			if (!member)
+				continue;
+
+			Common::String cname = Common::String::format("%s:%d", key.c_str(), member->_type);
 			if (!_castsNames.contains(cname) || (_castsNames.getVal(cname) > it._key)) {
 				_castsNames[cname] = it._key;
 			} else {
-				debugC(4, kDebugLoading, "Cast::rebuildCastNameCache(): duplicate cast name: %s for castIDs: %d %d ", cname.c_str(), it._key, _castsNames[it._value->name]);
+				debugC(4, kDebugLoading, "Cast::rebuildCastNameCache(): duplicate cast name: %s for castIDs: %d %d ", cname.c_str(), it._key, _castsNames[key]);
 			}
 		}
 	}

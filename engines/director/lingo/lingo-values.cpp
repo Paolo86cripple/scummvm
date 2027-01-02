@@ -30,6 +30,7 @@
 #include "director/util.h"
 #include "director/window.h"
 #include "director/castmember/bitmap.h"
+#include "director/lingo/lingo-bytearray.h"
 #include "director/lingo/lingo-filter.h"
 #include "director/lingo/lingo-the.h"
 #include "director/lingo/lingo-values.h"
@@ -121,11 +122,13 @@ void ColorObject::setProp(const Common::String &propName, const Datum &value, bo
 			g_lingo->lingoError("color: Symbol expected");
 			return;
 		}
+
 		bool toPaletteIndex = value.u.s->equalsIgnoreCase("paletteIndex");
 		if (toPaletteIndex && !_isPaletteIndex)
 			_paletteIndex = getProp("paletteIndex").asInt();
 		else if (!toPaletteIndex)
 			getRGB(_rgb[0], _rgb[1], _rgb[2]);
+
 		_isPaletteIndex = toPaletteIndex;
 	} else if (propName.equalsIgnoreCase("paletteIndex")) {
 		_isPaletteIndex = true;
@@ -134,9 +137,11 @@ void ColorObject::setProp(const Common::String &propName, const Datum &value, bo
 		int component = getColorComponent(propName);
 		if (component < 0)
 			return;
+
 		_isPaletteIndex = false;
 		_rgb[component] = toColorByte(value.asFloat());
 	}
+
 	changed();
 }
 
@@ -180,6 +185,7 @@ bool ColorObject::binaryOp(char op, const Datum &d1, const Datum &d2, Datum &res
 	for (int i = 0; i < 3; i++)
 		rgb[i] = toColorByte(calculate(op, c1 ? rgb1[i] : d1.asFloat(), c2 ? rgb2[i] : d2.asFloat()));
 	result = Datum(new ColorObject(rgb[0], rgb[1], rgb[2]));
+
 	return true;
 }
 
@@ -209,11 +215,14 @@ static int makeDay(int year, int month, int day) {
 		month += 12;
 		year--;
 	}
+
 	if (year < 0)
 		return 0;
+
 	int days = getYearStart(year);
 	for (int i = 1; i <= month; i++)
 		days += getMonthLength(year, i);
+
 	return days + CLIP(day, -100000000, 100000000) - 1;
 }
 
@@ -251,6 +260,7 @@ Datum DateObject::getProp(const Common::String &propName) {
 		return Datum(month);
 	if (propName.equalsIgnoreCase("day"))
 		return Datum(day);
+
 	return Datum(_seconds);
 }
 
@@ -259,9 +269,11 @@ void DateObject::setProp(const Common::String &propName, const Datum &value, boo
 		g_lingo->lingoError("Integer expected");
 		return;
 	}
+
 	const int number = value.asInt();
 	int year, month, day;
 	splitDay(_day, year, month, day);
+
 	if (propName.equalsIgnoreCase("year"))
 		_day = makeDay(number, month, day);
 	else if (propName.equalsIgnoreCase("month") && number >= 1 && number <= 12)
@@ -285,6 +297,7 @@ bool DateObject::binaryOp(char op, const Datum &d1, const Datum &d2, Datum &resu
 	if (date1 && date2) {
 		if (op != '-')
 			return false;
+
 		result = Datum(date1->_day - date2->_day);
 		return true;
 	}
@@ -294,13 +307,35 @@ bool DateObject::binaryOp(char op, const Datum &d1, const Datum &d2, Datum &resu
 	const Datum &number = date1 ? d2 : d1;
 	if (op != '+' && op != '-')
 		return false;
+
 	if (!isOperand(number)) {
 		result = Datum(0);
 		return true;
 	}
+
 	const double days = op == '+' ? date->_day + (double)number.asInt() : date->_day - (double)number.asInt();
 	result = Datum(new DateObject((int)CLIP<double>(days, 0, 700000000), date->_seconds));
+
 	return true;
+}
+
+// Only the results are floats
+static double dotProduct(const Math::Vector3d &a, const Math::Vector3d &b) {
+	return (double)a.x() * b.x() + (double)a.y() * b.y() + (double)a.z() * b.z();
+}
+
+static Math::Vector3d scaled(const Math::Vector3d &v, double scale) {
+	return Math::Vector3d(v.x() * scale, v.y() * scale, v.z() * scale);
+}
+
+static Math::Vector3d crossProduct(const Math::Vector3d &a, const Math::Vector3d &b) {
+	return Math::Vector3d((double)a.y() * b.z() - (double)a.z() * b.y(), (double)a.z() * b.x() - (double)a.x() * b.z(),
+		(double)a.x() * b.y() - (double)a.y() * b.x());
+}
+
+static Math::Vector3d normalized(const Math::Vector3d &vector) {
+	const double length = sqrt(dotProduct(vector, vector));
+	return length != 0 ? scaled(vector, 1.0 / length) : vector;
 }
 
 VectorObject::VectorObject(const Math::Vector3d &vector) : ValueObject("vector"), _vector(vector) {
@@ -310,7 +345,10 @@ VectorObject::VectorObject(const VectorObject &src) : ValueObject(src), _vector(
 }
 
 Common::String VectorObject::asString() {
-	return Common::String::format("vector( %.4f, %.4f, %.4f )", _vector.x(), _vector.y(), _vector.z());
+	Common::String numbers[3];
+	for (int i = 0; i < 3; i++)
+		numbers[i] = formatFloat(_vector.getValue(i), g_lingo->_floatPrecision, 6);
+	return Common::String::format("vector( %s, %s, %s )", numbers[0].c_str(), numbers[1].c_str(), numbers[2].c_str());
 }
 
 void VectorObject::set(int index, float value) {
@@ -336,7 +374,7 @@ bool VectorObject::hasProp(const Common::String &propName) {
 
 Datum VectorObject::getProp(const Common::String &propName) {
 	int component = getVectorComponent(propName);
-	return Datum((double)(component >= 0 ? _vector.getValue(component) : _vector.getMagnitude()));
+	return Datum(component >= 0 ? (double)_vector.getValue(component) : sqrt(dotProduct(_vector, _vector)));
 }
 
 void VectorObject::setProp(const Common::String &propName, const Datum &value, bool force) {
@@ -365,7 +403,7 @@ bool VectorObject::binaryOp(char op, const Datum &d1, const Datum &d2, Datum &re
 		return true;
 
 	if (op == '*' && v1 && v2) {
-		result = Datum((double)Math::Vector3d::dotProduct(v1->_vector, v2->_vector));
+		result = Datum((double)(float)dotProduct(v1->_vector, v2->_vector));
 		return true;
 	} else if (op == '/' && v2) {
 		if (!v1)
@@ -377,8 +415,9 @@ bool VectorObject::binaryOp(char op, const Datum &d1, const Datum &d2, Datum &re
 	}
 
 	Math::Vector3d vector;
+	const float number = v1 && v2 ? 0 : v1 ? d2.asFloat() : d1.asFloat();
 	for (int i = 0; i < 3; i++)
-		vector.setValue(i, calculate(op, v1 ? v1->_vector.getValue(i) : d1.asFloat(), v2 ? v2->_vector.getValue(i) : d2.asFloat()));
+		vector.setValue(i, calculate(op, v1 ? v1->_vector.getValue(i) : number, v2 ? v2->_vector.getValue(i) : number));
 	result = Datum(new VectorObject(vector));
 	return true;
 }
@@ -394,85 +433,227 @@ static void setColumn(Math::Matrix4 &matrix, int col, const Math::Vector3d &vect
 		matrix(row, col) = vector.getValue(row);
 }
 
-static Math::Vector3d getMatrixScale(const Math::Matrix4 &matrix) {
-	Math::Vector3d x = getColumn(matrix, 0), y = getColumn(matrix, 1), z = getColumn(matrix, 2);
-	bool mirrored = Math::Vector3d::dotProduct(Math::Vector3d::crossProduct(x, y), z) < 0;
-	return Math::Vector3d(x.getMagnitude(), y.getMagnitude(), mirrored ? -z.getMagnitude() : z.getMagnitude());
+// Everything is stored as a float after each step like in Director. A matrix which is changed in
+// each frame collects these last bits, and they decide about what a ray hits.
+static double matrixDotProduct(const Math::Vector3d &a, const Math::Vector3d &b) {
+	return (double)a.z() * b.z() + (double)a.y() * b.y() + (double)a.x() * b.x();
+}
+
+// The other axes are turned until they are at right angles to the first one. The lengths are used
+// rounded, only setting the scale uses the exact ones.
+static bool decomposeMatrix(const Math::Matrix4 &matrix, Math::Vector3d *axes, Math::Vector3d &scale, bool isExact = false) {
+	const Math::Vector3d columns[] = { getColumn(matrix, 0), getColumn(matrix, 1), getColumn(matrix, 2) };
+	if (matrixDotProduct(crossProduct(columns[0], columns[1]), columns[2]) == 0)
+		return false;
+
+	for (int i = 0; i < 3; i++) {
+		Math::Vector3d axis = columns[i];
+		for (int j = 0; j < i; j++)
+			axis -= scaled(axes[j], (float)matrixDotProduct(columns[i], axes[j]));
+
+		const double length = sqrt(matrixDotProduct(axis, axis));
+		const float size = length;
+		axes[i] = scaled(axis, 1 / (isExact ? length : size));
+		scale.setValue(i, fabsf(size - 1) < 0.0001f ? 1 : size);	// Director does not see small changes
+	}
+
+	if (matrixDotProduct(crossProduct(axes[0], axes[1]), axes[2]) < 0) {
+		scale.z() = -scale.z();
+		axes[2] = -axes[2];
+	}
+
+	return true;
+}
+
+Math::Vector3d LingoValues::getMatrixScale(const Math::Matrix4 &matrix) {
+	Math::Vector3d axes[3], scale;
+	if (!decomposeMatrix(matrix, axes, scale))
+		for (int i = 0; i < 3; i++)
+			scale.setValue(i, getColumn(matrix, i).getMagnitude());
+	return scale;
 }
 
 // The rotation without the scale and the position
 static Math::Matrix4 getMatrixRotation(const Math::Matrix4 &matrix) {
 	Math::Matrix4 rotation;
-	Math::Vector3d scale = getMatrixScale(matrix);
-	for (int i = 0; i < 3; i++)
-		if (scale.getValue(i) != 0)
-			setColumn(rotation, i, getColumn(matrix, i) / scale.getValue(i));
+	Math::Vector3d axes[3], scale;
+	if (decomposeMatrix(matrix, axes, scale))
+		for (int i = 0; i < 3; i++)
+			setColumn(rotation, i, axes[i]);
 	return rotation;
 }
 
-static void setMatrixRotation(Math::Matrix4 &matrix, const Math::Matrix4 &rotation, const Math::Vector3d &scale) {
+static void setMatrixScale(Math::Matrix4 &matrix, const Math::Vector3d &newScale) {
+	Math::Vector3d axes[3], scale;
+	const bool isScaled = decomposeMatrix(matrix, axes, scale, true);
 	for (int i = 0; i < 3; i++)
-		setColumn(matrix, i, getColumn(rotation, i) * scale.getValue(i));
+		setColumn(matrix, i, scaled(isScaled ? scaled(getColumn(matrix, i), 1.0 / scale.getValue(i)) : getColumn(matrix, i), newScale.getValue(i)));
+}
+
+static Math::Matrix4 multiplied(const Math::Matrix4 &a, const Math::Matrix4 &b) {
+	Math::Matrix4 result;
+	for (int i = 0; i < 4; i++) {
+		Math::Vector3d column = scaled(getColumn(a, 0), b(0, i)) + scaled(getColumn(a, 1), b(1, i)) + scaled(getColumn(a, 2), b(2, i));
+		setColumn(result, i, i == 3 ? column + getColumn(a, 3) : column);
+	}
+	return result;
+}
+
+// Not each of the products is rounded
+static Math::Vector3d transformed(const Math::Matrix4 &matrix, const Math::Vector3d &v) {
+	Math::Vector3d result;
+	for (int row = 0; row < 3; row++) {
+		const double y = (double)matrix(row, 1) * v.y(), z = (double)matrix(row, 2) * v.z();
+		const float x = (double)matrix(row, 0) * v.x(), xy = x + (row ? (float)y : y), xyz = xy + z;
+		result.setValue(row, xyz + matrix(row, 3));
+	}
+	return result;
+}
+
+static void invertMatrix(Math::Matrix4 &matrix) {
+	Math::Matrix4 result;
+	const Math::Vector3d columns[] = { getColumn(matrix, 0), getColumn(matrix, 1), getColumn(matrix, 2) };
+	const float determinant = matrixDotProduct(crossProduct(columns[1], columns[2]), columns[0]), scale = 1.0 / determinant;
+	if (fabsf(determinant) > 1e-36f) {
+		for (int row = 0; row < 3; row++) {
+			const Math::Vector3d minors = crossProduct(columns[(row + 1) % 3], columns[(row + 2) % 3]);
+			for (int col = 0; col < 3; col++)
+				result(row, col) = (double)minors.getValue(col) * scale;
+		}
+	}
+
+	Math::Matrix4 back;
+	setColumn(back, 3, -getColumn(matrix, 3));
+	matrix = multiplied(result, back);
 }
 
 static Math::Matrix4 rotationAroundAxis(Math::Vector3d axis, float degrees) {
+	const float angle = degrees * (double)(float)(M_PI / 180), cosine = cos(-(double)angle), sine = sin(-(double)angle);
+	const double length = sqrt(matrixDotProduct(axis, axis)), rest = 1.0 - cosine;
 	Math::Matrix4 matrix;
-	if (axis.getMagnitude() == 0)
+	if (length < 0.0001f)
 		return matrix;
 
-	axis.normalize();
-	float s = sinf(Math::deg2rad(degrees)), c = cosf(Math::deg2rad(degrees));
-	for (int row = 0; row < 3; row++)
-		for (int col = 0; col < 3; col++)
-			matrix(row, col) = axis.getValue(row) * axis.getValue(col) * (1 - c) + (row == col ? c : 0);
-	matrix(2, 1) += axis.x() * s;
-	matrix(1, 2) -= axis.x() * s;
-	matrix(0, 2) += axis.y() * s;
-	matrix(2, 0) -= axis.y() * s;
-	matrix(1, 0) += axis.z() * s;
-	matrix(0, 1) -= axis.z() * s;
+	axis = scaled(axis, 1 / length);
+	float squares[3];
+	for (int i = 0; i < 3; i++)
+		squares[i] = axis.getValue(i) * axis.getValue(i);
+
+	for (int i = 0; i < 3; i++) {
+		const int j = (i + 1) % 3, k = (i + 2) % 3;
+		matrix(i, i) = 1 - rest * ((double)squares[j] + squares[k]);
+		const float product = axis.getValue(i) * axis.getValue(j);
+		const double both = rest * product, turned = (double)sine * axis.getValue(k), part = k ? turned : (float)turned;
+		matrix(j, i) = (i > j ? (float)both : both) - part;
+		matrix(i, j) = (j > i ? (float)both : both) + part;
+	}
+
 	return matrix;
+}
+
+// Around one of the axes, before what the matrix already does. Only the sine is rounded.
+static void turnMatrix(Math::Matrix4 &matrix, int axis, float degrees) {
+	const float angle = degrees * (double)(float)(M_PI / 180), sine = sin((double)angle);
+	const double cosine = cos((double)angle);
+	const int cols[] = { (axis + 1) % 3, (axis + 2) % 3 };
+	const Math::Vector3d a = getColumn(matrix, cols[0]), b = getColumn(matrix, cols[1]);
+	Math::Vector3d first = scaled(a, cosine) + scaled(b, sine);
+	first.x() = a.x() * cosine + (double)b.x() * sine;
+	setColumn(matrix, cols[0], first);
+	setColumn(matrix, cols[1], scaled(b, cosine) + scaled(-a, sine));
+}
+
+// The matrix keeps its scale, and also the tiny angles the rounding left between its axes.
+// Without rotations it keeps its own one, and only the larger of these angles.
+static void setMatrixRotation(Math::Matrix4 &matrix, const Math::Matrix4 *newRotation, const Math::Vector3d *angles = nullptr) {
+	Math::Vector3d axes[3], scale;
+	if (!decomposeMatrix(matrix, axes, scale))
+		return;
+
+	auto getShear = [&](const Math::Vector3d &a, const Math::Vector3d &b, float size) {
+		Math::Matrix4 shear;
+		bool isTiny = !newRotation && !angles;
+		for (int col = 0; col < 3; col++) {
+			Math::Vector3d column = scaled(scaled(a, b.getValue(col)), size);
+			for (int row = 0; row < 3; row++)
+				isTiny &= fabsf(column.getValue(row)) < 0.0001f;
+			column.setValue(col, column.getValue(col) + 1);
+			setColumn(shear, col, column);
+		}
+
+		return isTiny ? Math::Matrix4() : shear;
+	};
+
+	Math::Matrix4 result = getShear(axes[0], axes[1], matrixDotProduct(getColumn(matrix, 1), axes[0]) / scale.y());
+	const Math::Vector3d last = getColumn(matrix, 2);
+	const double second = matrixDotProduct(last, axes[1]);
+	const float first = matrixDotProduct(last, axes[0]);
+	const float size = sqrt(second * (float)second + (double)first * first) / scale.z();
+	if (size != 0) {
+		const float length = (double)scale.z() * size;
+		result = multiplied(getShear(scaled(scaled(axes[0], first) + scaled(axes[1], (float)second), 1.0 / length), axes[2], size), result);
+	}
+
+	if (newRotation) {
+		result = multiplied(result, *newRotation);
+	} else if (angles) {
+		for (int i = 2; i >= 0; i--)
+			turnMatrix(result, i, angles->getValue(i));
+	} else {
+		Math::Matrix4 rotation;
+		for (int i = 0; i < 3; i++)
+			setColumn(rotation, i, axes[i]);
+		result = multiplied(result, rotation);
+	}
+
+	for (int i = 0; i < 3; i++)
+		setColumn(matrix, i, scaled(getColumn(result, i), scale.getValue(i)));
 }
 
 // First around the X axis, then Y, then Z
 static Math::Matrix4 rotationFromAngles(const Math::Vector3d &angles) {
-	return rotationAroundAxis(Math::Vector3d(0, 0, 1), angles.z()) *
-		rotationAroundAxis(Math::Vector3d(0, 1, 0), angles.y()) *
-		rotationAroundAxis(Math::Vector3d(1, 0, 0), angles.x());
+	Math::Matrix4 result;
+	for (int i = 2; i >= 0; i--)
+		turnMatrix(result, i, angles.getValue(i));
+	return result;
+}
+
+static float toDegrees(float radians) {
+	return radians * (double)(float)(180 / M_PI);
 }
 
 static Math::Vector3d getRotationAngles(const Math::Matrix4 &m) {
-	return Math::Vector3d(
-		Math::rad2deg(atan2f(m(2, 1), m(2, 2))),
-		Math::rad2deg(-asinf(CLIP<float>(m(2, 0), -1, 1))),
-		Math::rad2deg(atan2f(m(1, 0), m(0, 0))));
+	const double y = -asin(CLIP<double>(m(2, 0), -1, 1));
+	if (fabs(cos(y)) < 0.0001f)	// X and Z turn around the same axis
+		return Math::Vector3d(toDegrees(atan2((double)m(0, 1), (double)m(1, 1))), toDegrees(y), 0);
+	return Math::Vector3d(toDegrees(atan2((double)m(2, 1), (double)m(2, 2))), toDegrees(y), toDegrees(atan2((double)m(1, 0), (double)m(0, 0))));
 }
 
 // Director returns both the axis and the angle negated
-static Datum getAxisAngle(const Math::Matrix4 &m) {
-	float angle = acosf(CLIP<float>((m(0, 0) + m(1, 1) + m(2, 2) - 1) / 2, -1, 1));
-	Math::Vector3d axis(m(1, 2) - m(2, 1), m(2, 0) - m(0, 2), m(0, 1) - m(1, 0));
+float LingoValues::getAxisAngle(const Math::Matrix4 &matrix, Math::Vector3d &axis) {
+	const Math::Matrix4 m = getMatrixRotation(matrix);
+	const float cosine = ((double)m(2, 2) + m(1, 1) + m(0, 0) - 1) * 0.5, angle = acos(CLIP<double>(cosine, -1, 1));
+	axis = Math::Vector3d(m(1, 2) - m(2, 1), m(2, 0) - m(0, 2), m(0, 1) - m(1, 0));
 
-	if (angle < 1e-4f) {
+	if (matrixDotProduct(axis, axis) >= 0.0001f) {
+		axis = scaled(axis, 1.0 / (float)sqrt(matrixDotProduct(axis, axis)));
+	} else if (angle > 1) {
+		// Half a turn, the signs are tried
+		for (int i = 0; i < 3; i++)
+			axis.setValue(i, sqrt(MAX((m(i, i) + 1.0) * 0.5, 0.0)));
+
+		for (int i = 0; i < 3; i++) {
+			const Math::Vector3d diff = transformed(m, axis) - axis;
+			if (matrixDotProduct(diff, diff) < 0.0001f)
+				break;
+
+			axis.setValue(1 + i % 2, -axis.getValue(1 + i % 2));
+		}
+	} else {
 		axis = Math::Vector3d(1, 0, 0);
-	} else if (axis.getMagnitude() < 1e-3f) {
-		// Half a turn, the matrix is symmetric
-		int col = 0;
-		for (int i = 1; i < 3; i++)
-			if (m(i, i) > m(col, col))
-				col = i;
-		axis = getColumn(m, col);
-		axis.setValue(col, axis.getValue(col) + 1);
-		axis = -axis;
 	}
-	axis.normalize();
 
-	Datum result;
-	result.type = ARRAY;
-	result.u.farr = new FArray;
-	result.u.farr->arr.push_back(Datum(new VectorObject(axis)));
-	result.u.farr->arr.push_back(Datum((double)-Math::rad2deg(angle)));
-	return result;
+	return toDegrees(-angle);
 }
 
 TransformObject::TransformObject(const Math::Matrix4 &matrix) : ValueObject("transform"), _value(matrix), _matrix(&_value) {
@@ -493,6 +674,7 @@ Common::String TransformObject::asString() {
 		result += Common::String::format("%.5f,%.5f,%.5f,%.5f",
 			matrix()(0, col), matrix()(1, col), matrix()(2, col), matrix()(3, col));
 	}
+
 	return result + ")";
 }
 
@@ -511,14 +693,24 @@ Datum TransformObject::getProp(const Common::String &propName) {
 	if (propName.equalsIgnoreCase("position"))
 		return Datum(new VectorObject(getColumn(matrix(), 3)));
 	if (propName.equalsIgnoreCase("scale"))
-		return Datum(new VectorObject(getMatrixScale(matrix())));
+		return Datum(new VectorObject(LingoValues::getMatrixScale(matrix())));
+
+	if (propName.equalsIgnoreCase("axisAngle")) {
+		Math::Vector3d axis;
+		const float angle = LingoValues::getAxisAngle(matrix(), axis);
+		Datum result;
+		result.type = ARRAY;
+		result.u.farr = new FArray;
+		result.u.farr->arr.push_back(Datum(new VectorObject(axis)));
+		result.u.farr->arr.push_back(Datum((double)angle));
+		return result;
+	}
 
 	Math::Matrix4 rotation = getMatrixRotation(matrix());
 	if (propName.equalsIgnoreCase("rotation"))
 		return Datum(new VectorObject(getRotationAngles(rotation)));
-	if (propName.equalsIgnoreCase("axisAngle"))
-		return getAxisAngle(rotation);
-	return Datum(new VectorObject(getColumn(rotation, tolower(propName[0]) - 'x')));
+
+	return Datum(new VectorObject(normalized(getColumn(matrix(), tolower(propName[0]) - 'x'))));
 }
 
 Datum TransformObject::getPropRef(const Common::String &propName) {
@@ -534,9 +726,10 @@ void TransformObject::setProp(const Common::String &propName, const Datum &value
 		if (value.type == ARRAY && value.u.farr->arr.size() == 2 && isNumber(value.u.farr->arr[1]))
 			axis = LingoValues::toVector(value.u.farr->arr[0]);
 		if (axis)
-			setMatrixRotation(matrix(), rotationAroundAxis(axis->_vector, value.u.farr->arr[1].asFloat()), getMatrixScale(matrix()));
+			LingoValues::setRotation(matrix(), axis->_vector, value.u.farr->arr[1].asFloat());
 		else
 			g_lingo->lingoError("transform: List of a vector and an angle expected");
+
 		return;
 	}
 
@@ -551,9 +744,9 @@ void TransformObject::setProp(const Common::String &propName, const Datum &value
 	else if (propName.equalsIgnoreCase("position"))
 		setColumn(matrix(), 3, vector->_vector);
 	else if (propName.equalsIgnoreCase("rotation"))
-		setMatrixRotation(matrix(), rotationFromAngles(vector->_vector), getMatrixScale(matrix()));
+		setMatrixRotation(matrix(), nullptr, &vector->_vector);
 	else if (propName.equalsIgnoreCase("scale"))
-		setMatrixRotation(matrix(), getMatrixRotation(matrix()), vector->_vector);
+		setMatrixScale(matrix(), vector->_vector);
 }
 
 bool TransformObject::equals(const AbstractObject *obj) const {
@@ -570,14 +763,13 @@ bool TransformObject::binaryOp(char op, const Datum &d1, const Datum &d2, Datum 
 	const TransformObject *t2 = LingoValues::toTransform(d2);
 	const VectorObject *v2 = LingoValues::toVector(d2);
 	if (t1 && t2) {
-		result = Datum(new TransformObject(t1->matrix() * t2->matrix()));
+		result = Datum(new TransformObject(multiplied(t1->matrix(), t2->matrix())));
 	} else if (t1 && v2) {
-		Math::Vector3d vector = v2->_vector;
-		t1->matrix().transform(&vector, true);
-		result = Datum(new VectorObject(vector));
+		result = Datum(new VectorObject(transformed(t1->matrix(), v2->_vector)));
 	} else {
 		g_lingo->lingoError("transform: Vector expected");
 	}
+
 	return true;
 }
 
@@ -626,6 +818,7 @@ bool ImageObject::update() {
 		Graphics::Surface *surface = window->getSurface()->surfacePtr();
 		if (surface != _surface.get())
 			_surface = SurfacePtr(surface, [](Graphics::Surface *) {});	// It belongs to the window
+
 		const int depth = surface->format.bytesPerPixel == 1 ? 8 : 32;
 		const CastMemberID clut = g_director->getCurrentMovie()->getScore()->getCurrentPalette();
 		if (depth != _depth || clut != _clut) {
@@ -675,19 +868,20 @@ void ImageObject::setClut(const CastMemberID &clut) {
 	static const byte blackAndWhite[] = { 255, 255, 255, 0, 0, 0 };
 	_clut = clut;
 	const PaletteV4 *entry = clut.isNull() ? nullptr : g_director->getPalette(clut);
-	if (_depth == 2) {
-		entry = &g_director->getLoaded4Palette();
-	} else if (_depth == 4) {
+	PaletteV4 smallPalette;
+	if (_depth == 2 || _depth == 4) {
 		// The same ones as for drawing bitmaps
-		const auto &palettes = g_director->getLoaded16Palettes();
-		entry = &palettes.getVal(palettes.contains(clut) ? clut : CastMemberID(kClutSystemMac, -1));
+		smallPalette = g_director->getSmallPalette(_depth, clut);
+		entry = &smallPalette;
 	}
+
 	const byte *palette = entry ? entry->palette : g_director->getPalette();
 	uint size = entry ? entry->length : g_director->getPaletteColorCount();
 	if (_depth == 1 || !palette || !size) {
 		palette = blackAndWhite;
 		size = 2;
 	}
+
 	if (isIndexed())
 		size = MIN<uint>(size, 1 << _depth);
 	_palette.resize(256 * 3);
@@ -703,6 +897,7 @@ Graphics::Surface *ImageObject::getRGBImage() const {
 			for (int x = 0; x < image->w; x++)
 				image->setPixel(x, y, image->getPixel(x, y) | opaque);
 	}
+
 	return image;
 }
 
@@ -715,7 +910,9 @@ static uint32 getARGB(const Graphics::PixelFormat &format, uint32 pixel) {
 bool ImageObject::getPixel(int x, int y, uint32 &pixel) const {
 	if (x < 0 || y < 0 || x >= _surface->w || y >= _surface->h)
 		return false;
+
 	pixel = _surface->getPixel(x, y);
+
 	if (isIndexed()) {
 		pixel &= (1 << _depth) - 1;
 	} else {
@@ -723,11 +920,21 @@ bool ImageObject::getPixel(int x, int y, uint32 &pixel) const {
 		if (_depth == 16)
 			pixel &= 0xfff8f8f8;
 	}
+
 	return true;
 }
 
 bool ImageObject::setPixel(int x, int y, uint32 pixel) {
 	return fill(x, y, x + 1, y + 1, pixel);
+}
+
+void ImageObject::setPixels(const byte *data, uint size, const ImageByteOrder &order) {
+	const uint count = MIN<uint>(size / order.size, _surface->w * _surface->h);
+	for (uint i = 0; i < count; i++, data += order.size) {
+		const uint32 alpha = order.alpha < 0 ? 0xff : data[order.alpha];
+		storePixel(i % _surface->w, i / _surface->w, alpha << 24 | data[order.red] << 16 | data[order.green] << 8 | data[order.blue]);
+	}
+	setModified();
 }
 
 bool ImageObject::fill(int left, int top, int right, int bottom, uint32 pixel) {
@@ -766,7 +973,9 @@ bool ImageObject::setAlpha(byte alpha) {
 			_surface->setPixel(x, y, _surface->format.ARGBToColor(alpha, pixel >> 16, pixel >> 8, pixel));
 		}
 	}
+
 	setModified();
+
 	return true;
 }
 
@@ -780,7 +989,9 @@ bool ImageObject::setAlpha(const ImageObject &alpha) {
 			_surface->setPixel(x, y, _surface->format.ARGBToColor(alpha._surface->getPixel(x, y), pixel >> 16, pixel >> 8, pixel));
 		}
 	}
+
 	setModified();
+
 	return true;
 }
 
@@ -808,6 +1019,7 @@ Datum ImageObject::createMatte(byte alphaThreshold) const {
 	uint32 white = 0xffffff;
 	if (isIndexed())
 		getPixel(Datum(new ColorObject(0xff, 0xff, 0xff)), white);
+
 	for (int y = 0; y < height; y++) {
 		for (int x = 0; x < width; x++) {
 			const uint32 color = getColorAt(x, y);
@@ -821,14 +1033,17 @@ Datum ImageObject::createMatte(byte alphaThreshold) const {
 		outside.addSeed(0, y);
 		outside.addSeed(width - 1, y);
 	}
+
 	for (int x = 0; x < width; x++) {
 		outside.addSeed(x, 0);
 		outside.addSeed(x, height - 1);
 	}
+
 	outside.fillMask();
 	for (int y = 0; y < height; y++)
 		for (int x = 0; x < width; x++)
 			matte.storePixel(x, y, !outside.getMask()->getPixel(x, y));
+
 	return Datum(new MaskObject(matte));
 }
 
@@ -848,8 +1063,10 @@ bool ImageObject::getPixel(const Datum &color, uint32 &pixel) const {
 	int index = object->getPaletteIndex();
 	byte r, g, b;
 	object->getRGB(r, g, b);
+
 	if (isIndexed()) {
 		pixel = index;
+
 		// The last one of the nearest colors
 		for (int i = 0, best = INT_MAX; index < 0 && i < 1 << _depth; i++) {
 			const byte *entry = &_palette[i * 3];
@@ -865,8 +1082,10 @@ bool ImageObject::getPixel(const Datum &color, uint32 &pixel) const {
 			g = _palette[index * 3 + 1];
 			b = _palette[index * 3 + 2];
 		}
+
 		pixel = 0xff000000 | r << 16 | g << 8 | b;
 	}
+
 	return true;
 }
 
@@ -894,6 +1113,7 @@ Datum ImageObject::getProp(const Common::String &propName) {
 		return Datum((int)_hasAlpha);
 	if (propName.equalsIgnoreCase("paletteRef"))
 		return getPaletteRef(_clut);
+
 	return Datum();
 }
 
@@ -926,6 +1146,7 @@ bool ImageObject::equals(const AbstractObject *obj) const {
 	if (!other || !const_cast<ImageObject *>(this)->update() || !other->update() || other->_clut != _clut || other->_depth != _depth ||
 			other->_surface->w != _surface->w || other->_surface->h != _surface->h)
 		return false;
+
 	for (int y = 0; y < _surface->h; y++) {
 		for (int x = 0; x < _surface->w; x++) {
 			uint32 pixel = 0, otherPixel = 0;
@@ -935,6 +1156,7 @@ bool ImageObject::equals(const AbstractObject *obj) const {
 				return false;
 		}
 	}
+
 	return true;
 }
 
@@ -971,6 +1193,19 @@ Common::Array<Datum> popArgs(int nargs) {
 	return args;
 }
 
+void m_setProp(int nargs) {
+	const Datum value = g_lingo->pop(), prop = g_lingo->pop();
+	AbstractObject *object = g_lingo->_state->me.u.obj;
+	if (prop.type != SYMBOL)
+		g_lingo->lingoError("Symbol expected");
+	else if (!object->hasProp(*prop.u.s))
+		g_lingo->lingoError("Handler not found in object");
+	else
+		object->setProp(*prop.u.s, value);
+
+	g_lingo->pushVoid();
+}
+
 static bool getVector(const Common::Array<Datum> &args, Math::Vector3d &vector) {
 	if (args.size() == 1 && toVector(args[0])) {
 		vector = toVector(args[0])->_vector;
@@ -984,6 +1219,15 @@ static bool getVector(const Common::Array<Datum> &args, Math::Vector3d &vector) 
 
 	g_lingo->lingoError("Vector expected");
 	return false;
+}
+
+void setRotation(Math::Matrix4 &matrix, const Math::Vector3d &axis, float degrees) {
+	const Math::Matrix4 rotation = rotationAroundAxis(axis, degrees);
+	setMatrixRotation(matrix, &rotation);
+}
+
+void removeShear(Math::Matrix4 &matrix) {
+	setMatrixRotation(matrix, nullptr);
 }
 
 bool getTranslation(const Common::Array<Datum> &args, Math::Matrix4 &matrix) {
@@ -1001,9 +1245,13 @@ bool getRotation(const Common::Array<Datum> &args, Math::Matrix4 &matrix) {
 		// Around an axis through a point, which stays where it is
 		Math::Vector3d point = toVector(args[0])->_vector;
 		matrix = rotationAroundAxis(toVector(args[1])->_vector, args[2].asFloat());
-		Math::Vector3d moved = point;
-		matrix.transform(&moved, false);
-		setColumn(matrix, 3, point - moved);
+
+		for (int row = 0; row < 3; row++) {
+			const double x = (double)matrix(row, 0) * point.x(), y = (double)matrix(row, 1) * point.y(), z = (double)matrix(row, 2) * point.z();
+			const double moved = row == 0 ? y + z + x : row == 1 ? x + z + y : x + y + z;
+			matrix(row, 3) = point.getValue(row) - moved;
+		}
+
 		return true;
 	}
 
@@ -1071,14 +1319,14 @@ static void m_vectorSetAt(int nargs) {
 	int index;
 	if (getIndex(d, 3, index))
 		getMe<VectorObject>()->set(index, value.asFloat());
-	g_lingo->pushVoid();
+
+	g_lingo->push(Datum(0));
 }
 
 static void m_vectorNormalize(int nargs) {
 	VectorObject *me = getMe<VectorObject>();
-	if (me->_vector.getMagnitude() != 0)
-		me->set(me->_vector.getNormalized());
-	g_lingo->pushVoid();
+	me->set(normalized(me->_vector));
+	g_lingo->push(Datum(0));
 }
 
 static void m_vectorLength(int nargs) {
@@ -1086,8 +1334,7 @@ static void m_vectorLength(int nargs) {
 }
 
 static void m_vectorGetNormalized(int nargs) {
-	const Math::Vector3d &vector = getMe<VectorObject>()->_vector;
-	g_lingo->push(Datum(new VectorObject(vector.getMagnitude() != 0 ? vector.getNormalized() : vector)));
+	g_lingo->push(Datum(new VectorObject(normalized(getMe<VectorObject>()->_vector))));
 }
 
 static bool popVector(Math::Vector3d &vector) {
@@ -1101,13 +1348,13 @@ static bool popVector(Math::Vector3d &vector) {
 static void m_vectorDot(int nargs) {
 	Math::Vector3d v;
 	if (popVector(v))
-		g_lingo->push(Datum((double)Math::Vector3d::dotProduct(getMe<VectorObject>()->_vector, v)));
+		g_lingo->push(Datum((double)(float)dotProduct(getMe<VectorObject>()->_vector, v)));
 }
 
 static void m_vectorCross(int nargs) {
 	Math::Vector3d v;
 	if (popVector(v))
-		g_lingo->push(Datum(new VectorObject(Math::Vector3d::crossProduct(getMe<VectorObject>()->_vector, v))));
+		g_lingo->push(Datum(new VectorObject(crossProduct(getMe<VectorObject>()->_vector, v))));
 }
 
 static void m_vectorDistanceTo(int nargs) {
@@ -1122,7 +1369,7 @@ static void m_vectorAngleBetween(int nargs) {
 		return;
 
 	const Math::Vector3d &me = getMe<VectorObject>()->_vector;
-	const float sine = Math::Vector3d::crossProduct(me, v).getMagnitude(), cosine = Math::Vector3d::dotProduct(me, v);
+	const float sine = crossProduct(me, v).getMagnitude(), cosine = dotProduct(me, v);
 	g_lingo->push(Datum(sine == 0 && cosine == 0 ? 90.0 : (double)Math::rad2deg(atan2f(sine, cosine))));	// One of them has no length
 }
 
@@ -1138,22 +1385,27 @@ static void m_transformSetAt(int nargs) {
 	int index;
 	if (getIndex(d, 16, index))
 		getMe<TransformObject>()->matrix()(index % 4, index / 4) = value.asFloat();
-	g_lingo->pushVoid();
+
+	g_lingo->push(Datum(0));
 }
 
 static void m_transformIdentity(int nargs) {
 	getMe<TransformObject>()->matrix() = Math::Matrix4();
-	g_lingo->pushVoid();
+	g_lingo->push(Datum(1));
 }
 
 static void m_transformInvert(int nargs) {
-	getMe<TransformObject>()->matrix().inverse();
-	g_lingo->pushVoid();
+	invertMatrix(getMe<TransformObject>()->matrix());
+	g_lingo->push(Datum(0));
 }
 
 static void m_transformInverse(int nargs) {
 	Math::Matrix4 matrix = getMe<TransformObject>()->matrix();
-	matrix.inverse();
+	const Math::Vector3d back = -getColumn(matrix, 3);
+	invertMatrix(matrix);
+	// Unlike in invert(), the sum for x is only rounded at the end
+	const float x = matrix(0, 0) * back.x(), y = matrix(0, 1) * back.y(), z = matrix(0, 2) * back.z();
+	matrix(0, 3) = (double)x + y + z;
 	g_lingo->push(Datum(new TransformObject(matrix)));
 }
 
@@ -1174,8 +1426,8 @@ template<GetMatrixFunc func>
 static void m_transformApply(int nargs) {
 	Math::Matrix4 &me = getMe<TransformObject>()->matrix(), matrix;
 	if (func(popArgs(nargs), matrix))
-		me = matrix * me;
-	g_lingo->pushVoid();
+		me = multiplied(matrix, me);
+	g_lingo->push(func == getScale ? Datum() : Datum(1));
 }
 
 // In the space of the object itself
@@ -1183,8 +1435,60 @@ template<GetMatrixFunc func>
 static void m_transformPreApply(int nargs) {
 	Math::Matrix4 &me = getMe<TransformObject>()->matrix(), matrix;
 	if (func(popArgs(nargs), matrix))
-		me = me * matrix;
-	g_lingo->pushVoid();
+		me = multiplied(me, matrix);
+	g_lingo->push(func == getScale ? Datum() : Datum(1));
+}
+
+static void m_transformPreTranslate(int nargs) {
+	Math::Matrix4 &me = getMe<TransformObject>()->matrix(), matrix;
+	if (getTranslation(popArgs(nargs), matrix)) {
+		// The sum for x is only rounded at the end
+		const double x = (double)me(0, 0) * matrix(0, 3), y = (double)me(0, 1) * matrix(1, 3);
+		const float z = me(0, 2) * matrix(2, 3), sum = x + y + z + me(0, 3);
+		me = multiplied(me, matrix);
+		me(0, 3) = sum;
+	}
+
+	g_lingo->push(Datum(1));
+}
+
+// The three angles are applied one after the other, each time everything is rounded
+template<bool isOwnSpace>
+static void m_transformRotate(int nargs) {
+	const Common::Array<Datum> args = popArgs(nargs);
+	Math::Matrix4 &me = getMe<TransformObject>()->matrix(), matrix;
+	g_lingo->push(Datum(0));
+	if (args.size() == 3 && toVector(args[0])) {
+		if (getRotation(args, matrix))
+			me = isOwnSpace ? multiplied(me, matrix) : multiplied(matrix, me);
+		return;
+	}
+
+	Math::Vector3d angles;
+	if (!getVector(args, angles))
+		return;
+
+	for (int i = 0; i < 3; i++) {
+		const int axis = isOwnSpace ? 2 - i : i, a = (axis + 1) % 3, b = (axis + 2) % 3;
+		const float angle = angles.getValue(axis) * (double)(float)(M_PI / 180);
+		matrix = Math::Matrix4();
+		matrix(a, a) = matrix(b, b) = cos((double)angle);
+		matrix(b, a) = sin((double)angle);
+		matrix(a, b) = -matrix(b, a);
+
+		if (isOwnSpace) {
+			me = multiplied(me, matrix);
+			continue;
+		}
+
+		const Math::Matrix4 old = me;
+		for (int col = 0; col < 4; col++) {
+			Math::Vector3d column = transformed(matrix, getColumn(old, col));
+			if (i == 0 && col == 0)
+				column = getColumn(multiplied(matrix, old), 0);
+			setColumn(me, col, column);
+		}
+	}
 }
 
 // The result has no scale
@@ -1217,7 +1521,7 @@ static void m_transformInterpolateTo(int nargs) {
 	Math::Matrix4 result;
 	if (interpolate(popArgs(nargs), result))
 		getMe<TransformObject>()->matrix() = result;
-	g_lingo->pushVoid();
+	g_lingo->push(Datum(1));
 }
 
 // The coordinates of a point or a rect, or as many numbers. They are removed from the arguments.
@@ -1226,12 +1530,16 @@ static bool takeCoords(Common::Array<Datum> &args, DatumType type, uint count, i
 	const Common::Array<Datum> &values = isList ? args[0].u.farr->arr : args;
 	if (values.size() < count)
 		return false;
+
 	for (uint i = 0; i < count; i++) {
 		if (!isNumber(values[i]))
 			return false;
+
 		coords[i] = values[i].asInt();
 	}
+
 	args.erase(args.begin(), args.begin() + (isList ? 1 : count));
+
 	return true;
 }
 
@@ -1264,7 +1572,81 @@ static void m_imageSetPixel(int nargs) {
 			isSet = me->setPixel(coords[0], coords[1], me->getDepth() == 16 ?
 				getARGB(Graphics::PixelFormat(2, 5, 5, 5, 0, 10, 5, 0, 0), args[0].asInt()) : (uint32)args[0].asInt());
 	}
+
 	g_lingo->push(Datum((int)isSet));
+}
+
+static const ImageByteOrder *getByteOrder(const Datum &d) {
+	static const ImageByteOrder orders[] = {
+		{ "rgb888", 3, 0, 1, 2, -1 },
+		{ "bgr888", 3, 2, 1, 0, -1 },
+		{ "argb8888", 4, 1, 2, 3, 0 },
+		{ "bgra8888", 4, 2, 1, 0, 3 }
+	};
+
+	if (d.type == SYMBOL) {
+		for (auto &order : orders)
+			if (d.u.s->equalsIgnoreCase(order.name))
+				return &order;
+	}
+
+	g_lingo->lingoError(d.type == SYMBOL ? "Invalid parameter" : "Symbol expected");
+
+	return nullptr;
+}
+
+// getPixels(order), a byte array
+static void m_imageGetPixels(int nargs) {
+	const Common::Array<Datum> args = popArgs(nargs);
+	if (nargs != 1) {
+		g_lingo->lingoError("One parameter expected");
+		return;
+	}
+
+	const ImageByteOrder *order = getByteOrder(args[0]);
+	if (!order)
+		return;
+
+	const ImageObject *me = getImage();
+	if (me->getDepth() != 32) {
+		g_lingo->push(Datum(0));
+		return;
+	}
+
+	const Graphics::Surface &surface = me->getSurface();
+	ByteArrayObject *pixels = new ByteArrayObject(surface.w * surface.h * order->size);
+	byte *dst = pixels->_data.data();
+	for (int y = 0; y < surface.h; y++) {
+		for (int x = 0; x < surface.w; x++, dst += order->size) {
+			const uint32 color = me->getColorAt(x, y);
+			dst[order->red] = color >> 16;
+			dst[order->green] = color >> 8;
+			dst[order->blue] = color;
+			if (order->alpha >= 0)
+				dst[order->alpha] = color >> 24;
+		}
+	}
+
+	g_lingo->push(Datum(pixels));
+}
+
+// setPixels(byte array, order)
+static void m_imageSetPixels(int nargs) {
+	const Common::Array<Datum> args = popArgs(nargs);
+	if (nargs != 2) {
+		g_lingo->lingoError("Two parameters expected");
+		return;
+	}
+
+	if (const ByteArrayObject *pixels = LingoByteArray::toByteArray(args[0])) {
+		const ImageByteOrder *order = getByteOrder(args[1]);
+		if (!order)
+			return;
+		if (getImage()->getDepth() == 32)
+			getImage()->setPixels(pixels->_data.data(), pixels->_data.size(), *order);
+	}
+
+	g_lingo->push(Datum(0));
 }
 
 static int roundToInt(const Datum &d) {
@@ -1300,8 +1682,10 @@ static bool takeRect(Common::Array<Datum> &args, int *coords) {
 		else
 			error = "Integer expected";
 	}
+
 	if (error)
 		g_lingo->lingoError("image: %s", error);
+
 	return !error;
 }
 
@@ -1323,9 +1707,11 @@ static void getShapeOptions(const ImageObject *image, const Common::Array<Datum>
 	const Datum &props = args[args.size() > 1 ? 1 : 0];
 	if (props.type != PARRAY)
 		return;
+
 	for (const PCell &it : props.u.parr->arr) {
 		if (it.p.type != SYMBOL)
 			continue;
+
 		const Common::String &name = *it.p.u.s;
 		if (name.equalsIgnoreCase("color")) {
 			image->getPixel(it.v, options.color);
@@ -1351,6 +1737,7 @@ static void m_imageCrop(int nargs) {
 		g_lingo->pushVoid();
 		return;
 	}
+
 	const int left = MAX(coords[0], 0), top = MAX(coords[1], 0);
 	const int right = MIN<int>(coords[2], me->getSurface().w), bottom = MIN<int>(coords[3], me->getSurface().h);
 	g_lingo->push(Datum(new ImageObject(*me, left < right && top < bottom ? Common::Rect(left, top, right, bottom) : Common::Rect())));
@@ -1372,15 +1759,18 @@ static void m_imageDraw(int nargs) {
 		SWAP(coords[0], coords[2]);
 		SWAP(coords[1], coords[3]);
 	}
+
 	if (options.type == kImageShapeLine) {
 		if (coords[1] == coords[3] && coords[0] != coords[2])
 			coords[3] += options.lineSize;
 		else if (coords[0] == coords[2] && coords[1] != coords[3])
 			coords[2] += options.lineSize;
+
 		me->drawLine(coords, options.lineSize, options.color);
 	} else if (options.lineSize > 0) {
 		me->drawShape(options.type, coords, options.lineSize, options.color, nullptr);
 	}
+
 	g_lingo->push(Datum(1));
 }
 
@@ -1426,12 +1816,14 @@ static void m_imageFill(int nargs) {
 	if (options.type == kImageShapeRect || options.type == kImageShapeLine) {
 		// The border is inside of the image
 		options.type = kImageShapeRect;
+
 		coords[0] = MAX(coords[0], 0);
 		coords[1] = MAX(coords[1], 0);
 		coords[2] = MIN<int>(coords[2], me->getSurface().w);
 		coords[3] = MIN<int>(coords[3], me->getSurface().h);
 		isFilled = me->fill(coords[0], coords[1], coords[2], coords[3], options.color);
 	}
+
 	if (isFilled)
 		me->drawShape(options.type, coords, options.lineSize, options.borderColor, &options.color);
 	g_lingo->push(Datum((int)isFilled));
@@ -1463,11 +1855,13 @@ static int getInk(const Datum &d) {
 		{ "lighten",				kInkTypeLighten },
 		{ "darken",					kInkTypeDarken }
 	};
+
 	if (d.type != SYMBOL)
 		return d.asInt();
 	for (auto &it : inks)
 		if (d.u.s->equalsIgnoreCase(it.name))
 			return it.ink;
+
 	return kInkTypeCopy;
 }
 
@@ -1481,16 +1875,17 @@ static void getCopyColor(const ImageObject *image, const Datum &d, uint32 &color
 	} else if (isNumber(d)) {
 		index = d.asInt() & 0xff;
 	}
+
 	if (index >= 0)
 		color = image->getPaletteColor(index);
 }
 
-// shortcut: dither is ignored, it is only for images of 8 and 16 bits
 static ImageCopyOptions getCopyOptions(const ImageObject *image, const PropertyArray &props) {
 	ImageCopyOptions options;
 	for (const PCell &it : props) {
 		if (it.p.type != SYMBOL)
 			continue;
+
 		const Common::String &name = *it.p.u.s;
 		const Datum &value = it.v;
 		if (name.equalsIgnoreCase("color")) {
@@ -1505,6 +1900,8 @@ static ImageCopyOptions getCopyOptions(const ImageObject *image, const PropertyA
 			options.blend = blend < 0 || blend > full ? 256 : (256 * blend + (full + 1) / 2) / full;
 		} else if (name.equalsIgnoreCase("useFastQuads")) {
 			options.useFastQuads = value.asInt() != 0;
+		} else if (name.equalsIgnoreCase("dither")) {
+			options.isDithered = value.asInt() != 0;
 		} else if (name.equalsIgnoreCase("maskImage")) {
 			const MaskObject *mask = toValue<MaskObject>(value);
 			options.mask = mask ? &mask->_image : toImage(value);
@@ -1513,6 +1910,7 @@ static ImageCopyOptions getCopyOptions(const ImageObject *image, const PropertyA
 			options.maskOffsetY = value.u.farr->arr[1].asInt();
 		}
 	}
+
 	return options;
 }
 
@@ -1535,6 +1933,7 @@ static void m_imageCopyPixels(int nargs) {
 	int srcRect[4], dstRect[4];
 	for (int i = 0; i < 4; i++)
 		srcRect[i] = roundToInt(args[2].u.farr->arr[i]);
+
 	const ImageCopyOptions options = args.size() > 3 && args[3].type == PARRAY ? getCopyOptions(me, args[3].u.parr->arr) : ImageCopyOptions();
 	const Datum &target = args[1];
 	if (target.type == RECT) {
@@ -1633,12 +2032,14 @@ static const MethodProto transformMethods[] = {
 	{ "invert",				m_transformInvert,						0, 0, 850 },
 	{ "multiply",			m_transformApply<getOtherTransform>,	1, 1, 850 },
 	{ "preMultiply",		m_transformPreApply<getOtherTransform>,	1, 1, 850 },
-	{ "preRotate",			m_transformPreApply<getRotation>,		1, 3, 850 },
+	{ "preRotate",			m_transformRotate<true>,				1, 3, 850 },
 	{ "preScale",			m_transformPreApply<getScale>,			1, 3, 850 },
-	{ "preTranslate",		m_transformPreApply<getTranslation>,	1, 3, 850 },
-	{ "rotate",				m_transformApply<getRotation>,			1, 3, 850 },
+	{ "preTranslate",		m_transformPreTranslate,				1, 3, 850 },
+	{ "rotate",				m_transformRotate<false>,				1, 3, 850 },
 	{ "scale",				m_transformApply<getScale>,				1, 3, 850 },
 	{ "setAt",				m_transformSetAt,						2, 2, 850 },
+	{ "setaProp",			m_setProp,								2, 2, 850 },
+	{ "setProp",			m_setProp,								2, 2, 850 },
 	{ "translate",			m_transformApply<getTranslation>,		1, 3, 850 },
 	{ nullptr, nullptr, 0, 0, 0 }
 };
@@ -1655,8 +2056,10 @@ static const MethodProto imageMethods[] = {
 	{ "fill",				m_imageFill,							0, -1, 800 },
 	{ "floodFill",			m_imageFloodFill,						0, -1, 850 },
 	{ "getPixel",			m_imageGetPixel,						1, 3, 800 },
+	{ "getPixels",			m_imageGetPixels,						0, -1, 1150 },
 	{ "setAlpha",			m_imageSetAlpha,						1, 1, 800 },
 	{ "setPixel",			m_imageSetPixel,						2, 3, 800 },
+	{ "setPixels",			m_imageSetPixels,						0, -1, 1150 },
 	{ "trimWhiteSpace",		m_imageTrimWhiteSpace,					0, -1, 800 },
 	{ nullptr, nullptr, 0, 0, 0 }
 };
@@ -1666,12 +2069,14 @@ void initMethods() {
 	MethodProto maskMethods[ARRAYSIZE(imageMethods)];
 	for (int i = 0; i < ARRAYSIZE(imageMethods); i++) {
 		maskMethods[i] = imageMethods[i];
+
 		if (imageMethods[i].name) {
 			maskMethods[i].func = m_maskMethod;
 			maskMethods[i].minArgs = 0;
 			maskMethods[i].maxArgs = -1;
 		}
 	}
+
 	MaskObject::initMethods(maskMethods);
 	ColorObject::initMethods(colorMethods);
 	DateObject::initMethods(dateMethods);
@@ -1715,6 +2120,7 @@ void b_paletteIndex(int nargs) {
 // color(#rgb, r, g, b) or color(#paletteIndex, index)
 void b_color(int nargs) {
 	Common::Array<Datum> args = popArgs(nargs);
+
 	// Since D10 the type is not needed
 	if ((args[0].isNumeric() || args[0].isVoid()) && g_director->getVersion() >= 1000) {
 		if (args.size() == 3) {
@@ -1725,6 +2131,7 @@ void b_color(int nargs) {
 			return;
 		}
 	}
+
 	Common::String type = args[0].type == SYMBOL ? *args[0].u.s : Common::String();
 	args.remove_at(0);
 
@@ -1761,12 +2168,14 @@ void b_date(int nargs) {
 				return;
 			}
 		}
+
 		day = makeDay(args[0].asInt(), args[1].asInt(), args[2].asInt());
 	} else {
 		g_lingo->lingoError(args.size() == 1 ? "String expected" : "Wrong number of parameters");
 		g_lingo->pushVoid();
 		return;
 	}
+
 	g_lingo->push(Datum(new DateObject(day)));
 }
 
@@ -1802,6 +2211,7 @@ void b_getPixel(int nargs) {
 	member->load();
 	const BitmapCastMember *bitmap = static_cast<const BitmapCastMember *>(member);
 	const Graphics::Surface *surface = bitmap->_picture ? &bitmap->_picture->_surface : nullptr;
+
 	// Director returns random values outside
 	if (!surface || !surface->getPixels() || coords[0] < 0 || coords[1] < 0 || coords[0] >= surface->w || coords[1] >= surface->h) {
 		g_lingo->push(Datum(0));
@@ -1838,6 +2248,7 @@ void b_image(int nargs) {
 		else if (args[i].type == SYMBOL)
 			getPaletteBySymbol(*args[i].u.s, clut);
 	}
+
 	g_lingo->push(Datum(new ImageObject(width, height, depth, hasAlpha, clut)));
 }
 
@@ -1867,12 +2278,14 @@ void b_randomVector(int nargs) {
 		g_lingo->pushVoid();
 		return;
 	}
+
 	for (int i = 0; i < nargs; i++) {
 		if (args[i].type != INT && args[i].type != FLOAT) {
 			g_lingo->lingoError("randomVector: Number expected");
 			g_lingo->pushVoid();
 			return;
 		}
+
 		numbers[i] = args[i].asFloat();
 	}
 

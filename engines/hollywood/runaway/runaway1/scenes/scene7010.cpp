@@ -21,7 +21,7 @@
 
 #include "common/util.h"
 #include "hollywood/runaway/runaway1/scenes/scene7010.h"
-#include "hollywood/runaway/runaway1/strings.h"
+#include "hollywood/runaway/strings.h"
 
 namespace Hollywood {
 namespace {
@@ -49,8 +49,10 @@ const RunawayResponse kResponses[] = {
 };
 
 const RunawayItemAction kItemActions[] = {
-	{7010, 6, 4, 322}, {7010, 6, 6, 317, false},
-	{7010, 15, 6, 315}, {7010, 16, 5, 316}
+	{7010, 6, 4, 322}, // Try tying the rope to the rock.
+	{7010, 6, 6, 317, false}, // Tie the rope to the nail.
+	{7010, 15, 6, 315}, // Pry out the nail with the mining tool.
+	{7010, 16, 5, 316} // Drive the nail into the cliff edge.
 };
 
 typedef RunawaySequence S;

@@ -36,6 +36,7 @@
 #include "director/director.h"
 #include "director/lingo/lingo.h"
 #include "director/lingo/lingo-ast.h"
+#include "director/lingo/lingo-builtins.h"
 #include "director/lingo/lingo-codegen.h"
 #include "director/lingo/lingo-gr.h"
 #include "director/lingo/lingo-the.h"
@@ -61,6 +62,9 @@ static uint inputlen;
 %{
 
 static int readToken();
+
+// No token of the grammar, the parser stops at it
+static const int kBadNumber = 1;
 
 static bool hasDotSyntax() {
 	return g_director->getVersion() >= 700;
@@ -107,6 +111,24 @@ static void count() {
 		p++;
 		compiler->_bytenumber++;
 	}
+}
+
+// A number is a whole word: letters and more dots must not follow. Call it after count()
+static bool isBadNumber() {
+	const int version = g_director->getVersion();
+	if (version < 850)
+		return false;
+	const char *next = inputbuffer + g_lingo->_compiler->_bytenumber;
+	const byte lead = *next;
+	if (Common::isAlnum(lead) || lead == '_' || (lead == '.' && next[1] != '.'))
+		return true;
+	if (lead >= 0xc2) {
+		const Common::U32String letter(next, lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4);
+		if (!letter.empty() && LB::isSymbolChar(letter[0]))
+			return true;
+	}
+	// Not every exponent can have a sign
+	return strpbrk(yytext, "+-") && (yytext[0] == '.' || (version >= 1100 && strchr(yytext, 'E')));
 }
 
 static Common::String *cleanupString(const char *s) {
@@ -173,6 +195,13 @@ static Common::String *readUntilNewline(const char **ptr) {
 %}
 
 identifier [_[:alpha:]][_\.[:alnum:]]*
+greek (\xCE[\x91-\xBF]|\xCF[\x80-\x89]|\xD0[\x81\x90-\xBF]|\xD1[\x80-\x8F\x91])
+number \xE2(\x85[\xA0-\xBF]|\x91[\xA0-\xB3])
+kana \xE3(\x80[\x85\x87\x9C]|\x81[\x81-\xBF]|\x82[\x80-\x96\xA1-\xBF]|\x83[\x80-\xBA\xBC]|\x88[\xB1-\xB9])
+kanji ((\xE4[\xB8-\xBF]|[\xE5-\xE9][\x80-\xBF])[\x80-\xBF]|\xEF[\xA4-\xAB][\x80-\xBF])
+wide \xEF(\xBC[\x90-\x99\xA1-\xBA]|\xBD[\x81-\x9A\xA6-\xBF]|\xBE[\x80-\x9F])
+japanese ({greek}|{number}|{kana}|{kanji}|{wide})
+japanesename ([_[:alpha:]]|{japanese})([_\.[:alnum:]]|{japanese})*
 exponent [eE][+-]?[[:digit:]]+
 constfloat [[:digit:]]*\.[[:digit:]]*
 constexponent ([[:digit:]]+\.?[[:digit:]]*|\.[[:digit:]]+){exponent}
@@ -184,10 +213,13 @@ spc (" "|\t|\xC2\xAC)
 eventname (keyDown|keyUp|mouseDown|mouseUp|timeOut)
 unparsedstmt [^\r\n]*
 
+%s JAPANESE
+
 %%
 
 {spc}+		{ count(); }
 
+<JAPANESE>[#]{japanesename}	|
 [#]{identifier}	{ CUT_AT_DOT(); count(); yylval.s = new Common::String(yytext + 1); return tSYMBOL; }	// D3, skip '#'
 
 abbreviated	{ count(); return tABBREVIATED; }
@@ -206,6 +238,7 @@ date		{ count(); return tDATE; }
 delete		{ count(); return tDELETE; }
 down		{ count(); return tDOWN; }
 else		{ count(); return tELSE; }
+<JAPANESE>end{spc}+{japanesename}	|
 end({spc}+{identifier})?	{
 		count();
 
@@ -306,6 +339,7 @@ with		{ count(); return tWITH; }
 within		{ count(); return tWITHIN; }
 word		{ count(); return tWORD; }
 words		{ count(); return tWORDS; }
+xtra		{ count(); return tXTRA; }  // D5
 xtras		{ count(); return tXTRAS; } // D5
 
 [<][>]			{ count(); return tNEQ; }
@@ -314,6 +348,7 @@ xtras		{ count(); return tXTRAS; } // D5
 [&][&]			{ count(); return tCONCAT; }
 [=]				{ count(); return tEQ; }
 
+<JAPANESE>{japanesename}	|
 {identifier}		{
 		CUT_AT_DOT();
 		count();
@@ -341,9 +376,26 @@ xtras		{ count(); return tXTRAS; } // D5
 		return hasDotSyntax() ? tRANGE : tFLOAT;
 	}
 \.				{ count(); yylval.f = 0; return hasDotSyntax() ? tDOT : tFLOAT; }
-{constfloat}	{ count(); yylval.f = atof(yytext); return tFLOAT; }
-{constexponent}	{ count(); yylval.f = atof(yytext); return tFLOAT; }
-{constinteger}	{ count(); yylval.i = strtol(yytext, NULL, 10); return tINT; }
+{constfloat}	|
+{constexponent}	{
+		count();
+		if (isBadNumber())
+			return kBadNumber;
+		yylval.f = atof(yytext);
+		return tFLOAT;
+	}
+{constinteger}	{
+		count();
+		if (isBadNumber())
+			return kBadNumber;
+		// Too large for an integer
+		if (atof(yytext) > 2147483647.0) {
+			yylval.f = atof(yytext);
+			return tFLOAT;
+		}
+		yylval.i = strtol(yytext, NULL, 10);
+		return tINT;
+	}
 {operator}		{ count(); return *yytext; }
 {newline}		{ count(); return '\n'; }
 {conststring}	{ count(); yylval.s = cleanupString(&yytext[1]); yylval.s->deleteLastChar(); return tSTRING; }
@@ -409,8 +461,10 @@ static int setLastToken(int token) {
 	return token;
 }
 
-// An operator right before the current token
+// An operator right before the current token, or this is a malformed number
 bool isAfterOperator() {
+	if (lastToken == kBadNumber)
+		return true;
 	// Since Director 7 the bracket is an operator as well, but not after a number
 	if (lastToken == '[')
 		return g_director->getVersion() >= 700 && tokenBefore != tINT && tokenBefore != tFLOAT;
@@ -491,6 +545,7 @@ int yylex() {
 		case tSOUND:
 		case tSPRITE:
 		case tWINDOW:
+		case tXTRA:
 			if (isMember || isParenFollowed(inputbuffer + g_lingo->_compiler->_bytenumber, lastToken == tSPRITE && tokenBefore != tOF))
 				token = tREFPAREN;
 			break;
@@ -525,6 +580,10 @@ int LingoCompiler::parse(const char *code) {
 
 	bp = yy_scan_string(code);
 	yy_switch_to_buffer(bp);
+	if (hasJapaneseNames())
+		BEGIN(JAPANESE);
+	else
+		BEGIN(INITIAL);
 	yyparse();
 	yy_delete_buffer(bp);
 

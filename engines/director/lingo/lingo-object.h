@@ -246,6 +246,20 @@ private:
 	Datum _ref;	// Keeps the window
 };
 
+// "the globals": all global variables, by name and by number
+class GlobalsObject : public Object<GlobalsObject> {
+public:
+	GlobalsObject();
+
+	Common::String asString() override { return "(the globals)"; }
+	bool equals(const AbstractObject *obj) const override;
+	bool hasProp(const Common::String &propName) override;
+	Datum getProp(const Common::String &propName) override;
+	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
+	Common::String getPropAt(uint32 index) override;
+	uint32 getPropCount() override;
+};
+
 // The titlebarOptions and appearanceOptions of a window or, as a template, all
 // options which the movie in it has for its window. Changes go there.
 class WindowOptions : public Object<WindowOptions> {
@@ -342,7 +356,7 @@ public:
 	uint32 getPropCount() override;
 	void setProp(const Common::String &propName, const Datum &value, bool force = false) override;
 
-	Symbol define(const Common::String &name, ScriptData *code, Common::Array<Common::String> *argNames, Common::Array<Common::String> *varNames);
+	Symbol define(const Common::String &name, ScriptData *code, Common::Array<Common::String> *argNames, Common::Array<Common::String> *varNames, Common::Array<Common::String> *globalNames);
 	void defineGenericHandlers();
 
 	Common::String formatFunctionList(const char *prefix);

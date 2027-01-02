@@ -47,7 +47,6 @@ struct Resource {
 	uint32 size;
 	uint32 uncompSize;
 	uint32 compressionType;
-	uint32 castId;
 	uint32 libResourceId;
 	uint32 tag;
 	uint16 flags;
@@ -64,7 +63,6 @@ struct Resource {
 		size = original->size;
 		uncompSize = original->uncompSize;
 		compressionType = original->compressionType;
-		castId = original->castId;
 		libResourceId = original->libResourceId;
 		tag = original->tag;
 		flags = original->flags;
@@ -88,6 +86,17 @@ struct SavedChunk {
 	SavedChunk(uint32 tag1, Common::MemoryWriteStreamDynamic &stream) : tag(tag1), data(stream.getData(), stream.size()) {}
 };
 struct SavedFile;
+
+// A resource of a movie before Director 4 which is being saved
+struct SavedResource {
+	uint32 type = 0;	///< The archive finds it by this one
+	uint32 tag = 0;		///< In the file, those of Windows can be in lower case
+	uint32 id = 0;
+	byte attributes = 0;
+	Common::String name;
+	Common::Array<byte> data;
+};
+typedef Common::Array<SavedResource> SavedResources;
 
 class Archive {
 public:
@@ -124,6 +133,8 @@ public:
 
 	Common::Array<uint32> getResourceTypeList() const;
 	Common::Array<uint32> getResourceIDList(uint32 type) const;
+	// The 'CASt' resources of a cast by member, 0 for an empty one. The file may still have lists of deleted casts
+	virtual Common::Array<uint32> getCastList(uint32 libResourceId) { return Common::Array<uint32>(); }
 	bool _isBigEndian;
 	static uint32 convertTagToUppercase(uint32 tag);
 
@@ -134,6 +145,12 @@ public:
 	void listUnaccessedChunks();
 
 protected:
+	/* archive-save.cpp, only for movies before Director 4 */
+	virtual void collectResources(SavedResources &resources) {}
+	virtual bool writeResources(const SavedResources &resources, Common::SeekableWriteStream &stream) { return false; }
+	bool saveOldCast(SavedResources &resources, Cast *cast);
+	void saveOldMember(SavedResources &resources, CastMember *member, uint32 id);
+
 	void dumpChunk(Resource &res, Common::DumpFile &out);
 	Common::SeekableReadStream *_stream;
 	typedef Common::HashMap<uint32, Resource> ResourceMap;
@@ -158,6 +175,10 @@ public:
 	Common::SeekableReadStream *getDataFork() override;
 	Common::String formatArchiveInfo() override;
 
+protected:
+	void collectResources(SavedResources &resources) override;
+	bool writeResources(const SavedResources &resources, Common::SeekableWriteStream &stream) override;
+
 private:
 	Common::MacResManager *_resFork;
 
@@ -174,6 +195,10 @@ public:
 	Common::String formatArchiveInfo() override;
 
 	uint32 _startOffset;
+
+protected:
+	void collectResources(SavedResources &resources) override;
+	bool writeResources(const SavedResources &resources, Common::SeekableWriteStream &stream) override;
 };
 
 class RIFXArchive : public Archive {
@@ -190,6 +215,7 @@ public:
 	Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id) override;
 	virtual Common::SeekableReadStreamEndian *getResource(uint32 tag, uint32 id, bool fileEndianness);
 	Resource getResourceDetail(uint32 tag, uint32 id) override;
+	Common::Array<uint32> getCastList(uint32 libResourceId) override;
 	Common::String formatArchiveInfo() override;
 
 private:
@@ -203,7 +229,6 @@ private:
 
 	bool readMemoryMap(Common::SeekableReadStreamEndian &stream, uint32 moreOffset, Common::SeekableMemoryWriteStream *dumpStream, uint32 movieStartOffset);
 	bool readAfterburnerMap(Common::SeekableReadStreamEndian &stream, uint32 moreOffset);
-	void readCast(Common::SeekableReadStreamEndian &casStream, uint32 libResourceId);
 	void readKeyTable(Common::SeekableReadStreamEndian &keyStream);
 
 	/* Memory Map data to save the file */
@@ -266,6 +291,8 @@ public:
 	const Common::ArchiveMemberPtr getMember(const Common::Path &path) const override;
 	Common::SeekableReadStream *createReadStreamForMember(const Common::Path &path) const override;
 	bool isLoaded() { return _isLoaded; }
+	bool isProjector() const { return _isProjector; }
+	const Common::StringArray &getPlayList() const { return _playList; }
 private:
 	Common::SeekableReadStream *createBufferedReadStream();
 	bool loadArchive(Common::SeekableReadStream *stream);
@@ -279,6 +306,8 @@ private:
 	Common::Path _path;
 
 	bool _isLoaded;
+	bool _isProjector = false;
+	Common::StringArray _playList;	// All movies, or only the first one
 };
 
 class SavedArchive : public Common::Archive {

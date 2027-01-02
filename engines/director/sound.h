@@ -281,6 +281,8 @@ public:
 	void playStream(Audio::SeekableAudioStream &stream, int soundChannel, const Common::Array<CuePoint> &cuePoints, int spriteId);
 	void pauseStream(int soundChannel, bool isPaused);
 	int getFreeChannel();	// Or 0
+	uint getPlayCount(int soundChannel) const { return _channels[soundChannel]->playCount; }	// Changes with each start and stop
+	void playAssetStream(Audio::AudioStream &stream, int soundChannel);	// Cast member 0 in the score does not stop it
 	void addIdleSound(IdleSound *sound);
 	void removeIdleSound(IdleSound *sound);
 	void processIdleSounds();
@@ -384,16 +386,19 @@ public:
 			const int count = readFrames(frames, (int)MIN<int64>(ARRAYSIZE(frames), ((int64)(numSamples - total) / channels - 1) * _step * channels + (_skipped + 1) * channels));
 			if (!count)
 				break;
+
 			for (int i = 0; i < count; i += channels) {
 				if (_skipped) {
 					_skipped--;
 					continue;
 				}
+
 				_skipped = _step - 1;
 				for (int j = 0; j < channels; j++)
 					buffer[total++] = frames[i + j];
 			}
 		}
+
 		return total;
 	}
 
@@ -405,6 +410,7 @@ public:
 
 	uint32 getPosition() const { return _pos; }	// In frames of the parent
 	int getLoopsRemaining() const { return MAX(_loopCount - _loop - 1, 0); }
+	uint32 getFramesLeft() const { return isLooping() ? 0xffffffff : _end - MIN(_pos, _end); }	// The last loop
 	void seek(uint32 pos) {
 		_parent->seek(Audio::Timestamp(0, pos, _parent->getRate()));
 		_pos = pos;
@@ -423,10 +429,12 @@ private:
 			if (_pos >= limit) {
 				if (!isLooping())
 					break;
+
 				_loop++;
 				seek(_loopStart);
 				continue;
 			}
+
 			const int count = _parent->readBuffer(buffer + total, MIN<uint32>(numSamples - total, (limit - _pos) * channels));
 			if (count <= 0) {
 				// A loop without sound would never end
@@ -435,9 +443,11 @@ private:
 				_pos = limit;
 				continue;
 			}
+
 			total += count;
 			_pos += count / channels;
 		}
+
 		return total;
 	}
 
@@ -503,7 +513,7 @@ public:
 	virtual int getSampleRate();
 	// shortcut: files with 8 bits tell 16 too, the audio streams do not know it
 	virtual int getSampleSize() { return 16; }
-	int getDuration();	// In milliseconds
+	virtual int getDuration();	// In milliseconds
 	// Of looping streams, in milliseconds. Returns false if all of it is repeated
 	virtual bool getLoopTimes(int &start, int &end) { return false; }
 	// Corrects missing and wrong loop bounds. Returns false if the sound plays only once with them
@@ -560,6 +570,8 @@ struct SWAHeader {
 class AudioFileDecoder : public AudioDecoder {
 public:
 	AudioFileDecoder(Common::String &path);
+	// The content of a file
+	explicit AudioFileDecoder(const Common::Array<byte> &data) : _data(data), _macresman(nullptr) {}
 	~AudioFileDecoder();
 
 	void setPath(Common::String &path);
@@ -568,10 +580,14 @@ public:
 	bool readCuePoints(Common::Array<CuePoint> &cuePoints);
 
 	Audio::AudioStream *getAudioStream(bool looping = false, bool forPuppet = false, DisposeAfterUse::Flag disposeAfterUse = DisposeAfterUse::YES) override;
+	int getDuration() override;
 	int getSampleSize() override;
 
 private:
+	Common::SeekableReadStream *openFile() const;
+
 	Common::String _path;
+	Common::Array<byte> _data;
 	Common::MacResManager *_macresman;
 };
 
@@ -583,6 +599,7 @@ public:
 	static bool isSupported(const Common::String &format);
 
 	Audio::AudioStream *getAudioStream(bool looping = false, bool forPuppet = false, DisposeAfterUse::Flag disposeAfterUse = DisposeAfterUse::YES) override;
+	int getDuration() override;
 
 private:
 	Audio::RewindableAudioStream *createStream();

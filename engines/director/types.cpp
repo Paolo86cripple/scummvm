@@ -210,10 +210,13 @@ const char *const leventType[] = {
 	"runPropertyDialog",
 
 	"cuePassed",
+
+	"activateApplication",
+	"deactivateApplication",
 };
 
 const char *leventType2str(LEvent type) {
-	if (type <= kEventCuePassed)
+	if (type <= kEventDeactivateApplication)
 		return leventType[type];
 
 	warning("BUILDBOT: Unknown leventType: %d", type);
@@ -227,10 +230,11 @@ const char *const eventHandlerSourceType[] = {
 	"CastHandler",
 	"FrameHandler",
 	"MovieHandler",
+	"XtraHandler",
 };
 
 const char *eventHandlerSourceType2str(EventHandlerSourceType type) {
-	if (type <= kMovieHandler)
+	if (type <= kXtraHandler)
 		return eventHandlerSourceType[type];
 
 	warning("BUILDBOT: Unknown EventHandlerSourceType: %d", type);

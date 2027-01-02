@@ -28,6 +28,10 @@ namespace Graphics {
 struct MacMenuItem;
 }
 
+namespace Image {
+class PICTDecoder;
+}
+
 namespace Director {
 
 int castNumToNum(const char *str);
@@ -130,21 +134,37 @@ Common::CodePage getEncoding(Common::Platform platform, Common::Language languag
 Common::CodePage detectFontEncoding(Common::Platform platform, uint16 fontId);
 
 int charToNum(Common::u32char_type_t ch);
-Common::u32char_type_t numToChar(int num);
+// The character in UTF-8, some codes are two characters in Japanese
+Common::String numToChar(int num);
+// A string can end with the first half of a Japanese character and the next one start with the other
+Common::String joinStrings(const Common::String &s1, const Common::String &s2);
 int compareStringOrder(const Common::String &s1, const Common::String &s2);
+// The ASCII character for full-width letters, digits and some signs, others are unchanged
+Common::u32char_type_t foldFullWidth(Common::u32char_type_t ch);
 // Characters which are equal in Lingo become the same one
-Common::U32String foldString(const Common::String &str);
+// foldsWidth: also the full-width and half-width letters of Japanese
+Common::U32String foldString(const Common::String &str, bool foldsWidth = true);
+// The same for names of cast members, which differ in some versions
+// isLoose: for the second search, which also finds other forms of kana
+Common::String foldMemberName(const Common::String &name, bool isLoose = false);
+// The position in characters, or U32String::npos
+size_t findString(const Common::String &str, const Common::String &substr, bool foldsWidth = true);
 bool compareStringEquality(const Common::String &s1, const Common::String &s2);
 
 // Our implementation of strstr() with Director character order
 
 Common::String encodePathForDump(const Common::String &path);
 
+uint getUTF8Length(byte c);
+bool isUTF8Char(const byte *data, uint size);
 Common::String utf8ToPrintable(const Common::String &str);
 
 Common::String decodePlatformEncoding(Common::String input);
 
 Common::String formatStringForDump(const Common::String &str);
+
+// Sets how this Director draws the pictures of members and files
+void setupPictDecoder(Image::PICTDecoder &decoder);
 
 inline byte lerpByte(byte a, byte b, int alpha, int span) {
 	int ai = static_cast<int>(a);

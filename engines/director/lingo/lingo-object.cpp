@@ -32,6 +32,7 @@
 #include "director/castmember/castmember.h"
 #include "director/lingo/lingo-ast.h"
 #include "director/lingo/lingo-audiofilter.h"
+#include "director/lingo/lingo-bytearray.h"
 #include "director/lingo/lingo-code.h"
 #include "director/lingo/lingo-filter.h"
 #include "director/lingo/lingo-matrix.h"
@@ -40,6 +41,7 @@
 #include "director/lingo/lingo-timeout.h"
 #include "director/lingo/lingo-values.h"
 #ifdef USE_DIRECTOR_3D
+#include "director/lingo/xtras-cast/havokxtra.h"
 #include "director/lingo/xtras-cast/shockwave3devents.h"
 #include "director/lingo/xtras-cast/shockwave3dobject.h"
 #endif
@@ -74,6 +76,7 @@
 #include "director/lingo/xlibs/d/draw.h"
 #include "director/lingo/xlibs/e/ecdctrl.h"
 #include "director/lingo/xlibs/e/ednox.h"
+#include "director/lingo/xlibs/e/euclid.h"
 #include "director/lingo/xlibs/e/eventq.h"
 #include "director/lingo/xlibs/f/fadegammadownxcmd.h"
 #include "director/lingo/xlibs/f/fadegammaupxcmd.h"
@@ -147,6 +150,7 @@
 #include "director/lingo/xlibs/q/qtversionxfcn.h"
 #include "director/lingo/xlibs/q/qtvr.h"
 #include "director/lingo/xlibs/q/quicktime.h"
+#include "director/lingo/xlibs/r/redeyesound.h"
 #include "director/lingo/xlibs/r/registercomponent.h"
 #include "director/lingo/xlibs/r/remixxcmd.h"
 #include "director/lingo/xlibs/r/runninginforeground.h"
@@ -154,6 +158,7 @@
 #include "director/lingo/xlibs/s/smallutil.h"
 #include "director/lingo/xlibs/s/soundjam.h"
 #include "director/lingo/xlibs/s/spacemgr.h"
+#include "director/lingo/xlibs/s/speakervol.h"
 #include "director/lingo/xlibs/s/stagetc.h"
 #include "director/lingo/xlibs/s/stagetocast.h"
 #include "director/lingo/xlibs/s/syscolor.h"
@@ -188,8 +193,10 @@
 #include "director/lingo/xtras/a/audio.h"
 #include "director/lingo/xtras/b/border.h"
 #include "director/lingo/xtras/b/budapi.h"
+#include "director/lingo/xtras/c/capslock.h"
 #include "director/lingo/xtras/d/directos.h"
 #include "director/lingo/xtras/d/directsound.h"
+#include "director/lingo/xtras/d/dirmmx.h"
 #include "director/lingo/xtras/d/displayres.h"
 #include "director/lingo/xtras/d/datetime.h"
 #include "director/lingo/xtras/d/dmfade.h"
@@ -198,14 +205,18 @@
 #include "director/lingo/xtras/d/dmstars.h"
 #include "director/lingo/xtras/d/dmwaves.h"
 #include "director/lingo/xtras/d/dmxtremepack.h"
+#include "director/lingo/xtras/d/draccess.h"
+#include "director/lingo/xtras/d/driveletter.h"
 #include "director/lingo/xtras/f/fileflex.h"
 #include "director/lingo/xtras/f/fileio.h"
 #include "director/lingo/xtras/f/fileutil.h"
 #include "director/lingo/xtras/f/filextra.h"
 #include "director/lingo/xtras/f/filextra4.h"
 #include "director/lingo/xtras/f/freeregedit.h"
+#include "director/lingo/xtras/f/funcolorbucket.h"
 #include "director/lingo/xtras/g/getdir.h"
 #include "director/lingo/xtras/g/glu32.h"
+#include "director/lingo/xtras/h/havasfile.h"
 #include "director/lingo/xtras/j/joystick.h"
 #include "director/lingo/xtras/k/keypoll.h"
 #include "director/lingo/xtras/l/leechprotectionremovalhelp.h"
@@ -216,13 +227,17 @@
 #include "director/lingo/xtras/n/netlingo.h"
 #include "director/lingo/xtras/o/openurl.h"
 #include "director/lingo/xtras/o/oscheck.h"
+#include "director/lingo/xtras/o/osutil.h"
 #include "director/lingo/xtras/p/paintx.h"
+#include "director/lingo/xtras/p/propsave.h"
 #include "director/lingo/xtras/q/qtvrxtra.h"
 #include "director/lingo/xtras/r/realmediasupport.h"
 #include "director/lingo/xtras/r/registryreader.h"
+#include "director/lingo/xtras/r/resolution.h"
 #include "director/lingo/xtras/r/resx.h"
 #include "director/lingo/xtras/r/rtk.h"
 #include "director/lingo/xtras/s/scrnutil.h"
+#include "director/lingo/xtras/s/scrnxtra.h"
 #include "director/lingo/xtras/s/smacker.h"
 #include "director/lingo/xtras/s/speechxtra.h"
 #include "director/lingo/xtras/s/staytoonedhall.h"
@@ -232,11 +247,14 @@
 #include "director/lingo/xtras/s/staytoonedober.h"
 #include "director/lingo/xtras/s/staytoonedtoon.h"
 #include "director/lingo/xtras/s/setmouse.h"
+#include "director/lingo/xtras/t/textcruncher.h"
 #include "director/lingo/xtras/t/timextra.h"
 #include "director/lingo/xtras/u/unzipxtra.h"
+#include "director/lingo/xtras/v/v12dbe.h"
 #include "director/lingo/xtras/v/vlist.h"
 #include "director/lingo/xtras/x/xmlparser.h"
 #include "director/lingo/xtras/x/xsound.h"
+#include "director/lingo/xtras/z/zipxtra.h"
 
 namespace Director {
 
@@ -298,10 +316,12 @@ static void m_makeScriptedSprite(int nargs) {
 	}
 
 	g_lingo->setTheSprite(sprite, kThePuppet, puppet);
+
 	if (nargs > 0) {
 		CastMember *cast = g_director->getCurrentMovie()->getCastMember(*member.u.cast);
 		const Common::Rect &stage = g_director->getStage()->getMacWindow()->getInnerDimensions();
 		g_lingo->setTheSprite(sprite, kTheMember, member);
+
 		if (cast && (nargs < 2 || cast->_type == kCastShape)) {
 			// In the middle of the stage
 			Common::Rect bbox = cast->getInitialRect();
@@ -311,9 +331,11 @@ static void m_makeScriptedSprite(int nargs) {
 		} else if (nargs < 2) {
 			location = Datum(Common::Point(stage.width() / 2, stage.height() / 2));
 		}
+
 		if (location.type == POINT)
 			g_lingo->setTheSprite(sprite, kTheLoc, location);
 	}
+
 	g_lingo->push(sprite);
 }
 
@@ -346,6 +368,7 @@ void Lingo::initMethods() {
 	Window::initMethods(windowMethods);
 	LingoValues::initMethods();
 	LingoMatrix::initMethods();
+	LingoByteArray::initMethods();
 	LingoFilter::initMethods();
 	LingoSound::initMethods();
 	LingoAudioFilter::initMethods();
@@ -365,6 +388,7 @@ void Lingo::cleanupMethods() {
 	Window::cleanupMethods();
 	LingoValues::cleanupMethods();
 	LingoMatrix::cleanupMethods();
+	LingoByteArray::cleanupMethods();
 	LingoFilter::cleanupMethods();
 	LingoSound::cleanupMethods();
 	LingoAudioFilter::cleanupMethods();
@@ -408,6 +432,7 @@ static const struct XLibProto {
 	XLIBDEF(BorderXtra,			kXtraObj,		500),	// D5
 	XLIBDEF(BudAPIXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(CDROMXObj,			kXObj,			200),	// D2
+	XLIBDEF(CapsLockXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(CloseBleedWindowXCMD,kXObj,			300),	// D3
 	XLIBDEF(ColorXObj,			kXObj,			400),	// D4
 	XLIBDEF(ColorCursorXObj,	kXObj,			400),	// D4
@@ -422,6 +447,7 @@ static const struct XLibProto {
 	XLIBDEF(DateUtilXObj,		kXObj,			400),	// D4
 	XLIBDEF(DeveloperStack,		kXObj,			300),	// D3
 	XLIBDEF(DialogsXObj,		kXObj,			400),	// D4
+	XLIBDEF(DirMMXXtra,			kXtraObj,					600),	// D6
 	XLIBDEF(DirUtilXObj,		kXObj,			400),	// D4
 	XLIBDEF(DmFadeXtra,		kXtraObj,		500),	// D5
 	XLIBDEF(DmPack1Xtra,		kXtraObj,		500),	// D5
@@ -433,9 +459,12 @@ static const struct XLibProto {
 	XLIBDEF(DirectOSXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(DirectsoundXtra,	kXtraObj,		500),	// D5
 	XLIBDEF(DisplayResXtra,			kXtraObj,					500),	// D5
+	XLIBDEF(DrAccessXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(DrawXObj,			kXObj,			400),	// D4
+	XLIBDEF(DriveLetterXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(ECDCtrlXObj,			kXObj,					400),	// D4
 	XLIBDEF(Ednox,				kXObj,			300),	// D3
+	XLIBDEF(EuclidXObj,			kXObj,					400),	// D4
 	XLIBDEF(EventQXObj,			kXObj,			400),	// D4
 	XLIBDEF(FEDraculXObj,		kXObj,			400),	// D4
 	XLIBDEF(FEIMasksXObj,		kXObj,			400),	// D4
@@ -458,6 +487,7 @@ static const struct XLibProto {
 	XLIBDEF(FlushXObj,			kXObj,			300),	// D3
 	XLIBDEF(FPlayXObj,			kXObj,			200),	// D2
 	XLIBDEF(FreeRegEditXtra,			kXtraObj,					500),	// D5
+	XLIBDEF(FunColorBucketXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(GLU32Xtra,			kXtraObj,					500),	// D5
 	XLIBDEF(GenUtilsXObj,		kXObj,			400),	// D4
 	XLIBDEF(GetDirXtra,			kXtraObj,					500),	// D5
@@ -469,6 +499,18 @@ static const struct XLibProto {
 	XLIBDEF(GetSoundXFCN,			kXObj,					300),	// D3
 	XLIBDEF(GetUInfoXObj,			kXObj,					400),	// D4
 	XLIBDEF(GpidXObj,			kXObj,			400),	// D4
+	XLIBDEF(HavasFileXtra,				kXtraObj,					500),	// D5
+	XLIBDEF(OSUtilXtra,			kXtraObj,					500),	// D5
+	XLIBDEF(PropSaveXtra,			kXtraObj,					500),	// D5
+	XLIBDEF(RedEyeSoundXObj,			kXObj,					400),	// D4
+	XLIBDEF(ResolutionXtra,			kXtraObj,					700),	// D7
+	XLIBDEF(ScrnXtraXtra,			kXtraObj,					500),	// D5
+	XLIBDEF(SpeakerVolXObj,			kXObj,					300),	// D3
+	XLIBDEF(TextCruncherXtra,			kXtraObj,					500),	// D5
+	XLIBDEF(ZipXtraXtra,			kXtraObj,					800),	// D8
+#ifdef USE_DIRECTOR_3D
+	XLIBDEF(HavokXtra,			kXtraObj,					850),	// D8.5
+#endif
 	XLIBDEF(HenryXObj,			kXObj,			400),	// D4
 	XLIBDEF(HitMapXObj,			kXObj,			400),	// D4
 	XLIBDEF(IniXObj,			kXObj,			400),	// D4
@@ -548,7 +590,7 @@ static const struct XLibProto {
 	XLIBDEF(SpeechXtraXtra,			kXtraObj,					1000),	// D10
 	XLIBDEF(StageControlXObj,			kXObj,					300),	// D3
 	XLIBDEF(StageTCXObj,		kXObj,			400),	// D4
-	XLIBDEF(StageToCastXObj,			kXObj,					400),	// D4
+	XLIBDEF(StageToCastXObj,			kXObj,					300),	// D3
 	XLIBDEF(StayToonedBallXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(StayToonedGlopXtra,			kXtraObj,					500),	// D5
 	XLIBDEF(StayToonedHallXtra,			kXtraObj,					500),	// D5
@@ -561,6 +603,7 @@ static const struct XLibProto {
 	XLIBDEF(TimextraXtra,		kXtraObj,		500),	// D5
 	XLIBDEF(UnitTestXObj,		kXObj,			400),	// D4
 	XLIBDEF(UnzipXtraXtra,			kXtraObj,					1000),	// D10
+	XLIBDEF(V12DbeXtra,					kXtraObj,					500),	// D5
 	XLIBDEF(VListXtra,			kXtraObj,					700),	// D7
 	XLIBDEF(VMPresentXObj,		kXObj,			400),	// D4
 	XLIBDEF(VMisOnXFCN,			kXObj,			400),	// D4
@@ -635,6 +678,10 @@ Common::String Lingo::normalizeXLibName(Common::String name) {
 	if (platform == Common::kPlatformMacintosh || platform == Common::kPlatformMacintoshII) {
 		if (name.hasSuffixIgnoreCase(".xlib"))
 			name = name.substr(0, name.size() - 5);
+
+		// The processors of an Xtra
+		if (name.hasSuffixIgnoreCase(".fat") || name.hasSuffixIgnoreCase(".ppc") || name.hasSuffixIgnoreCase(".68k") || name.hasSuffixIgnoreCase(".mac"))
+			name = name.substr(0, name.size() - 4);
 	} else if (platform == Common::kPlatformWindows) {
 		if (name.hasSuffixIgnoreCase(".dll"))
 			name = name.substr(0, name.size() - 4);
@@ -671,6 +718,7 @@ void Lingo::processIdleObjects() {
 			i++;
 		}
 	}
+
 	for (auto &it : objects)
 		it.u.obj->idle();
 }
@@ -740,14 +788,17 @@ bool Lingo::openXtraWithHandler(const Common::String &handler) {
 		{ ActiveXXtra::xlibName,			ActiveXXtra::builtins },
 		{ ActionScriptObjectsXtra::xlibName,	ActionScriptObjectsXtra::builtins }
 	};
+
 	for (uint i = 0; i < ARRAYSIZE(xtras); i++) {
 		for (const BuiltinProto *b = xtras[i].builtins; b->name; b++) {
 			if (!handler.equalsIgnoreCase(b->name) || b->version > _vm->getVersion() || _openXLibs.contains(normalizeXLibName(xtras[i].name)))
 				continue;
+
 			openXLib(xtras[i].name, kXtraObj, Common::Path());
 			return true;
 		}
 	}
+
 	return false;
 }
 
@@ -794,6 +845,7 @@ ScriptContext::ScriptContext(const ScriptContext &sc) : Object<ScriptContext>(sc
 	_scriptType = sc._scriptType;
 	_functionNames = sc._functionNames;
 	_definedNames = sc._definedNames;
+
 	for (auto &it : sc._functionHandlers) {
 		_functionHandlers[it._key] = it._value;
 		_functionHandlers[it._key].ctx = this;
@@ -805,15 +857,18 @@ ScriptContext::ScriptContext(const ScriptContext &sc) : Object<ScriptContext>(sc
 	_constants = sc._constants;
 	_properties = sc._properties;
 	_propertyNames = sc._propertyNames;
+
 	// The values of the script itself and properties added to it stay there
 	if (_objType == kScriptObj) {
 		for (uint i = 0; i < sc._numAddedProps; i++) {
 			_properties.erase(_propertyNames.back());
 			_propertyNames.pop_back();
 		}
+
 		for (auto &it : _properties)
 			it._value = Datum();
 	}
+
 	_parentNumber = sc._parentNumber;
 	_scriptId = sc._scriptId;
 
@@ -858,12 +913,14 @@ Common::String ScriptContext::asString() {
 		const Common::String name = info ? info->name : _name;
 		if (_inheritanceLevel > 1)
 			return Common::String::format("<offspring \"%s\" %d %x>", name.c_str(), *_refCount, (uint32)(size_t)this);
+
 		return Common::String::format("(script \"%s\")", name.c_str());
 	}
+
 	return Common::String::format("script: %d \"%s\" %d %p", _id, _name.c_str(), _inheritanceLevel, (void *)this);
 }
 
-Symbol ScriptContext::define(const Common::String &name, ScriptData *code, Common::Array<Common::String> *argNames, Common::Array<Common::String> *varNames) {
+Symbol ScriptContext::define(const Common::String &name, ScriptData *code, Common::Array<Common::String> *argNames, Common::Array<Common::String> *varNames, Common::Array<Common::String> *globalNames) {
 	Symbol sym;
 	sym.name = new Common::String(name);
 	sym.type = HANDLER;
@@ -872,6 +929,7 @@ Symbol ScriptContext::define(const Common::String &name, ScriptData *code, Commo
 	sym.maxArgs = argNames->size();
 	sym.argNames = argNames;
 	sym.varNames = varNames;
+	sym.globalNames = globalNames;
 	sym.ctx = this;
 
 	if (debugChannelSet(1, kDebugCompile)) {
@@ -893,6 +951,7 @@ Symbol ScriptContext::define(const Common::String &name, ScriptData *code, Commo
 void ScriptContext::defineGenericHandlers() {
 	if (!_eventHandlers.contains(kEventGeneric))
 		return;
+
 	const Symbol sym = _eventHandlers[kEventGeneric];
 	for (LEvent event : { kEventExitFrame, kEventMouseUp }) {
 		if (!_eventHandlers.contains(event)) {
@@ -1040,14 +1099,33 @@ Common::String ScriptContext::formatFunctionList(const char *prefix) {
 static const struct {
 	const char *object;
 	const char *methods;
+	const char *props;	// Those which "the" has as well. Older ones are not here
+	uint16 version;
 } coreObjects[] = {
-	{ "_movie", nullptr },
-	{ "_player", " windowPresent externalParamName externalParamValue flushInputEvents updateStage quit alert open setPref getPref appMinimize cursor installMenu " },
-	{ "_sound", " channel beep puppetSound soundBusy " },
-	{ "_mouse", "" },
-	{ "_key", " keyPressed " },
-	{ "_system", " date restart shutDown ticks time " },
-	{ "_global", " clearGlobals showGlobals " }
+	{ "_movie", nullptr, " aboutInfo active3dRenderer activeCastLib actorList allowCustomCaching allowGraphicMenu allowSaveLocal allowTransportControl "
+		"allowVolumeControl allowZooming beepOn buttonStyle centerStage checkBoxAccess checkBoxType copyrightInfo displayTemplate editShortCutsEnabled "
+		"enableInkmodeLimitations exitLock fileFreeSize fileSize fixStageSize frame frameLabel framePalette frameScript frameSound1 frameSound2 "
+		"frameTempo frameTransition idleHandlerPeriod idleLoadMode idleLoadPeriod idleLoadTag idleReadChunkSize imageCompression imageQuality "
+		"keyboardFocusSprite lastChannel lastFrame movieAboutInfo movieCopyrightInfo movieFileFreeSize movieFileSize movieFileVersion "
+		"movieImageCompression movieImageQuality movieName moviePath movieXtraList name paletteMapping path pauseState preferred3dRenderer "
+		"preloadEventAbort score scoreSelection scriptExecutionStyle selection selEnd selStart stage timeoutList timer trace traceLoad traceLogFile "
+		"traceScript updateLock updateMovieEnabled useFastQuads window xtraList ", 1000 },
+	{ "_player", " windowPresent externalParamName externalParamValue flushInputEvents updateStage quit alert open setPref getPref appMinimize cursor installMenu ",
+		" activeWindow alertHook applicationName applicationPath currentSpriteNum digitalVideoTimeScale disableImagingTransformation "
+		"emulateMultiButtonMouse externalParamCount frontWindow inlineImeEnabled itemDelimiter lastClick lastEvent lastKey lastRoll netPresent "
+		"netThrottleTicks organizationName productName productVersion runMode safePlayer searchCurrentFolder searchPath searchPathList searchPaths "
+		"serialNumber switchColorDepth traceScript userName windowList xtraList xtras ", 1000 },
+	{ "_sound", " channel beep puppetSound soundBusy ", " soundDevice soundDeviceList soundEnabled soundKeepDevice soundLevel soundMixMedia ", 1000 },
+	{ "_mouse", "", " clickLoc clickOn doubleClick mouseChar mouseDown mouseH mouseItem mouseLine mouseLoc mouseMember mouseUp mouseV mouseWord "
+		"rightMouseDown rightMouseUp stillDown ", 1000 },
+	{ "_key", " keyPressed ", " commandDown controlDown key keyCode optionDown shiftDown ", 1000 },
+	{ "_system", " date getInstalledCharSets getSystemCharSet isCharSetInstalled restart shutDown ticks time ",
+		" colorDepth deskTopRectList environment environmentPropList freeBlock freeBytes memorySize milliSeconds randomSeed ", 1000 },
+	{ "_global", " clearGlobals showGlobals ", "", 1000 },
+	// For phones: without these sensors Director has zeros. registerGesture() of _touches is an error there
+	{ "_accelerometer", "", "", 1200 },
+	{ "_gyroscope", "", "", 1200 },
+	{ "_touches", "", "", 1200 }
 };
 
 static bool isInList(const char *list, const Common::String &name) {
@@ -1096,7 +1174,7 @@ bool CoreObject::equals(const AbstractObject *obj) const {
 bool CoreObject::isCoreObject(const Common::String &name) {
 	for (const auto &it : coreObjects)
 		if (name.equalsIgnoreCase(it.object))
-			return true;
+			return g_director->getVersion() >= it.version;
 	return false;
 }
 
@@ -1112,6 +1190,7 @@ bool CoreObject::call(const Common::String &name, int nargs, bool allowRetVal) {
 		return false;
 	if (g_lingo->_state->callstack.size() > frame)
 		g_lingo->execute(frame);
+
 	return true;
 }
 
@@ -1125,6 +1204,7 @@ bool CoreObject::callInWindow(const Common::String &name, int nargs, bool allowR
 		const Datum prop = nargs > 1 ? g_lingo->peek(nargs - 2) : Datum();
 		if (prop.type != SYMBOL || !isInList(isMovie ? " member castLib sprite channel script " : isPlayer ? " sound xtra window " : "", *prop.u.s))
 			return false;
+
 		if (name.equalsIgnoreCase("count")) {
 			Datum count(0), id;
 			Movie *movie = g_director->getCurrentMovie();
@@ -1138,13 +1218,16 @@ bool CoreObject::callInWindow(const Common::String &name, int nargs, bool allowR
 				const Datum list = g_lingo->getTheEntity(prop.u.s->equalsIgnoreCase("xtra") ? kTheXtraList : kTheWindowList, id, kTheNOField);
 				count = list.type == ARRAY ? (int)list.u.farr->arr.size() : 0;
 			}
+
 			g_lingo->dropStack(nargs);
 			if (allowRetVal)
 				g_lingo->push(count);
 			return true;
 		}
+
 		if (nargs < 3)
 			return false;
+
 		method = *prop.u.s;
 		dropped = 2;
 	} else if (isMovie) {
@@ -1169,6 +1252,7 @@ bool CoreObject::callInWindow(const Common::String &name, int nargs, bool allowR
 		LC::call(builtins[method], nargs, allowRetVal);
 	else
 		LC::call(method, nargs, allowRetVal);
+
 	return true;
 }
 
@@ -1195,11 +1279,14 @@ Datum ChannelObject::getProp(const Common::String &propName) {
 		return g_lingo->getTheSprite(sprite, kThePuppet).asInt();
 	if (propName.equalsIgnoreCase("visible"))
 		return g_lingo->getTheSprite(sprite, kTheVisible);
+
 	if (propName.equalsIgnoreCase("sprite")) {
 		sprite.type = SPRITEREF;
 		return sprite;
 	}
+
 	g_lingo->lingoError("Property not found: %s", propName.c_str());
+
 	return Datum();
 }
 
@@ -1226,10 +1313,13 @@ static Common::String getCoreEntity(const Common::String &object, const Common::
 	if (object == "_movie" && (propName.equalsIgnoreCase("aboutInfo") || propName.equalsIgnoreCase("copyrightInfo") ||
 			propName.equalsIgnoreCase("imageCompression") || propName.equalsIgnoreCase("imageQuality")))
 		return "movie" + propName;
+	if (object == "_movie" && propName.equalsIgnoreCase("xtraList"))
+		return "movieXtraList";
 	if (object == "_player" && propName.equalsIgnoreCase("searchPathList"))
 		return "searchPaths";
 	if (propName.equalsIgnoreCase("traceScript"))
 		return "trace";
+
 	return propName;
 }
 
@@ -1238,46 +1328,64 @@ static const struct {
 	const char *object;
 	const char *name;
 	int value;
+	bool isFloat;
+	uint16 version;
 } coreSettings[] = {
-	{ "_player", "debugPlaybackEnabled", 0 },
-	{ "_player", "disableImagingTransformation", 0 },
-	{ "_movie", "allowCustomCaching", 1 },
-	{ "_movie", "editShortCutsEnabled", 1 },
-	{ "_movie", "enableFlashLingo", 1 }
+	{ "_movie", "enableFlashLingo", 1, false, 1000 },
+	{ "_movie", "enableSecurityDialog", 0, false, 1150 },
+	{ "_movie", "stereoscopyParallaxDiff", 0, true, 1200 },
+	{ "_player", "debugPlaybackEnabled", 0, false, 1000 }
 };
 
 static int findCoreSetting(const Common::String &object, const Common::String &propName) {
 	for (int i = 0; i < ARRAYSIZE(coreSettings); i++)
-		if (object == coreSettings[i].object && propName.equalsIgnoreCase(coreSettings[i].name))
+		if (object == coreSettings[i].object && propName.equalsIgnoreCase(coreSettings[i].name) && g_director->getVersion() >= coreSettings[i].version)
 			return i;
 	return -1;
 }
 
 // Properties which no "the" has, and which cannot be set
 static const char *getCoreReadOnly(const Common::String &object) {
+	if (object == "_accelerometer" || object == "_gyroscope")
+		return " x y z ";
+	if (object == "_touches")
+		return " alltouches ";
 	if (object == "_movie")
-		return " fileVersion markerList ";
+		return " fileVersion image markerList ";
 	if (object == "_player")
 		return " scriptingXtraList mediaXtraList toolXtraList transitionXtraList ";
+
 	return "";
 }
 
 bool CoreObject::hasProp(const Common::String &propName) {
-	return _name == "_global" || findCoreSetting(_name, propName) != -1 || isInList(getCoreReadOnly(_name), propName) ||
-		g_lingo->_theEntities.contains(getCoreEntity(_name, propName));
+	if (_name == "_global" || findCoreSetting(_name, propName) != -1 || isInList(getCoreReadOnly(_name), propName))
+		return true;
+	for (const auto &it : coreObjects)
+		if (_name == it.object)
+			return isInList(it.props, propName) && g_lingo->_theEntities.contains(getCoreEntity(_name, propName));
+	return false;
 }
 
 Datum CoreObject::getProp(const Common::String &propName) {
 	WindowSwitch change(_window);
 	if (_name == "_global")
 		return g_lingo->_globalvars.getValOrDefault(propName);
+
 	const int setting = findCoreSetting(_name, propName);
-	if (setting != -1)
-		return g_lingo->_coreSettings.getValOrDefault(coreSettings[setting].name, coreSettings[setting].value);
+	if (setting != -1) {
+		const double value = g_lingo->_coreSettings.getValOrDefault(coreSettings[setting].name, coreSettings[setting].value);
+		return coreSettings[setting].isFloat ? Datum(value) : Datum((int)value);
+	}
+
 	if (isInList(getCoreReadOnly(_name), propName)) {
 		Movie *movie = g_director->getCurrentMovie();
 		if (propName.equalsIgnoreCase("fileVersion"))
 			return Common::String::format("%d", humanVersion(movie->getCast()->_version));
+		if (propName.equalsIgnoreCase("image"))
+			return g_director->getCurrentWindow()->getProp(propName);
+		if (propName.size() == 1)	// x, y and z of the sensors
+			return Datum(0.0);
 
 		Datum list;
 		if (propName.equalsIgnoreCase("markerList")) {
@@ -1285,14 +1393,18 @@ Datum CoreObject::getProp(const Common::String &propName) {
 		} else if (propName.equalsIgnoreCase("scriptingXtraList")) {
 			list = g_lingo->getXtraList();
 		} else {
-			// shortcut: we don't tell the xtras for members and transitions from the others
+			// shortcut: we don't tell the xtras for members and transitions from the others.
+			// There are also never any touches.
 			list.type = ARRAY;
 			list.u.farr = new FArray;
 		}
+
 		return list;
 	}
+
 	const Common::String entity = getCoreEntity(_name, propName);
 	Datum id;
+
 	return g_lingo->_theEntities.contains(entity) ? g_lingo->getTheEntity(g_lingo->_theEntities[entity]->entity, id, kTheNOField) : Datum();
 }
 
@@ -1302,21 +1414,58 @@ void CoreObject::setProp(const Common::String &propName, const Datum &value, boo
 		g_lingo->_globalvars[propName] = value;
 		return;
 	}
+
 	const int setting = findCoreSetting(_name, propName);
 	if (setting != -1) {
-		g_lingo->_coreSettings[coreSettings[setting].name] = value.asInt() != 0;
+		if (!coreSettings[setting].isFloat)
+			g_lingo->_coreSettings[coreSettings[setting].name] = value.asInt() != 0;
+		else if (value.isNumeric())
+			g_lingo->_coreSettings[coreSettings[setting].name] = value.asFloat();
+
 		return;
 	}
 	if (isInList(getCoreReadOnly(_name), propName)) {
 		g_lingo->lingoError("Cannot set property: %s", propName.c_str());
 		return;
 	}
+
 	const Common::String entity = getCoreEntity(_name, propName);
 	if (g_lingo->_theEntities.contains(entity)) {
 		Datum id, val = value;
 		g_lingo->setTheEntity(g_lingo->_theEntities[entity]->entity, id, kTheNOField, val);
 	}
 }
+GlobalsObject::GlobalsObject() : Object<GlobalsObject>("instance") {	// Its ilk
+	_objType = kValueObj;
+}
+
+bool GlobalsObject::equals(const AbstractObject *obj) const {
+	return dynamic_cast<const GlobalsObject *>(obj) != nullptr;
+}
+
+bool GlobalsObject::hasProp(const Common::String &propName) {
+	return g_lingo->_globalvars.contains(propName);
+}
+
+Datum GlobalsObject::getProp(const Common::String &propName) {
+	return g_lingo->_globalvars.getValOrDefault(propName);
+}
+
+void GlobalsObject::setProp(const Common::String &propName, const Datum &value, bool force) {
+	g_lingo->_globalvars[propName] = value;
+}
+
+Common::String GlobalsObject::getPropAt(uint32 index) {
+	for (const auto &it : g_lingo->_globalvars)
+		if (!--index)
+			return it._key;
+	return "";
+}
+
+uint32 GlobalsObject::getPropCount() {
+	return g_lingo->_globalvars.size();
+}
+
 // Object array
 
 void LM::m_get(int nargs) {
@@ -1436,6 +1585,7 @@ void LM::m_rawNew(int nargs) {
 		g_lingo->pushVoid();
 		return;
 	}
+
 	g_lingo->push(me->clone());
 }
 
@@ -1549,10 +1699,12 @@ Datum WindowOptions::getProp(const Common::String &propName) {
 		return Datum(new WindowOptions(_window, titlebarOptions, true));
 	if (propName.equalsIgnoreCase("appearanceOptions"))
 		return Datum(new WindowOptions(_window, appearanceOptions, true));
+
 	for (const auto &it : windowFlags) {
 		if (propName.equalsIgnoreCase(it.name))
 			return (cast->_windowFlags & it.flag) ? 1 : 0;
 	}
+
 	return Datum();
 }
 
@@ -1576,11 +1728,13 @@ void WindowOptions::setTemplateOption(const Common::String &name, const Datum &v
 			g_lingo->lingoError("String expected");
 			return;
 		}
+
 		// Since Director 11 the title goes to the tooltip
 		if (name.equalsIgnoreCase("title") && g_director->getVersion() < 1100)
 			movie->_windowTitle = value.asString();
 		else
 			movie->_windowTrayTooltip = value.asString();
+
 		movie->_isWindowTitleChanged = true;
 	} else if (name.equalsIgnoreCase("type") || name.equalsIgnoreCase("border")) {
 		const Common::String symbol = value.type == SYMBOL || value.type == STRING ? value.asString() : "";
@@ -1589,6 +1743,7 @@ void WindowOptions::setTemplateOption(const Common::String &name, const Datum &v
 			g_lingo->lingoError("Wrong type: %s", value.asString(true).c_str());
 			return;
 		}
+
 		if (isType)
 			cast->_windowTemplateType = symbol.equalsIgnoreCase("tool") ? kWindowTemplateTool : symbol.equalsIgnoreCase("dialog") ? kWindowTemplateDialog : kWindowTemplateDocument;
 		else
@@ -1596,18 +1751,22 @@ void WindowOptions::setTemplateOption(const Common::String &name, const Datum &v
 	} else if (name.equalsIgnoreCase("icon") || name.equalsIgnoreCase("mask") || name.equalsIgnoreCase("dragRegionMask")) {
 		if (value.type != CASTREF)
 			return;
+
 		(name.equalsIgnoreCase("icon") ? cast->_windowIconId : name.equalsIgnoreCase("mask") ? cast->_windowMaskId : cast->_windowDragRegionMaskId) = *value.u.cast;
 	} else {
 		for (const auto &it : windowFlags) {
 			if (!name.equalsIgnoreCase(it.name))
 				continue;
+
 			if (value.type != INT && value.type != FLOAT) {
 				g_lingo->lingoError("Integer expected");
 				return;
 			}
+
 			cast->_windowFlags = value.asInt() ? cast->_windowFlags | it.flag : cast->_windowFlags & ~it.flag;
 		}
 	}
+
 	cast->_hasChangedSettings = true;
 }
 
@@ -1622,13 +1781,16 @@ void WindowOptions::merge(AbstractObject *target, const Datum &list) {
 
 	if (list.type != PARRAY)
 		return;
+
 	for (const auto &it : list.u.parr->arr) {
 		if (it.p.type != SYMBOL && it.p.type != STRING)
 			continue;
+
 		const Common::String name = it.p.asString();
 		if (name.equalsIgnoreCase("titlebarOptions") || name.equalsIgnoreCase("appearanceOptions")) {
 			if (it.v.type != PARRAY)
 				continue;
+
 			const Datum options = target->getProp(name);
 			for (const auto &option : it.v.u.parr->arr) {
 				if ((option.p.type == SYMBOL || option.p.type == STRING) && options.u.obj->hasProp(option.p.asString()))
@@ -1676,6 +1838,7 @@ static void m_optionsFindPos(int nargs) {
 			return;
 		}
 	}
+
 	g_lingo->pushVoid();
 }
 
@@ -1741,11 +1904,13 @@ void WindowOptions::initMethods() {
 void Window::initOptions() {
 	if (g_director->getVersion() < 1000 || !_options.empty())
 		return;
+
 	const Datum noMember(CastMemberID(0, 0));
 	for (auto &it : { "icon", "mask", "dragRegionMask" })
 		_options[it] = noMember;
 	for (const auto &it : windowFlags)
 		_options[it.name] = _isStage && (kWindowFlagsDefault & it.flag) ? 1 : 0;
+
 	_options["border"] = makeSymbol("none");
 	_options["type"] = makeSymbol("document");
 	if (_isStage)
@@ -1765,6 +1930,7 @@ void Window::takeOptions(Movie *movie) {
 		if (!isKept(it.name))
 			_options[it.name] = (cast->_windowFlags & it.flag) != 0;
 	}
+
 	if (!isKept("icon"))
 		_options["icon"] = cast->_windowIconId;
 	if (!isKept("mask"))
@@ -1773,11 +1939,13 @@ void Window::takeOptions(Movie *movie) {
 		_options["dragRegionMask"] = cast->_windowDragRegionMaskId;
 	if (!isKept("border"))
 		_options["border"] = makeSymbol(getWindowTemplateBorder(cast));
+
 	if (!isKept("type")) {
 		_options["type"] = makeSymbol(getWindowTemplateType(cast));
 		if (!_isStage)
 			setModal(cast->_windowTemplateType == kWindowTemplateDialog && cast->_version >= kFileVer1000);
 	}
+
 	if (!_isStage && !isKept("title") && cast->_version > kFileVer1000 + 1 && (!getOption("dockingEnabled") || !movie->_windowTitle.empty()))
 		setTitle(movie->_windowTitle);
 	_hasMovieOptions = true;
@@ -1792,11 +1960,14 @@ void Window::setOption(const Common::String &name, const Datum &value) {
 			g_lingo->lingoError("Integer expected");
 			return;
 		}
+
 		_changedOptions[name] = true;
 		if (getOption(name.c_str()) == (value.asInt() != 0))
 			return;
+
 		option = value.asInt() != 0;
 		break;
+
 	case SYMBOL: {
 		const bool isType = name.equalsIgnoreCase("type");
 		const Common::String symbol = value.type == SYMBOL || value.type == STRING ? value.asString() : "";
@@ -1805,6 +1976,7 @@ void Window::setOption(const Common::String &name, const Datum &value) {
 			g_lingo->lingoError("Wrong type: %s", value.asString(true).c_str());
 			return;
 		}
+
 		_changedOptions[name] = true;
 		if (symbol.equalsIgnoreCase(option.asString()))
 			return;
@@ -1813,6 +1985,7 @@ void Window::setOption(const Common::String &name, const Datum &value) {
 		option = makeSymbol(symbol.c_str());
 		break;
 	}
+
 	default: {
 		// shortcut: masks and icons are only kept, not used
 		const CastMember *member = value.type == CASTREF ? _currentMovie ? _currentMovie->getCastMember(*value.u.cast) : nullptr : nullptr;
@@ -1820,9 +1993,11 @@ void Window::setOption(const Common::String &name, const Datum &value) {
 			_changedOptions[name] = true;
 			option = value;
 		}
+
 		return;
 	}
 	}
+
 	reopenWithNewBorder();
 }
 
@@ -1833,6 +2008,7 @@ bool Window::hasProp(const Common::String &propName) {
 		return true;
 	if (g_director->getVersion() >= 1000 && propName.equalsIgnoreCase("movie"))
 		return true;
+
 	Common::String fieldName = Common::String::format("%d%s", kTheWindow, propName.c_str());
 	return g_lingo->_theEntityFields.contains(fieldName) && hasField(g_lingo->_theEntityFields[fieldName]->field);
 }
@@ -1846,12 +2022,15 @@ Datum Window::getProp(const Common::String &propName) {
 		if (isOption(otherOptions, propName))
 			return _options[propName];
 	}
+
 	if (g_director->getVersion() >= 800 && propName.equalsIgnoreCase("image")) {
 		ensureMovieIsLoaded();
 		return Datum(new ImageObject(this));
 	}
+
 	if (g_director->getVersion() >= 1000 && propName.equalsIgnoreCase("movie"))
 		return Datum(new CoreObject("_movie", this));
+
 	Common::String fieldName = Common::String::format("%d%s", kTheWindow, propName.c_str());
 	if (g_lingo->_theEntityFields.contains(fieldName)) {
 		return getField(g_lingo->_theEntityFields[fieldName]->field);
@@ -1866,21 +2045,25 @@ void Window::setProp(const Common::String &propName, const Datum &value, bool fo
 		const bool isTitlebar = propName.equalsIgnoreCase("titlebarOptions");
 		if (isTitlebar || propName.equalsIgnoreCase("appearanceOptions")) {
 			const char *const *names = isTitlebar ? titlebarOptions : appearanceOptions;
+
 			WindowOptions *options = value.type == OBJECT ? dynamic_cast<WindowOptions *>(value.u.obj) : nullptr;
 			if (!options || options->_names != names) {
 				g_lingo->lingoError("Wrong type: %s", value.asString(true).c_str());
 				return;
 			}
+
 			// shortcut: the values are copied, in the original both windows share them
 			for (; *names; names++)
 				setOption(*names, options->getProp(*names));
 			return;
 		}
+
 		if (isOption(otherOptions, propName)) {
 			setOption(propName, value);
 			return;
 		}
 	}
+
 	Common::String fieldName = Common::String::format("%d%s", kTheWindow, propName.c_str());
 	if (g_lingo->_theEntityFields.contains(fieldName)) {
 		setField(g_lingo->_theEntityFields[fieldName]->field, value);
@@ -1891,21 +2074,28 @@ void Window::setProp(const Common::String &propName, const Datum &value, bool fo
 }
 
 bool Window::hasField(int field) {
+	const int version = g_director->getVersion();
 	switch (field) {
 	case kTheBgColor:
+	case kTheColor:
 	case kTheDrawRect:
 	case kTheFileName:
-	case kTheModal:
 	case kTheName:
 	case kThePicture:
 	case kTheRect:
 	case kTheSizeState:
 	case kTheSourceRect:
 	case kTheTitle:
-	case kTheTitleVisible:
 	case kTheVisible:
-	case kTheWindowType:
+	case kTheWindowBehind:
+	case kTheWindowInFront:
 		return true;
+	case kTheModal:
+	case kTheTitleVisible:
+		return version < 1000;
+	case kTheWindowType:
+		// Without any effect in older movies
+		return version < 1000 || g_director->getCurrentMovie()->_version < kFileVer1000;
 	default:
 		break;
 	}
@@ -1917,51 +2107,78 @@ Datum Window::getField(int field) {
 	case kTheName:
 		if (g_director->getStage() == this)
 			return g_director->getVersion() >= 1000 ? Datum(Common::String("stage")) : Datum(0);
+
 		return getName();
+
 	case kTheBgColor:
 		ensureMovieIsLoaded();
 		if (!_currentMovie)
 			return Datum(new ColorObject((byte)0));
 		if (_isStageColorRGB)
 			return Datum(new ColorObject(_stageColorRGB[0], _stageColorRGB[1], _stageColorRGB[2]));
+
 		return Datum(new ColorObject((byte)g_director->getColorIndex(_stageColor)));
+
+	case kTheColor:
+		return Datum(new ColorObject((byte)0));	// Always, it cannot be set
+
 	case kTheTitle:
 		return _title;
+
 	case kTheTitleVisible:
 		return _window->isTitleVisible();
 	case kTheVisible:
 		return isShown();
+
+	case kTheWindowBehind:
+	case kTheWindowInFront:
+		return Datum(this);	// A bug of Director, the order of the windows makes no difference
+
 	case kTheWindowType:
-		return getWindowType();
+		return g_director->getVersion() >= 1000 ? -1 : getWindowType();
+
 	case kTheRect:
-		if (_minimized)		// Where Windows puts it
+		if (_window->isMinimized()) {
+			const Common::Rect &bar = _window->getDimensions();
+			return Common::Rect(bar.left, bar.top, bar.left, bar.top);
+		}
+
+		if (_isHiddenMinimized)
 			return Common::Rect(-32000, -32000, -32000, -32000);
+
 		return getStageRect();
+
 	case kTheSizeState: {
-		Datum d(_minimized ? "minimized" : _window->isZoomed() ? "maximized" : "normal");
+		Datum d(isMinimized() ? "minimized" : _window->isZoomed() ? "maximized" : "normal");
 		d.type = SYMBOL;
 		return d;
 	}
+
 	case kTheModal:
 		return getModal();
 	case kTheFileName:
-		return getFileName();
+		return _fileName.empty() && !_isStage ? getName() : getFileName();
+
 	case kTheDrawRect:
 		ensureMovieIsLoaded();
 		return Datum(getDrawRect());
+
 	case kThePicture: {
 		// What is shown at the moment, sprites are not updated for it
 		ensureMovieIsLoaded();
+
 		Datum d;
 		d.type = PICTUREREF;
 		d.u.picture = new PictureReference;
 		d.u.picture->_picture = new Picture(*getSurface());
 		return d;
 	}
+
 	case kTheSourceRect:
 		// The place of the stage as it is saved in the file
 		ensureMovieIsLoaded();
 		return _currentMovie ? Datum(_currentMovie->_movieRect) : getStageRect();
+
 	default:
 		warning("Window::getField: unhandled field '%s'", g_lingo->field2str(field));
 		return Datum();
@@ -1974,17 +2191,24 @@ void Window::setField(int field, const Datum &value) {
 		// Only for finding the window, the title stays
 		_name = value.asString();
 		break;
+
 	case kTheBgColor: {
 		// Other values are ignored
 		ensureMovieIsLoaded();
 		const ColorObject *color = LingoValues::toColor(value);
 		if (!color || !_currentMovie)
 			break;
+
 		setBgColor(*color);
-		_currentMovie->getScore()->updateSprites(kRenderForceUpdate);
-		render();
 		break;
 	}
+
+	case kTheColor:
+	case kTheWindowBehind:
+	case kTheWindowInFront:
+		g_lingo->lingoError("Cannot set this property");
+		break;
+
 	case kTheTitle:
 		setTitle(value.asString());
 		_changedOptions["title"] = true;
@@ -1993,25 +2217,32 @@ void Window::setField(int field, const Datum &value) {
 		setTitleVisible((bool)value.asInt());
 		break;
 	case kTheVisible:
-		setVisible((bool)value.asInt());
+		if (value.asInt())
+			show();
+		else
+			hide();
 		break;
 	case kTheWindowType:
-		setWindowType(value.asInt());
+		if (g_director->getVersion() < 1000)
+			setWindowType(value.asInt());
 		break;
 	case kTheDrawRect:
 		if (value.type == RECT) {
 			ensureMovieIsLoaded();
+
 			const Common::Array<Datum> &rect = value.u.farr->arr;
 			Common::Rect area;	// Not by the constructor, as the edges can be in any order
 			area.left = CLIP(rect[0].asInt(), -0x7fff, 0x7fff);
 			area.top = CLIP(rect[1].asInt(), -0x7fff, 0x7fff);
 			area.right = CLIP(rect[2].asInt(), -0x7fff, 0x7fff);
 			area.bottom = CLIP(rect[3].asInt(), -0x7fff, 0x7fff);
+
 			setDrawRect(area);
 		} else {
 			g_lingo->lingoError("Rect expected");
 		}
 		break;
+
 	case kTheRect:
 		setStageRect(value);
 		break;
@@ -2029,7 +2260,7 @@ void Window::setField(int field, const Datum &value) {
 
 void LM::m_close(int nargs) {
 	Window *me = static_cast<Window *>(g_lingo->_state->me.u.obj);
-	me->setVisible(false);
+	me->hide();
 }
 
 void LM::m_forget(int nargs) {
@@ -2069,11 +2300,7 @@ void LM::m_forget(int nargs) {
 
 void LM::m_open(int nargs) {
 	Window *me = static_cast<Window *>(g_lingo->_state->me.u.obj);
-	bool wasVisible = me->isShown();
-	me->setVisible(true);
-
-	if (!wasVisible)
-		me->sendWindowEvent(kEventOpenWindow);
+	me->show();
 }
 
 void LM::m_maximize(int nargs) {
@@ -2095,6 +2322,7 @@ void LM::m_mergeProps(int nargs) {
 		g_lingo->dropStack(nargs);
 		g_lingo->lingoError("One parameter expected");
 	}
+
 	g_lingo->pushVoid();
 }
 
@@ -2110,18 +2338,14 @@ void LM::m_moveToBack(int nargs) {
 	Window *me = static_cast<Window *>(g_lingo->_state->me.u.obj);
 	g_lingo->dropStack(nargs);
 	// Behind the stage as well
-	g_director->_wm->moveWindowToBack(me->getId());
+	me->moveToBack();
 }
 
 void LM::m_moveToFront(int nargs) {
 	Window *me = static_cast<Window *>(g_lingo->_state->me.u.obj);
 	me->ensureMovieIsLoaded();
 
-	bool wasVisible = me->isShown();
-	me->setVisible(true);
-
-	if (!wasVisible)
-		me->sendWindowEvent(kEventOpenWindow);
+	me->show();
 }
 
 // Actor

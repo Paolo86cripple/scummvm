@@ -29,6 +29,7 @@
 
 #include "hollywood/monsters/hollywood.h"
 #include "hollywood/monsters/metaengine.h"
+#include "hollywood/runaway/engine.h"
 #include "hollywood/runaway/runaway1/detection.h"
 #include "hollywood/runaway/runaway1/engine.h"
 #include "hollywood/runaway/runaway2/engine.h"
@@ -85,7 +86,7 @@ Common::Error HollywoodMetaEngine::createInstance(OSystem *syst, Engine **engine
 	if (!strcmp(desc->gameId, "runaway3")) {
 #if defined(USE_BINK) && defined(USE_MAD)
 		_game = kRunaway3;
-		*engine = new Runaway3::RunawayEngine(syst, (desc->flags & ADGF_DEMO) != 0);
+		*engine = new Runaway3::RunawayEngine(syst, desc->language, (desc->flags & ADGF_DEMO) != 0);
 		return Common::kNoError;
 #else
 		return Common::Error(Common::kUnsupportedGameidError, _s("Runaway 3 requires Bink video and MP3 audio support."));
@@ -155,7 +156,7 @@ void HollywoodMetaEngine::getSavegameThumbnail(Graphics::Surface &thumb) {
 		getMonstersSavegameThumbnail(thumb);
 		return;
 	}
-	if (g_engine && (_game == kRunaway || _game == kRunaway2 || _game == kRunaway3) && static_cast<RunawayMenuEngine *>(g_engine)->copySaveThumbnail(thumb)) {
+	if (g_engine && (_game == kRunaway || _game == kRunaway2 || _game == kRunaway3) && static_cast<RunawayEngineBase *>(g_engine)->copySaveThumbnail(thumb)) {
 		return;
 	}
 
@@ -165,7 +166,7 @@ void HollywoodMetaEngine::getSavegameThumbnail(Graphics::Surface &thumb) {
 Common::Array<Common::Keymap *> HollywoodMetaEngine::initKeymaps(const char *target) const {
 	const Common::String id = getGameId(target);
 	Common::KeymapArray keymaps = (id == "runaway" || id == "runaway2" || id == "runaway3") ?
-		RunawayMenuEngine::initKeymaps(id) : MetaEngine::initKeymaps(target);
+		RunawayEngineBase::initKeymaps(id) : MetaEngine::initKeymaps(target);
 	if (hotspotsEnabled(target)) {
 		keymaps[0]->addAction(createHotspotAction());
 	}

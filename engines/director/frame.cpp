@@ -221,6 +221,7 @@ void Frame::readMainChannelsD2(Common::MemoryReadStreamEndian &stream, uint16 of
 				_mainChannels.soundPlace.x = stream.readSint16();
 				break;
 			}
+
 			_mainChannels.sound2 = CastMemberID(stream.readUint16(), DEFAULT_CAST_LIB);
 			break;
 		case 10:
@@ -327,19 +328,29 @@ void Frame::readSpriteD2(Common::MemoryReadStreamEndian &stream, uint16 offset, 
 	}
 }
 
-// Up to Director 4 pattern and cast number are the same field: it stays when only the type changes
-static void setSpriteType(Sprite &sprite, SpriteType type) {
-	const bool wasShape = sprite.isQDShape();
-	sprite._spriteType = type;
-	if (wasShape && !sprite.isQDShape()) {
-		sprite._castId = CastMemberID(sprite._pattern, DEFAULT_CAST_LIB);
-		sprite._pattern = 0;
-		sprite._copyBackMask |= kSCBCastId;
-	} else if (!wasShape && sprite.isQDShape()) {
-		sprite._pattern = sprite._castId.member;
-		sprite._castId = CastMemberID(0, 0);
+static void setSpriteMember(Sprite &sprite, uint16 member) {
+	if (sprite.isQDShape()) {
+		sprite._pattern = member;
+		sprite._copyBackMask |= kSCBPattern;
+	} else {
+		sprite._castId = CastMemberID(member, sprite._castId.castLib);  // Inherit castLib from previous frame
 		sprite._copyBackMask |= kSCBCastId;
 	}
+}
+
+static void setSpriteCastLib(Sprite &sprite, int castLib) {
+	if (sprite.isQDShape())
+		return;
+	sprite._castId = CastMemberID(sprite._castId.member, castLib);
+	sprite._copyBackMask |= kSCBCastId;
+}
+
+// Pattern and cast number are the same field: it stays when only the type changes
+static void setSpriteType(Sprite &sprite, SpriteType type) {
+	const bool wasShape = sprite.isQDShape();
+	sprite.setType(type);
+	if (wasShape != sprite.isQDShape())
+		sprite._copyBackMask |= kSCBCastId | kSCBPattern;
 	sprite._enabled = type != kInactiveSprite;
 	sprite._copyBackMask |= kSCBSpriteType;
 	sprite._copyBackMask |= kSCBEnabled;
@@ -351,6 +362,7 @@ void readSpriteDataD2(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 		case 0:
 			sprite._scriptId = CastMemberID(stream.readByte(), DEFAULT_CAST_LIB);
 			sprite._copyBackMask |= kSCBCastId;
+
 			if (g_director->getVersion() < 100) {
 				// Codes of VideoWorks, not entries of the action list
 				sprite._editable = sprite._scriptId.member == 7;
@@ -358,9 +370,11 @@ void readSpriteDataD2(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 				sprite._copyBackMask |= kSCBMoveable;
 			}
 			break;
+
 		case 1:
 			setSpriteType(sprite, (SpriteType)stream.readByte());
 			break;
+
 		case 2:
 			// Normalize D2 and D3 colors from -128 ... 127 to 0 ... 255.
 			sprite._foreColor = g_director->transformColor(stream.readByte() ^ 0x80);
@@ -385,8 +399,7 @@ void readSpriteDataD2(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			break;
 		case 6:
 			if (sprite.isQDShape()) {
-				sprite._pattern = stream.readUint16();
-				sprite._castId = CastMemberID(0, 0);
+				setSpriteMember(sprite, stream.readUint16());
 			} else {
 				sprite._pattern = 0;
 				sprite._castId = CastMemberID(stream.readUint16(), DEFAULT_CAST_LIB);
@@ -402,11 +415,11 @@ void readSpriteDataD2(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBStartPoint;
 			break;
 		case 12:
-			sprite._height = (int16)stream.readUint16();
+			sprite.setScoreHeight((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBHeight;
 			break;
 		case 14:
-			sprite._width = (int16)stream.readUint16();
+			sprite.setScoreWidth((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBWidth;
 			break;
 		default:
@@ -414,11 +427,6 @@ void readSpriteDataD2(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			error("readSpriteDataD2(): Miscomputed field position: %" PRId64, stream.pos() - startPosition);
 		}
 	}
-
-	// Sometimes removed sprites leave garbage in the channel
-	// We set it to zero, so then could skip
-	if (sprite._width <= 0 || sprite._height <= 0)
-		sprite._width = sprite._height = 0;
 }
 
 
@@ -679,11 +687,11 @@ void readSpriteDataD4(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBStartPoint;
 			break;
 		case 12:
-			sprite._height = (int16)stream.readUint16();
+			sprite.setScoreHeight((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBHeight;
 			break;
 		case 14:
-			sprite._width = (int16)stream.readUint16();
+			sprite.setScoreWidth((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBWidth;
 			break;
 		case 16:
@@ -711,11 +719,6 @@ void readSpriteDataD4(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			error("readSpriteDataD4(): Miscomputed field position: %" PRId64, stream.pos() - startPosition);
 		}
 	}
-
-	// Sometimes removed sprites leave garbage in the channel
-	// We set it to zero, so then could skip
-	if (sprite._width <= 0 || sprite._height <= 0)
-		sprite._width = sprite._height = 0;
 }
 
 /**************************
@@ -944,18 +947,14 @@ void Frame::readSpriteD5(Common::MemoryReadStreamEndian &stream, uint16 offset, 
 		// This means that the relevant `case` label reads too many bytes and must be split
 		error("Frame::readSpriteD5(): Read %" PRId64 " extra bytes", stream.pos() - finishPosition);
 	}
-
-	// Sometimes removed sprites leave garbage in the channel
-	// We set it to zero, so then could skip
-	if (sprite._width <= 0 || sprite._height <= 0)
-		sprite._width = sprite._height = 0;
 }
 
 void readSpriteDataD5(Common::SeekableReadStreamEndian &stream, Sprite &sprite, int startPosition, int finishPosition) {
 	while (stream.pos() < finishPosition) {
 		switch (stream.pos() - startPosition) {
 		case 0:
-			sprite._spriteType = (SpriteType)stream.readByte();
+			setSpriteType(sprite, (SpriteType)stream.readByte());
+			sprite._isTypeOfCast = false;
 			sprite._copyBackMask |= kSCBSpriteType;
 			break;
 		case 1:
@@ -967,15 +966,11 @@ void readSpriteDataD5(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBInk;
 			break;
 		case 2: {
-				int castLib = stream.readSint16();
-				sprite._castId = CastMemberID(sprite._castId.member, castLib);
-				sprite._copyBackMask |= kSCBCastId;
+				setSpriteCastLib(sprite, stream.readSint16());
 			}
 			break;
 		case 4: {
-				uint16 memberID = stream.readUint16();
-				sprite._castId = CastMemberID(memberID, sprite._castId.castLib);  // Inherit castLib from previous frame
-				sprite._copyBackMask |= kSCBCastId;
+				setSpriteMember(sprite, stream.readUint16());
 			}
 			break;
 		case 6: {
@@ -1007,11 +1002,11 @@ void readSpriteDataD5(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBStartPoint;
 			break;
 		case 16:
-			sprite._height = (int16)stream.readUint16();
+			sprite.setScoreHeight((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBHeight;
 			break;
 		case 18:
-			sprite._width = (int16)stream.readUint16();
+			sprite.setScoreWidth((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBWidth;
 			break;
 		case 20:
@@ -1062,8 +1057,8 @@ static byte getColorCode(const Sprite &sprite) {
 void writeSpriteDataD5(Common::SeekableWriteStream *writeStream, Sprite &sprite) {
 	writeStream->writeByte(getSavedType(sprite));				// 0
 	writeStream->writeByte(getInkData(sprite));				// 1
-	writeStream->writeSint16BE(sprite._castId.castLib);		// 2, 3
-	writeStream->writeUint16BE(sprite._castId.member);		// 4, 5
+	writeStream->writeSint16BE(sprite.getMemberOrPattern().castLib);		// 2, 3
+	writeStream->writeUint16BE(sprite.getMemberOrPattern().member);		// 4, 5
 	writeStream->writeSint16BE(sprite._scriptId.castLib);	// 6, 7
 	writeStream->writeUint16BE(sprite._scriptId.member);	// 8, 9
 	writeStream->writeByte(sprite.getColorIndex(false));				// 10
@@ -1393,18 +1388,14 @@ void Frame::readSpriteD6(Common::MemoryReadStreamEndian &stream, uint16 offset, 
 		// This means that the relevant `case` label reads too many bytes and must be split
 		error("Frame::readSpriteD6(): Read %" PRId64 " extra bytes", stream.pos() - finishPosition);
 	}
-
-	// Sometimes removed sprites leave garbage in the channel
-	// We set it to zero, so then could skip
-	if (sprite._width <= 0 || sprite._height <= 0)
-		sprite._width = sprite._height = 0;
 }
 
 void readSpriteDataD6(Common::SeekableReadStreamEndian &stream, Sprite &sprite, int startPosition, int finishPosition) {
 	while (stream.pos() < finishPosition) {
 		switch (stream.pos() - startPosition) {
 		case 0:
-			sprite._spriteType = (SpriteType)stream.readByte();
+			setSpriteType(sprite, (SpriteType)stream.readByte());
+			sprite._isTypeOfCast = false;
 			debugC(6, kDebugLoading, "    sprite._spriteType: %d", sprite._spriteType);
 			sprite._copyBackMask |= kSCBSpriteType;
 			break;
@@ -1433,16 +1424,12 @@ void readSpriteDataD6(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			debugC(6, kDebugLoading, "    sprite._backColor: 0x%02x", sprite._backColor);
 			break;
 		case 4: {
-				int castLib = stream.readSint16();
-				sprite._castId = CastMemberID(sprite._castId.member, castLib);
-				sprite._copyBackMask |= kSCBCastId;
+				setSpriteCastLib(sprite, stream.readSint16());
 				debugC(6, kDebugLoading, "    sprite._castId: %d", sprite._castId.member);
 			}
 			break;
 		case 6: {
-				uint16 memberID = stream.readUint16();
-				sprite._castId = CastMemberID(memberID, sprite._castId.castLib);  // Inherit castLib from previous frame
-				sprite._copyBackMask |= kSCBCastId;
+				setSpriteMember(sprite, stream.readUint16());
 				debugC(6, kDebugLoading, "    sprite._castId: %d", sprite._castId.member);
 			}
 			break;
@@ -1451,6 +1438,7 @@ void readSpriteDataD6(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBSpriteListIdx;
 			debugC(6, kDebugLoading, "    sprite._spriteListIdx: %d", sprite._spriteListIdx);
 			break;
+
 		case 10: // The lower half, each may change alone
 			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff0000) | stream.readUint16();
 			sprite._copyBackMask |= kSCBSpriteListIdx;
@@ -1467,12 +1455,12 @@ void readSpriteDataD6(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			debugC(6, kDebugLoading, "    sprite._startPoint.x: %d", sprite._startPoint.x);
 			break;
 		case 16:
-			sprite._height = (int16)stream.readUint16();
+			sprite.setScoreHeight((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBHeight;
 			debugC(6, kDebugLoading, "    sprite._height: %d", sprite._height);
 			break;
 		case 18:
-			sprite._width = (int16)stream.readUint16();
+			sprite.setScoreWidth((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBWidth;
 			debugC(6, kDebugLoading, "    sprite._width: %d", sprite._width);
 			break;
@@ -1518,8 +1506,8 @@ void writeSpriteDataD6(Common::SeekableWriteStream *writeStream, Sprite &sprite)
 	writeStream->writeByte(getInkData(sprite));				// 1
 	writeStream->writeByte(sprite.getColorIndex(false));				// 2
 	writeStream->writeByte(sprite.getColorIndex(true));				// 3
-	writeStream->writeSint16BE(sprite._castId.castLib);		// 4, 5
-	writeStream->writeUint16BE(sprite._castId.member);		// 6, 7
+	writeStream->writeSint16BE(sprite.getMemberOrPattern().castLib);		// 4, 5
+	writeStream->writeUint16BE(sprite.getMemberOrPattern().member);		// 6, 7
 	writeStream->writeUint32BE(sprite._spriteListIdx);		// 8, 9, 10, 11
 	writeStream->writeUint16BE(sprite._startPoint.y);		// 12, 13
 	writeStream->writeUint16BE(sprite._startPoint.x);		// 14, 15
@@ -1847,11 +1835,6 @@ void Frame::readSpriteD7(Common::MemoryReadStreamEndian &stream, uint16 offset, 
 		// This means that the relevant `case` label reads too many bytes and must be split
 		error("Frame::readSpriteD7(): Read %" PRId64 " extra bytes", stream.pos() - finishPosition);
 	}
-
-	// Sometimes removed sprites leave garbage in the channel
-	// We set it to zero, so then could skip
-	if (sprite._width <= 0 || sprite._height <= 0)
-		sprite._width = sprite._height = 0;
 }
 
 void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, int startPosition, int finishPosition) {
@@ -1861,7 +1844,8 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 	while (stream.pos() < finishPosition) {
 		switch (stream.pos() - startPosition) {
 		case 0:
-			sprite._spriteType = (SpriteType)stream.readByte();
+			setSpriteType(sprite, (SpriteType)stream.readByte());
+			sprite._isTypeOfCast = false;
 			sprite._copyBackMask |= kSCBSpriteType;
 			break;
 		case 1:
@@ -1882,22 +1866,19 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			break;
 		case 4:
 			{
-				int castLib = stream.readSint16();
-				sprite._castId = CastMemberID(sprite._castId.member, castLib);
-				sprite._copyBackMask |= kSCBCastId;
+				setSpriteCastLib(sprite, stream.readSint16());
 			}
 			break;
 		case 6:
 			{
-				uint16 memberID = stream.readUint16();
-				sprite._castId = CastMemberID(memberID, sprite._castId.castLib);  // Inherit castLib from previous frame
-				sprite._copyBackMask |= kSCBCastId;
+				setSpriteMember(sprite, stream.readUint16());
 			}
 			break;
 		case 8:
 			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff) | stream.readUint16() << 16;
 			sprite._copyBackMask |= kSCBSpriteListIdx;
 			break;
+
 		case 10: // The lower half, each may change alone
 			sprite._spriteListIdx = (sprite._spriteListIdx & 0xffff0000) | stream.readUint16();
 			sprite._copyBackMask |= kSCBSpriteListIdx;
@@ -1911,11 +1892,11 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._copyBackMask |= kSCBStartPoint;
 			break;
 		case 16:
-			sprite._height = (int16)stream.readUint16();
+			sprite.setScoreHeight((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBHeight;
 			break;
 		case 18:
-			sprite._width = (int16)stream.readUint16();
+			sprite.setScoreWidth((int16)stream.readUint16());
 			sprite._copyBackMask |= kSCBWidth;
 			break;
 		case 20:
@@ -1968,6 +1949,7 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._angleRot = (sprite._angleRot & 0xffff) | stream.readUint16() << 16;
 			sprite._copyBackMask |= kSCBAngle;
 			break;
+
 		case 30:
 			sprite._angleRot = (sprite._angleRot & 0xffff0000) | stream.readUint16();
 			sprite._copyBackMask |= kSCBAngle;
@@ -1976,6 +1958,7 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 			sprite._angleSkew = (sprite._angleSkew & 0xffff) | stream.readUint16() << 16;
 			sprite._copyBackMask |= kSCBAngle;
 			break;
+
 		case 34:
 			sprite._angleSkew = (sprite._angleSkew & 0xffff0000) | stream.readUint16();
 			sprite._copyBackMask |= kSCBAngle;
@@ -1994,6 +1977,7 @@ void readSpriteDataD7(Common::SeekableReadStreamEndian &stream, Sprite &sprite, 
 		sprite.updateForeColor();
 		sprite._copyBackMask |= kSCBForeColor;
 	}
+
 	if (hasBackColor) {
 		sprite.updateBackColor();
 		sprite._copyBackMask |= kSCBBackColor;
@@ -2005,8 +1989,8 @@ void writeSpriteDataD7(Common::SeekableWriteStream *writeStream, Sprite &sprite)
 	writeStream->writeByte(getInkData(sprite));				// 1
 	writeStream->writeByte(sprite._fgColorR);				// 2
 	writeStream->writeByte(sprite._bgColorR);				// 3
-	writeStream->writeSint16BE(sprite._castId.castLib);		// 4, 5
-	writeStream->writeUint16BE(sprite._castId.member);		// 6, 7
+	writeStream->writeSint16BE(sprite.getMemberOrPattern().castLib);		// 4, 5
+	writeStream->writeUint16BE(sprite.getMemberOrPattern().member);		// 6, 7
 	writeStream->writeUint32BE(sprite._spriteListIdx);		// 8, 9, 10, 11
 	writeStream->writeUint16BE(sprite._startPoint.y);		// 12, 13
 	writeStream->writeUint16BE(sprite._startPoint.x);		// 14, 15

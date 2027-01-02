@@ -20,6 +20,7 @@
  */
 
 #include "common/stream.h"
+#include "graphics/macgui/mactext.h"
 #include "graphics/macgui/macwidget.h"
 
 #include "director/director.h"
@@ -36,6 +37,11 @@
 
 namespace Director {
 
+enum {
+	kFramingScroll = 1,
+	kScrollBarWidth = 16
+};
+
 RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, Common::SeekableReadStreamEndian &stream, uint16 version)
 		: CastMember(cast, castId, stream) {
 
@@ -50,8 +56,8 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, Common::Seekab
 		_initialRect = Movie::readRect(stream);
 		_boundingRect = Movie::readRect(stream);
 		_antialiasFlag = stream.readByte();
-		_cropFlags = stream.readByte();
-		_scrollPos = stream.readUint16BE();
+		_framing = stream.readByte();
+		_scrollPos = stream.readSint16BE();
 		_antialiasFontSize = stream.readUint16BE();
 		_displayHeight = stream.readUint16BE();
 
@@ -67,11 +73,11 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, Common::Seekab
 		b = (stream.readUint16BE() >> 8);
 		_bgColor = _pf32.RGBToColor(r, g, b);
 
-		debugC(3, kDebugLoading, "  RichTextCastMember(): initialRect: [%s], boundingRect: [%s], antialiasFlag: 0x%02x, cropFlags: 0x%02x, scrollPos: %d, antialiasFontSize: %d, displayHeight: %d",
+		debugC(3, kDebugLoading, "  RichTextCastMember(): initialRect: [%s], boundingRect: [%s], antialiasFlag: 0x%02x, framing: 0x%02x, scrollPos: %d, antialiasFontSize: %d, displayHeight: %d",
 			_initialRect.toString().c_str(),
 			_boundingRect.toString().c_str(),
 			_antialiasFlag,
-			_cropFlags,
+			_framing,
 			_scrollPos,
 			_antialiasFontSize,
 			_displayHeight);
@@ -88,9 +94,10 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId)
 	_initialRect = _boundingRect = Common::Rect(360, 20);
 	_pf32 = Graphics::PixelFormat(4, 8, 8, 8, 8, 24, 16, 8, 0);
 	_foreColor = _pf32.RGBToColor(0, 0, 0);
+
 	_bgColor = _pf32.RGBToColor(255, 255, 255);
 	_antialiasFlag = 0;
-	_cropFlags = 0;
+	_framing = 0;
 	_scrollPos = 0;
 	_antialiasFontSize = 0;
 	_displayHeight = 20;
@@ -105,9 +112,24 @@ RichTextCastMember::RichTextCastMember(Cast *cast, uint16 castId, RichTextCastMe
 	_pf32 = source._pf32;
 	_foreColor = source._foreColor;
 	_bgColor = source._bgColor;
-	if (cast == source._cast)
-		_children = source._children;
+	_antialiasFlag = source._antialiasFlag;
+	_framing = source._framing;
+	_scrollPos = source._scrollPos;
+	_antialiasFontSize = source._antialiasFontSize;
+	_displayHeight = source._displayHeight;
 
+	if (cast == source._cast) {
+		_children = source._children;
+	} else {
+		source.load();
+		_plainText = source._plainText;
+
+		if (source._picture)
+			_picture = new Picture(*source._picture);
+		if (source._pictureWithBg)
+			_pictureWithBg = new Picture(*source._pictureWithBg);
+		_loaded = true;
+	}
 }
 
 RichTextCastMember::~RichTextCastMember() {
@@ -190,33 +212,59 @@ Graphics::MacWidget *RichTextCastMember::createWidget(Common::Rect &bbox, Channe
 		return nullptr;
 	}
 
-	// skip creating widget when the bbox is not available, maybe we should create it using initialRect
+	// skip creating widget when the bbox is not available
 	if (!bbox.width() || !bbox.height())
 		return nullptr;
 
 	// Check if we need to dither the image
 	int dstBpp = g_director->_wm->_pixelformat.bytesPerPixel;
 
-	Graphics::MacWidget *widget = new Graphics::MacWidget(g_director->getCurrentWindow()->getMacWindow(), bbox.left, bbox.top, bbox.width(), bbox.height(), g_director->_wm, false);
+	const bool isScrolling = _framing == kFramingScroll;
+	const bool hasMask = isTransparent(channel->_sprite->_ink);
+	const Graphics::Surface &picture = (hasMask ? _picture : _pictureWithBg)->_surface;
 
-	Graphics::Surface *dithered = nullptr;
-	Picture *src = _pictureWithBg;
+	// The part of the picture which is visible, it is never stretched
+	const int top = isScrolling ? 0 : MIN<int>(ABS(_scrollPos), picture.h);
+	Graphics::ManagedSurface visible(isScrolling ? picture.w : bbox.width(), isScrolling ? picture.h : bbox.height(), picture.format);
+	visible.clear(hasMask ? 0 : _bgColor);
+	visible.simpleBlitFrom(picture, Common::Rect(0, top, MIN<int>(picture.w, visible.w), MIN<int>(picture.h, top + visible.h)), Common::Point());
 
-	if (channel->_sprite->_ink == kInkTypeBackgndTrans)
-		src = _picture;
-
-	if (dstBpp == 1) {
-		dithered = src->_surface.convertTo(g_director->_wm->_pixelformat, nullptr, 0, g_director->_wm->getPalette(), g_director->_wm->getPaletteSize());
+	if (hasMask) {
+		// The mask makes the smooth edges
+		const uint32 opaque = _pf32.ARGBToColor(255, 0, 0, 0);
+		for (int y = 0; y < visible.h; y++)
+			for (int x = 0; x < visible.w; x++)
+				*(uint32 *)visible.getBasePtr(x, y) |= opaque;
 	}
 
-	// scale for drawing a different size sprite
-	copyStretchImg(
-		dithered ? dithered : &src->_surface,
-		widget->getSurface()->surfacePtr(),
-		_initialRect,
-		bbox,
-		g_director->_wm->getPalette()
-	);
+	Graphics::Surface *dithered = nullptr;
+	if (dstBpp == 1)
+		dithered = visible.surfacePtr()->convertTo(g_director->_wm->_pixelformat, nullptr, 0, g_director->_wm->getPalette(), g_director->_wm->getPaletteSize());
+
+	Graphics::MacWindow *window = g_director->getCurrentWindow()->getMacWindow();
+	Graphics::MacWidget *widget;
+	if (isScrolling) {
+		// A click on an arrow scrolls by 12 pixels, so there are lines of this height behind the picture
+		const int lineHeight = 12;
+		Common::U32String lines;
+		for (int y = lineHeight; y < picture.h; y += lineHeight)
+			lines += '\n';
+
+		byte r, g, b;
+		_pf32.colorToRGB(_bgColor, r, g, b);
+		const Graphics::MacFont font(Graphics::kMacFontSystem, 9);
+		Graphics::MacText *text = new Graphics::MacText(window, bbox.left, bbox.top, bbox.width(), bbox.height(), g_director->_wm, lines, &font, g_director->_wm->_colorBlack, g_director->_wm->findBestColor(r, g, b), picture.w, Graphics::kTextAlignLeft, lineHeight, 0, 0, 0, 0, true, true);
+		text->setWindowsScrollBar(g_director->getVersion() >= 700 && g_director->getPlatform() == Common::kPlatformWindows);
+		text->setScrollOnRelease(g_director->getVersion() < 700 && g_director->getPlatform() == Common::kPlatformMacintosh);
+		text->setPicture(dithered ? *dithered : *visible.surfacePtr());
+		text->setScrollPos(_scrollPos);
+		text->draw();
+
+		widget = text;
+	} else {
+		widget = new Graphics::MacWidget(window, bbox.left, bbox.top, bbox.width(), bbox.height(), g_director->_wm, false);
+		copyStretchImg(dithered ? dithered : visible.surfacePtr(), widget->getSurface()->surfacePtr(), bbox, bbox, g_director->_wm->getPalette());
+	}
 
 	if (dithered) {
 		dithered->free();
@@ -226,10 +274,53 @@ Graphics::MacWidget *RichTextCastMember::createWidget(Common::Rect &bbox, Channe
 	return widget;
 }
 
+Graphics::ManagedSurface *RichTextCastMember::createMask(Channel *channel) {
+	if (!_picture || !channel->_widget || !isTransparent(channel->_sprite->_ink))
+		return nullptr;
+
+	const Common::Rect dims = channel->_widget->getDimensions();
+	Graphics::ManagedSurface *mask = new Graphics::ManagedSurface(dims.width(), dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+	const bool isScrolling = _framing == kFramingScroll;
+	const int top = isScrolling ? ((Graphics::MacText *)channel->_widget)->getScrollPos() : ABS(_scrollPos);
+	const Graphics::Surface &picture = _picture->_surface;
+
+	// The edges have 16 levels. A blend is subtracted from them, the lightest ones vanish first
+	const int visible = channel->_sprite->_ink == kInkTypeBlend ? (255 - channel->_sprite->_blendAmount) >> 4 : 15;
+	for (int y = 0; y < mask->h && y + top < picture.h; y++) {
+		for (int x = 0; x < mask->w && x < picture.w; x++) {
+			byte a, r, g, b;
+			_pf32.colorToARGB(picture.getPixel(x, y + top), a, r, g, b);
+			mask->setPixel(x, y, MAX(a / 17 - (15 - visible), 0) * 17);
+		}
+	}
+
+	if (isScrolling)
+		mask->fillRect(Common::Rect(dims.width() - kScrollBarWidth, 0, dims.width(), dims.height()), 255);
+
+	return mask;
+}
+
+void RichTextCastMember::updateFromWidget(Graphics::MacWidget *widget, bool spriteEditable) {
+	if (widget && _framing == kFramingScroll)
+		_scrollPos = ((Graphics::MacText *)widget)->getScrollPos();
+}
+
+CollisionTest RichTextCastMember::isWithin(const Common::Rect &bbox, const Common::Point &pos, InkType ink) {
+	if (!bbox.contains(pos))
+		return kCollisionNo;
+	return _framing == kFramingScroll && pos.x >= bbox.right - kScrollBarWidth ? kCollisionHole : kCollisionYes;
+}
+
+// The scroll bar is on the right side of the text
+Common::Rect RichTextCastMember::getBbox() {
+	return Common::Rect(_initialRect.width() + (_framing == kFramingScroll ? kScrollBarWidth : 0), _displayHeight ? _displayHeight : _boundingRect.height());
+}
+
 bool RichTextCastMember::hasField(int field) {
 	switch (field) {
 	case kTheText:
 	case kThePageHeight:
+	case kThePicture:
 	case kTheScrollTop:
 		return true;
 	default:
@@ -246,7 +337,23 @@ Datum RichTextCastMember::getField(int field) {
 		d = Datum(Common::String(_plainText));
 		break;
 	case kThePageHeight:
+		d = _displayHeight;
+		break;
+
 	case kTheScrollTop:
+		d = _scrollPos;
+		break;
+
+	case kThePicture:
+		load();
+
+		if (_pictureWithBg) {
+			d.type = PICTUREREF;
+			d.u.picture = new PictureReference;
+			d.u.picture->_picture = new Picture(*_pictureWithBg);
+		}
+		break;
+
 	default:
 		d = CastMember::getField(field);
 		break;
@@ -258,11 +365,15 @@ Datum RichTextCastMember::getField(int field) {
 void RichTextCastMember::setField(int field, const Datum &d) {
 	switch (field) {
 	case kTheText:
-		_plainText = Common::U32String(d.asString());
-		warning("STUB: RichTextCastMember::setField: text set to \"%s\", but won't rerender!", d.asString().c_str());
+		// Only Director itself could draw another text, projectors ignore it
 		return;
 	case kThePageHeight:
+		warning("RichTextCastMember::setField(): Attempt to set read-only field %s of cast %d", g_lingo->field2str(field), _castId);
+		return;
 	case kTheScrollTop:
+		_scrollPos = d.asInt();
+		_modified = true;
+		return;
 	default:
 		break;
 	}
@@ -292,7 +403,7 @@ void RichTextCastMember::writeCastData(Common::SeekableWriteStream *writeStream)
 		Movie::writeRect(writeStream, _boundingRect);
 
 		writeStream->writeByte(_antialiasFlag);
-		writeStream->writeByte(_cropFlags);
+		writeStream->writeByte(_framing);
 		writeStream->writeUint16BE(_scrollPos);
 		writeStream->writeUint16BE(_antialiasFontSize);
 		writeStream->writeUint16BE(_displayHeight);

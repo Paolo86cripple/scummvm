@@ -30,6 +30,8 @@
 #include "common/str.h"
 #include "common/ustr.h"
 
+#include "graphics/macgui/macscrollbar.h"
+
 #include "director/castmember/castmember.h"
 #include "director/lingo/lingo.h"
 #include "director/types.h"
@@ -70,6 +72,7 @@ struct StyleRun {
 	uint32 slant = 0;	// kStyle..., the first ones are the MacFont style bits
 	uint16 color[3] = { 0, 0, 0 };
 	int charSpacing = 0;
+	int namedStyle = 0;	// Like "HTML Code", only kept for saving
 
 	bool isSame(const StyleRun &other) const;
 };
@@ -150,6 +153,15 @@ enum {
 	kSettingCount
 };
 
+// The values of antiAlias. Before Director 11 there are only the first two
+enum {
+	kAliasNone,
+	kAliasLargerThan,	// Smooth from the threshold on
+	kAliasAuto,			// Smooth where the font asks for it
+	kAliasSubpixel = 9,
+	kAliasGrayscale
+};
+
 enum {
 	kBoxAdjust,		// The height follows the text
 	kBoxScroll,
@@ -222,6 +234,7 @@ public:
 	void start3D();
 
 	bool isModified() override { return _is3D || CastMember::isModified(); }
+	bool isTextMember() const override { return !_is3D; }
 	bool isDirectToStage() override;
 #endif
 	bool isEditable() override { return _settings[TextXtra::kEditable] && !_is3D; }
@@ -305,7 +318,7 @@ public:
 	// For the left button, the location is that in the sprite
 	void clickText(const Common::Point &location, bool isEditable, bool isDoubleClick, bool isExtended);
 	void dragText(const Common::Point &location);
-	void releaseMouse();
+	void releaseMouse(const Common::Point &location);
 
 	Common::U32String _text;
 	Common::Array<TextXtra::Link> _links;	// Sorted
@@ -316,15 +329,16 @@ private:
 	int getLineDistance(int edge, bool isBottom, bool isInside) const;
 	void scrollToCaret();
 	void findWord(uint position, uint &start, uint &end) const;
-	void drawSelection(Graphics::ManagedSurface &surface) const;
-	void drawScrollBar(Graphics::ManagedSurface &surface) const;
-	Common::Rect getThumb() const;	// Empty without one
+	void drawCaret(Graphics::ManagedSurface &surface) const;
+	void updateScrollBar();
+	void dragThumb(const Common::Point &location, bool isReleased);
 
 	void centerRegPoint();
 	// All of the text, or its shape in black
 	Datum getPicture(bool isShape);
 	Datum getMissingFonts() const;
-	void drawText(Graphics::ManagedSurface &surface, bool isBlack) const;
+	void drawText(Graphics::ManagedSurface &surface, bool isBlack, bool showsSelection = false) const;
+	const Graphics::Font *getOutlineFont(const TextXtra::StyleRun &style, bool isSmooth = true) const;
 	const Graphics::Font *getSmoothFont(const TextXtra::StyleRun &style) const;
 	uint getParagraph(uint position) const;
 
@@ -353,15 +367,17 @@ private:
 	TextXtra::StyleRun _appendedStyle;	// Of text put after the member: the style of the last text which was set as a whole
 	byte _bgColor[3] = { 255, 255, 255 };
 	int32 _settings[TextXtra::kSettingCount] = { 0, 0, 0, 0, 0, 1, 14, 0, 0, 0, 0, 1, 14, 1, 0, 0, 0, 0, 0 };
+	// D11.5+: a number of its own behind the settings, without it the outlines of the letters are not fitted to the pixels
+	bool _isHinted = true;
 	bool _wordWrap = true;		// Not in the files
 	Common::Rect _spriteRect;	// What the sprites know
 	// The caret is one of the ends, the other one stays when it is extended
 	uint _selectionStart = 0, _selectionEnd = 0, _caret = 0;
 	bool _isCaretShown = false;
-	enum MouseMode { kMouseNone, kMouseSelect, kMouseSelectWords, kMouseThumb };
+	enum MouseMode { kMouseNone, kMouseSelect, kMouseSelectWords };
 	MouseMode _mouseMode = kMouseNone;
 	uint _dragStart = 0, _dragEnd = 0;
-	int _thumbOffset = 0;
+	Graphics::MacScrollBar _scrollBar;
 	mutable Common::HashMap<Common::String, Common::SharedPtr<Graphics::Font> > _smoothFonts;
 
 	bool _is3D = false;				// Never without a renderer
@@ -376,6 +392,13 @@ private:
 	Shockwave3DXtraCastMember *_member3D = nullptr;
 #endif
 };
+
+// If it comes with the system of the movie
+bool hasSystemFont(const Common::String &name);
+// With the names of Windows, also on the Mac. slant is a MacFont one
+const Graphics::Font *getSystemFont(const Common::String &name, int size, int slant);
+// nullptr if the system does not have it
+Common::SeekableReadStream *openSystemFont(const Common::String &name, int slant);
 
 } // End of namespace Director
 

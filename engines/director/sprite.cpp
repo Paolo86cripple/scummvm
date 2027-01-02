@@ -61,6 +61,8 @@ void Sprite::reset() {
 	_pattern = 0;
 
 	_spriteType = kInactiveSprite;
+	_isTypeOfCast = false;
+	_lingoType = kInactiveSprite;
 	_inkData = 0;
 	_ink = kInkTypeCopy;
 	_trails = false;
@@ -76,12 +78,17 @@ void Sprite::reset() {
 	_thickness = 0;
 	_width = 0;
 	_height = 0;
+	_scoreWidth = 0;
+	_scoreHeight = 0;
 	_hasSetDims = false;
 	_hasTextDims = false;
+	_textMemberHeight = 0;
 	_moveable = false;
+	_hasOwnPosition = false;
 	_isDragged = false;
 	_editable = false;
 	_immediate = false;
+
 	// Before D4, the score has -128 for index 0, so an empty channel is not white
 	_backColor = _foreColor = g_director->getVersion() < 400 ? g_director->transformColor(kEmptyColorD2) : g_director->_wm->_colorWhite;
 
@@ -120,6 +127,8 @@ Sprite& Sprite::operator=(const Sprite &sprite) {
 	_pattern = sprite._pattern;
 
 	_spriteType = sprite._spriteType;
+	_isTypeOfCast = sprite._isTypeOfCast;
+	_lingoType = sprite._lingoType;
 	_inkData = sprite._inkData;
 	_ink = sprite._ink;
 	_trails = sprite._trails;
@@ -141,8 +150,12 @@ Sprite& Sprite::operator=(const Sprite &sprite) {
 	_hasSetDims = sprite._hasSetDims;
 	_textDims = sprite._textDims;
 	_hasTextDims = sprite._hasTextDims;
+	_textMemberHeight = sprite._textMemberHeight;
 	_height = sprite._height;
+	_scoreWidth = sprite._scoreWidth;
+	_scoreHeight = sprite._scoreHeight;
 	_moveable = sprite._moveable;
+	_hasOwnPosition = sprite._hasOwnPosition;
 	_isDragged = sprite._isDragged;
 	_scorePoint = sprite._scorePoint;
 	_editable = sprite._editable;
@@ -207,7 +220,7 @@ Sprite::~Sprite() {
 	}
 }
 
-bool Sprite::isQDShape() {
+bool Sprite::isQDShape() const {
 	return _spriteType == kRectangleSprite ||
 		_spriteType == kRoundedRectangleSprite ||
 		_spriteType == kOvalSprite ||
@@ -259,7 +272,7 @@ Graphics::Surface *Sprite::getQDMatte() {
 }
 
 MacShape *Sprite::getShape() {
-	if (!isQDShape() && (_cast && _cast->_type != kCastShape))
+	if (!isQDShape() && (_spriteType != kCastMemberSprite || !_cast || _cast->_type != kCastShape))
 		return nullptr;
 
 	MacShape *shape = new MacShape();
@@ -268,12 +281,14 @@ MacShape *Sprite::getShape() {
 	shape->spriteType = _spriteType;
 	shape->foreColor = _foreColor;
 	shape->backColor = _backColor;
+
 	if (hasTintInk()) {
 		// Black on white, Channel::getPlotData() tints them on Windows
 		shape->ink = kInkTypeMatte;
 		shape->foreColor = g_director->getColorBlack();
 		shape->backColor = g_director->getColorWhite();
 	}
+
 	shape->lineSize = _thickness & kTThickness;
 	shape->pattern = getPattern();
 	shape->tile = nullptr;
@@ -289,12 +304,6 @@ MacShape *Sprite::getShape() {
 		shape->pattern = 1;
 
 	if (g_director->getVersion() >= 300 && shape->spriteType == kCastMemberSprite) {
-		if (!_cast) {
-			// Lingo can take the member away, nothing is drawn then
-			delete shape;
-			return nullptr;
-		}
-
 		ShapeCastMember *sc = (ShapeCastMember *)_cast;
 		switch (sc->_shapeType) {
 		case kShapeRectangle:
@@ -485,27 +494,23 @@ uint16 Sprite::getPattern() {
 	return 0;
 }
 
-void Sprite::setPattern(uint16 pattern) {
-	switch (_spriteType) {
-	case kRectangleSprite:
-	case kRoundedRectangleSprite:
-	case kOvalSprite:
-	case kLineTopBottomSprite:
-	case kLineBottomTopSprite:
-	case kOutlinedRectangleSprite:
-	case kOutlinedRoundedRectangleSprite:
-	case kOutlinedOvalSprite:
-		_pattern = pattern;
-		break;
+void Sprite::setType(SpriteType type) {
+	const CastMemberID id = getMemberOrPattern();
+	_spriteType = type;
 
-	case kCastMemberSprite:
-		// TODO
-		warning("Sprite::setPattern(): kCastMemberSprite");
-		return;
-
-	default:
-		return;
+	if (isQDShape()) {
+		_pattern = id.member;
+		_castId = CastMemberID(0, 0);
+	} else {
+		_pattern = 0;
+		_castId = id;
 	}
+}
+
+CastMemberID Sprite::getMemberOrPattern() const {
+	if (!isQDShape())
+		return _castId;
+	return _pattern ? CastMemberID(_pattern, DEFAULT_CAST_LIB) : CastMemberID(0, 0);
 }
 
 void Sprite::setAutoPuppet(AutoPuppetProperty property, bool value) {
@@ -569,12 +574,14 @@ bool Sprite::placeMask(Common::Rect &bbox, Common::Rect &picture, Common::Rect &
 	mask = member->getBbox();
 	if (picture.isEmpty() || mask.isEmpty())
 		return false;
+
 	bbox = picture;
 	bbox.extend(mask);
 
 	const Common::Point origin(bbox.left, bbox.top);
 	picture.translate(-origin.x, -origin.y);
 	mask.translate(-origin.x, -origin.y);
+
 	if (_stretch) {
 		const int w = bbox.width(), h = bbox.height();
 		for (Common::Rect *r : { &picture, &mask }) {
@@ -583,8 +590,10 @@ bool Sprite::placeMask(Common::Rect &bbox, Common::Rect &picture, Common::Rect &
 			r->top = (r->top * _height + h / 2) / h;
 			r->bottom = (r->bottom * _height + h / 2) / h;
 		}
+
 		bbox = _cast->getBbox(_width, _height);
 	}
+
 	return true;
 }
 
@@ -605,6 +614,11 @@ Common::Rect Sprite::getBbox(bool unstretched) {
 
 Common::Rect Sprite::getUndistortedBbox() const {
 	Common::Rect result(_width, _height);
+
+	// Since D7 the size in the score counts only with the stretch, and there is no member to take it from
+	if (g_director->getVersion() >= 700 && !_stretch && isQDShape())
+		result = Common::Rect();
+
 	// If this is a cast member, use the cast member's getBbox function
 	// so we start with a rect containing the correct registration offset.
 	if (_cast)
@@ -677,6 +691,7 @@ Common::Rect Sprite::getQuadBounds(const double *quad) {
 		top = MIN(top, quad[i + 1]);
 		bottom = MAX(bottom, quad[i + 1]);
 	}
+
 	return Common::Rect((int16)CLIP(floor(left), -32000.0, 32000.0), (int16)CLIP(floor(top), -32000.0, 32000.0),
 		(int16)CLIP(ceil(right), -32000.0, 32000.0), (int16)CLIP(ceil(bottom), -32000.0, 32000.0));
 }
@@ -712,6 +727,7 @@ void Sprite::scaleToBbox(const Common::Rect &rect) {
 	const double rotation = getAngle((quad[4] - quad[6]) * scaleX, (quad[5] - quad[7]) * scaleY, newWidth);
 	const double side = getAngle((quad[0] - quad[6]) * scaleX, (quad[1] - quad[7]) * scaleY, newHeight);
 	_angleSkew = keepTurns(90 - (rotation - side), _angleSkew);
+
 	_angleRot = keepTurns(rotation, _angleRot);
 	_width = (int)(newWidth + 0.5);
 	_height = (int)(newHeight + 0.5);
@@ -766,23 +782,44 @@ bool Sprite::checkSpriteType() {
 	// check whether the sprite type match the cast type
 	// if it doesn't match, then we treat it as transparent
 	// this happens in warlock-mac data/stambul/c up
-	if (_spriteType == kBitmapSprite && !(_cast->_type == kCastBitmap || _cast->_type == kCastFilmLoop)) {
+	const bool isPicture = _cast->_sourceType == kCastPicture && g_director->getVersion() < 500;
+	if (_spriteType == kBitmapSprite && (isPicture || !(_cast->_type == kCastBitmap || _cast->_type == kCastFilmLoop))) {
 		if (debugChannelSet(4, kDebugImages))
 			warning("Sprite::checkSpriteType: Didn't render sprite due to the sprite type mismatch with cast type");
 		return false;
 	}
+
+	// Types of the score in D4
+	if (!_isTypeOfCast && g_director->getVersion() >= 400 && (_spriteType == kTextSprite || isButtonSprite(_spriteType)))
+		return _cast->_type == kCastText || _cast->_type == kCastButton;
+
 	return true;
 }
 
-void Sprite::setTypeOfCast(SpriteType textType) {
+void Sprite::setScoreWidth(int16 width) {
+	_scoreWidth = width;
+	const bool isRemoved = _scoreWidth <= 0 || _scoreHeight <= 0;
+	_width = isRemoved ? 0 : _scoreWidth;
+	_height = isRemoved ? 0 : _scoreHeight;
+}
+
+void Sprite::setScoreHeight(int16 height) {
+	_scoreHeight = height;
+	setScoreWidth(_scoreWidth);
+}
+
+void Sprite::setTypeOfCast() {
+	_isTypeOfCast = true;
+
 	// Set the sprite type to be more specific ONLY for bitmap or text.
 	// Others just use the generic kCastMemberSprite in D4.
 	switch (_cast->_type) {
 	case kCastBitmap:
-		_spriteType = kBitmapSprite;
+		if (_cast->_sourceType != kCastPicture)
+			_spriteType = kBitmapSprite;
 		break;
 	case kCastText:
-		_spriteType = textType;
+		_spriteType = kTextSprite;
 		break;
 	case kCastButton:
 		{
@@ -818,26 +855,39 @@ void Sprite::setCast(CastMemberID memberID, bool replaceDims) {
 	 * with its castNum.
 	 *
 	 * Starting in D4, setting a sprite's castNum also set its type
-	 * to an appropriate default.
+	 * to an appropriate default. In D4 itself not if the type is 0,
+	 * so a puppet in an empty channel stays invisible.
 	 */
 
-	// D4 still shows the text members of older movies as buttons by the type in the score, D5 does not
-	const bool keepsButton = g_director->getVersion() < 500 && memberID == _castId && isButtonSprite(_spriteType);
-	const SpriteType textType = keepsButton ? _spriteType : kTextSprite;
+	// D4 still draws by the type in the score, D5 does not
+	const bool keepsType = g_director->getVersion() < 500 && memberID == _castId && !_isTypeOfCast &&
+		(_spriteType == kBitmapSprite || _spriteType == kTextSprite || isButtonSprite(_spriteType));
+	const bool isOff = g_director->getVersion() < 500 && _spriteType == kInactiveSprite;
+
+	// Since D5 only an existing member changes the type
+	const bool isNew = memberID != _castId;
+	if (g_director->getVersion() >= 500 && _isTypeOfCast) {
+		_spriteType = _lingoType;
+		_isTypeOfCast = false;
+	}
 
 	_castId = memberID;
 	if (_cast) {
 		_cast->decRefCount();
 	}
+
 	_cast = _movie->getCastMember(_castId);
+
 	//As QDShapes don't have an associated cast, we must not change their _SpriteType.
-	if (g_director->getVersion() >= 400 && !isQDShape() && _castId != CastMemberID(0, 0))
+	if (_cast)
+		_lingoType = isNew ? kCastMemberSprite : _spriteType;
+	if (g_director->getVersion() >= 400 && !isQDShape() && _castId.member && !keepsType && !isOff && (_cast || g_director->getVersion() < 500))
 		_spriteType = kCastMemberSprite;
 
 	if (_cast) {
 		_cast->incRefCount();
-		if (g_director->getVersion() >= 400)
-			setTypeOfCast(textType);
+		if (g_director->getVersion() >= 400 && !keepsType && !isOff)
+			setTypeOfCast();
 
 		if (replaceDims) {
 			Common::Rect dims = _cast->getInitialRect();
@@ -899,9 +949,11 @@ int Sprite::getColorIndex(bool isBack) const {
 	const byte index = isBack ? _bgColorR : _fgColorR;
 	if (_colorcode & (isBack ? kBackColorIsRGB : kForeColorIsRGB) && g_director->getVersion() >= 700)
 		return isBack ? g_director->findColorIndex(_bgColorR, _bgColorG, _bgColorB) : g_director->findColorIndex(_fgColorR, _fgColorG, _fgColorB);
+
 	// Several indexes may have the same color
 	if (g_director->transformColor(index) == color)
 		return index;
+
 	return g_director->getColorIndex(color);
 }
 
@@ -919,6 +971,7 @@ void Sprite::setColor(bool isBack, const ColorObject &color) {
 
 	const byte flag = isBack ? kBackColorIsRGB : kForeColorIsRGB;
 	_colorcode = isRGB ? _colorcode | flag : _colorcode & ~flag;
+
 	if (isBack) {
 		_bgColorR = r;
 		_bgColorG = g;
@@ -934,14 +987,24 @@ void Sprite::setColor(bool isBack, const ColorObject &color) {
 
 // Whether the position of a moveable sprite takes precedence over the score
 bool Sprite::keepsPosition(const Sprite *nextSprite) {
+	// Also while the channel is empty
+	if (g_director->getVersion() >= 700)
+		return _hasOwnPosition && (nextSprite->_spriteType == kInactiveSprite || (getAutoPuppet(kAPMoveable) ? _moveable : nextSprite->_moveable));
 	if (!_moveable || !(nextSprite->_moveable || getAutoPuppet(kAPMoveable)))
 		return false;
+
 	// VideoWorks looks at the score only when the sprite becomes moveable
 	if (g_director->getVersion() < 100)
 		return true;
+
 	// Up to D6.5 only dragged sprites keep it, until the score has another position
-	// shortcut: D7+ also remembers it while the channel is empty
-	return g_director->getVersion() >= 700 || (_isDragged && nextSprite->_startPoint == _scorePoint);
+	return _isDragged && nextSprite->_startPoint == _scorePoint;
+}
+
+// Called for each frame which is played. An empty channel changes nothing, a sprite without a member does
+void Sprite::updateOwnPosition() {
+	if (_spriteType != kInactiveSprite)
+		_hasOwnPosition = _moveable && (_castId.member || isQDShape());
 }
 
 // The span and its behaviors belong to the score, also for puppets
@@ -975,10 +1038,13 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 	// For D6+, exclude individual fields with autopuppet switched on
 	if (nextSprite->_copyBackMask & kSCBSpriteType) {
 		_spriteType = nextSprite->_spriteType;
+		_isTypeOfCast = nextSprite->_isTypeOfCast;
+		_lingoType = nextSprite->_lingoType;
+
 		// The score only says whether there is a sprite, the member can be another one than there
 		if (getAutoPuppet(kAPCast) && _spriteType != kInactiveSprite && _cast) {
-			_spriteType = kCastMemberSprite;
-			setTypeOfCast(kTextSprite);
+			_spriteType = _lingoType = kCastMemberSprite;
+			setTypeOfCast();
 		}
 	}
 
@@ -989,6 +1055,7 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 		_inkData = nextSprite->_inkData;
 		_ink = nextSprite->_ink;
 	}
+
 	if (!getAutoPuppet(kAPTrails) && (nextSprite->_copyBackMask & kSCBInk))
 		_trails = nextSprite->_trails;
 	if (!getAutoPuppet(kAPStretch) && (nextSprite->_copyBackMask & kSCBInk))
@@ -1017,18 +1084,22 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 				_cast->incRefCount();
 		}
 	}
+
 	// shortcut: locH and locV set by Lingo belong together here, the original keeps them apart
 	if (!getAutoPuppet(kAPLoc) && !keepsPosition(nextSprite) && (nextSprite->_copyBackMask & kSCBStartPoint)) {
 		_startPoint = _scorePoint = nextSprite->_startPoint;
 		_isDragged = false;
 	}
+
 	// Without the stretch, a member set by Lingo has its own size
 	const bool hasOwnSize = getAutoPuppet(kAPCast) && !_stretch && _cast && _cast->_type != kCastShape && _cast->_type != kCastText;
+
 	// height and width seem to be copied back if the cast ID changes (e.g. intro of sabotenman)
 	if (!getAutoPuppet(kAPHeight) && !hasOwnSize && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBHeight))) {
 		_height = nextSprite->_height;
 		_hasSetDims = false;
 	}
+
 	if (!getAutoPuppet(kAPWidth) && !hasOwnSize && ((nextSprite->_copyBackMask & kSCBCastId) || (nextSprite->_copyBackMask & kSCBWidth))) {
 		_width = nextSprite->_width;
 		_hasSetDims = false;
@@ -1039,6 +1110,7 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 		_colorcode = (nextSprite->_colorcode & ~colorFlags) | (_colorcode & colorFlags);
 		_moveable = nextSprite->_moveable;
 	}
+
 	if (!getAutoPuppet(kAPBlend) && (nextSprite->_copyBackMask & kSCBBlendAmount))
 		_blendAmount = nextSprite->_blendAmount;
 	if (!getAutoPuppet(kAPThickness) && (nextSprite->_copyBackMask & kSCBThickness))
@@ -1047,7 +1119,7 @@ void Sprite::replaceFrom(Sprite *nextSprite) {
 		_angleRot = nextSprite->_angleRot;
 	if (!getAutoPuppet(kAPSkew) && (nextSprite->_copyBackMask & kSCBAngle))
 		_angleSkew = nextSprite->_angleSkew;
-	if (!getAutoPuppet(kAPPattern) && (nextSprite->_copyBackMask & kSCBPattern))
+	if (!getAutoPuppet(kAPPattern) && !getAutoPuppet(kAPCast) && (nextSprite->_copyBackMask & kSCBPattern))
 		_pattern = nextSprite->_pattern;
 
 	// Persist the immediate flag

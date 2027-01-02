@@ -70,6 +70,7 @@ bool DirectorEngine::flushInputEvents() {
 			others.push_back(event);
 		}
 	}
+
 	_injectedEvents = others;
 
 	bool result = _stage->getCurrentMovie() && _stage->getCurrentMovie()->flushInputEvents();
@@ -132,6 +133,10 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
 			if (captureClick)
 				return true;
 			break;
+		case Common::EVENT_FOCUS_GAINED:
+		case Common::EVENT_FOCUS_LOST:
+			processFocusEvent(event.type == Common::EVENT_FOCUS_GAINED);
+			break;
 		case Common::EVENT_LBUTTONDOWN:
 		case Common::EVENT_RBUTTONDOWN:
 		case Common::EVENT_KEYDOWN:
@@ -146,7 +151,26 @@ bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager)
 	return false;
 }
 
+// The movies on the stage and in all windows get it once per change
+void DirectorEngine::processFocusEvent(bool isActive) {
+	if (isActive == _isActive || getVersion() < 700)
+		return;
+
+	_isActive = isActive;
+	const LEvent event = isActive ? kEventActivateApplication : kEventDeactivateApplication;
+	if (_stage->getCurrentMovie())
+		_stage->getCurrentMovie()->queueInputEvent(event, 0, Common::Point(-1, -1));
+	for (uint i = 0; i < _windowList.size(); i++) {
+		if (_windowList[i]->getCurrentMovie())
+			_windowList[i]->getCurrentMovie()->queueInputEvent(event, 0, Common::Point(-1, -1));
+	}
+}
+
 void DirectorEngine::processEventQUIT() {
+	// While a movie is loaded there is none. run() stops the next one then
+	if (!_stage->getCurrentMovie())
+		return;
+
 	if (g_lingo->_exitLock) {
 		Common::U32String message = _("The game prevents quitting at this moment. Are you sure you want to quit anyway?");
 		GUI::MessageDialog dialog(message, _("Yes"), _("No"));
@@ -173,8 +197,11 @@ bool Window::processSysEvent(Common::Event &event) {
 		g_lingo->switchStateFromWindow();
 
 		Common::Event movieEvent = event;
-		if (Common::isMouseEvent(event) && event.mouse != Common::Point(-1, -1))
-			movieEvent.mouse = toMoviePos(event.mouse);
+		if (Common::isMouseEvent(event) && event.mouse != Common::Point(-1, -1)) {
+			// The position counts from the frame of the window, not from its content
+			const Common::Rect &frame = _window->getDimensions(), &content = _window->getInnerDimensions();
+			movieEvent.mouse = toMoviePos(event.mouse + Common::Point(frame.left - content.left, frame.top - content.top));
+		}
 
 		if (_currentMovie && _currentMovie->processSysEvent(movieEvent))
 			flag = true;
@@ -210,6 +237,7 @@ bool Movie::processControlBar(const Common::Event &event) {
 			_controlBarChannel = -1;
 		return true;
 	}
+
 	return false;
 }
 
@@ -226,6 +254,7 @@ bool Movie::leaveField() {
 		Channel *next = channels[id];
 		if (!next->_sprite->_cast || !next->_visible || !next->_sprite->getEditable())
 			continue;
+
 		if (next->_sprite->_cast->_type == kCastText && next->_widget) {
 			const int selection = next->_sprite->isAutoTab() ? -1 : 0;
 			static_cast<Graphics::MacText *>(next->_widget)->setSelRange(selection, selection);
@@ -237,6 +266,7 @@ bool Movie::leaveField() {
 			break;
 		}
 	}
+
 	return true;
 }
 
@@ -283,6 +313,14 @@ static uint16 getKeySprite() {
 	return active || g_director->getVersion() < 700 ? active : MAX(TextXtra::getKeyboardFocus(), 0);
 }
 
+void Movie::sendKeyToMembers(const Common::KeyState &key, bool isDown) {
+	for (uint i = 1; i < _score->_channels.size(); i++) {
+		Channel *channel = _score->_channels[i];
+		if (channel->_sprite->_cast)
+			channel->_sprite->_cast->trackKey(channel, key, isDown);
+	}
+}
+
 bool Movie::processSysEvent(Common::Event &event) {
 	// When in GUI message box is being shown, movie may record clicking on the message box as a movie event
 	// Make sure that these events (mouseUp, mouseDown) are not recorded in the movie
@@ -297,7 +335,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 	uint16 spriteId = 0;
 	bool result = true;
 
-	if (event.mouse != Common::Point(-1, -1)) {
+	if (Common::isMouseEvent(event) && event.mouse != Common::Point(-1, -1)) {
 		if (g_director->getVersion() < 400)
 			spriteId = _score->getActiveSpriteIDFromPos(event.mouse);
 		else
@@ -367,12 +405,6 @@ bool Movie::processSysEvent(Common::Event &event) {
 			if (!spriteId && !getMainLingoArch()->primaryEventHandlers.contains(kEventMouseDown))
 				_window->skipOverviewColumn();
 
-			if (g_director->getVersion() >= 600) {
-				if (_lastClickedSpriteId && _lastClickedSpriteId != spriteId) {
-					processInputEvent(kEventMouseUpOutSide, _lastClickedSpriteId, pos);
-				}
-			}
-
 			// FIXME: Check if these are tracked with the right mouse button
 			_lastEventTime = g_director->getMacTicks();
 			_lastClickTime2 = _lastClickTime;
@@ -439,6 +471,8 @@ bool Movie::processSysEvent(Common::Event &event) {
 
 			if (ev == kEventMouseUp && g_director->getVersion() >= 700)
 				TextXtra::handleMouse(_lastClickedSpriteId, pos, false);
+			if (g_director->getVersion() >= 600 && _lastClickedSpriteId && _lastClickedSpriteId != spriteId)
+				processInputEvent(kEventMouseUpOutSide, _lastClickedSpriteId, pos);
 			result = processInputEvent(ev, 0, pos);
 
 			// D5 has special behavior here
@@ -454,6 +488,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 	case Common::EVENT_KEYDOWN:
 		_vm->_pressedKeys[event.kbd.keycode] = true;
 		_vm->_keyFlags = event.kbd.flags;
+		sendKeyToMembers(event.kbd, true);
 
 		if (event.kbd.keycode == Common::KEYCODE_LSHIFT || event.kbd.keycode == Common::KEYCODE_RSHIFT ||
 			event.kbd.keycode == Common::KEYCODE_LCTRL || event.kbd.keycode == Common::KEYCODE_RCTRL ||
@@ -462,8 +497,10 @@ bool Movie::processSysEvent(Common::Event &event) {
 			// modifier keys don't trigger a KEYDOWN event
 			return true;
 		}
+
 		_vm->_pressedKeyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
 		_vm->_pressedKey = event.kbd.keycode == Common::KEYCODE_KP_ENTER ? 3 : event.kbd.ascii;
+
 		// While most non-letter keys don't affect "the keyPress", there
 		// are some that do and (sadly) we have to account for that.
 		switch (event.kbd.keycode) {
@@ -482,6 +519,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 		default:
 			break;
 		}
+
 		_vm->_heldKey = event.kbd.keycode;
 
 		if (_window->_acceleratorTakesKeys) {
@@ -502,6 +540,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 			result = false;
 		if (!sc->_acceptsKeysVW)
 			result = false;
+
 		// Hidden while text is typed in Director 2 to 4 for Mac, not in 6 and later
 		if (result && _vm->getVersion() < 500 && _vm->getPlatform() == Common::kPlatformMacintosh && _vm->_wm->getActiveWidget() && _vm->_wm->getActiveWidget()->isEditable())
 			_vm->_isCursorObscured = true;
@@ -512,6 +551,7 @@ bool Movie::processSysEvent(Common::Event &event) {
 		_vm->_pressedKeys.erase(event.kbd.keycode);
 		if (_vm->_heldKey == event.kbd.keycode)
 			_vm->_heldKey = Common::KEYCODE_INVALID;
+		sendKeyToMembers(event.kbd, false);
 		result = processInputEvent(kEventKeyUp, getKeySprite());
 		_vm->_keyFlags = event.kbd.flags;
 		return result;
@@ -548,13 +588,15 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 
 	case Graphics::kBorderActivate:
 		drawSizeBox();
-		sendWindowEvent(kEventActivateWindow);
+		if (!_isActivationIgnored)
+			sendWindowEvent(kEventActivateWindow);
 		flag = true;
 		break;
 
 	case Graphics::kBorderDeactivate:
 		drawSizeBox();
-		sendWindowEvent(kEventDeactivateWindow);
+		if (!_isActivationIgnored)
+			sendWindowEvent(kEventDeactivateWindow);
 		flag = true;
 		break;
 
@@ -571,10 +613,17 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 		return true;	// Not for the movie
 
 	case Graphics::kBorderCollapseButton:
+		if (event.type == Common::EVENT_LBUTTONUP && _vm->getPlatform() == Common::kPlatformWindows)
+			sendSizeEvents();
 		return true;	// Not for the movie
 
 	case Graphics::kBorderResized:
-		sendWindowEvent(kEventResizeWindow);
+		// Only Windows can move the upper left corner
+		if (_window->getPressedPos() != Common::Point(_window->getDimensions().left, _window->getDimensions().top))
+			sendSizeEvents();
+		else
+			sendWindowEvent(kEventResizeWindow);
+
 		flag = true;
 		break;
 
@@ -582,12 +631,9 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 		if (event.type == Common::EVENT_LBUTTONUP) {
 			reset();
 			render(true);
-			// Windows also reports the new place and size, and the way back only as those
-			if (_vm->getPlatform() == Common::kPlatformWindows) {
-				sendWindowEvent(kEventMoveWindow);
-				sendWindowEvent(kEventResizeWindow);
-			}
-			if (_vm->getPlatform() != Common::kPlatformWindows || _window->isZoomed())
+			if (_vm->getPlatform() == Common::kPlatformWindows)
+				sendSizeEvents();
+			else
 				sendWindowEvent(kEventZoomWindow);
 
 			flag = true;
@@ -602,13 +648,140 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 	return flag;
 }
 
+// The handlers of these events run at once, in the middle of the script which shows or hides the window
+void Window::show() {
+	const bool wasShown = isShown();
+	_isActivationIgnored = _isActiveBehind || (!wasShown && (isWindowsDirector6() || isWindowsDirector7()));
+	Window *previous = !wasShown && isWindowsDirector7() && _vm->getVersion() >= 1000 ? _vm->getActiveWindow() : nullptr;
+	if (previous && previous != this)
+		previous->_isActivationIgnored = true;
+	else if (_isActiveBehind)
+		_vm->getStage()->_isActivationIgnored = true;
+
+	setVisible(true);
+	_isActiveBehind = false;
+	_isActivationIgnored = false;
+	_vm->getStage()->_isActivationIgnored = false;
+
+	if (previous && previous != this) {
+		previous->_isActivationIgnored = false;
+		if (previous->_currentMovie)
+			previous->_currentMovie->processEvent(kEventDeactivateWindow);
+	}
+
+	if (wasShown || !_currentMovie || _isStage || _vm->getVersion() < 500)
+		return;
+
+	if (isWindowsDirector7()) {
+		_currentMovie->processEvent(kEventActivateWindow);
+
+		if (!_wasOpened) {
+			_wasOpened = true;
+			_currentMovie->processEvent(kEventResizeWindow);
+			_currentMovie->processEvent(kEventMoveWindow);
+		}
+	}
+
+	_currentMovie->processEvent(kEventOpenWindow);
+	if (isWindowsDirector6())
+		sendWindowEvent(kEventActivateWindow);
+}
+
+void Window::hide() {
+	const bool wasShown = isShown();
+	const bool wasActive = _window->isActive();
+	setVisible(false);
+	if (!wasShown || !_currentMovie || _isStage || _vm->getVersion() < 500)
+		return;
+
+	// Windows tells an active window about it as well
+	const bool hasNext = wasActive && _vm->getVersion() >= 1000;
+	if (isWindowsDirector7() && wasActive) {
+		_currentMovie->processEvent(kEventDeactivateWindow);
+		if (hasNext)
+			activateNext();
+	}
+
+	if (_vm->getVersion() >= 700)
+		_currentMovie->processEvent(kEventDeactivateWindow);
+	_currentMovie->processEvent(kEventCloseWindow);
+	if (isWindowsDirector6() && wasActive)
+		_currentMovie->queueInputEvent(kEventDeactivateWindow, 0, Common::Point(-1, -1));
+
+	if (hasNext && !isWindowsDirector7()) {
+		_currentMovie->queueInputEvent(kEventDeactivateWindow, 0, Common::Point(-1, -1));
+		activateNext();
+	}
+}
+
+// On the Mac the window of the player gets active when the movie is there already
+void Window::sendFirstActivation() {
+	if (!_wasOpened && _isStage && _vm->getVersion() >= 1000 && _vm->getPlatform() == Common::kPlatformMacintosh)
+		sendWindowEvent(kEventActivateWindow);
+	_wasOpened |= _isStage;
+}
+
+// Since version 10 the window in front, or the stage, takes the place of an active one which is gone
+void Window::activateNext() {
+	Window *next = _vm->getFrontWindow();
+	_isActivationIgnored = true;
+	next->_isActivationIgnored = isWindowsDirector7();
+	_wm->setActiveWindow(next->getId(), false);
+	_isActivationIgnored = false;
+	next->_isActivationIgnored = false;
+	if (isWindowsDirector7() && next->_currentMovie)
+		next->_currentMovie->processEvent(kEventActivateWindow);
+}
+
+// The order of the windows doesn't change the active one in the later versions for Windows
+void Window::moveToBack() {
+	if (isWindowsDirector7() && _window->isActive())
+		_isActiveBehind = true;
+	_isActivationIgnored = _isActiveBehind;
+	_vm->getStage()->_isActivationIgnored = _isActiveBehind;
+	_wm->moveWindowToBack(getId());
+	_isActivationIgnored = false;
+	_vm->getStage()->_isActivationIgnored = false;
+}
+
+// Windows also reports the new place, and the way back only as a new place and size
+void Window::sendSizeEvents() {
+	const bool isMinimized = _window->isMinimized();
+	const bool isBig = _window->isZoomed() && !isMinimized;
+
+	const bool isOld = _vm->getVersion() < 700;
+	if (isOld)
+		sendWindowEvent(kEventResizeWindow);
+	sendWindowEvent(kEventMoveWindow);
+	if (!isOld && !isMinimized && !isBig)
+		sendWindowEvent(kEventResizeWindow);
+	if (isMinimized || isBig)
+		sendWindowEvent(kEventZoomWindow);
+
+	if (isMinimized) {
+		// The next window gets active, which sends the event
+		const Common::List<Graphics::BaseMacWindow *> &windows = _wm->getWindowStack();
+		for (auto it = windows.reverse_begin(); it != windows.end(); --it) {
+			if ((*it)->isVisible() && *it != _window) {
+				_wm->setActiveWindow((*it)->getId(), false);
+				break;
+			}
+		}
+	} else if (_wasMinimized) {
+		sendWindowEvent(kEventActivateWindow);
+	}
+
+	_wasMinimized = isMinimized;
+}
+
 void Window::sendWindowEvent(LEvent event) {
 	// Built-in window events introduced in D5.
 	// Could fire if lower-version has a similarly named event.
 	if (_vm->getVersion() < 500)
 		return;
 
-	if (_currentMovie && _window->isVisible() && !_isStage) {
+	// The one on the stage gets them since version 10
+	if (_currentMovie && _window->isVisible() && (!_isStage || _vm->getVersion() >= 1000)) {
 		// We cannot call processEvent here directly because it might
 		// be called from within another event processing (like 'on startMovie'	)
 		// which would mess up the Lingo state.

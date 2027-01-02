@@ -77,6 +77,7 @@ public:
 	~Score();
 
 	Movie *getMovie() const { return _movie; }
+	void setMovie(Movie *movie);
 
 	void loadFrames(Common::SeekableReadStreamEndian &stream, uint16 version, bool loadSprites = false);
 	bool loadFrame(int frame, bool loadCast);
@@ -154,8 +155,7 @@ public:
 	void setSpriteCasts();
 	void applyActionKinds();
 
-	int getPreviousLabelNumber(int referenceFrame);
-	int getCurrentLabelNumber();
+	int getMarkerFrame(int offset);
 	int getNextLabelNumber(int referenceFrame);
 
 	uint16 getSpriteIDOfActiveWidget();
@@ -183,6 +183,7 @@ public:
 	bool isPaletteColorCycling();
 	void renderPaletteCycle(RenderMode mode = kRenderModeNormal);
 	void renderCursor(Common::Point pos, bool forceUpdate = false);
+	void animateCursor();
 	bool hidesCursor() const;
 	void updateWidgets(bool hasVideoPlayback, bool isScriptRunning = false);
 
@@ -197,16 +198,20 @@ public:
 	// They live in lingo/lingo-events.cpp
 	void sendScriptChannelEvent(LEvent event);
 	void setSpriteBehaviors(int channelId, const Common::Array<BehaviorElement> &behaviors);
+	void finishJump(uint32 frozenCount);
 	void killScriptInstances(int frameNum);
 	void createScriptInstances(int frameNum, bool isNewFrame = false);
+	void createChannelInstances(int channelId, int frameNum);
 	void updateBehaviorSpriteNums(const Datum &list);
 	Datum createScriptInstance(BehaviorElement *behavior, int channelId);
 
 	// Inside of new, beginSprite and prepareFrame: what Lingo changes counts at once for the
 	// place where a sprite was drawn last
 	int _updatesSprites = 0;
+	LEvent _frameEvent = kEventNone;	// enterFrame or exitFrame while it is being sent
 
 private:
+	void enterNextFrame(bool isInEvent = false);
 	void updateCurrentFrame();
 	void updateNextFrameTime();
 	void updateJumpTempo(uint32 prevFrameNumber);
@@ -339,7 +344,6 @@ private:
 	Window *_window;
 
 	uint16 _nextFrame;
-	int _currentLabel;
 	DirectorSound *_soundManager;
 
 	// score frame number at the last film loop advance
@@ -352,6 +356,9 @@ private:
 	int _previousBuildBotBuild = -1;
 	bool _firstRun = true;
 	bool _needsStartMovie = false;	///< Sent after the first frame has been drawn
+	int _enterFrameLevel = 0;	// How many enterFrame events are being sent
+	uint32 _enteredFrames = 0;	// By "go" in frame events
+	bool _enterFrameAgain = false;	// startMovie went to another frame
 };
 
 } // End of namespace Director

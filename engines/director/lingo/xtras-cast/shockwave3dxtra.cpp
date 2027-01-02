@@ -76,6 +76,7 @@ Shockwave3DXtraCastMember::Shockwave3DXtraCastMember(Cast *cast, uint16 castId, 
 	_boundingRect = source._boundingRect;
 	_regPoint = source._regPoint;
 	_world = Common::SharedPtr<W3DWorld>(new W3DWorld(*source._world));
+
 	_state = source._state;
 	_props = source._props;
 	_spriteProps = source._spriteProps;
@@ -150,6 +151,7 @@ void Shockwave3DXtraCastMember::resetWorld() {
 	_world = Common::SharedPtr<W3DWorld>(new W3DWorld());
 	_loaded = false;
 	load();
+
 	// Director creates its own lights last here
 	Shockwave3DObject::remove(*_world, Shockwave3DObject::kLight, Datum(Common::String("UIAmbient")));
 	Shockwave3DObject::remove(*_world, Shockwave3DObject::kLight, Datum(Common::String("UIDirectional")));
@@ -216,8 +218,10 @@ bool Shockwave3DXtraCastMember::prepareRenderer(const CameraList &cameras) {
 		for (auto &texture : camera.world->_textures)
 			texture->setDefaultFormat(format);
 	}
+
 	if (!_renderer)
 		_renderer.reset(W3DRenderer::create(debugChannelSet(-1, kDebugOpenGL)));
+
 	return _renderer.get() != nullptr;
 }
 
@@ -238,29 +242,96 @@ Graphics::Surface *Shockwave3DXtraCastMember::getRGBImage() {
 	const auto cameras = getDefaultCameras();
 	if (_world && !cameras.empty() && !_world->getRootNode(*cameras[0].camera))	// Director has none too
 		return nullptr;
+
 	Graphics::Surface *picture = render(cameras, _initialRect.width(), _initialRect.height(), true);
 	if (picture && picture->format != Graphics::PixelFormat::createFormatRGBA32())
 		picture->convertToInPlace(Graphics::PixelFormat::createFormatRGBA32());
 	return picture;
 }
 
+// Renders over black and over white. The more they differ, the more is visible of what is behind the sprite
+Graphics::Surface *Shockwave3DXtraCastMember::renderTransparent(const CameraList &cameras, Graphics::ManagedSurface &mask, bool isAntiAliased) {
+	Common::Array<Math::Vector3d> colors;
+	for (auto &view : cameras)
+		colors.push_back(view.camera->clearColor);
+
+	Graphics::Surface *pictures[2];
+	for (int i = 0; i < 2; i++) {
+		for (auto &view : cameras)
+			view.camera->clearColor = Math::Vector3d(i, i, i);
+		pictures[i] = render(cameras, mask.w, mask.h, false, isAntiAliased);
+	}
+
+	for (uint i = 0; i < cameras.size(); i++)
+		cameras[i].camera->clearColor = colors[i];
+
+	Graphics::Surface *result = pictures[0], *white = pictures[1];
+	if (result && white) {
+		for (int y = 0; y < mask.h; y++) {
+			for (int x = 0; x < mask.w; x++) {
+				byte r, g, b, r2, g2, b2;
+				result->format.colorToRGB(result->getPixel(x, y), r, g, b);
+				white->format.colorToRGB(white->getPixel(x, y), r2, g2, b2);
+
+				// shortcut: one value for all colors, those of textures which multiply the background differ
+				const int alpha = CLIP(255 - (r2 - r + g2 - g + b2 - b) / 3, 0, 255);
+				mask.setPixel(x, y, alpha);
+				if (alpha > 0 && alpha < 255)
+					result->setPixel(x, y, result->format.RGBToColor(MIN(r * 255 / alpha, 255), MIN(g * 255 / alpha, 255), MIN(b * 255 / alpha, 255)));
+			}
+		}
+	}
+
+	if (white) {
+		white->free();
+		delete white;
+	}
+
+	return result;
+}
+
+// The first camera of a new sprite clears with the color of the member, whatever it had before
+void Shockwave3DXtraCastMember::startSprite(Channel *channel) {
+	if (channel->_xtraState)
+		return;
+	channel->_xtraState.reset(new XtraSpriteState());
+	if (!_loaded)
+		return;	// Loading sets the same color
+
+	const CameraList cameras = getCameras(*channel);
+	if (!cameras.empty())
+		setCameraBackColor(*cameras[0].camera, _props["bgColor"]);
+	setModified(true);
+}
+
 Graphics::MacWidget *Shockwave3DXtraCastMember::createWidget(Common::Rect &bbox, Channel *channel, SpriteType spriteType) {
 	load();
 
-	Graphics::Surface *picture = render(getCameras(*channel), bbox.width(), bbox.height(), false, _spriteProps["antiAliasingEnabled"].asInt() != 0);
+	// Copy and all other inks draw the background, too
+	const InkType ink = channel->_sprite->_ink;
+	const bool isTransparent = (ink == kInkTypeTransparent || ink == kInkTypeBackgndTrans || ink == kInkTypeBlend) &&
+			!channel->_sprite->_cast->isDirectToStage();
+	const bool isAntiAliased = _spriteProps["antiAliasingEnabled"].asInt() != 0;
+	Common::ScopedPtr<XtraWidget> widget(new XtraWidget(bbox));
+	widget->_ink = ink;
+	widget->_ignoresBlend = true;
+	if (isTransparent)
+		widget->createMask();
+
+	Graphics::Surface *picture = isTransparent ? renderTransparent(getCameras(*channel), *widget->_mask, isAntiAliased) :
+			render(getCameras(*channel), bbox.width(), bbox.height(), false, isAntiAliased);
 	if (!picture)
 		return nullptr;
 
 	Graphics::MacWindowManager *wm = g_director->_wm;
 	Graphics::Surface *converted = picture->convertTo(wm->_pixelformat, nullptr, 0, wm->getPalette(), wm->getPaletteSize(), Graphics::kDitherNaive);
-	Graphics::MacWidget *widget = new Graphics::MacWidget(g_director->getCurrentWindow()->getMacWindow(), bbox.left, bbox.top, bbox.width(), bbox.height(), wm, false);
 	widget->getSurface()->blitFrom(*converted);
 
 	converted->free();
 	delete converted;
 	picture->free();
 	delete picture;
-	return widget;
+	return widget.release();
 }
 
 Datum Shockwave3DXtraCastMember::getField(int field) {
@@ -292,6 +363,7 @@ static void m_count(int nargs) {
 		g_lingo->pushVoid();
 		return;
 	}
+
 	g_lingo->push(Datum(Shockwave3DObject::getCount(*getMe()->_world, type)));
 }
 
@@ -336,6 +408,7 @@ static void m_modelsUnderRay(int nargs) {
 		g_lingo->lingoError("Vector expected");
 	else if (Shockwave3DObject::getPickOptions(args, 2, options))
 		result = Shockwave3DObject::makePicks(getMe()->_world, getMe()->_world->pick(origin->_vector, direction->_vector), options);
+
 	g_lingo->push(result);
 }
 
@@ -364,6 +437,7 @@ static void m_cloneFrom(int nargs) {
 			g_lingo->lingoError("Invalid parameter");
 		}
 	}
+
 	g_lingo->push(result);
 }
 
@@ -458,6 +532,7 @@ static Symbol findMethod(const MethodProto *protos, const Common::String &method
 		sym.u.bltin = m->func;
 		break;
 	}
+
 	return sym;
 }
 
@@ -501,23 +576,28 @@ void Shockwave3DXtraCastMember::setSpriteProp(int spriteId, const Common::String
 		setProp(propName, value);
 		return;
 	}
+
 	// The cameras do not use the kept ones
 	if (_spriteProps.contains(propName) || isKeptProp(propName)) {
 		if (propName.hasPrefixIgnoreCase("camera") && !LingoValues::toVector(value)) {
 			g_lingo->lingoError("Vector expected");
 			return;
 		}
+
 		if (propName.equalsIgnoreCase("antiAliasingMode")) {
 			// Only kept, and only since Director 11.5
 			static const char *const modes[] = { "default", "multiSample2x", "multiSample4x", "multiSample6x", "multiSample8x", "multiSample16x" };
 			for (auto &mode : modes)
 				if (g_director->getVersion() >= 1150 && value.type == SYMBOL && value.u.s->equalsIgnoreCase(mode))
 					_spriteProps[propName] = makeSymbol(mode);
+
 			return;
 		}
+
 		_spriteProps[propName] = propName.equalsIgnoreCase("antiAliasingEnabled") ? Datum((int)(value.asInt() != 0)) : value;
 		return;
 	}
+
 	if (!propName.equalsIgnoreCase("camera"))
 		return;
 
@@ -528,6 +608,7 @@ void Shockwave3DXtraCastMember::setSpriteProp(int spriteId, const Common::String
 		if (!view.camera)
 			return;
 	}
+
 	Channel *channel = g_director->getCurrentMovie()->getScore()->getChannelById(spriteId);
 	setFirstCamera(*channel, view);
 	if (view.camera) {
@@ -604,6 +685,7 @@ static void m_spriteCamera(int nargs) {
 		g_lingo->pushVoid();
 		return;
 	}
+
 	g_lingo->push(member->makeCamera(cameras[index - 1]));
 }
 
@@ -643,6 +725,7 @@ static void m_spriteAddCamera(int nargs) {
 	g_lingo->push(Datum(isMoved ? 1 : 0));
 	if (!isMoved)
 		return;
+
 	camera.camera->setNextView(index < (int)cameras.size() ? cameras[index] : W3DView());
 	if (index > 0)
 		cameras[index - 1].camera->setNextView(camera);
@@ -665,12 +748,15 @@ static void m_spriteDeleteCamera(int nargs) {
 		const W3DView camera = member->toCamera(args[1]);
 		if (!camera.camera)
 			return;
+
 		index = findCamera(cameras, camera);
 	}
+
 	if (index < 0 || index >= (int)cameras.size()) {
 		g_lingo->lingoError("deleteCamera: Value out of range");
 		return;
 	}
+
 	// The deleted one keeps its link, and shows the others again if it is set
 	// as the camera of a sprite
 	const W3DView next = index + 1 < (int)cameras.size() ? cameras[index + 1] : W3DView();

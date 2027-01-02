@@ -27,6 +27,7 @@
 namespace Hollywood {
 
 const uint16 kScene1070FirstState = 0x042e;
+const uint16 kScene1020QuasimodoEntryState = 0x03fd;
 const uint16 kScene1070ExitState1060 = 0x0425;
 const uint16 kScene1070ExitStateNext = 0x0438;
 const uint16 kScene1070ViewportXOffset = 0x00a0;
@@ -172,6 +173,13 @@ void Scene1070::runCustomEntrySequence() {
 	presentFrame();
 }
 
+void Scene1070::runExitSideEffectsAfterLoop() {
+	if (_vm->gameState().mainFlowStateId == kScene1020QuasimodoEntryState)
+		runCurtainClearToBlack();
+	else
+		PlayableScene::runExitSideEffectsAfterLoop();
+}
+
 void Scene1070::prepareCustomGameplayLoop() {
 	resetAnimationLayers();
 }
@@ -255,6 +263,23 @@ bool Scene1070::dispatchCustomSceneAction(uint16 handlerId) {
 	default:
 		return false;
 	}
+}
+
+// The pantry stairs use a fixed facing in each direction, regardless of the path slope.
+bool Scene1070::customizeRouteSegment(byte currentRegion, byte nextRegion, const ActorPathBuildState &state,
+		const ScenePoint &boundary, int &requestedFacing, bool &restoredStepDeltas) {
+	if (currentRegion != 5 || nextRegion != 4)
+		return false;
+	requestedFacing = 4;
+	return true;
+}
+
+bool Scene1070::customizeRouteFinal(byte currentRegion, byte targetRegion, const ActorPathBuildState &state,
+		int targetX, int targetY, int &requestedFacing, bool &restoredStepDeltas) {
+	if (targetRegion != 5)
+		return false;
+	requestedFacing = 1;
+	return true;
 }
 
 bool Scene1070::applyCustomSceneStateToHotspotsAndPatches(byte selector) {
@@ -665,10 +690,12 @@ void Scene1070::drawForegroundBlocks(int activeWorldX, int activeWorldY) {
 		drawResourceBlockList(_resourceArena, _resourceChunkOffsets[6], _sceneFramebuffer);
 	if (activeWorldY < 0x132 && _sceneChunkTable.isValidChunk(8))
 		drawResourceBlockList(_resourceArena, _resourceChunkOffsets[8], _sceneFramebuffer);
-	if (activeWorldY <= 0x132 && activeWorldX >= 399 && _sceneChunkTable.isValidChunk(7))
+	if (activeWorldY <= 0x132 && activeWorldX >= 399 && _sceneChunkTable.isValidChunk(7)) {
 		drawResourceBlockList(_resourceArena, _resourceChunkOffsets[7], _sceneFramebuffer);
-	if (_vm->gameState().scene1070MicrophoneTaken && _sceneChunkTable.isValidChunk(15))
-		drawResourceBlockList(_resourceArena, _resourceChunkOffsets[15], _sceneFramebuffer);
+		// Redrawing the speaker also restores the microphone.
+		if (_vm->gameState().scene1070MicrophoneTaken && _sceneChunkTable.isValidChunk(15))
+			drawResourceBlockList(_resourceArena, _resourceChunkOffsets[15], _sceneFramebuffer);
+	}
 }
 
 void Scene1070::replaceColorMapItem(byte sourceItem, byte destinationItem) {
@@ -790,7 +817,7 @@ void Scene1070::runQuasimodoConversation() {
 		if (record.disableAfterUse == 1)
 			record.enabled = 0;
 		if (record.disableAfterUse == 2)
-			_vm->gameState().mainFlowStateId = 0x03fd;
+			_vm->gameState().mainFlowStateId = kScene1020QuasimodoEntryState;
 
 		const byte previousDepth = depthIndex;
 		switch (record.transitionMode) {

@@ -60,6 +60,7 @@ Movie::Movie(Window *window) {
 	_lastClickTime = _lastEventTime;
 	_lastClickTime2 = 0;
 	_lastClickReset = _lastEventTime;
+
 	_lastMousePos = Common::Point(0, 0);
 	_lastRollTime = _lastEventTime;
 	_lastTimerReset = _lastEventTime;
@@ -146,6 +147,7 @@ void Movie::setArchive(Common::SharedPtr<Archive> archive) {
 		_score->loadLabels(*r);
 		delete r;
 	}
+
 	if ((r = archive->getMovieResourceIfPresent(MKTAG('C', 'h', 'a', 'n')))) {
 		_score->loadChannelNames(*r);
 		delete r;
@@ -230,10 +232,7 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 		bool isExternal = !path.empty();
 		if (isExternal) {
 			Common::Path archivePath = findMoviePath(path);
-			castArchive = loadExternalCastFrom(archivePath);
-			if (!castArchive) {
-				continue;	// couldn't load external cast
-			}
+			castArchive = loadExternalCastFrom(archivePath);	// Without its file, the library is empty
 		}
 
 		Cast *cast = nullptr;
@@ -252,7 +251,12 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 		}
 		_castNames[name] = libId;
 		cast->_preLoadMode = preLoadMode;
-		cast->setArchive(castArchive);
+
+		if (castArchive)
+			cast->setArchive(castArchive);
+		else if (_vm->getVersion() < 700)
+			cast->_fileName = path;
+
 		// For multiple internal casts, inject the cast array start and end indexes,
 		// as the single pair in the config chunk won't be correct.
 		if (!isExternal) {
@@ -267,8 +271,11 @@ void Movie::loadCastLibMapping(Common::SeekableReadStreamEndian &stream) {
 void Movie::loadXtraList(Common::SeekableReadStreamEndian &stream) {
 	enum {
 		kInProjector = 0x10,
-		kFileNameTag = 6
+		kFileNameTag = 6,
+		kMacPPC = 2,
+		kWindows32 = 5
 	};
+
 	stream.readUint32BE();	// Version and flags
 	const uint32 count = stream.readUint32BE();
 	for (uint32 i = 0; i < count && !stream.eos(); i++) {
@@ -276,6 +283,7 @@ void Movie::loadXtraList(Common::SeekableReadStreamEndian &stream) {
 		const int64 start = stream.pos(), end = start + size;
 		if (end > stream.size())
 			break;
+
 		const uint32 listOffset = stream.readUint32BE();
 		const uint32 flags = stream.readUint32BE();
 
@@ -285,14 +293,20 @@ void Movie::loadXtraList(Common::SeekableReadStreamEndian &stream) {
 		Common::Array<uint32> offsets;
 		for (uint j = 0; j <= numStrings && stream.pos() < end; j++)
 			offsets.push_back(stream.readUint32BE());
+
 		const int64 data = stream.pos();
 		for (uint j = 0; j < numStrings && j < offsets.size() && (flags & kInProjector); j++) {
 			if (data + offsets[j] + 3 > end)
 				break;
+
 			stream.seek(data + offsets[j]);
 			const byte tag = stream.readByte();
-			stream.readByte();	// Platform
-			const Common::String name = g_lingo->normalizeXLibName(stream.readPascalString());
+			const byte platform = stream.readByte();
+			const Common::String fileName = stream.readPascalString();
+			if (tag == kFileNameTag && platform == (g_director->getPlatform() == Common::kPlatformWindows ? kWindows32 : kMacPPC))
+				_xtraNames.push_back(fileName);
+
+			const Common::String name = g_lingo->normalizeXLibName(fileName);
 			if (tag == kFileNameTag && (g_lingo->_xlibTypes.getValOrDefault(name, 0) & kXtraObj))
 				g_lingo->openXLib(name, kXtraObj, Common::Path());
 		}
@@ -323,6 +337,7 @@ bool Movie::loadArchive() {
 	_score->_currentFrameRate = _cast->_frameRate;
 	_score->_frameTicks = _cast->_frameTicks;
 	_stageColor = _cast->getStageColor();
+
 	// Wait to handle _stageColor until palette is loaded in loadCast...
 
 	// File Info
@@ -339,7 +354,7 @@ bool Movie::loadArchive() {
 
 	// Cast
 	for (auto &it : _casts) {
-		if (it._value != _cast)
+		if (it._value != _cast && it._value->getArchive())
 			it._value->loadConfig();
 		it._value->loadCast();
 	}
@@ -349,6 +364,7 @@ bool Movie::loadArchive() {
 	} else {
 		_defaultPalette = CastMemberID(kClutSystemMac, -1);
 	}
+
 	if (needsPalette)
 		_vm->setPalette(_defaultPalette);
 	_stageColor = _cast->getStageColor();
@@ -364,6 +380,7 @@ bool Movie::loadArchive() {
 	if (!_isEmbedded && (_window == _vm->getStage() || windowSizeIsDefault)) {
 		if (_window->getSurface()->w != _movieRect.width() || _window->getSurface()->h != _movieRect.height()) {
 			_window->resizeInner(_movieRect.width(), _movieRect.height());
+
 			if (_window == _vm->getStage()) {
 				recenter = true;
 			} else {
@@ -403,6 +420,7 @@ bool Movie::loadArchive() {
 		r = _cast->_accelerator->getScore();
 	else if (!r && _version < kFileVer100)
 		r = _cast->getScoreVW();
+
 	if (!r) {
 		warning("Movie::loadArchive(): No VWSC resource, injecting a blank score with 1 frame");
 		if (_version < kFileVer400) {
@@ -422,6 +440,7 @@ bool Movie::loadArchive() {
 			_score->loadLabelsVW(*r);
 			delete r;
 		}
+
 		_score->loadActionsVW();
 	}
 
@@ -508,6 +527,7 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 	_remapPalettesWhenNeeded = (fileInfo.flags & kMovieFlagRemapPalettesWhenNeeded) != 0;
 	_executionStyle10 = _version >= kFileVer1000 && (fileInfo.flags & kMovieFlagExecutionStyle10) != 0;
 	_hasChangedScripts = _version >= kFileVer700 || (fileInfo.flags & kMovieFlagScriptsChanged) != 0;
+
 	// Later versions always begin with both of them off
 	if (_version < kFileVer700) {
 		_updateMovieEnabled = (fileInfo.flags & kMovieFlagUpdateMovieEnabled) != 0;
@@ -529,9 +549,11 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 		_createdBy = fileInfo.strings[2].readString();
 	if (fileInfo.strings.size() >= 4)
 		_origDirectory = fileInfo.strings[3].readString();
+
 	_hasCopyrightInfo = fileInfo.strings.size() >= 8 && fileInfo.strings[7].len;
 	if (_hasCopyrightInfo)
 		_copyrightInfo = fileInfo.strings[7].readString();
+
 	_hasAboutInfo = fileInfo.strings.size() >= 9 && fileInfo.strings[8].len;
 	if (_hasAboutInfo)
 		_aboutInfo = fileInfo.strings[8].readString();
@@ -546,6 +568,7 @@ void Movie::loadFileInfo(Common::SeekableReadStreamEndian &stream) {
 			preload = READ_BE_INT16(fileInfo.strings[4].data);
 		else
 			preload = READ_LE_INT16(fileInfo.strings[4].data);
+
 		// Here 1 is before the first frame, which Lingo calls 2
 		_cast->_preLoadMode = preload ? 2 : 0;
 	}
@@ -597,6 +620,23 @@ void Movie::loadSharedCastsFrom(Common::Path &filename) {
 	_sharedCast = new Cast(this, DEFAULT_CAST_LIB, true, false);
 	_sharedCast->setArchive(sharedCast);
 	_sharedCast->loadArchive();
+}
+
+// Returns the number of the new library, 0 without the file
+int Movie::addExternalCast(const Common::String &name, const Common::String &path) {
+	Common::Path filename = findMoviePath(path);
+	int libId = DEFAULT_CAST_LIB;
+	while (_casts.contains(libId))
+		libId++;
+	if (filename.empty() || !loadCastLibFrom(libId, filename)) {
+		warning("Movie::addExternalCast(): Cast file %s not found", path.c_str());
+		return 0;
+	}
+
+	_casts[libId]->setCastName(name);
+	_castNames[name] = libId;
+
+	return libId;
 }
 
 Common::SharedPtr<Archive> Movie::loadExternalCastFrom(Common::Path &filename) {
@@ -740,13 +780,18 @@ bool Movie::eraseCastMember(CastMemberID memberID) {
 	return false;
 }
 
+static bool hasMember(Cast *cast, int id) {
+	const CastMember *member = cast ? cast->getCastMember(id) : nullptr;
+	return member && !member->_erase;
+}
+
 bool Movie::duplicateCastMember(CastMemberID source, CastMemberID target) {
 	Cast *sourceCast = nullptr;
 	Cast *targetCast = nullptr;
 	if (_casts.contains(source.castLib)) {
-		if (_casts[source.castLib]->getCastMember(source.member)) {
+		if (hasMember(_casts[source.castLib], source.member)) {
 			sourceCast = _casts[source.castLib];
-		} else if (_sharedCast && _sharedCast->getCastMember(source.member)) {
+		} else if (hasMember(_sharedCast, source.member)) {
 			sourceCast = _sharedCast;
 		}
 	}
@@ -759,6 +804,7 @@ bool Movie::duplicateCastMember(CastMemberID source, CastMemberID target) {
 	}
 	if (!sourceCast) {
 		warning("Movie::duplicateCastMember(): couldn't find source cast member %s", source.asString().c_str());
+
 		// An empty place empties the target as well. After the last member, only D7 does this.
 		const bool isD7 = g_director->getVersion() >= 700 && g_director->getVersion() < 800;
 		if (_casts.contains(source.castLib) && source.member > 0 && (isD7 || source.member <= _casts[source.castLib]->getCastMaxID()))
@@ -963,6 +1009,7 @@ static bool findMovieScriptHandler(LingoArchive *archive, const Common::String &
 			result = it._value->_functionHandlers[name];
 		}
 	}
+
 	return result.type != VOIDSYM;
 }
 
@@ -973,8 +1020,10 @@ Symbol Movie::getMovieScriptHandler(const Common::String &name) {
 		if (findMovieScriptHandler(it._value->_lingoArchive, name, result))
 			return result;
 	}
+
 	if (_sharedCast && findMovieScriptHandler(_sharedCast->_lingoArchive, name, result))
 		return result;
+
 	return _parentMovie ? _parentMovie->getMovieScriptHandler(name) : result;
 }
 
@@ -983,7 +1032,7 @@ Common::String Movie::formatMovieInfo() {
 		getMacName().c_str(), getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str(),
 		_sharedCast ? _sharedCast->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str() : "<none>");
 	for (auto &it : _casts) {
-		res += Common::String::format("\n  castLib %d: '%s' archive: '%s'", it._key, it._value->getCastName().c_str(), it._value->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str());
+		res += Common::String::format("\n  castLib %d: '%s' archive: '%s'", it._key, it._value->getCastName().c_str(), it._value->getArchive() ? it._value->getArchive()->getPathName().toString(Common::Path::kNativeSeparator).c_str() : "<none>");
 	}
 	return res;
 }
